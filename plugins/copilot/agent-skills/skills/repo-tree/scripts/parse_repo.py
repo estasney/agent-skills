@@ -164,6 +164,7 @@ def repo_files(repo_path: Path) -> list[Path]:
     listing = subprocess.run(
         ["git", "-C", str(repo_path), "ls-files", "--cached", "--others", "--exclude-standard"],
         capture_output=True,
+        check=False,
         text=True,
     )
     if listing.returncode == 0:

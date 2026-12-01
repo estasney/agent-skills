@@ -1,8 +1,7 @@
 import os
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -12,7 +11,7 @@ from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.base import HandoffSlug, ProjectDir, SavedHandoffName
 from agent_skills_mcp.models.names import ProjectName, Slug
 
-type ToolCaller = Callable[[str, dict[str, Any]], str]
+type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
 @pytest.fixture
@@ -80,7 +79,7 @@ def test_save_names_the_handoff_by_timestamp_and_slug(store: HandoffStore) -> No
     Act: save a handoff.
     Assert: it is stored as `<timestamp>-<slug>.md` in the project's directory.
     """
-    path = store.save_handoff(ProjectName("my-repo"), Slug("fix-the-build"), "note", now=datetime(2026, 12, 1, 9, 30))
+    path = store.save_handoff(ProjectName("my-repo"), Slug("fix-the-build"), "note", now=datetime(2026, 12, 1, 9, 30, tzinfo=UTC))
 
     assert path == store.root / "my-repo" / "20261201T093000-fix-the-build.md"
     assert path.read_text() == "note"
@@ -92,8 +91,8 @@ def test_list_returns_names_newest_first_and_filters_by_query(store: HandoffStor
     Act: list all, then list with a query that matches the text of the older one.
     Assert: names come without the file extension, newest first, and the query keeps only the match.
     """
-    older = store.save_handoff(ProjectName("repo"), Slug("older"), "talks about vexicon", now=datetime(2026, 1, 1))
-    newer = store.save_handoff(ProjectName("repo"), Slug("newer"), "talks about hooks", now=datetime(2026, 1, 2))
+    older = store.save_handoff(ProjectName("repo"), Slug("older"), "talks about vexicon", now=datetime(2026, 1, 1, tzinfo=UTC))
+    newer = store.save_handoff(ProjectName("repo"), Slug("newer"), "talks about hooks", now=datetime(2026, 1, 2, tzinfo=UTC))
     os.utime(older, (1, 1))
     os.utime(newer, (2, 2))
 

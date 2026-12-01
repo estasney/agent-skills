@@ -1,12 +1,11 @@
 import json
 from collections.abc import Callable, Iterable
 from textwrap import shorten
-from typing import Any, get_args, get_origin
+from typing import get_args, get_origin
 
 from fastmcp.tools import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
-from pydantic import BaseModel
-
+from pydantic import BaseModel, TypeAdapter
 
 
 def row_model(return_type: object) -> type[BaseModel]:
@@ -98,56 +97,56 @@ def render_record(record: BaseModel) -> str:
 class TextTool(FunctionTool):
     """Sends the validated result as text content only, without declaring an output schema."""
 
-    def render(self, value: Any) -> str:
+    def render(self, value: object) -> str:
         raise NotImplementedError
 
-    def convert_result(self, raw_value: Any) -> ToolResult:
+    def convert_result(self, raw_value: object) -> ToolResult:
         return ToolResult(content=self.render(raw_value))
 
 
 class TableTool(TextTool):
-    def render(self, value: Any) -> str:
-        return render_table(row_model(self.return_type), value)
+    def render(self, value: object) -> str:
+        return render_table(row_model(self.return_type), TypeAdapter(list[BaseModel]).validate_python(value))
 
 
 class LinesTool(TextTool):
-    def render(self, value: Any) -> str:
-        return "\n".join(value)
+    def render(self, value: object) -> str:
+        return "\n".join(TypeAdapter(list[str]).validate_python(value))
 
 
 class RecordTool(TextTool):
-    def render(self, value: Any) -> str:
-        return render_record(value)
+    def render(self, value: object) -> str:
+        return render_record(TypeAdapter(BaseModel).validate_python(value))
 
 
 class RecordsTool(TextTool):
-    def render(self, value: Any) -> str:
-        return "\n\n".join(render_record(record) for record in value)
+    def render(self, value: object) -> str:
+        return "\n\n".join(render_record(record) for record in TypeAdapter(list[BaseModel]).validate_python(value))
 
 
-def plain_tool(fn: Callable[..., Any]) -> FunctionTool:
+def plain_tool(fn: Callable[..., object]) -> FunctionTool:
     return FunctionTool.from_function(fn)
 
 
-def table_tool(fn: Callable[..., Any]) -> FunctionTool:
+def table_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = TableTool.from_function(fn, output_schema=None)
     row_model(tool.return_type)
     return tool
 
 
-def lines_tool(fn: Callable[..., Any]) -> FunctionTool:
+def lines_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = LinesTool.from_function(fn, output_schema=None)
     check_lines(tool.return_type)
     return tool
 
 
-def record_tool(fn: Callable[..., Any]) -> FunctionTool:
+def record_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = RecordTool.from_function(fn, output_schema=None)
     record_model(tool.return_type)
     return tool
 
 
-def records_tool(fn: Callable[..., Any]) -> FunctionTool:
+def records_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = RecordsTool.from_function(fn, output_schema=None)
     row_model(tool.return_type)
     return tool
