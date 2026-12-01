@@ -6,7 +6,7 @@ from pydantic import Field
 
 from agent_skills_mcp.deps import GetStoreDep
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.models.base import HandoffName, HandoffTitle, ProjectDir
+from agent_skills_mcp.models.base import HandoffName, HandoffSlug, ProjectDir
 from agent_skills_mcp.models.handoffs import HandoffSummary
 from agent_skills_mcp.text_tools import plain_tool, table_tool
 
@@ -25,13 +25,13 @@ async def list_handoffs(
 @plain_tool
 async def save_handoff(
     project_dir: ProjectDir,
-    title: HandoffTitle,
+    slug: HandoffSlug,
     content: Annotated[str, Field(description="The full handoff note in Markdown.")],
     ctx: Context,
     store: HandoffStore = GetStoreDep,
 ) -> ToolResult:
     """Save a new handoff note for the project."""
-    path = store.save_handoff(project_dir, title, content)
+    path = store.save_handoff(project_dir, slug, content)
     return ToolResult(content=f"Saved handoff {path.stem} to {path}")
 
 

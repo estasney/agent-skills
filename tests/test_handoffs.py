@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.models.base import HandoffName, HandoffTitle, ProjectDir
+from agent_skills_mcp.models.base import HandoffName, HandoffSlug, ProjectDir
 
 type ToolCaller = Callable[[str, dict[str, Any]], str]
 
@@ -56,21 +56,21 @@ def test_handoff_name_must_match_the_saved_form(name: str) -> None:
 def test_title_parses_to_a_slug() -> None:
     """
     Arrange: a title with spaces and punctuation.
-    Act: validate it as a HandoffTitle.
+    Act: validate it as a HandoffSlug.
     Assert: it becomes a lowercase slug.
     """
-    assert TypeAdapter(HandoffTitle).validate_python("Fix the Build!") == "fix-the-build"
+    assert TypeAdapter(HandoffSlug).validate_python("Fix the Build!") == "fix-the-build"
 
 
 @pytest.mark.parametrize("title", ["", "!!!", "  "])
 def test_title_without_letters_or_digits_is_rejected(title: str) -> None:
     """
     Arrange: a title with no letter or digit.
-    Act: validate it as a HandoffTitle.
+    Act: validate it as a HandoffSlug.
     Assert: validation fails, with no fallback name.
     """
     with pytest.raises(ValidationError):
-        TypeAdapter(HandoffTitle).validate_python(title)
+        TypeAdapter(HandoffSlug).validate_python(title)
 
 
 def test_save_names_the_handoff_by_timestamp_and_slug(store: HandoffStore) -> None:
@@ -110,7 +110,7 @@ def test_tools_round_trip(call_tool: ToolCaller) -> None:
     Act: save a handoff, list it, then read it by the listed name.
     Assert: the list is a table, and the read returns the saved text.
     """
-    call_tool("save_handoff", {"project_dir": "/work/repo", "title": "round trip", "content": "body"})
+    call_tool("save_handoff", {"project_dir": "/work/repo", "slug": "round trip", "content": "body"})
 
     listing = call_tool("list_handoffs", {"project_dir": "/work/repo"})
     name = listing.splitlines()[1].split()[0]

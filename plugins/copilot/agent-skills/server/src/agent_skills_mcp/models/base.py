@@ -35,6 +35,6 @@ HandoffName = Annotated[
     ),
 ]
 
-HandoffTitle = Annotated[
-    str, AfterValidator(parse_slug), Field(description="Session name or three words that the handoff name ends with.")
+HandoffSlug = Annotated[
+    str, AfterValidator(parse_slug), Field(description="Becomes the slug at the end of the handoff name.")
 ]
