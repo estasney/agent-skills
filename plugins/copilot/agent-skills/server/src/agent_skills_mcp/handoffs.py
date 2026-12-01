@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from agent_skills_mcp.models.base import is_handoff_name
 from agent_skills_mcp.models.handoffs import HandoffSummary
 from agent_skills_mcp.models.names import HandoffName, ProjectName, Slug
 
@@ -30,7 +31,7 @@ class HandoffStore:
                 modified=datetime.fromtimestamp(path.stat().st_mtime).astimezone().replace(microsecond=0),
             )
             for path in paths
-            if HandoffName.matches(path.stem)
+            if is_handoff_name(path.stem)
             and (needle is None or needle in path.stem.casefold() or needle in path.read_text(encoding="utf-8").casefold())
         ]
 
