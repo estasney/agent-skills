@@ -10,6 +10,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.server import HandoffName, HandoffTitle, ProjectDir, build_server
+from agent_skills_mcp.settings import ServerSettings
 
 
 @pytest.fixture
@@ -117,3 +118,14 @@ def test_invalid_name_is_rejected_at_the_tool(store: HandoffStore) -> None:
     """
     with pytest.raises(ToolError):
         call_tools(store, [("read_handoff", {"project_dir": "/work/repo", "name": "../secret.md"})])
+
+
+def test_data_dir_comes_from_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: AGENT_SKILLS_DATA_DIR set to a temporary directory.
+    Act: read the server settings.
+    Assert: the data directory follows the variable.
+    """
+    monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(tmp_path))
+
+    assert ServerSettings().data_dir == tmp_path

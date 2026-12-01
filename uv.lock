@@ -14,12 +14,14 @@ source = { editable = "catalog/server" }
 dependencies = [
     { name = "fastmcp" },
     { name = "platformdirs" },
+    { name = "pydantic-settings" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = ">=4.0.11,<5" },
     { name = "platformdirs", specifier = ">=4" },
+    { name = "pydantic-settings", specifier = ">=2" },
 ]
 
 [[package]]

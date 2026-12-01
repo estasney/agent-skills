@@ -1,13 +1,12 @@
-import os
 import re
 from pathlib import Path
 from typing import Annotated
 
 from fastmcp import FastMCP
-from platformdirs import user_data_dir
 from pydantic import AfterValidator, Field
 
 from agent_skills_mcp.handoffs import HandoffListing, HandoffStore
+from agent_skills_mcp.settings import get_server_settings
 
 
 
@@ -35,14 +34,6 @@ HandoffName = Annotated[str, AfterValidator(parse_handoff_name), Field(descripti
 HandoffTitle = Annotated[
     str, AfterValidator(parse_slug), Field(description="Session name or a three-word slug for the filename")
 ]
-
-
-def data_root() -> Path:
-    match os.environ.get("AGENT_SKILLS_DATA_DIR"):
-        case str(value) if value:
-            return Path(value).expanduser()
-        case _:
-            return Path(user_data_dir("agent-skills", appauthor=False))
 
 
 def build_server(store: HandoffStore) -> FastMCP:
@@ -80,4 +71,4 @@ def build_server(store: HandoffStore) -> FastMCP:
 
 
 def main() -> None:
-    build_server(HandoffStore(data_root() / "handoffs")).run(transport="stdio", show_banner=False)
+    build_server(HandoffStore(get_server_settings().data_dir / "handoffs")).run(transport="stdio", show_banner=False)
