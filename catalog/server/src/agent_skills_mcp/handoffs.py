@@ -24,7 +24,7 @@ class HandoffStore:
         return [
             HandoffSummary(
                 name=path.name,
-                modified=datetime.fromtimestamp(path.stat().st_mtime).isoformat(sep=" ", timespec="seconds"),
+                modified=datetime.fromtimestamp(path.stat().st_mtime).replace(microsecond=0),
             )
             for path in paths
             if needle is None or needle in path.name.casefold() or needle in path.read_text().casefold()
