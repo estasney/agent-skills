@@ -31,7 +31,10 @@ async def save_handoff(
     store: HandoffStore = GetStoreDep,
 ) -> ToolResult:
     """Save a new handoff note for the project."""
-    path = store.save_handoff(project_dir, slug, content)
+    try:
+        path = store.save_handoff(project_dir, slug, content)
+    except OSError as error:
+        return ToolResult(content=f"Could not save the handoff: {error}", is_error=True)
     return ToolResult(content=f"Saved handoff {path.stem} to {path}")
 
 
@@ -43,7 +46,12 @@ async def read_handoff(
     store: HandoffStore = GetStoreDep,
 ) -> ToolResult:
     """Return the text of one handoff note."""
-    return ToolResult(content=store.read_handoff(project_dir, name))
+    try:
+        return ToolResult(content=store.read_handoff(project_dir, name))
+    except FileNotFoundError:
+        return ToolResult(content=f"No handoff named {name!r} in this project.", is_error=True)
+    except (OSError, UnicodeDecodeError) as error:
+        return ToolResult(content=f"Could not read handoff {name!r}: {error}", is_error=True)
 
 
 HANDOFF_TOOLS = [

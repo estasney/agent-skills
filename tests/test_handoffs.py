@@ -124,16 +124,23 @@ def test_tools_round_trip(call_tool: ToolCaller) -> None:
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ({"project_dir": "/work/repo", "name": "20261201T093000-missing"}, "No such file"),
+        ({"project_dir": "/work/repo", "name": "20261201T093000-missing"}, "No handoff named '20261201T093000-missing'"),
+        ({"project_dir": "/work/repo", "name": "20261201T093000-broken"}, "Could not read handoff"),
         ({"project_dir": "/work/repo", "name": "../20261201T093000-x"}, "pattern"),
         ({"project_dir": "/", "name": "20261201T093000-x"}, "directory name"),
     ],
 )
-def test_bad_read_is_a_tool_error(call_tool: ToolCaller, arguments: dict[str, str], message: str) -> None:
+def test_bad_read_is_a_tool_error(
+    data_dir: Path, call_tool: ToolCaller, arguments: dict[str, str], message: str
+) -> None:
     """
-    Arrange: a missing handoff, a name in the wrong form, or a project path with no name.
+    Arrange: a missing handoff, a file that is not UTF-8, a name in the wrong form, or a project path with no name.
     Act: call read_handoff.
-    Assert: the client gets a tool error that names the problem.
+    Assert: the client gets an error result that names the problem.
     """
+    broken = data_dir / "handoffs" / "repo" / "20261201T093000-broken.md"
+    broken.parent.mkdir(parents=True)
+    broken.write_bytes(b"\xff\xfe")
+
     with pytest.raises(ToolError, match=message):
         call_tool("read_handoff", arguments)
