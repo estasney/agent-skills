@@ -1,5 +1,3 @@
-"""MCP server for the agent-skills features that each harness does not provide itself."""
-
 import os
 from pathlib import Path
 from typing import Annotated
@@ -14,7 +12,6 @@ ProjectDir = Annotated[str, Field(description="Absolute path of the project's wo
 
 
 def data_root() -> Path:
-    """Return the shared data directory: $AGENT_SKILLS_DATA_DIR, else the platform's user data directory."""
     match os.environ.get("AGENT_SKILLS_DATA_DIR"):
         case str(value) if value:
             return Path(value).expanduser()
@@ -34,7 +31,7 @@ def build_server(store: HandoffStore) -> FastMCP:
         query: Annotated[str | None, Field(description="Keep only handoffs whose name or text holds this")] = None,
     ) -> HandoffListing:
         """List the project's handoff notes, newest first."""
-        return store.list(project_dir, query)
+        return store.list_handoffs(project_dir, query)
 
     @mcp.tool
     def save_handoff(
@@ -43,7 +40,7 @@ def build_server(store: HandoffStore) -> FastMCP:
         content: Annotated[str, Field(description="The full handoff note in Markdown")],
     ) -> str:
         """Save a new handoff note for the project and return its path."""
-        return str(store.save(project_dir, title, content))
+        return str(store.save_handoff(project_dir, title, content))
 
     @mcp.tool
     def read_handoff(
@@ -51,11 +48,10 @@ def build_server(store: HandoffStore) -> FastMCP:
         name: Annotated[str, Field(description="A filename from list_handoffs")],
     ) -> str:
         """Return the text of one handoff note."""
-        return store.read(project_dir, name)
+        return store.read_handoff(project_dir, name)
 
     return mcp
 
 
 def main() -> None:
-    """Serve over stdio."""
     build_server(HandoffStore(data_root() / "handoffs")).run(transport="stdio", show_banner=False)

@@ -1,5 +1,3 @@
-"""Handoff notes stored in one user-level directory that every harness shares."""
-
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -14,10 +12,11 @@ class HandoffListing:
 
 @dataclass(frozen=True)
 class HandoffStore:
+    """One directory per project under `root`, keyed by the project directory's name, so every harness and checkout shares it."""
+
     root: Path
 
-    def directory(self, project_dir: str) -> Path:
-        """Return the project's handoff directory, keyed by the project directory's name."""
+    def get_directory(self, project_dir: str) -> Path:
         name = Path(project_dir).name
         if not name or name in {".", ".."}:
             raise ValueError(f"project_dir {project_dir!r} has no directory name")
@@ -25,9 +24,9 @@ class HandoffStore:
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
-    def list(self, project_dir: str, query: str | None = None) -> HandoffListing:
-        """List the project's handoffs, newest first, optionally only those whose name or text holds `query`."""
-        directory = self.directory(project_dir)
+    def list_handoffs(self, project_dir: str, query: str | None = None) -> HandoffListing:
+        """Newest first. `query` keeps handoffs whose name or text holds it, ignoring case."""
+        directory = self.get_directory(project_dir)
         paths = sorted(directory.glob("*.md"), key=lambda path: path.stat().st_mtime, reverse=True)
         needle = query.casefold() if query else None
         return HandoffListing(
@@ -39,17 +38,16 @@ class HandoffStore:
             ],
         )
 
-    def save(self, project_dir: str, title: str, content: str, now: datetime | None = None) -> Path:
-        """Write a new handoff named `<timestamp>-<slug>.md` and return its path."""
+    def save_handoff(self, project_dir: str, title: str, content: str, now: datetime | None = None) -> Path:
+        """Names the file `<timestamp>-<slug>.md`, so names sort by creation time."""
         slug = re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-") or "handoff"
         stamp = (now or datetime.now()).strftime("%Y%m%dT%H%M%S")
-        path = self.directory(project_dir) / f"{stamp}-{slug}.md"
+        path = self.get_directory(project_dir) / f"{stamp}-{slug}.md"
         path.write_text(content)
         return path
 
-    def read(self, project_dir: str, name: str) -> str:
-        """Return the text of one handoff in the project's directory."""
-        directory = self.directory(project_dir)
+    def read_handoff(self, project_dir: str, name: str) -> str:
+        directory = self.get_directory(project_dir)
         path = (directory / name).resolve()
         if path.parent != directory.resolve() or path.suffix != ".md" or not path.is_file():
             raise FileNotFoundError(f"no handoff named {name!r} in {directory}")

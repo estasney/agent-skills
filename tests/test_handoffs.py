@@ -21,7 +21,7 @@ def test_save_names_file_by_timestamp_and_slug(store: HandoffStore) -> None:
     Act: save a handoff with a title that holds spaces and punctuation.
     Assert: the file sits in the project's directory with a timestamp prefix and a slug.
     """
-    path = store.save("/work/my-repo", "Fix the Build!", "note", now=datetime(2026, 12, 1, 9, 30))
+    path = store.save_handoff("/work/my-repo", "Fix the Build!", "note", now=datetime(2026, 12, 1, 9, 30))
 
     assert path == store.root / "my-repo" / "20261201T093000-fix-the-build.md"
     assert path.read_text() == "note"
@@ -33,13 +33,13 @@ def test_list_returns_newest_first_and_filters_by_query(store: HandoffStore) -> 
     Act: list all, then list with a query that matches the text of the older one.
     Assert: the full list is newest first, and the query keeps only the match.
     """
-    older = store.save("/work/repo", "older", "talks about vexicon", now=datetime(2026, 1, 1))
-    newer = store.save("/work/repo", "newer", "talks about hooks", now=datetime(2026, 1, 2))
+    older = store.save_handoff("/work/repo", "older", "talks about vexicon", now=datetime(2026, 1, 1))
+    newer = store.save_handoff("/work/repo", "newer", "talks about hooks", now=datetime(2026, 1, 2))
     os.utime(older, (1, 1))
     os.utime(newer, (2, 2))
 
-    everything = store.list("/work/repo")
-    matched = store.list("/work/repo", "VEXICON")
+    everything = store.list_handoffs("/work/repo")
+    matched = store.list_handoffs("/work/repo", "VEXICON")
 
     assert everything.handoffs == [newer.name, older.name]
     assert matched.handoffs == [older.name]
@@ -51,11 +51,11 @@ def test_read_rejects_paths_outside_the_project(store: HandoffStore) -> None:
     Act: read the other file through a relative path.
     Assert: the read raises FileNotFoundError.
     """
-    store.save("/work/repo", "inside", "ok")
+    store.save_handoff("/work/repo", "inside", "ok")
     (store.root / "secret.md").write_text("no")
 
     with pytest.raises(FileNotFoundError):
-        store.read("/work/repo", "../secret.md")
+        store.read_handoff("/work/repo", "../secret.md")
 
 
 def test_projects_share_storage_across_paths_with_the_same_name(store: HandoffStore) -> None:
@@ -64,9 +64,9 @@ def test_projects_share_storage_across_paths_with_the_same_name(store: HandoffSt
     Act: list from another checkout with the same directory name.
     Assert: the handoff is listed, as it is for Claude Code and Copilot on the same project.
     """
-    saved = store.save("/home/a/repo", "shared", "text")
+    saved = store.save_handoff("/home/a/repo", "shared", "text")
 
-    listing = store.list("/tmp/other/repo")
+    listing = store.list_handoffs("/tmp/other/repo")
 
     assert listing.handoffs == [saved.name]
 
