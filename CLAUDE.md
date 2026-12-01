@@ -13,4 +13,5 @@ One catalog of skills, built into a plugin for each harness.
 - `src/skillbuild/models.py`: pydantic models for those YAML files. The build writes their JSON schemas to `catalog/schemas/`. A new template variable goes into `Variables` first.
 - After a change, run `uv run skillbuild`, then `uv run pytest`, and commit the generated files.
 - CI fails when the committed output differs from a fresh build (`uv run skillbuild --check`).
+- CI also validates the catalog YAML against `catalog/schemas/` with `check-jsonschema`. A new YAML file needs a line in `.github/workflows/build.yml`.
 - After a change to `catalog/server/pyproject.toml`, run `uv lock` in `catalog/server/` and at the root.
