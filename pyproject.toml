@@ -9,7 +9,7 @@ dependencies = ["jinja2>=3.1"]
 skillbuild = "skillbuild.build:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["agent-skills-mcp", "pytest>=8"]
 
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]
@@ -17,3 +17,6 @@ build-backend = "uv_build"
 
 [tool.uv]
 add-bounds = "major"
+
+[tool.uv.sources]
+agent-skills-mcp = { path = "catalog/server", editable = true }

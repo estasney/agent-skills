@@ -1,0 +1,6 @@
+# MCP servers every harness starts. `{plugin_root}` becomes the harness's `plugin_root` variable.
+
+[agent-skills]
+type = "stdio"
+command = "uv"
+args = ["run", "--project", "{plugin_root}/server", "--frozen", "--no-dev", "--no-python-downloads", "agent-skills-mcp"]

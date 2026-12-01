@@ -87,12 +87,33 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
                 shutil.copy2(source, target)
 
 
+def mcp_servers(catalog: Path, harness: Harness) -> dict[str, Any]:
+    """Load `catalog/mcp.toml` with `{plugin_root}` replaced by the harness's plugin root variable."""
+    path = catalog / "mcp.toml"
+    if not path.is_file():
+        return {}
+    text = path.read_text().replace("{plugin_root}", harness.variables["plugin_root"])
+    return tomllib.loads(text)
+
+
+def copy_server(catalog: Path, plugin_root: Path) -> None:
+    source = catalog / "server"
+    if source.is_dir():
+        shutil.copytree(
+            source,
+            plugin_root / "server",
+            ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
+        )
+
+
 def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, harness: Harness) -> None:
     plugin_root = out / harness.plugin_dir
     shutil.rmtree(plugin_root, ignore_errors=True)
     context = {"harness": harness.name, **harness.variables}
     for name in harness.skills:
         render_skill(env, catalog / "skills", name, plugin_root / "skills" / name, context)
+    copy_server(catalog, plugin_root)
+    servers = mcp_servers(catalog, harness)
     write_json(
         plugin_root / harness.manifest,
         {
@@ -102,6 +123,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, ha
             "author": plugin.author,
             "homepage": plugin.homepage,
             **harness.manifest_fields,
+            **({"mcpServers": servers} if servers else {}),
         },
     )
     write_json(
@@ -143,7 +165,7 @@ def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
         for harness in harnesses
         if (base / harness.plugin_dir).is_dir()
         for path in (base / harness.plugin_dir).rglob("*")
-        if path.is_file()
+        if path.is_file() and not {".venv", "__pycache__"} & set(path.relative_to(base).parts)
     }
     marketplace_files = {
         harness.marketplace: (base / harness.marketplace).read_bytes()
