@@ -16,12 +16,6 @@ def parse_project_name(project_dir: str) -> str:
     return name
 
 
-def parse_handoff_name(name: str) -> str:
-    if Path(name).name != name or not name.endswith(".md"):
-        raise ValueError("must be a file name that ends in .md, with no directory part")
-    return name
-
-
 def parse_slug(title: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-")
     if not slug:
@@ -33,8 +27,14 @@ ProjectDir = Annotated[
     str, AfterValidator(parse_project_name), Field(description="Absolute path of the project's working directory.")
 ]
 
-HandoffName = Annotated[str, AfterValidator(parse_handoff_name), Field(description="File name of a saved handoff, ending in .md.")]
+HandoffName = Annotated[
+    str,
+    Field(
+        pattern=r"^\d{8}T\d{6}-[a-z0-9]+(-[a-z0-9]+)*$",
+        description="Name of a saved handoff, such as 20261201T093000-fix-the-build.",
+    ),
+]
 
 HandoffTitle = Annotated[
-    str, AfterValidator(parse_slug), Field(description="Session name or a three-word slug for the filename.")
+    str, AfterValidator(parse_slug), Field(description="Session name or three words that the handoff name ends with.")
 ]

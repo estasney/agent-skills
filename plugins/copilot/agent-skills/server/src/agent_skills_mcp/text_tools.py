@@ -3,12 +3,10 @@ from collections.abc import Callable, Iterable
 from textwrap import shorten
 from typing import Any, get_args, get_origin
 
-from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
 from pydantic import BaseModel
 
-from agent_skills_mcp.errors import AgentSkillsError
 
 
 def row_model(return_type: object) -> type[BaseModel]:
@@ -97,17 +95,7 @@ def render_record(record: BaseModel) -> str:
     return "\n".join(lines)
 
 
-class AgentSkillsTool(FunctionTool):
-    """Reports an AgentSkillsError raised by the body as the tool error message."""
-
-    async def run(self, arguments: dict[str, Any]) -> ToolResult:
-        try:
-            return await super().run(arguments)
-        except AgentSkillsError as error:
-            raise ToolError(str(error)) from error
-
-
-class TextTool(AgentSkillsTool):
+class TextTool(FunctionTool):
     """Sends the validated result as text content only, without declaring an output schema."""
 
     def render(self, value: Any) -> str:
@@ -138,7 +126,7 @@ class RecordsTool(TextTool):
 
 
 def plain_tool(fn: Callable[..., Any]) -> FunctionTool:
-    return AgentSkillsTool.from_function(fn)
+    return FunctionTool.from_function(fn)
 
 
 def table_tool(fn: Callable[..., Any]) -> FunctionTool:

@@ -32,7 +32,7 @@ async def save_handoff(
 ) -> ToolResult:
     """Save a new handoff note for the project."""
     path = store.save_handoff(project_dir, title, content)
-    return ToolResult(content=f"Saved {path}")
+    return ToolResult(content=f"Saved handoff {path.stem} to {path}")
 
 
 @plain_tool
