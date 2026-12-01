@@ -2,7 +2,7 @@
 
 Every skill lives once in `catalog/skills/<name>/`. A file that ends in `.j2` is a
 Jinja template rendered with the harness's variables; every other file is copied
-as is. Each harness in `catalog/harnesses/` names its skills, its plugin
+as is. Each harness file in `catalog/harnesses/` names its skills, its plugin
 directory, and where its manifest and marketplace files go.
 """
 
@@ -11,52 +11,25 @@ import json
 import shutil
 import sys
 import tempfile
-import tomllib
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-
-@dataclass(frozen=True)
-class Plugin:
-    name: str
-    marketplace: str
-    version: str
-    description: str
-    homepage: str
-    author: dict[str, str]
-
-
-@dataclass(frozen=True)
-class Harness:
-    name: str
-    plugin_dir: Path
-    manifest: Path
-    marketplace: Path
-    skills: list[str]
-    manifest_fields: dict[str, Any]
-    variables: dict[str, Any]
+from skillbuild.models import Harness, McpConfig, Plugin, load_yaml, schemas
 
 
 def load_plugin(catalog: Path) -> Plugin:
-    return Plugin(**tomllib.loads((catalog / "plugin.toml").read_text()))
+    return load_yaml(Plugin, catalog / "plugin.yaml")
 
 
 def load_harnesses(catalog: Path) -> list[Harness]:
-    return [
-        Harness(
-            name=data["name"],
-            plugin_dir=Path(data["plugin_dir"]),
-            manifest=Path(data["manifest"]),
-            marketplace=Path(data["marketplace"]),
-            skills=data["skills"],
-            manifest_fields=data.get("manifest_fields", {}),
-            variables=data.get("variables", {}),
-        )
-        for data in (tomllib.loads(path.read_text()) for path in sorted((catalog / "harnesses").glob("*.toml")))
-    ]
+    return [load_yaml(Harness, path) for path in sorted((catalog / "harnesses").glob("*.yaml"))]
+
+
+def write_schemas(catalog: Path) -> None:
+    for name, schema in schemas().items():
+        write_json(catalog / "schemas" / name, schema)
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
@@ -88,12 +61,12 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
 
 
 def mcp_servers(catalog: Path, harness: Harness) -> dict[str, Any]:
-    """Load `catalog/mcp.toml` with `{plugin_root}` replaced by the harness's plugin root variable."""
-    path = catalog / "mcp.toml"
+    """Load `catalog/mcp.yaml` for one harness."""
+    path = catalog / "mcp.yaml"
     if not path.is_file():
         return {}
-    text = path.read_text().replace("{plugin_root}", harness.variables["plugin_root"])
-    return tomllib.loads(text)
+    config = load_yaml(McpConfig, path)
+    return {name: server.for_harness(harness.variables.plugin_root) for name, server in config.servers.items()}
 
 
 def copy_server(catalog: Path, plugin_root: Path) -> None:
@@ -109,7 +82,7 @@ def copy_server(catalog: Path, plugin_root: Path) -> None:
 def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, harness: Harness) -> None:
     plugin_root = out / harness.plugin_dir
     shutil.rmtree(plugin_root, ignore_errors=True)
-    context = {"harness": harness.name, **harness.variables}
+    context = {"harness": harness.name, **harness.variables.model_dump()}
     for name in harness.skills:
         render_skill(env, catalog / "skills", name, plugin_root / "skills" / name, context)
     copy_server(catalog, plugin_root)
@@ -120,7 +93,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, ha
             "name": plugin.name,
             "version": plugin.version,
             "description": plugin.description,
-            "author": plugin.author,
+            "author": plugin.author.model_dump(),
             "homepage": plugin.homepage,
             **harness.manifest_fields,
             **({"mcpServers": servers} if servers else {}),
@@ -130,7 +103,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, ha
         out / harness.marketplace,
         {
             "name": plugin.marketplace,
-            "owner": {"name": plugin.author["name"]},
+            "owner": {"name": plugin.author.name},
             "plugins": [
                 {
                     "name": plugin.name,
@@ -152,6 +125,7 @@ def build(root: Path, out: Path) -> list[Harness]:
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    write_schemas(out / "catalog")
     plugin = load_plugin(catalog)
     harnesses = load_harnesses(catalog)
     for harness in harnesses:
@@ -172,7 +146,12 @@ def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
         for harness in harnesses
         if (base / harness.marketplace).is_file()
     }
-    return plugin_files | marketplace_files
+    schema_files = {
+        Path("catalog/schemas") / name: (base / "catalog/schemas" / name).read_bytes()
+        for name in schemas()
+        if (base / "catalog/schemas" / name).is_file()
+    }
+    return plugin_files | marketplace_files | schema_files
 
 
 def check(root: Path) -> list[str]:

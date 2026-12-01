@@ -1,0 +1,55 @@
+{
+  "$defs": {
+    "McpServer": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "stdio",
+          "default": "stdio",
+          "title": "Type",
+          "type": "string"
+        },
+        "command": {
+          "title": "Command",
+          "type": "string"
+        },
+        "args": {
+          "description": "`{plugin_root}` becomes the harness's `plugin_root` variable",
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Env",
+          "type": "object"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "title": "McpServer",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`catalog/mcp.yaml`: MCP servers that every harness starts.",
+  "properties": {
+    "servers": {
+      "additionalProperties": {
+        "$ref": "#/$defs/McpServer"
+      },
+      "title": "Servers",
+      "type": "object"
+    }
+  },
+  "required": [
+    "servers"
+  ],
+  "title": "McpConfig",
+  "type": "object"
+}
