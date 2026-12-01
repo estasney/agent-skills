@@ -14,12 +14,14 @@ source = { editable = "." }
 dependencies = [
     { name = "fastmcp" },
     { name = "platformdirs" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = ">=4.0.11,<5" },
     { name = "platformdirs", specifier = ">=4" },
+    { name = "pyyaml", specifier = ">=6" },
 ]
 
 [[package]]

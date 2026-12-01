@@ -79,7 +79,7 @@ def test_server_round_trip(store: HandoffStore) -> None:
     """
 
     async def round_trip() -> str:
-        async with Client(build_server(store)) as client:
+        async with Client(build_server(store.root.parent)) as client:
             saved = await client.call_tool(
                 "save_handoff", {"project_dir": "/work/repo", "title": "round trip", "content": "body"}
             )

@@ -36,3 +36,15 @@ uv run skillbuild          # render plugins/ and the marketplace files
 uv run skillbuild --check  # fail if the committed output is out of date
 uv run pytest
 ```
+
+## Settings
+
+The MCP server reads `settings.yaml` from the same data directory. Every key is optional:
+
+```yaml
+lessons_space: lessons
+embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
+device: auto  # auto, cpu or cuda
+```
+
+Both harnesses read the same file. The `get_settings` tool shows its path and the values in use.
