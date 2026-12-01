@@ -9,7 +9,8 @@ from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.models.base import HandoffName, HandoffSlug, ProjectDir
+from agent_skills_mcp.models.base import HandoffNameParam, HandoffSlug, ProjectDir
+from agent_skills_mcp.models.names import HandoffName, ProjectName, Slug
 
 type ToolCaller = Callable[[str, dict[str, Any]], str]
 
@@ -46,11 +47,11 @@ def test_project_dir_without_a_name_is_rejected(project_dir: str) -> None:
 def test_handoff_name_must_match_the_saved_form(name: str) -> None:
     """
     Arrange: a value that is a path, a file name, or not in the `<timestamp>-<slug>` form.
-    Act: validate it as a HandoffName.
+    Act: validate it as a HandoffNameParam.
     Assert: validation fails, so the store never sees it.
     """
     with pytest.raises(ValidationError):
-        TypeAdapter(HandoffName).validate_python(name)
+        TypeAdapter(HandoffNameParam).validate_python(name)
 
 
 def test_title_parses_to_a_slug() -> None:
@@ -79,7 +80,7 @@ def test_save_names_the_handoff_by_timestamp_and_slug(store: HandoffStore) -> No
     Act: save a handoff.
     Assert: it is stored as `<timestamp>-<slug>.md` in the project's directory.
     """
-    path = store.save_handoff("my-repo", "fix-the-build", "note", now=datetime(2026, 12, 1, 9, 30))
+    path = store.save_handoff(ProjectName("my-repo"), Slug("fix-the-build"), "note", now=datetime(2026, 12, 1, 9, 30))
 
     assert path == store.root / "my-repo" / "20261201T093000-fix-the-build.md"
     assert path.read_text() == "note"
@@ -91,17 +92,45 @@ def test_list_returns_names_newest_first_and_filters_by_query(store: HandoffStor
     Act: list all, then list with a query that matches the text of the older one.
     Assert: names come without the file extension, newest first, and the query keeps only the match.
     """
-    older = store.save_handoff("repo", "older", "talks about vexicon", now=datetime(2026, 1, 1))
-    newer = store.save_handoff("repo", "newer", "talks about hooks", now=datetime(2026, 1, 2))
+    older = store.save_handoff(ProjectName("repo"), Slug("older"), "talks about vexicon", now=datetime(2026, 1, 1))
+    newer = store.save_handoff(ProjectName("repo"), Slug("newer"), "talks about hooks", now=datetime(2026, 1, 2))
     os.utime(older, (1, 1))
     os.utime(newer, (2, 2))
 
-    everything = store.list_handoffs("repo")
-    matched = [summary.name for summary in store.list_handoffs("repo", "VEXICON")]
+    everything = store.list_handoffs(ProjectName("repo"))
+    matched = [summary.name for summary in store.list_handoffs(ProjectName("repo"), "VEXICON")]
 
     assert [summary.name for summary in everything] == [newer.stem, older.stem]
     assert all(summary.modified.tzinfo is not None for summary in everything)
     assert matched == [older.stem]
+
+
+def test_list_skips_files_that_are_not_handoffs(store: HandoffStore) -> None:
+    """
+    Arrange: a project directory with one handoff and one other Markdown file.
+    Act: list the handoffs.
+    Assert: only the handoff is listed.
+    """
+    saved = store.save_handoff(ProjectName("repo"), Slug("note"), "text")
+    (saved.parent / "README.md").write_text("not a handoff", encoding="utf-8")
+
+    names = [summary.name for summary in store.list_handoffs(ProjectName("repo"))]
+
+    assert names == [saved.stem]
+
+
+@pytest.mark.parametrize(
+    ("name_type", "value"),
+    [(ProjectName, ".."), (ProjectName, "a/b"), (Slug, "Fix"), (Slug, "a--b"), (HandoffName, "../20261201T093000-x")],
+)
+def test_name_types_reject_invalid_values(name_type: type[str], value: str) -> None:
+    """
+    Arrange: a value that breaks the type's rule.
+    Act: create the type directly, as any caller of the store must.
+    Assert: creation fails, so the store cannot receive the value.
+    """
+    with pytest.raises(ValueError, match="must be"):
+        name_type(value)
 
 
 def test_tools_round_trip(call_tool: ToolCaller) -> None:
@@ -126,7 +155,7 @@ def test_tools_round_trip(call_tool: ToolCaller) -> None:
     [
         ({"project_dir": "/work/repo", "name": "20261201T093000-missing"}, "No handoff named '20261201T093000-missing'"),
         ({"project_dir": "/work/repo", "name": "20261201T093000-broken"}, "Could not read handoff"),
-        ({"project_dir": "/work/repo", "name": "../20261201T093000-x"}, "pattern"),
+        ({"project_dir": "/work/repo", "name": "../20261201T093000-x"}, "must be a handoff name"),
         ({"project_dir": "/", "name": "20261201T093000-x"}, "directory name"),
     ],
 )

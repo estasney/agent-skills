@@ -6,7 +6,7 @@ from pydantic import Field
 
 from agent_skills_mcp.deps import GetStoreDep
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.models.base import HandoffName, HandoffSlug, ProjectDir
+from agent_skills_mcp.models.base import HandoffNameParam, HandoffSlug, ProjectDir
 from agent_skills_mcp.models.handoffs import HandoffSummary
 from agent_skills_mcp.text_tools import plain_tool, table_tool
 
@@ -41,7 +41,7 @@ async def save_handoff(
 @plain_tool
 async def read_handoff(
     project_dir: ProjectDir,
-    name: HandoffName,
+    name: HandoffNameParam,
     ctx: Context,
     store: HandoffStore = GetStoreDep,
 ) -> ToolResult:
