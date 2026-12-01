@@ -1,0 +1,20 @@
+.PHONY: build check test validate
+
+# Render plugins/, the marketplace files and catalog/schemas/ from catalog/.
+build:
+	uv run skillbuild
+
+test:
+	uv run pytest
+
+# Validate the catalog YAML against the generated JSON schemas.
+validate:
+	uv run check-jsonschema --schemafile catalog/schemas/plugin.schema.json catalog/plugin.yaml
+	uv run check-jsonschema --schemafile catalog/schemas/harness.schema.json catalog/harnesses/*.yaml
+	uv run check-jsonschema --schemafile catalog/schemas/mcp.schema.json catalog/mcp.yaml
+
+# What CI runs: fail if a fresh build would change a committed file, then validate and test.
+check:
+	uv run skillbuild --check
+	$(MAKE) validate
+	$(MAKE) test

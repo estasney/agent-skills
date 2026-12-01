@@ -179,7 +179,7 @@ def main() -> None:
         case True:
             stale = check(args.root)
             if stale:
-                print("Out of date. Run `uv run skillbuild` and commit the result:", *stale, sep="\n  ", file=sys.stderr)
+                print("Out of date. Run `make build` and commit the result:", *stale, sep="\n  ", file=sys.stderr)
                 sys.exit(1)
             print("Generated output is up to date.")
         case False:
