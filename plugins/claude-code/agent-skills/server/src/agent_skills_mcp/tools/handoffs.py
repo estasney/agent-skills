@@ -1,0 +1,53 @@
+from typing import Annotated
+
+from fastmcp.server.context import Context
+from fastmcp.tools import ToolResult
+from pydantic import Field
+
+from agent_skills_mcp.deps import GetStoreDep
+from agent_skills_mcp.handoffs import HandoffStore
+from agent_skills_mcp.models.base import HandoffName, HandoffTitle, ProjectDir
+from agent_skills_mcp.models.handoffs import HandoffSummary
+from agent_skills_mcp.text_tools import plain_tool, table_tool
+
+
+@table_tool
+async def list_handoffs(
+    project_dir: ProjectDir,
+    ctx: Context,
+    query: Annotated[str | None, Field(description="Keep only handoffs whose name or text holds this.")] = None,
+    store: HandoffStore = GetStoreDep,
+) -> list[HandoffSummary]:
+    """List the project's handoff notes, newest first."""
+    return store.list_handoffs(project_dir, query)
+
+
+@plain_tool
+async def save_handoff(
+    project_dir: ProjectDir,
+    title: HandoffTitle,
+    content: Annotated[str, Field(description="The full handoff note in Markdown.")],
+    ctx: Context,
+    store: HandoffStore = GetStoreDep,
+) -> ToolResult:
+    """Save a new handoff note for the project."""
+    path = store.save_handoff(project_dir, title, content)
+    return ToolResult(content=f"Saved {path}")
+
+
+@plain_tool
+async def read_handoff(
+    project_dir: ProjectDir,
+    name: HandoffName,
+    ctx: Context,
+    store: HandoffStore = GetStoreDep,
+) -> ToolResult:
+    """Return the text of one handoff note."""
+    return ToolResult(content=store.read_handoff(project_dir, name))
+
+
+HANDOFF_TOOLS = [
+    list_handoffs,
+    save_handoff,
+    read_handoff,
+]

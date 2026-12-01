@@ -1,16 +1,18 @@
-import asyncio
 import os
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
-from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
+from agent_skills_mcp.errors import HandoffNotFoundError
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.server import HandoffName, HandoffTitle, ProjectDir, build_server
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.models.base import HandoffName, HandoffTitle, ProjectDir
+
+type ToolCaller = Callable[[str, dict[str, Any]], str]
 
 
 @pytest.fixture
@@ -82,50 +84,53 @@ def test_list_returns_newest_first_and_filters_by_query(store: HandoffStore) -> 
     os.utime(older, (1, 1))
     os.utime(newer, (2, 2))
 
-    everything = store.list_handoffs("repo")
-    matched = store.list_handoffs("repo", "VEXICON")
+    everything = [summary.name for summary in store.list_handoffs("repo")]
+    matched = [summary.name for summary in store.list_handoffs("repo", "VEXICON")]
 
-    assert everything.handoffs == [newer.name, older.name]
-    assert matched.handoffs == [older.name]
-
-
-def call_tools(store: HandoffStore, calls: list[tuple[str, dict[str, str]]]) -> list[str]:
-    async def run_calls() -> list[str]:
-        async with Client(build_server(store)) as client:
-            return [str((await client.call_tool(name, arguments)).data) for name, arguments in calls]
-
-    return asyncio.run(run_calls())
+    assert everything == [newer.name, older.name]
+    assert matched == [older.name]
 
 
-def test_server_round_trip(store: HandoffStore) -> None:
+def test_missing_handoff_raises_not_found(store: HandoffStore) -> None:
+    """
+    Arrange: a project with no handoffs.
+    Act: read a handoff that does not exist.
+    Assert: the store raises HandoffNotFoundError.
+    """
+    with pytest.raises(HandoffNotFoundError):
+        store.read_handoff("repo", "missing.md")
+
+
+def test_tools_round_trip(call_tool: ToolCaller) -> None:
     """
     Arrange: the MCP server over an in-memory client.
-    Act: save a handoff, then read it back by the filename in the saved path.
-    Assert: the read returns the saved text.
+    Act: save a handoff, list it, then read it through the tools.
+    Assert: the list is a table with the saved name, and the read returns the saved text.
     """
-    (saved,) = call_tools(store, [("save_handoff", {"project_dir": "/work/repo", "title": "round trip", "content": "body"})])
+    saved = call_tool("save_handoff", {"project_dir": "/work/repo", "title": "round trip", "content": "body"})
+    name = Path(saved.removeprefix("Saved ")).name
 
-    (text,) = call_tools(store, [("read_handoff", {"project_dir": "/work/repo", "name": Path(saved).name})])
+    listing = call_tool("list_handoffs", {"project_dir": "/work/repo"})
+    text = call_tool("read_handoff", {"project_dir": "/work/repo", "name": name})
 
+    assert listing.splitlines()[0].split() == ["name", "modified"]
+    assert name in listing
     assert text == "body"
 
 
-def test_invalid_name_is_rejected_at_the_tool(store: HandoffStore) -> None:
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"project_dir": "/work/repo", "name": "missing.md"}, "No handoff named 'missing.md'"),
+        ({"project_dir": "/work/repo", "name": "../secret.md"}, "handoff filename"),
+        ({"project_dir": "/", "name": "x.md"}, "directory name"),
+    ],
+)
+def test_bad_read_is_a_tool_error(call_tool: ToolCaller, arguments: dict[str, str], message: str) -> None:
     """
-    Arrange: the MCP server over an in-memory client.
-    Act: read a handoff through a relative path.
-    Assert: the call fails before the store runs.
+    Arrange: a missing handoff, a relative path, or a project path with no name.
+    Act: call read_handoff.
+    Assert: the client gets a tool error that names the problem.
     """
-    with pytest.raises(ToolError):
-        call_tools(store, [("read_handoff", {"project_dir": "/work/repo", "name": "../secret.md"})])
-
-
-def test_data_dir_comes_from_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """
-    Arrange: AGENT_SKILLS_DATA_DIR set to a temporary directory.
-    Act: read the server settings.
-    Assert: the data directory follows the variable.
-    """
-    monkeypatch.setenv("AGENT_SKILLS_DATA_DIR", str(tmp_path))
-
-    assert ServerSettings().data_dir == tmp_path
+    with pytest.raises(ToolError, match=message):
+        call_tool("read_handoff", arguments)

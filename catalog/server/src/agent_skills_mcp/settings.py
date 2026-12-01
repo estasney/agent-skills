@@ -16,7 +16,10 @@ def default_data_dir() -> Path:
 class ServerSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="AGENT_SKILLS_", extra="ignore")
 
-    data_dir: Path = Field(default_factory=default_data_dir, description="Directory that holds the handoffs.")
+    data_dir: Path = Field(
+        default_factory=default_data_dir,
+        description="Directory that holds the handoffs.",
+    )
 
 
 @lru_cache(maxsize=1)

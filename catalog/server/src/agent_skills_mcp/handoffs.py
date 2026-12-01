@@ -2,11 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-
-@dataclass(frozen=True)
-class HandoffListing:
-    directory: str
-    handoffs: list[str]
+from agent_skills_mcp.errors import HandoffNotFoundError
+from agent_skills_mcp.models.handoffs import HandoffSummary
 
 
 @dataclass(frozen=True)
@@ -20,19 +17,18 @@ class HandoffStore:
         directory.mkdir(parents=True, exist_ok=True)
         return directory
 
-    def list_handoffs(self, project: str, query: str | None = None) -> HandoffListing:
+    def list_handoffs(self, project: str, query: str | None = None) -> list[HandoffSummary]:
         """Newest first. `query` keeps handoffs whose name or text holds it, ignoring case."""
-        directory = self.get_directory(project)
-        paths = sorted(directory.glob("*.md"), key=lambda path: path.stat().st_mtime, reverse=True)
+        paths = sorted(self.get_directory(project).glob("*.md"), key=lambda path: path.stat().st_mtime, reverse=True)
         needle = query.casefold() if query else None
-        return HandoffListing(
-            directory=str(directory),
-            handoffs=[
-                path.name
-                for path in paths
-                if needle is None or needle in path.name.casefold() or needle in path.read_text().casefold()
-            ],
-        )
+        return [
+            HandoffSummary(
+                name=path.name,
+                modified=datetime.fromtimestamp(path.stat().st_mtime).isoformat(sep=" ", timespec="seconds"),
+            )
+            for path in paths
+            if needle is None or needle in path.name.casefold() or needle in path.read_text().casefold()
+        ]
 
     def save_handoff(self, project: str, slug: str, content: str, now: datetime | None = None) -> Path:
         """Names the file `<timestamp>-<slug>.md`, so names sort by creation time."""
@@ -44,5 +40,5 @@ class HandoffStore:
     def read_handoff(self, project: str, name: str) -> str:
         path = self.get_directory(project) / name
         if not path.is_file():
-            raise FileNotFoundError(f"no handoff named {name!r} in {path.parent}")
+            raise HandoffNotFoundError(name, str(path.parent))
         return path.read_text()
