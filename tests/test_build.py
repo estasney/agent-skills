@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from skillbuild.build import build, check
 
@@ -82,8 +83,29 @@ def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
     Assert: the build raises FileNotFoundError.
     """
     shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
-    harness = tmp_path / "catalog/harnesses/copilot.toml"
-    harness.write_text(harness.read_text().replace('skills = ["', 'skills = ["no-such-skill", "'))
+    harness = tmp_path / "catalog/harnesses/copilot.yaml"
+    harness.write_text(harness.read_text().replace("skills:\n", "skills:\n  - no-such-skill\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-skill"):
+        build(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "field"),
+    [
+        ("  skill_dir_note: ''\n", "", "skill_dir_note"),
+        ("variables:\n", "variabels:\n", "variabels"),
+    ],
+)
+def test_harness_file_must_match_schema(repo_root: Path, tmp_path: Path, old: str, new: str, field: str) -> None:
+    """
+    Arrange: a copy of the catalog whose Claude Code harness file drops a variable or misspells a key.
+    Act: build it.
+    Assert: validation fails and names the field.
+    """
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    harness = tmp_path / "catalog/harnesses/claude-code.yaml"
+    harness.write_text(harness.read_text().replace(old, new))
+
+    with pytest.raises(ValidationError, match=field):
         build(tmp_path, tmp_path)

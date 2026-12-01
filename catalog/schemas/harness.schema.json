@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "Variables": {
+      "additionalProperties": false,
+      "description": "Template variables. Every harness must set every one.",
+      "properties": {
+        "plugin_root": {
+          "description": "Variable that holds the installed plugin directory in MCP config",
+          "title": "Plugin Root",
+          "type": "string"
+        },
+        "skill_dir": {
+          "description": "How a SKILL.md names its own directory in a script path",
+          "title": "Skill Dir",
+          "type": "string"
+        },
+        "skill_dir_note": {
+          "description": "Sentence that explains `skill_dir`, or empty when the harness expands it",
+          "title": "Skill Dir Note",
+          "type": "string"
+        },
+        "tool_prefix": {
+          "description": "Prefix of this plugin's MCP tool names in tool permissions",
+          "title": "Tool Prefix",
+          "type": "string"
+        },
+        "agent_name": {
+          "description": "Name the skills use for the agent",
+          "title": "Agent Name",
+          "type": "string"
+        },
+        "arguments": {
+          "description": "Text that stands for the user's skill arguments",
+          "title": "Arguments",
+          "type": "string"
+        }
+      },
+      "required": [
+        "plugin_root",
+        "skill_dir",
+        "skill_dir_note",
+        "tool_prefix",
+        "agent_name",
+        "arguments"
+      ],
+      "title": "Variables",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`catalog/harnesses/<name>.yaml`: what one harness gets and where its files go.",
+  "properties": {
+    "name": {
+      "description": "Value of the `harness` template variable",
+      "title": "Name",
+      "type": "string"
+    },
+    "plugin_dir": {
+      "description": "Plugin output directory, relative to the repository root",
+      "format": "path",
+      "title": "Plugin Dir",
+      "type": "string"
+    },
+    "manifest": {
+      "description": "Manifest path, relative to `plugin_dir`",
+      "format": "path",
+      "title": "Manifest",
+      "type": "string"
+    },
+    "marketplace": {
+      "description": "Marketplace file path, relative to the repository root",
+      "format": "path",
+      "title": "Marketplace",
+      "type": "string"
+    },
+    "skills": {
+      "description": "Skill directory names under `catalog/skills/`",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Skills",
+      "type": "array"
+    },
+    "manifest_fields": {
+      "additionalProperties": true,
+      "description": "Extra fields for this harness's manifest",
+      "title": "Manifest Fields",
+      "type": "object"
+    },
+    "variables": {
+      "$ref": "#/$defs/Variables"
+    }
+  },
+  "required": [
+    "name",
+    "plugin_dir",
+    "manifest",
+    "marketplace",
+    "skills",
+    "variables"
+  ],
+  "title": "Harness",
+  "type": "object"
+}

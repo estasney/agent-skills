@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=schemas/mcp.schema.json
+servers:
+  agent-skills:
+    type: stdio
+    command: uv
+    args:
+      - run
+      - --project
+      - '{plugin_root}/server'
+      - --frozen
+      - --no-dev
+      - --no-python-downloads
+      - agent-skills-mcp
