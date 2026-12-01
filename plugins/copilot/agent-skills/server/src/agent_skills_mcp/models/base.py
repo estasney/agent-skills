@@ -23,7 +23,10 @@ def parse_handoff_name(name: str) -> str:
 
 
 def parse_slug(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-") or "handoff"
+    slug = re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-")
+    if not slug:
+        raise ValueError("must hold at least one letter or digit")
+    return slug
 
 
 ProjectDir = Annotated[

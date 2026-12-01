@@ -61,6 +61,17 @@ def test_title_parses_to_a_slug() -> None:
     assert TypeAdapter(HandoffTitle).validate_python("Fix the Build!") == "fix-the-build"
 
 
+@pytest.mark.parametrize("title", ["", "!!!", "  "])
+def test_title_without_letters_or_digits_is_rejected(title: str) -> None:
+    """
+    Arrange: a title with no letter or digit.
+    Act: validate it as a HandoffTitle.
+    Assert: validation fails, with no fallback name.
+    """
+    with pytest.raises(ValidationError):
+        TypeAdapter(HandoffTitle).validate_python(title)
+
+
 def test_save_names_file_by_timestamp_and_slug(store: HandoffStore) -> None:
     """
     Arrange: an empty store.
