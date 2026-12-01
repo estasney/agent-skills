@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.models.base import HandoffNameParam, HandoffSlug, ProjectDir
+from agent_skills_mcp.models.base import HandoffSlug, ProjectDir
 from agent_skills_mcp.models.names import HandoffName, ProjectName, Slug
 
 type ToolCaller = Callable[[str, dict[str, Any]], str]
@@ -47,11 +47,11 @@ def test_project_dir_without_a_name_is_rejected(project_dir: str) -> None:
 def test_handoff_name_must_match_the_saved_form(name: str) -> None:
     """
     Arrange: a value that is a path, a file name, or not in the `<timestamp>-<slug>` form.
-    Act: validate it as a HandoffNameParam.
+    Act: validate it as a HandoffName.
     Assert: validation fails, so the store never sees it.
     """
     with pytest.raises(ValidationError):
-        TypeAdapter(HandoffNameParam).validate_python(name)
+        TypeAdapter(HandoffName).validate_python(name)
 
 
 def test_title_parses_to_a_slug() -> None:

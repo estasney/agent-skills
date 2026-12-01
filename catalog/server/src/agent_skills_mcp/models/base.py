@@ -2,9 +2,9 @@ import re
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, Field, WithJsonSchema
+from pydantic import BaseModel, BeforeValidator, WithJsonSchema
 
-from agent_skills_mcp.models.names import HandoffName, ProjectName, Slug
+from agent_skills_mcp.models.names import ProjectName, Slug
 
 
 class Model(BaseModel):
@@ -30,5 +30,3 @@ HandoffSlug = Annotated[
     BeforeValidator(get_slug),
     WithJsonSchema({"type": "string", "description": "Becomes the slug at the end of the handoff name."}),
 ]
-
-HandoffNameParam = Annotated[HandoffName, Field(description="Name of a saved handoff.")]

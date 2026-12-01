@@ -11,5 +11,5 @@ def get_local_now() -> datetime:
 
 
 class HandoffSummary(Model):
-    name: HandoffName = Field(description="Name of the handoff.")
-    modified: AwareDatetime = Field(default_factory=get_local_now, description="Modification time with its UTC offset.")
+    name: HandoffName
+    modified: AwareDatetime = Field(default_factory=get_local_now)
