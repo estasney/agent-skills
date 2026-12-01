@@ -29,15 +29,15 @@ class HandoffStore:
                 modified=datetime.fromtimestamp(path.stat().st_mtime).astimezone().replace(microsecond=0),
             )
             for path in paths
-            if needle is None or needle in path.stem.casefold() or needle in path.read_text().casefold()
+            if needle is None or needle in path.stem.casefold() or needle in path.read_text(encoding="utf-8").casefold()
         ]
 
     def save_handoff(self, project: str, slug: str, content: str, now: datetime | None = None) -> Path:
         """Names the handoff `<timestamp>-<slug>`, so names sort by creation time."""
         stamp = (now or datetime.now()).strftime("%Y%m%dT%H%M%S")
         path = self.get_directory(project) / f"{stamp}-{slug}.md"
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8", newline="\n")
         return path
 
     def read_handoff(self, project: str, name: str) -> str:
-        return (self.get_directory(project) / f"{name}.md").read_text()
+        return (self.get_directory(project) / f"{name}.md").read_text(encoding="utf-8")
