@@ -22,8 +22,12 @@ copilot plugin install agent-skills@agent-skills
 
 | Skill | Claude Code | Copilot CLI |
 | --- | --- | --- |
+| handoff | yes | yes |
 | jb-db-parser | yes | yes |
+| read-handoff | yes | yes |
 | repo-tree | yes | yes |
+
+Handoffs are stored by the plugin's MCP server in one directory that both harnesses share: `$AGENT_SKILLS_DATA_DIR/handoffs`, else the platform's user data directory.
 
 ## Build
 
