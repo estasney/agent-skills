@@ -18,7 +18,7 @@ def parse_project_name(project_dir: str) -> str:
 
 def parse_handoff_name(name: str) -> str:
     if Path(name).name != name or not name.endswith(".md"):
-        raise ValueError("must be a handoff filename from list_handoffs")
+        raise ValueError("must be a file name that ends in .md, with no directory part")
     return name
 
 
@@ -33,7 +33,7 @@ ProjectDir = Annotated[
     str, AfterValidator(parse_project_name), Field(description="Absolute path of the project's working directory.")
 ]
 
-HandoffName = Annotated[str, AfterValidator(parse_handoff_name), Field(description="A handoff filename from list_handoffs.")]
+HandoffName = Annotated[str, AfterValidator(parse_handoff_name), Field(description="File name of a saved handoff, ending in .md.")]
 
 HandoffTitle = Annotated[
     str, AfterValidator(parse_slug), Field(description="Session name or a three-word slug for the filename.")

@@ -133,7 +133,7 @@ def test_tools_round_trip(call_tool: ToolCaller) -> None:
     ("arguments", "message"),
     [
         ({"project_dir": "/work/repo", "name": "missing.md"}, "No handoff named 'missing.md'"),
-        ({"project_dir": "/work/repo", "name": "../secret.md"}, "handoff filename"),
+        ({"project_dir": "/work/repo", "name": "../secret.md"}, "no directory part"),
         ({"project_dir": "/", "name": "x.md"}, "directory name"),
     ],
 )
