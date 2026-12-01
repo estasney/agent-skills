@@ -39,7 +39,8 @@ HandoffTitle = Annotated[
 def build_server(store: HandoffStore) -> FastMCP:
     mcp = FastMCP(
         "agent-skills",
-        instructions="Shared storage for agent-skills features, such as handoff notes, that every harness can read.",
+        # TODO: write server instructions.
+        instructions="",
     )
 
     @mcp.tool
