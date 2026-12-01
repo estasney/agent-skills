@@ -2,7 +2,11 @@ import re
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, BaseModel, Field
+
+
+class Model(BaseModel):
+    pass
 
 
 def parse_project_name(project_dir: str) -> str:
