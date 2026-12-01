@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schemas/harness.schema.json
+name: claude-code
+plugin_dir: plugins/claude-code/agent-skills
+manifest: .claude-plugin/plugin.json
+marketplace: .claude-plugin/marketplace.json
+skills:
+  - jb-db-parser
+  - repo-tree
+manifest_fields: {}
+variables:
+  skill_dir: '${CLAUDE_SKILL_DIR}'
+  skill_dir_note: ''

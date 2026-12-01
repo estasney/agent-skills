@@ -1,0 +1,63 @@
+{
+  "$defs": {
+    "Author": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "email": {
+          "title": "Email",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "email"
+      ],
+      "title": "Author",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`catalog/plugin.yaml`: identity shared by every harness.",
+  "properties": {
+    "name": {
+      "description": "Plugin name in every manifest and marketplace",
+      "title": "Name",
+      "type": "string"
+    },
+    "marketplace": {
+      "description": "Marketplace name in every marketplace file",
+      "title": "Marketplace",
+      "type": "string"
+    },
+    "version": {
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Version",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "homepage": {
+      "title": "Homepage",
+      "type": "string"
+    },
+    "author": {
+      "$ref": "#/$defs/Author"
+    }
+  },
+  "required": [
+    "name",
+    "marketplace",
+    "version",
+    "description",
+    "homepage",
+    "author"
+  ],
+  "title": "Plugin",
+  "type": "object"
+}
