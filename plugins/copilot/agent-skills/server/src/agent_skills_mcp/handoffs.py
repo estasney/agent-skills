@@ -36,7 +36,7 @@ class HandoffStore:
         """Names the handoff `<timestamp>-<slug>`, so names sort by creation time."""
         stamp = (now or datetime.now()).strftime("%Y%m%dT%H%M%S")
         path = self.get_directory(project) / f"{stamp}-{slug}.md"
-        path.write_text(content, encoding="utf-8", newline="\n")
+        path.write_text(content, encoding="utf-8")
         return path
 
     def read_handoff(self, project: str, name: str) -> str:
