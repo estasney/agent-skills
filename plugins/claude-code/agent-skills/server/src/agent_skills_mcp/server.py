@@ -10,6 +10,7 @@ from pydantic import Field
 
 from agent_skills_mcp.handoffs import HandoffListing, HandoffStore
 from agent_skills_mcp.settings import SettingsReport, load_settings
+from agent_skills_mcp.vexicon import vexicon_paths, vexicon_proxy
 
 ProjectDir = Annotated[str, Field(description="Absolute path of the project's working directory")]
 
@@ -26,6 +27,8 @@ def data_root() -> Path:
 def build_server(data_dir: Path) -> FastMCP:
     store = HandoffStore(data_dir / "handoffs")
     settings_file = data_dir / "settings.yaml"
+    settings = load_settings(settings_file)
+    paths = vexicon_paths(data_dir)
     mcp = FastMCP(
         "agent-skills",
         instructions="Shared storage and settings for agent-skills features, such as handoff notes, "
@@ -36,7 +39,10 @@ def build_server(data_dir: Path) -> FastMCP:
     def get_settings() -> SettingsReport:
         """Return the user's agent-skills settings and the file that holds them."""
         return SettingsReport(
-            settings_file=str(settings_file), data_dir=str(data_dir), settings=load_settings(settings_file)
+            settings_file=str(settings_file),
+            data_dir=str(data_dir),
+            settings=load_settings(settings_file),
+            vexicon=paths,
         )
 
     @mcp.tool
@@ -64,6 +70,8 @@ def build_server(data_dir: Path) -> FastMCP:
         """Return the text of one handoff note."""
         return store.read(project_dir, name)
 
+    if settings.vexicon:
+        mcp.mount(vexicon_proxy(paths, settings), namespace="vexicon")
     return mcp
 
 

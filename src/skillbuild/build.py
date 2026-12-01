@@ -69,14 +69,18 @@ def mcp_servers(catalog: Path, harness: Harness) -> dict[str, Any]:
     return {name: server.for_harness(harness.variables.plugin_root) for name, server in config.servers.items()}
 
 
-def copy_server(catalog: Path, plugin_root: Path) -> None:
-    source = catalog / "server"
-    if source.is_dir():
+def copy_bundles(catalog: Path, plugin: Plugin, plugin_root: Path) -> None:
+    for bundle in plugin.bundles:
         shutil.copytree(
-            source,
-            plugin_root / "server",
+            catalog / bundle,
+            plugin_root / bundle,
             ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
         )
+
+
+def write_hooks(catalog: Path, harness: Harness, plugin_root: Path) -> None:
+    if harness.hooks is not None:
+        write_json(plugin_root / "hooks" / "hooks.json", json.loads((catalog / harness.hooks).read_text()))
 
 
 def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, harness: Harness) -> None:
@@ -85,7 +89,8 @@ def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, ha
     context = {"harness": harness.name, **harness.variables.model_dump()}
     for name in harness.skills:
         render_skill(env, catalog / "skills", name, plugin_root / "skills" / name, context)
-    copy_server(catalog, plugin_root)
+    copy_bundles(catalog, plugin, plugin_root)
+    write_hooks(catalog, harness, plugin_root)
     servers = mcp_servers(catalog, harness)
     write_json(
         plugin_root / harness.manifest,

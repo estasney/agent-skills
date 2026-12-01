@@ -4,6 +4,9 @@ marketplace: agent-skills
 version: 0.1.0
 description: Personal skills for coding agents, built for each harness from one catalog.
 homepage: https://github.com/estasney/agent-skills
+bundles:
+  - server
+  - vexicon
 author:
   name: estasney
   email: estasney@users.noreply.github.com

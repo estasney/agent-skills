@@ -8,6 +8,7 @@
   },
   "homepage": "https://github.com/estasney/agent-skills",
   "skills": "skills/",
+  "hooks": "hooks/hooks.json",
   "mcpServers": {
     "agent-skills": {
       "type": "stdio",

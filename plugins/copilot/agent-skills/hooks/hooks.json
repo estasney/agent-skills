@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "uv sync --quiet --project \"$COPILOT_PLUGIN_ROOT/server\" --frozen --no-dev --no-python-downloads",
+        "powershell": "uv sync --quiet --project \"$env:COPILOT_PLUGIN_ROOT\\server\" --frozen --no-dev --no-python-downloads",
+        "timeoutSec": 300
+      },
+      {
+        "type": "command",
+        "bash": "uv sync --quiet --project \"$COPILOT_PLUGIN_ROOT/vexicon\" --frozen --no-dev --no-python-downloads",
+        "powershell": "uv sync --quiet --project \"$env:COPILOT_PLUGIN_ROOT\\vexicon\" --frozen --no-dev --no-python-downloads",
+        "timeoutSec": 600
+      }
+    ]
+  }
+}

@@ -19,12 +19,20 @@ class Settings(BaseModel):
     device: Literal["auto", "cpu", "cuda"] = Field(
         default="auto", description="Device that runs the embedding model. Auto uses a GPU when one is present."
     )
+    vexicon: bool = Field(default=True, description="Mount the vexicon knowledge store. Takes effect on restart.")
+
+
+class VexiconPaths(BaseModel):
+    project: str = Field(description="Locked environment to pass to `uv run --project`")
+    chroma: str
+    index_db: str
 
 
 class SettingsReport(BaseModel):
     settings_file: str = Field(description="Edit this YAML file to change a setting. Missing keys use the defaults.")
     data_dir: str
     settings: Settings
+    vexicon: VexiconPaths
 
 
 def load_settings(path: Path) -> Settings:

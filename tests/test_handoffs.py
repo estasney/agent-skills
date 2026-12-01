@@ -78,6 +78,8 @@ def test_server_round_trip(store: HandoffStore) -> None:
     Assert: the read returns the saved text.
     """
 
+    (store.root.parent / "settings.yaml").write_text("vexicon: false\n")
+
     async def round_trip() -> str:
         async with Client(build_server(store.root.parent)) as client:
             saved = await client.call_tool(

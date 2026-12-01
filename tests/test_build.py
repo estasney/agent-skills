@@ -109,3 +109,21 @@ def test_harness_file_must_match_schema(repo_root: Path, tmp_path: Path, old: st
 
     with pytest.raises(ValidationError, match=field):
         build(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("plugin_dir", "hooks_key"),
+    [("plugins/claude-code/agent-skills", "SessionStart"), ("plugins/copilot/agent-skills", "sessionStart")],
+)
+def test_each_plugin_gets_its_own_hooks_and_bundles(built: Path, plugin_dir: str, hooks_key: str) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read each plugin's hooks file and list its bundles.
+    Assert: the hooks use that harness's event name, and the server and vexicon environments are present.
+    """
+    hooks = json.loads((built / plugin_dir / "hooks/hooks.json").read_text())["hooks"]
+
+    bundles = [(built / plugin_dir / name / "uv.lock").is_file() for name in ("server", "vexicon")]
+
+    assert list(hooks) == [hooks_key]
+    assert all(bundles)
