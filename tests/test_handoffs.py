@@ -8,7 +8,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 from pydantic import TypeAdapter, ValidationError
 
-from agent_skills_mcp.errors import HandoffNotFoundError
+from agent_skills_mcp.errors import HandoffNotFoundError, HandoffStorageError
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.base import HandoffName, HandoffTitle, ProjectDir
 
@@ -112,6 +112,32 @@ def test_missing_handoff_raises_not_found(store: HandoffStore) -> None:
         store.read_handoff("repo", "missing.md")
 
 
+
+def test_unreadable_handoff_raises_storage_error(store: HandoffStore) -> None:
+    """
+    Arrange: a handoff file that is not valid UTF-8.
+    Act: read it.
+    Assert: the store raises HandoffStorageError, not a raw decode error.
+    """
+    (store.get_directory("repo") / "broken.md").write_bytes(b"\xff\xfe")
+
+    with pytest.raises(HandoffStorageError, match="Could not read"):
+        store.read_handoff("repo", "broken.md")
+
+
+def test_unwritable_root_raises_storage_error(tmp_path: Path) -> None:
+    """
+    Arrange: a store whose root is a file, so no project directory can be created.
+    Act: save a handoff.
+    Assert: the store raises HandoffStorageError, not a raw OSError.
+    """
+    (tmp_path / "handoffs").write_text("not a directory")
+    store = HandoffStore(tmp_path / "handoffs")
+
+    with pytest.raises(HandoffStorageError, match="Could not create"):
+        store.save_handoff("repo", "note", "text")
+
+
 def test_tools_round_trip(call_tool: ToolCaller) -> None:
     """
     Arrange: the MCP server over an in-memory client.
@@ -135,13 +161,20 @@ def test_tools_round_trip(call_tool: ToolCaller) -> None:
         ({"project_dir": "/work/repo", "name": "missing.md"}, "No handoff named 'missing.md'"),
         ({"project_dir": "/work/repo", "name": "../secret.md"}, "no directory part"),
         ({"project_dir": "/", "name": "x.md"}, "directory name"),
+        ({"project_dir": "/work/repo", "name": "broken.md"}, "Could not read"),
     ],
 )
-def test_bad_read_is_a_tool_error(call_tool: ToolCaller, arguments: dict[str, str], message: str) -> None:
+def test_bad_read_is_a_tool_error(
+    data_dir: Path, call_tool: ToolCaller, arguments: dict[str, str], message: str
+) -> None:
     """
-    Arrange: a missing handoff, a relative path, or a project path with no name.
+    Arrange: a missing handoff, a relative path, a project path with no name, or a file that is not UTF-8.
     Act: call read_handoff.
     Assert: the client gets a tool error that names the problem.
     """
+    broken = data_dir / "handoffs" / "repo" / "broken.md"
+    broken.parent.mkdir(parents=True)
+    broken.write_bytes(b"\xff\xfe")
+
     with pytest.raises(ToolError, match=message):
         call_tool("read_handoff", arguments)
