@@ -1,0 +1,33 @@
+# agent-skills
+
+Skills for coding agents, written once and built for each harness.
+
+## Install
+
+Claude Code:
+
+```text
+/plugin marketplace add estasney/agent-skills
+/plugin install agent-skills@agent-skills
+```
+
+GitHub Copilot CLI:
+
+```bash
+copilot plugin marketplace add estasney/agent-skills
+copilot plugin install agent-skills@agent-skills
+```
+
+## Skills
+
+| Skill | Claude Code | Copilot CLI |
+| --- | --- | --- |
+| jb-db-parser | yes | yes |
+| repo-tree | yes | yes |
+
+## Build
+
+```bash
+make build  # render plugins/, the marketplace files and catalog/schemas/
+make check  # what CI runs: stale output and tests
+```

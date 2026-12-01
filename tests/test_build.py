@@ -1,0 +1,108 @@
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from skillbuild.build import build, check
+
+
+@pytest.fixture
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def built(repo_root: Path, tmp_path: Path) -> Path:
+    build(repo_root, tmp_path)
+    return tmp_path
+
+
+def test_committed_output_is_current(repo_root: Path) -> None:
+    """
+    Arrange: the repository as committed.
+    Act: rebuild into a temporary directory and compare.
+    Assert: no generated file differs from the committed one.
+    """
+    stale = check(repo_root)
+
+    assert stale == []
+
+
+def test_copilot_skills_have_no_claude_variables(built: Path) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read every Copilot SKILL.md.
+    Assert: none holds a Claude Code variable or Claude Code tool permission.
+    """
+    skill_texts = [path.read_text() for path in (built / "plugins/copilot").rglob("SKILL.md")]
+
+    assert skill_texts
+    assert all("${CLAUDE" not in text and "allowed-tools: Bash(" not in text for text in skill_texts)
+
+
+def test_claude_code_skills_keep_skill_dir_variable(built: Path) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the Claude Code repo-tree SKILL.md.
+    Assert: it calls its script through ${CLAUDE_SKILL_DIR}.
+    """
+    text = (built / "plugins/claude-code/agent-skills/skills/repo-tree/SKILL.md").read_text()
+
+    assert '"${CLAUDE_SKILL_DIR}/scripts/parse_repo.py"' in text
+
+
+@pytest.mark.parametrize(
+    ("marketplace", "manifest"),
+    [
+        (".claude-plugin/marketplace.json", ".claude-plugin/plugin.json"),
+        (".github/plugin/marketplace.json", ".github/plugin/plugin.json"),
+    ],
+)
+def test_marketplace_points_at_built_plugin(built: Path, marketplace: str, manifest: str) -> None:
+    """
+    Arrange: a fresh build.
+    Act: follow each marketplace entry's source.
+    Assert: the source directory holds that harness's manifest with a matching name and version.
+    """
+    entry = json.loads((built / marketplace).read_text())["plugins"][0]
+
+    plugin = json.loads((built / entry["source"] / manifest).read_text())
+
+    assert (plugin["name"], plugin["version"]) == (entry["name"], entry["version"])
+
+
+def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
+    """
+    Arrange: a copy of the catalog whose Copilot harness names a skill that does not exist.
+    Act: build it.
+    Assert: the build raises FileNotFoundError.
+    """
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    harness = tmp_path / "catalog/harnesses/copilot.yaml"
+    harness.write_text(harness.read_text().replace("skills:\n", "skills:\n  - no-such-skill\n"))
+
+    with pytest.raises(FileNotFoundError, match="no-such-skill"):
+        build(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "field"),
+    [
+        ("  skill_dir_note: ''\n", "", "skill_dir_note"),
+        ("variables:\n", "variabels:\n", "variabels"),
+    ],
+)
+def test_harness_file_must_match_schema(repo_root: Path, tmp_path: Path, old: str, new: str, field: str) -> None:
+    """
+    Arrange: a copy of the catalog whose Claude Code harness file drops a variable or misspells a key.
+    Act: build it.
+    Assert: validation fails and names the field.
+    """
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    harness = tmp_path / "catalog/harnesses/claude-code.yaml"
+    harness.write_text(harness.read_text().replace(old, new))
+
+    with pytest.raises(ValidationError, match=field):
+        build(tmp_path, tmp_path)
