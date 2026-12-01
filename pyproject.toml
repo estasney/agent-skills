@@ -1,0 +1,19 @@
+[project]
+name = "skillbuild"
+version = "0.1.0"
+description = "Render each harness's plugin from the shared skill catalog"
+requires-python = ">=3.12"
+dependencies = ["jinja2>=3.1"]
+
+[project.scripts]
+skillbuild = "skillbuild.build:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv]
+add-bounds = "major"

@@ -1,0 +1,14 @@
+{
+  "name": "agent-skills",
+  "owner": {
+    "name": "estasney"
+  },
+  "plugins": [
+    {
+      "name": "agent-skills",
+      "source": "./plugins/claude-code/agent-skills",
+      "description": "Personal skills for coding agents, built for each harness from one catalog.",
+      "version": "0.1.0"
+    }
+  ]
+}
