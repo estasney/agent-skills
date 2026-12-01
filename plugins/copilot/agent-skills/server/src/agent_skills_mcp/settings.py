@@ -18,7 +18,7 @@ class ServerSettings(BaseSettings):
 
     data_dir: Path = Field(
         default_factory=default_data_dir,
-        description="Directory that holds the handoffs.",
+        description="Root directory for the data that every harness shares.",
     )
 
 
