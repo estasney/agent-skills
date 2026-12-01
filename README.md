@@ -28,7 +28,6 @@ copilot plugin install agent-skills@agent-skills
 ## Build
 
 ```bash
-uv run skillbuild          # render plugins/ and the marketplace files
-uv run skillbuild --check  # fail if the committed output is out of date
-uv run pytest
+make build  # render plugins/, the marketplace files and catalog/schemas/
+make check  # what CI runs: stale output and tests
 ```
