@@ -35,7 +35,7 @@ Handoffs are stored by the plugin's MCP server in one directory that both harnes
 
 ```bash
 make build  # render plugins/, the marketplace files and catalog/schemas/
-make check  # what CI runs: stale output and tests
+make check  # what CI runs: stale output, schema validation and tests
 ```
 
 ## Settings

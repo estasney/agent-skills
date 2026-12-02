@@ -12,6 +12,7 @@ skillbuild = "skillbuild.build:main"
 dev = [
     "agent-skills-mcp",
     "basedpyright>=1.40.2",
+    "check-jsonschema>=0.40.0,<0.41.0",
     "pytest>=8",
     "ruff>=0.17.6",
 ]
