@@ -33,6 +33,9 @@ class Variables(Strict):
     plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
     skill_dir: str = Field(description="How a SKILL.md names its own directory in a script path")
     skill_dir_note: str = Field(description="Sentence that explains `skill_dir`, or empty when the harness expands it")
+    tool_prefix: str = Field(description="Prefix of this plugin's MCP tool names in tool permissions")
+    agent_name: str = Field(description="Name the skills use for the agent")
+    arguments: str = Field(description="Text that stands for the user's skill arguments")
 
 
 class Harness(Strict):
