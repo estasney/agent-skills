@@ -16,9 +16,11 @@ manifest_fields:
 hooks: hooks/copilot.json
 variables:
   plugin_root: '${PLUGIN_ROOT}'
-  skill_dir: '<skill dir>'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'
   tool_prefix: ''
   agent_name: 'Copilot'
   arguments: 'The text the user wrote with the request, if any.'
   reconnect: 'restarts the session'
+  shell: powershell
+  shell_tool: 'PowerShell'
+  script: '(Join-Path "<skill dir>" scripts {name})'

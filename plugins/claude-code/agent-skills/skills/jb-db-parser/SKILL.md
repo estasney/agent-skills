@@ -1,7 +1,7 @@
 ---
 name: jb-db-parser
 description: Load the database metadata a JetBrains IDE (DataGrip, IntelliJ IDEA Ultimate, PyCharm Professional and others) has introspected - databases, schemas, tables, views, columns, keys, foreign keys, indexes, view and routine source - into a SQLite file and query it. Use when asked about the structure of a database that a JetBrains data source points at, when writing SQL against such a database without a live connection, or when the user mentions .idea/dataSources, DataGrip metadata, or the IDE's database schema cache.
-allowed-tools: Bash(uv run:*), Bash(sqlite3:*), Bash(find:*), Bash(ls:*)
+allowed-tools: Bash(uv run:*), Bash(sqlite3:*)
 ---
 
 # JetBrains Database Metadata Parser
@@ -12,38 +12,32 @@ A JetBrains IDE with the Database Tools plugin introspects each data source and 
 
 ## Where the IDE Stores It
 
-Project data sources, under `<project>/.idea/`:
+Project data sources are in the project's `.idea` directory:
 
 - `dataSources.xml` — one `<data-source name uuid>` per connection, with `<driver-ref>` and `<jdbc-url>`.
 - `dataSources.local.xml` — per-user settings such as the introspection scope.
-- `dataSources/<uuid>.xml` — the introspected model for that data source.
-- `dataSources/<uuid>/storage_v2/` — in newer IDE versions, the source text of views, routines and triggers, as files beside `.meta` files that hold the object name on a `#n:` line.
+- The `dataSources` directory holds `<uuid>.xml`, the introspected model for that data source.
+- In newer IDE versions, the `storage_v2` directory in the `<uuid>` directory beside it holds the source text of views, routines and triggers. Each source file has a `.meta` file beside it that holds the object name on a `#n:` line.
 
-DataGrip keeps its projects in `~/DataGripProjects/<project>/.idea/` by default.
+Global data sources (shared by all projects) are in the IDE configuration directory, for example `DataGrip2025.2`. Its `options` directory holds their `dataSources.xml`. Their model files are below the configuration directory.
 
-Global data sources (shared by all projects) live in the IDE configuration directory, `<Product><Version>` for example `DataGrip2025.2`:
-
-- Linux: `~/.config/JetBrains/<Product><Version>/`
-- macOS: `~/Library/Application Support/JetBrains/<Product><Version>/`
-- Windows: `%APPDATA%\JetBrains\<Product><Version>\`
-
-The model files for global data sources are somewhere below that directory. Find them by the uuid from `options/dataSources.xml`:
+The `locate` command prints each IDE configuration directory and each DataGrip project that has data sources. The script finds them for the current operating system:
 
 ```bash
-find ~/.config/JetBrains -path '*dataSources*' \( -name '*.xml' -o -name storage_v2 \) 2>/dev/null
+uv run "${CLAUDE_SKILL_DIR}/scripts/jb_db_parser.py" locate
 ```
 
 The files exist only on the computer that runs the IDE. In a cloud session, attach that computer first.
 
 ## How to Run
 
-Build the SQLite file. Each path is an `.idea` directory, an IDE configuration directory, or one model file:
+Build the SQLite file. Each path is an `.idea` directory, an IDE configuration directory, or one model file. Pass the paths that `locate` printed, or a project's `.idea` directory:
 
 ```bash
 uv run "${CLAUDE_SKILL_DIR}/scripts/jb_db_parser.py" build "<PATH>" [<PATH> ...] [--out <FILE>]
 ```
 
-The default output is `.claude/jb-db/metadata.sqlite` in the working directory. A build replaces the file. The build prints each data source it found and a count of objects per kind. Do not pass a home directory as a path: discovery reads every `*.xml` below each path.
+The build prints the path of the file it wrote, each data source it found and a count of objects per kind. By default it writes `metadata.sqlite` in the `.claude` directory of the working directory, in a `jb-db` directory. A build replaces the file. Do not pass a home directory as a path: discovery reads every `*.xml` below each path.
 
 Print the DDL of every table and view in the file:
 

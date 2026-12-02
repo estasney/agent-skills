@@ -25,7 +25,7 @@ from pathlib import Path
 from vexicon import Device, HybridClient, NewEntry
 
 SPACE = "..."
-SOURCE = Path("...")
+SOURCE = Path(r"...")
 
 
 def entries_from(source: Path) -> list[NewEntry]:
@@ -35,8 +35,8 @@ def entries_from(source: Path) -> list[NewEntry]:
 
 
 with HybridClient(
-    Path("<vexicon.chroma>"),
-    Path("<vexicon.index_db>"),
+    Path(r"<vexicon.chroma>"),
+    Path(r"<vexicon.index_db>"),
     device=Device("<settings.device>"),
 ) as client:
     entries = entries_from(SOURCE)

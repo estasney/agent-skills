@@ -14,9 +14,11 @@ manifest_fields: {}
 hooks: hooks/claude-code.json
 variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
-  skill_dir: '${CLAUDE_SKILL_DIR}'
   skill_dir_note: ''
   tool_prefix: 'mcp__plugin_agent-skills_agent-skills__'
   agent_name: 'Claude'
   arguments: '`$ARGUMENTS`'
   reconnect: 'reconnects it with `/mcp`'
+  shell: bash
+  shell_tool: 'the Bash tool'
+  script: '"${CLAUDE_SKILL_DIR}/scripts/{name}"'

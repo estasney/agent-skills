@@ -16,14 +16,15 @@ Call the `get_settings` tool first. Its `vexicon` field gives the release (`requ
 
 Pure conversion first, one `add_entries` call at the end. Parse the source into `NewEntry` objects, which validate the ID pattern, then write them in one batch so a failure leaves the space untouched.
 
-```sh
-cat > <scratchpad>/import.py <<'EOF'
+Write it to a file named `import.py` in the scratchpad with your file tool:
+
+```python
 from pathlib import Path
 
 from vexicon import Device, HybridClient, NewEntry
 
 SPACE = "..."
-SOURCE = Path("...")
+SOURCE = Path(r"...")
 
 
 def entries_from(source: Path) -> list[NewEntry]:
@@ -33,21 +34,20 @@ def entries_from(source: Path) -> list[NewEntry]:
 
 
 with HybridClient(
-    Path("<vexicon.chroma>"),
-    Path("<vexicon.index_db>"),
+    Path(r"<vexicon.chroma>"),
+    Path(r"<vexicon.index_db>"),
     device=Device("<settings.device>"),
 ) as client:
     entries = entries_from(SOURCE)
     client.add_entries(SPACE, entries)
     print(f"added {len(entries)} entries to {SPACE}")
-EOF
 ```
 
-```sh
-uv run --no-project --with "<vexicon.requirement>" python <scratchpad>/import.py
+```powershell
+uv run --no-project --with "<vexicon.requirement>" python "<import.py>"
 ```
 
-Replace each `<...>` with the value from `get_settings`.
+Replace `<import.py>` with the full path of the file you wrote. Replace each other `<...>` with the value from `get_settings`.
 
 `meta` values must be str, int, float, bool, or lists of those. `created_at` is set by the library; do not put it in `meta`. The keys `readme`, `embedding_repo_id`, and `embedding_max_tokens` are reserved on spaces, not entries.
 
