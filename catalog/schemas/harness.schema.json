@@ -4,6 +4,11 @@
       "additionalProperties": false,
       "description": "Template variables. Every harness must set every one.",
       "properties": {
+        "plugin_root": {
+          "description": "Variable that holds the installed plugin directory in MCP config",
+          "title": "Plugin Root",
+          "type": "string"
+        },
         "skill_dir": {
           "description": "How a SKILL.md names its own directory in a script path",
           "title": "Skill Dir",
@@ -16,6 +21,7 @@
         }
       },
       "required": [
+        "plugin_root",
         "skill_dir",
         "skill_dir_note"
       ],

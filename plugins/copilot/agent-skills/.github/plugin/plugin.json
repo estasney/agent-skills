@@ -7,5 +7,20 @@
     "email": "estasney@users.noreply.github.com"
   },
   "homepage": "https://github.com/estasney/agent-skills",
-  "skills": "skills/"
+  "skills": "skills/",
+  "mcpServers": {
+    "agent-skills": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--project",
+        "${PLUGIN_ROOT}/server",
+        "--frozen",
+        "--no-dev",
+        "--no-python-downloads",
+        "agent-skills-mcp"
+      ]
+    }
+  }
 }

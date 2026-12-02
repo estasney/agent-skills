@@ -1,7 +1,7 @@
 """Catalog configuration models. `skillbuild` writes their JSON schemas to `catalog/schemas/`."""
 
 from pathlib import Path
-from typing import Any
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -30,6 +30,7 @@ class Plugin(Strict):
 class Variables(Strict):
     """Template variables. Every harness must set every one."""
 
+    plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
     skill_dir: str = Field(description="How a SKILL.md names its own directory in a script path")
     skill_dir_note: str = Field(description="Sentence that explains `skill_dir`, or empty when the harness expands it")
 
@@ -42,17 +43,39 @@ class Harness(Strict):
     manifest: Path = Field(description="Manifest path, relative to `plugin_dir`")
     marketplace: Path = Field(description="Marketplace file path, relative to the repository root")
     skills: list[str] = Field(min_length=1, description="Skill directory names under `catalog/skills/`")
-    manifest_fields: dict[str, Any] = Field(default_factory=dict, description="Extra fields for this harness's manifest")
+    manifest_fields: dict[str, object] = Field(default_factory=dict, description="Extra fields for this harness's manifest")
     variables: Variables
+
+
+class McpServer(Strict):
+    type: Literal["stdio"] = "stdio"
+    command: str
+    args: list[str] = Field(default_factory=list, description="`{plugin_root}` becomes the harness's `plugin_root` variable")
+    env: dict[str, str] = Field(default_factory=dict)
+
+    def for_harness(self, plugin_root: str) -> dict[str, object]:
+        return {
+            "type": self.type,
+            "command": self.command,
+            "args": [arg.replace("{plugin_root}", plugin_root) for arg in self.args],
+            **({"env": {key: value.replace("{plugin_root}", plugin_root) for key, value in self.env.items()}} if self.env else {}),
+        }
+
+
+class McpConfig(Strict):
+    """`catalog/mcp.yaml`: MCP servers that every harness starts."""
+
+    servers: dict[str, McpServer]
 
 
 def load_yaml[T: BaseModel](model: type[T], path: Path) -> T:
     return model.model_validate(yaml.safe_load(path.read_text()))
 
 
-def schemas() -> dict[str, dict[str, Any]]:
+def schemas() -> dict[str, dict[str, object]]:
     """JSON schemas by file name, for editors and for `--check`."""
     return {
         "plugin.schema.json": Plugin.model_json_schema(),
         "harness.schema.json": Harness.model_json_schema(),
+        "mcp.schema.json": McpConfig.model_json_schema(),
     }

@@ -1,0 +1,40 @@
+import asyncio
+from collections.abc import Callable, Coroutine, Mapping
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+from mcp.types import TextContent
+
+from agent_skills_mcp.server import build_server
+from agent_skills_mcp.settings import ServerSettings
+
+type ToolCaller = Callable[[str, Mapping[str, object]], str]
+
+
+@pytest.fixture
+def data_dir(tmp_path: Path) -> Path:
+    return tmp_path
+
+
+def run[T](coroutine: Coroutine[object, object, T]) -> T:
+    return asyncio.run(coroutine)
+
+
+@pytest.fixture
+def call_tool(data_dir: Path) -> ToolCaller:
+    """Call one tool on a fresh in-memory server and return its text content."""
+
+    def call(name: str, arguments: Mapping[str, object]) -> str:
+        async def once() -> str:
+            async with Client(build_server(ServerSettings(data_dir=data_dir))) as client:
+                result = await client.call_tool(name, dict(arguments))
+                match result.content[0]:
+                    case TextContent(text=text):
+                        return text
+                    case other:
+                        raise TypeError(f"expected text content, got {type(other).__name__}")
+
+        return run(once())
+
+    return call

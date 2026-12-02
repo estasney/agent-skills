@@ -11,12 +11,12 @@ import json
 import shutil
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from skillbuild.models import Harness, Plugin, load_yaml, schemas
+from skillbuild.models import Harness, McpConfig, Plugin, load_yaml, schemas
 
 
 def load_plugin(catalog: Path) -> Plugin:
@@ -32,7 +32,7 @@ def write_schemas(catalog: Path) -> None:
         write_json(catalog / "schemas" / name, schema)
 
 
-def write_json(path: Path, data: dict[str, Any]) -> None:
+def write_json(path: Path, data: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n")
 
@@ -43,7 +43,7 @@ def skill_files(skill: Path) -> list[Path]:
     )
 
 
-def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, context: dict[str, Any]) -> None:
+def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
     skill = skills_root / name
     if not (skill / "SKILL.md.j2").is_file() and not (skill / "SKILL.md").is_file():
         raise FileNotFoundError(f"skill {name!r} has no SKILL.md or SKILL.md.j2 in {skill}")
@@ -60,12 +60,33 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
                 shutil.copy2(source, target)
 
 
+def mcp_servers(catalog: Path, harness: Harness) -> dict[str, object]:
+    """Load `catalog/mcp.yaml` for one harness."""
+    path = catalog / "mcp.yaml"
+    if not path.is_file():
+        return {}
+    config = load_yaml(McpConfig, path)
+    return {name: server.for_harness(harness.variables.plugin_root) for name, server in config.servers.items()}
+
+
+def copy_server(catalog: Path, plugin_root: Path) -> None:
+    source = catalog / "server"
+    if source.is_dir():
+        shutil.copytree(
+            source,
+            plugin_root / "server",
+            ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
+        )
+
+
 def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, harness: Harness) -> None:
     plugin_root = out / harness.plugin_dir
     shutil.rmtree(plugin_root, ignore_errors=True)
     context = {"harness": harness.name, **harness.variables.model_dump()}
     for name in harness.skills:
         render_skill(env, catalog / "skills", name, plugin_root / "skills" / name, context)
+    copy_server(catalog, plugin_root)
+    servers = mcp_servers(catalog, harness)
     write_json(
         plugin_root / harness.manifest,
         {
@@ -75,6 +96,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, ha
             "author": plugin.author.model_dump(),
             "homepage": plugin.homepage,
             **harness.manifest_fields,
+            **({"mcpServers": servers} if servers else {}),
         },
     )
     write_json(
@@ -117,7 +139,7 @@ def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
         for harness in harnesses
         if (base / harness.plugin_dir).is_dir()
         for path in (base / harness.plugin_dir).rglob("*")
-        if path.is_file()
+        if path.is_file() and not {".venv", "__pycache__"} & set(path.relative_to(base).parts)
     }
     marketplace_files = {
         harness.marketplace: (base / harness.marketplace).read_bytes()
@@ -144,17 +166,19 @@ def check(root: Path) -> list[str]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Render each harness's plugin from the shared skill catalog.")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository root (default: current directory)")
     parser.add_argument("--check", action="store_true", help="fail if the committed output is out of date")
     args = parser.parse_args()
-    match args.check:
+    root: Path = args.root
+    check_only: bool = args.check
+    match check_only:
         case True:
-            stale = check(args.root)
+            stale = check(root)
             if stale:
                 print("Out of date. Run `make build` and commit the result:", *stale, sep="\n  ", file=sys.stderr)
                 sys.exit(1)
             print("Generated output is up to date.")
         case False:
-            for harness in build(args.root, args.root):
+            for harness in build(root, root):
                 print(f"{harness.name}: {len(harness.skills)} skills -> {harness.plugin_dir}")

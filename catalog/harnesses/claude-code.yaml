@@ -8,5 +8,6 @@ skills:
   - repo-tree
 manifest_fields: {}
 variables:
+  plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir: '${CLAUDE_SKILL_DIR}'
   skill_dir_note: ''
