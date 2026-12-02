@@ -4,10 +4,15 @@ plugin_dir: plugins/claude-code/agent-skills
 manifest: .claude-plugin/plugin.json
 marketplace: .claude-plugin/marketplace.json
 skills:
+  - handoff
   - jb-db-parser
+  - read-handoff
   - repo-tree
 manifest_fields: {}
 variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir: '${CLAUDE_SKILL_DIR}'
   skill_dir_note: ''
+  tool_prefix: 'mcp__plugin_agent-skills_agent-skills__'
+  agent_name: 'Claude'
+  arguments: '`$ARGUMENTS`'

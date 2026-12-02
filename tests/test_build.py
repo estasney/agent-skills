@@ -34,12 +34,15 @@ def test_copilot_skills_have_no_claude_variables(built: Path) -> None:
     """
     Arrange: a fresh build.
     Act: read every Copilot SKILL.md.
-    Assert: none holds a Claude Code variable or Claude Code tool permission.
+    Assert: none holds Claude Code variables, tool permissions, injected commands or argument placeholders.
     """
     skill_texts = [path.read_text() for path in (built / "plugins/copilot").rglob("SKILL.md")]
 
     assert skill_texts
-    assert all("${CLAUDE" not in text and "allowed-tools: Bash(" not in text for text in skill_texts)
+    assert all(
+        "${CLAUDE" not in text and "allowed-tools:" not in text and "!`" not in text and "$ARGUMENTS" not in text
+        for text in skill_texts
+    )
 
 
 def test_claude_code_skills_keep_skill_dir_variable(built: Path) -> None:

@@ -18,12 +18,30 @@
           "description": "Sentence that explains `skill_dir`, or empty when the harness expands it",
           "title": "Skill Dir Note",
           "type": "string"
+        },
+        "tool_prefix": {
+          "description": "Prefix of this plugin's MCP tool names in tool permissions",
+          "title": "Tool Prefix",
+          "type": "string"
+        },
+        "agent_name": {
+          "description": "Name the skills use for the agent",
+          "title": "Agent Name",
+          "type": "string"
+        },
+        "arguments": {
+          "description": "Text that stands for the user's skill arguments",
+          "title": "Arguments",
+          "type": "string"
         }
       },
       "required": [
         "plugin_root",
         "skill_dir",
-        "skill_dir_note"
+        "skill_dir_note",
+        "tool_prefix",
+        "agent_name",
+        "arguments"
       ],
       "title": "Variables",
       "type": "object"
