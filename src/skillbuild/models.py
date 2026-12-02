@@ -35,11 +35,13 @@ class Variables(Strict):
     """Template variables. Every harness must set every one."""
 
     plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
-    skill_dir: str = Field(description="How a SKILL.md names its own directory in a script path")
-    skill_dir_note: str = Field(description="Sentence that explains `skill_dir`, or empty when the harness expands it")
+    skill_dir_note: str = Field(description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path")
     tool_prefix: str = Field(description="Prefix of this plugin's MCP tool names in tool permissions")
     agent_name: str = Field(description="Name the skills use for the agent")
     arguments: str = Field(description="Text that stands for the user's skill arguments")
+    shell: str = Field(description="Code fence language for shell commands, such as bash or powershell")
+    shell_tool: str = Field(description="How a skill names the shell tool, after `Run with`")
+    script: str = Field(description="Shell expression for the path of a skill script. `{name}` becomes the file name")
     reconnect: str = Field(description="How the user restarts the plugin's MCP server, after `the user`")
 
 

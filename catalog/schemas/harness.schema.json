@@ -9,13 +9,8 @@
           "title": "Plugin Root",
           "type": "string"
         },
-        "skill_dir": {
-          "description": "How a SKILL.md names its own directory in a script path",
-          "title": "Skill Dir",
-          "type": "string"
-        },
         "skill_dir_note": {
-          "description": "Sentence that explains `skill_dir`, or empty when the harness expands it",
+          "description": "Sentence that explains a placeholder in `script`, or empty when the harness expands the path",
           "title": "Skill Dir Note",
           "type": "string"
         },
@@ -34,6 +29,21 @@
           "title": "Arguments",
           "type": "string"
         },
+        "shell": {
+          "description": "Code fence language for shell commands, such as bash or powershell",
+          "title": "Shell",
+          "type": "string"
+        },
+        "shell_tool": {
+          "description": "How a skill names the shell tool, after `Run with`",
+          "title": "Shell Tool",
+          "type": "string"
+        },
+        "script": {
+          "description": "Shell expression for the path of a skill script. `{name}` becomes the file name",
+          "title": "Script",
+          "type": "string"
+        },
         "reconnect": {
           "description": "How the user restarts the plugin's MCP server, after `the user`",
           "title": "Reconnect",
@@ -42,11 +52,13 @@
       },
       "required": [
         "plugin_root",
-        "skill_dir",
         "skill_dir_note",
         "tool_prefix",
         "agent_name",
         "arguments",
+        "shell",
+        "shell_tool",
+        "script",
         "reconnect"
       ],
       "title": "Variables",

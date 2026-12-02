@@ -22,10 +22,10 @@ Parsing is done with tree-sitter. Supported languages: Python, JavaScript, TypeS
 
 ## How to Generate
 
-Run with the Bash tool:
+Run with {{ shell_tool }}:
 
-```bash
-uv run "{{ skill_dir }}/scripts/parse_repo.py" "<PATH>"
+```{{ shell }}
+uv run {{ script | replace("{name}", "parse_repo.py") }} "<PATH>"
 ```
 
 {% if skill_dir_note %}

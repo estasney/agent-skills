@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -127,3 +128,34 @@ def test_each_plugin_gets_its_own_hooks_and_bundles(built: Path, plugin_dir: str
 
     assert list(hooks) == [hooks_key]
     assert all(bundles)
+
+
+def test_copilot_skills_use_powershell(built: Path) -> None:
+    """
+    Arrange: a fresh build. Copilot runs on Windows with PowerShell.
+    Act: read every Copilot SKILL.md.
+    Assert: none holds a bash code fence, a heredoc, a `find` command, a mention of the Bash tool or a forward-slash path.
+    """
+    skill_texts = [path.read_text() for path in (built / "plugins/copilot").rglob("SKILL.md")]
+
+    assert all(
+        not any(marker in text for marker in ("```bash", "```sh\n", "<<'EOF'", "\nfind ", "Bash tool"))
+        for text in skill_texts
+    )
+
+
+def test_copilot_skills_write_no_paths(built: Path) -> None:
+    """
+    Arrange: a fresh build. Code resolves paths for the platform, so skills must not spell them.
+    Act: collect the PowerShell blocks and the inline code of every Copilot SKILL.md.
+    Assert: none holds a home directory, an environment variable, a drive letter or a path separator.
+    """
+    code = [
+        snippet
+        for path in (built / "plugins/copilot").rglob("SKILL.md")
+        for snippet in re.findall(r"```powershell\n(.*?)```|`([^`\n]+)`", path.read_text(), re.DOTALL)
+    ]
+    path_pattern = re.compile(r"~|\$HOME|\$env:|%\w+%|\b[A-Za-z]:\\|[\w.>}]/[\w.<]|[\w.>}]\\[\w.<]")
+
+    assert code
+    assert [snippet for snippet in code if path_pattern.search("".join(snippet))] == []

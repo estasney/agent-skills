@@ -10,6 +10,7 @@ linked to its parent by id. This script loads those models, the data source defi
 the stored source text of views and routines into SQLite.
 
 Usage:
+    uv run jb_db_parser.py locate
     uv run jb_db_parser.py build <PATH> [<PATH> ...] [--out FILE]
     uv run jb_db_parser.py schema <DB>
 """
@@ -17,6 +18,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sqlite3
 import sys
@@ -486,6 +488,27 @@ class Loader:
             )
 
 
+def jetbrains_config_root() -> Path:
+    match sys.platform:
+        case "win32":
+            return Path(os.environ["APPDATA"]) / "JetBrains"
+        case "darwin":
+            return Path.home() / "Library" / "Application Support" / "JetBrains"
+        case _:
+            return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "JetBrains"
+
+
+def locate() -> None:
+    """Print each IDE configuration directory and DataGrip project that has data sources."""
+    config_root = jetbrains_config_root()
+    configs = sorted(path.parent.parent for path in config_root.glob("*/options/dataSources.xml"))
+    projects = sorted(path.parent for path in (Path.home() / "DataGripProjects").glob("*/.idea/dataSources.xml"))
+    for path in configs + projects:
+        print(path)
+    if not configs + projects:
+        sys.exit(f"no data sources under {config_root} or {Path.home() / 'DataGripProjects'}")
+
+
 def build(roots: list[Path], out: Path) -> None:
     if missing := [str(root) for root in roots if not root.exists()]:
         sys.exit(f"not found: {', '.join(missing)}")
@@ -551,6 +574,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Load JetBrains IDE database metadata into SQLite.")
     commands = parser.add_subparsers(dest="command", required=True)
 
+    commands.add_parser("locate", help="print the IDE configuration directories and DataGrip projects that have data sources")
+
     build_cmd = commands.add_parser("build", help="parse metadata into a SQLite file")
     build_cmd.add_argument(
         "paths", nargs="+", type=Path, help=".idea directories, IDE config directories, or model files"
@@ -562,6 +587,8 @@ def main() -> None:
 
     args = parser.parse_args()
     match args.command:
+        case "locate":
+            locate()
         case "build":
             build([path.expanduser() for path in args.paths], args.out.expanduser())
         case "schema":

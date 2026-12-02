@@ -19,10 +19,10 @@ Parsing is done with tree-sitter. Supported languages: Python, JavaScript, TypeS
 
 ## How to Generate
 
-Run with the Bash tool:
+Run with PowerShell:
 
-```bash
-uv run "<skill dir>/scripts/parse_repo.py" "<PATH>"
+```powershell
+uv run (Join-Path "<skill dir>" scripts parse_repo.py) "<PATH>"
 ```
 
 Replace `<skill dir>` with the directory that holds this SKILL.md.
