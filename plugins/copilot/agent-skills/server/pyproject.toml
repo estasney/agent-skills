@@ -17,5 +17,8 @@ agent-skills-mcp = "agent_skills_mcp.server:main"
 requires = ["uv_build>=0.9,<0.14"]
 build-backend = "uv_build"
 
+[tool.agent-skills-mcp]
+vexicon_requirement = "vexicon[mcp]==0.7.2"
+
 [tool.uv]
 add-bounds = "major"

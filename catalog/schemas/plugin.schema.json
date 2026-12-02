@@ -48,6 +48,14 @@
     },
     "author": {
       "$ref": "#/$defs/Author"
+    },
+    "bundles": {
+      "description": "Directories under `catalog/` copied as is into every plugin, such as MCP server environments",
+      "items": {
+        "type": "string"
+      },
+      "title": "Bundles",
+      "type": "array"
     }
   },
   "required": [

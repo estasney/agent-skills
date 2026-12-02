@@ -14,6 +14,8 @@ type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
+    """A data directory whose settings turn vexicon off, so no test starts a vexicon process."""
+    (tmp_path / "settings.yaml").write_text("vexicon: false\n")
     return tmp_path
 
 
@@ -27,7 +29,7 @@ def call_tool(data_dir: Path) -> ToolCaller:
 
     def call(name: str, arguments: Mapping[str, object]) -> str:
         async def once() -> str:
-            async with Client(build_server(ServerSettings(data_dir=data_dir))) as client:
+            async with Client(build_server(ServerSettings(data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0"))) as client:
                 result = await client.call_tool(name, dict(arguments))
                 match result.content[0]:
                     case TextContent(text=text):

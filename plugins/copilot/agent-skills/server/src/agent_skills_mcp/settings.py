@@ -4,7 +4,12 @@ from pathlib import Path
 import yaml
 from platformdirs import user_data_dir
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    PyprojectTomlConfigSettingsSource,
+    SettingsConfigDict,
+)
 
 from agent_skills_mcp.models.settings import UserSettings
 
@@ -17,9 +22,25 @@ def default_data_dir() -> Path:
 
 
 class ServerSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="AGENT_SKILLS_", extra="ignore")
+    """Environment variables override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="AGENT_SKILLS_", extra="ignore", pyproject_toml_table_header=("tool", "agent-skills-mcp")
+    )
 
     data_dir: Path = Field(default_factory=default_data_dir)
+    vexicon_requirement: str | None = None
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return init_settings, env_settings, PyprojectTomlConfigSettingsSource(settings_cls)
 
     @property
     def settings_file(self) -> Path:

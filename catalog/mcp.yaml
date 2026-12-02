@@ -5,7 +5,7 @@ servers:
     command: uv
     args:
       - run
-      - --project
+      - --directory
       - '{plugin_root}/server'
       - --frozen
       - --no-dev
