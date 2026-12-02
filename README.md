@@ -23,7 +23,9 @@ copilot plugin install agent-skills@agent-skills
 | Skill | Claude Code | Copilot CLI |
 | --- | --- | --- |
 | handoff | yes | yes |
+| import | yes | yes |
 | jb-db-parser | yes | yes |
+| learn | yes | yes |
 | read-handoff | yes | yes |
 | repo-tree | yes | yes |
 
@@ -45,5 +47,7 @@ lessons_space: lessons
 embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 device: auto  # auto, cpu or cuda
 ```
+
+Both harnesses read the same file. The server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. A session-start hook in each harness installs the server environment with `uv sync`.
 
 Both harnesses read the same file. The `get_settings` tool shows its path and the values in use.

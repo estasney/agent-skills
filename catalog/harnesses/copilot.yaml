@@ -5,11 +5,15 @@ manifest: .github/plugin/plugin.json
 marketplace: .github/plugin/marketplace.json
 skills:
   - handoff
+  - import
   - jb-db-parser
+  - learn
   - read-handoff
   - repo-tree
 manifest_fields:
   skills: skills/
+  hooks: hooks/hooks.json
+hooks: hooks/copilot.json
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir: '<skill dir>'
@@ -17,3 +21,4 @@ variables:
   tool_prefix: ''
   agent_name: 'Copilot'
   arguments: 'The text the user wrote with the request, if any.'
+  reconnect: 'restarts the session'

@@ -8,13 +8,14 @@
   },
   "homepage": "https://github.com/estasney/agent-skills",
   "skills": "skills/",
+  "hooks": "hooks/hooks.json",
   "mcpServers": {
     "agent-skills": {
       "type": "stdio",
       "command": "uv",
       "args": [
         "run",
-        "--project",
+        "--directory",
         "${PLUGIN_ROOT}/server",
         "--frozen",
         "--no-dev",

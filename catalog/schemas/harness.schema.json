@@ -33,6 +33,11 @@
           "description": "Text that stands for the user's skill arguments",
           "title": "Arguments",
           "type": "string"
+        },
+        "reconnect": {
+          "description": "How the user restarts the plugin's MCP server, after `the user`",
+          "title": "Reconnect",
+          "type": "string"
         }
       },
       "required": [
@@ -41,7 +46,8 @@
         "skill_dir_note",
         "tool_prefix",
         "agent_name",
-        "arguments"
+        "arguments",
+        "reconnect"
       ],
       "title": "Variables",
       "type": "object"
@@ -87,6 +93,20 @@
       "description": "Extra fields for this harness's manifest",
       "title": "Manifest Fields",
       "type": "object"
+    },
+    "hooks": {
+      "anyOf": [
+        {
+          "format": "path",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Hooks file in this harness's own format, relative to `catalog/`. The build writes it to `hooks/hooks.json` in the plugin.",
+      "title": "Hooks"
     },
     "variables": {
       "$ref": "#/$defs/Variables"

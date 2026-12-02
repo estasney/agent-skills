@@ -25,6 +25,10 @@ class Plugin(Strict):
     description: str
     homepage: str
     author: Author
+    bundles: list[str] = Field(
+        default_factory=list,
+        description="Directories under `catalog/` copied as is into every plugin, such as MCP server environments",
+    )
 
 
 class Variables(Strict):
@@ -36,6 +40,7 @@ class Variables(Strict):
     tool_prefix: str = Field(description="Prefix of this plugin's MCP tool names in tool permissions")
     agent_name: str = Field(description="Name the skills use for the agent")
     arguments: str = Field(description="Text that stands for the user's skill arguments")
+    reconnect: str = Field(description="How the user restarts the plugin's MCP server, after `the user`")
 
 
 class Harness(Strict):
@@ -47,6 +52,11 @@ class Harness(Strict):
     marketplace: Path = Field(description="Marketplace file path, relative to the repository root")
     skills: list[str] = Field(min_length=1, description="Skill directory names under `catalog/skills/`")
     manifest_fields: dict[str, object] = Field(default_factory=dict, description="Extra fields for this harness's manifest")
+    hooks: Path | None = Field(
+        default=None,
+        description="Hooks file in this harness's own format, relative to `catalog/`. "
+        "The build writes it to `hooks/hooks.json` in the plugin.",
+    )
     variables: Variables
 
 
