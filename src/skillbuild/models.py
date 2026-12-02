@@ -1,5 +1,3 @@
-"""Catalog configuration models. `skillbuild` writes their JSON schemas to `catalog/schemas/`."""
-
 from pathlib import Path
 from typing import Literal
 
@@ -68,7 +66,7 @@ class McpServer(Strict):
     args: list[str] = Field(default_factory=list, description="`{plugin_root}` becomes the harness's `plugin_root` variable")
     env: dict[str, str] = Field(default_factory=dict)
 
-    def for_harness(self, plugin_root: str) -> dict[str, object]:
+    def build_manifest_entry(self, plugin_root: str) -> dict[str, object]:
         return {
             "type": self.type,
             "command": self.command,
@@ -84,11 +82,10 @@ class McpConfig(Strict):
 
 
 def load_yaml[T: BaseModel](model: type[T], path: Path) -> T:
-    return model.model_validate(yaml.safe_load(path.read_text()))
+    return model.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
 def schemas() -> dict[str, dict[str, object]]:
-    """JSON schemas by file name, for editors and for `--check`."""
     return {
         "plugin.schema.json": Plugin.model_json_schema(),
         "harness.schema.json": Harness.model_json_schema(),

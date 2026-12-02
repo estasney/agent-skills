@@ -1,11 +1,3 @@
-"""Render each harness's plugin from the shared skill catalog.
-
-Every skill lives once in `catalog/skills/<name>/`. A file that ends in `.j2` is a
-Jinja template rendered with the harness's variables; every other file is copied
-as is. Each harness file in `catalog/harnesses/` names its skills, its plugin
-directory, and where its manifest and marketplace files go.
-"""
-
 import argparse
 import json
 import shutil
@@ -34,7 +26,7 @@ def write_schemas(catalog: Path) -> None:
 
 def write_json(path: Path, data: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 def skill_files(skill: Path) -> list[Path]:
@@ -53,7 +45,10 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
             case ".j2":
                 target = dest / relative.with_suffix("")
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(env.get_template(source.relative_to(skills_root).as_posix()).render(context))
+                target.write_text(
+                    env.get_template(source.relative_to(skills_root).as_posix()).render(context),
+                    encoding="utf-8",
+                )
             case _:
                 target = dest / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -61,12 +56,11 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
 
 
 def mcp_servers(catalog: Path, harness: Harness) -> dict[str, object]:
-    """Load `catalog/mcp.yaml` for one harness."""
     path = catalog / "mcp.yaml"
     if not path.is_file():
         return {}
     config = load_yaml(McpConfig, path)
-    return {name: server.for_harness(harness.variables.plugin_root) for name, server in config.servers.items()}
+    return {name: server.build_manifest_entry(harness.variables.plugin_root) for name, server in config.servers.items()}
 
 
 def copy_bundles(catalog: Path, plugin: Plugin, plugin_root: Path) -> None:
@@ -80,7 +74,7 @@ def copy_bundles(catalog: Path, plugin: Plugin, plugin_root: Path) -> None:
 
 def write_hooks(catalog: Path, harness: Harness, plugin_root: Path) -> None:
     if harness.hooks is not None:
-        write_json(plugin_root / "hooks" / "hooks.json", json.loads((catalog / harness.hooks).read_text()))
+        write_json(plugin_root / "hooks" / "hooks.json", json.loads((catalog / harness.hooks).read_text(encoding="utf-8")))
 
 
 def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, harness: Harness) -> None:
@@ -124,7 +118,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, ha
 def build(root: Path, out: Path) -> list[Harness]:
     catalog = root / "catalog"
     env = Environment(
-        loader=FileSystemLoader(catalog / "skills"),
+        loader=FileSystemLoader(catalog / "skills", encoding="utf-8"),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
         trim_blocks=True,
