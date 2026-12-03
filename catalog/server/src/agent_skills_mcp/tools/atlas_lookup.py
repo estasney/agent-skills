@@ -34,6 +34,7 @@ from agent_skills_mcp.atlas.index import (
     rules_in_force,
     upstream_of,
 )
+from agent_skills_mcp.atlas.projects import atlas_dir_of, open_atlas_dir
 from agent_skills_mcp.atlas.refs import (
     CodebaseRef,
     ConceptRef,
@@ -65,7 +66,7 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.sync import load_new_records
 from agent_skills_mcp.deps import GetAtlasDatabasesDep, GetServerSettingsDep
-from agent_skills_mcp.models.atlas import AtlasDir, QueryParameters, ThingKey
+from agent_skills_mcp.models.atlas import AbsolutePath, AtlasDir, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 
@@ -412,8 +413,8 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
 def missing_atlas(atlas_dir: Path) -> ToolResult:
     """The refusal of an atlas directory that does not exist, for the build tools and the lookup tools."""
     return ToolResult(
-        content=f"{atlas_dir} is not a directory. Pass the atlas directory, which holds claims/, verdicts/ and "
-        "readings/. To start an atlas, create the directory and run `git init` in it, then call the tool again.",
+        content=f"{atlas_dir} is not a directory. Call atlas_locate with your working directory and pass the "
+        "directory that it returns.",
         is_error=True,
     )
 
@@ -450,6 +451,23 @@ def look_up(atlas_dir: Path, databases: AtlasDatabases, read: Callable[[Connecti
                 return read(index)
         case _ as unreachable:
             assert_never(unreachable)
+
+
+@plain_tool
+def atlas_locate(
+    working_dir: Annotated[AbsolutePath, Field(description="Absolute path of your working directory.")],
+    settings: ServerSettings = GetServerSettingsDep,
+) -> ToolResult:
+    """
+    Find the atlas directory of the project that holds your working directory, and create it as a git repository
+    when it is missing. Returns the directory, to pass as atlas_dir to the other atlas tools.
+    """
+    atlas_dir = atlas_dir_of(settings.atlases_dir, working_dir)
+    try:
+        new = open_atlas_dir(atlas_dir)
+    except OSError as error:
+        return ToolResult(content=f"Could not create the atlas directory {atlas_dir}: {error}", is_error=True)
+    return ToolResult(content=f"{atlas_dir}{' (new and empty)' if new else ''}")
 
 
 @plain_tool
@@ -679,6 +697,7 @@ def atlas_schema(atlas_dir: AtlasDir, databases: AtlasDatabases = GetAtlasDataba
 
 
 ATLAS_LOOKUP_TOOLS: list[Tool] = [
+    atlas_locate,
     atlas_find,
     atlas_about,
     atlas_upstream,

@@ -11,7 +11,7 @@ You orchestrate. The atlas tools do the exact work. Subagents read the sources. 
 The text the user wrote with the request, if any.
 </optional_user_argument>
 
-Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool.
+The server picks the atlas directory from the project. Pass the directory that `atlas_locate` returns as `atlas_dir` to every other atlas tool.
 
 ## Data safety
 
@@ -21,7 +21,7 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 
 ## Steps
 
-1. Locate the atlas directory. Use the argument if it names one. Otherwise ask the user. If the directory does not exist, create it and run `git init` in it.
+1. Call `atlas_locate` with the absolute path of your working directory. It returns the atlas directory of the project, and creates it as a git repository when it is new. Do not ask the user for a directory.
 2. Call `atlas_progress` to see what the atlas holds.
 3. Declare the systems and codebases. A system is a deployed data store or application. A codebase is a repository or service that the organization writes. Propose the list, ask the user to confirm it, and call `atlas_declare`. A statement names each thing by its key, in the form that the tools print, such as `system:shop` or `codebase:etl`. A key holds a bare name: lowercase words joined by `-`. `atlas_find` counts a space, `_` and `-` as one character. If the user uses another name for a system or codebase, such as an acronym, add a name statement with it, so that `atlas_find` finds it. Set `origin` to who stated them, `content` to their words, `agent` to Copilot and `model` to your model name.
 4. Import catalog metadata. One rows file holds the catalog of one declared system. Ask the user to export each system into its own rows file, or to approve the export command. Call `atlas_import_catalog` once for each rows file. The tool keeps the rows file and the definitions of views and routines under `catalog/` in the atlas directory, and plans extract tasks for the definitions. If it refuses the file, fix the named lines or ask the user to fix the export.
