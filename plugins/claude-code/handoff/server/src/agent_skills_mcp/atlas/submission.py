@@ -112,7 +112,13 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
 
 
 def validation_problems(error: ValidationError) -> tuple[str, ...]:
-    return tuple(f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}" for problem in error.errors())
+    """One line per error: where it is, then what is wrong. An error of the whole input has no location."""
+    return tuple(
+        f"{location}: {problem['msg']}"
+        if (location := ".".join(str(part) for part in problem["loc"]))
+        else problem["msg"]
+        for problem in error.errors()
+    )
 
 
 def accept_extraction(

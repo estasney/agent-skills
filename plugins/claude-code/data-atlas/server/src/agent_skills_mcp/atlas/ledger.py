@@ -13,12 +13,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import NewType, assert_never
+from typing import NewType, Protocol, assert_never
 
 from pydantic import BaseModel, Json
 
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
-from agent_skills_mcp.atlas.claims import Agent, Passage
+from agent_skills_mcp.atlas.claims import Agent
+from agent_skills_mcp.atlas.files import work_directory
 from agent_skills_mcp.atlas.submission import SourceUnit
 
 TaskId = NewType("TaskId", int)
@@ -109,6 +110,19 @@ class Progress:
     failed: tuple[FailedTask, ...]
 
 
+class CitedLines(Protocol):
+    """Lines of one document at one revision, such as a passage or a window that the index reports."""
+
+    @property
+    def document(self) -> str: ...
+    @property
+    def revision(self) -> str: ...
+    @property
+    def first_line(self) -> int: ...
+    @property
+    def last_line(self) -> int: ...
+
+
 class TaskRow(BaseModel):
     """One row of the task table. Its field names are the column names."""
 
@@ -169,16 +183,6 @@ def microseconds(moment: datetime) -> int:
     return (moment - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
 
 
-def work_directory(atlas_dir: Path) -> Path:
-    """The local, uncommitted state of an atlas. Created on first use, with a `.gitignore` that ignores all of it."""
-    directory = atlas_dir / ".work"
-    directory.mkdir(parents=True, exist_ok=True)
-    ignore = directory / ".gitignore"
-    if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
-    return directory
-
-
 class LedgerTransaction:
     """
     The operations of the ledger inside one immediate transaction. A stage-changing method takes the task as
@@ -210,7 +214,7 @@ class LedgerTransaction:
             planned += cursor.rowcount
         return planned
 
-    def plan_reviews(self, passages: Iterable[Passage]) -> ReviewsPlanned:
+    def plan_reviews(self, passages: Iterable[CitedLines]) -> ReviewsPlanned:
         """Plans one review task on the extract unit that holds each passage."""
         new_tasks = 0
         unknown_units = 0

@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas.index import (
     claim_counts,
     claims_about,
     claims_citing,
+    contents_of,
     dataset_keys,
     declared_keys,
     describe_dataset,
@@ -102,6 +103,7 @@ def company_statements() -> list[Payload]:
             "expression": "deleted_at is null",
         },
         {"kind": "name", "subject": system("crm"), "name": "Customer Relationship Manager"},
+        {"kind": "description", "subject": concept("customer"), "text": "A party that buys from the company."},
         {
             "kind": "rule_scope",
             "rule": rule("exclude-deleted-records"),
@@ -376,6 +378,7 @@ def test_rule_follows_the_data_until_a_dataset_satisfies_it(
         pytest.param(
             "TOP_CUST", ["dataset:dw/reports/top_customers"], id="the name of the thing, in another letter case"
         ),
+        pytest.param("buys from", ["concept:customer"], id="words of a description"),
     ],
 )
 def test_thing_is_found_by_any_of_its_names(company: sqlite3.Connection, text: str, expected: list[str]) -> None:
@@ -632,3 +635,18 @@ def test_schema_lists_each_table_with_its_columns(company: sqlite3.Connection) -
 
     assert "derivation: claim, target, source, transformation, direct, process, expression" in lines
     assert len(lines) == len(set(lines))
+
+
+def test_contents_of_a_dataset_are_its_fields_with_types(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: a table with two typed fields.
+    Act: read the contents of the table and of its system.
+    Assert: the fields with their types, and the table without a type.
+    """
+    assert [(item.key, item.data_types) for item in contents_of(customers, "dataset:crm/public/customer")] == [
+        ("field:crm/public/customer/email", ("varchar",)),
+        ("field:crm/public/customer/id", ("integer",)),
+    ]
+    assert [(item.key, item.data_types) for item in contents_of(customers, "system:crm")] == [
+        ("dataset:crm/public/customer", ())
+    ]

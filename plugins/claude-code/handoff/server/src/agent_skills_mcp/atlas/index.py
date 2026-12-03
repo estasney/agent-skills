@@ -90,6 +90,12 @@ class DescribedDataset:
 
 
 @dataclass(frozen=True)
+class Contained:
+    key: str
+    data_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class QueryResult:
     columns: tuple[str, ...]
     rows: tuple[tuple[SqlValue, ...], ...]
@@ -509,17 +515,45 @@ def rules_in_force(connection: sqlite3.Connection, key: str) -> list[RuleInForce
 
 
 def find_things(connection: sqlite3.Connection, text: str) -> list[str]:
-    """The keys of things whose own name, or a name that a claim gives them, holds the text. Letter case is ignored."""
+    """
+    The keys of things whose own name, a name that a claim gives them, or a description of them holds the text.
+    Letter case is ignored.
+    """
     rows = connection.execute(
         """
         select key from thing where instr(lower(name), lower(:text)) > 0
         union
         select subject from name where instr(lower(name), lower(:text)) > 0
+        union
+        select subject from description where instr(lower(text), lower(:text)) > 0
         order by 1
         """,
         {"text": text},
     ).fetchall()
     return [key for (key,) in rows]
+
+
+def contents_of(connection: sqlite3.Connection, key: str) -> list[Contained]:
+    """
+    The things that one thing contains, ordered by key: the datasets and processes of a system, the fields of a
+    dataset. Each carries the data types that declarations in force give it.
+    """
+    rows = connection.execute(
+        """
+        select thing.key, json_extract(claim.record, '$.statement.data_type')
+        from thing
+        left join mention on mention.key = thing.key
+        left join claim on claim.id = mention.claim and claim.kind = thing.kind
+            and claim.state in ('unverified', 'upheld', 'contested')
+        where thing.container = ?
+        order by thing.key, claim.recorded, claim.id
+        """,
+        (key,),
+    ).fetchall()
+    data_types: defaultdict[str, list[str]] = defaultdict(list)
+    for contained, data_type in rows:
+        data_types[contained].extend(() if data_type is None else (data_type,))
+    return [Contained(key=contained, data_types=tuple(dict.fromkeys(types))) for contained, types in data_types.items()]
 
 
 def declared_keys(connection: sqlite3.Connection) -> frozenset[str]:

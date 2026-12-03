@@ -1,9 +1,10 @@
+from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
 
 import yaml
 from platformdirs import user_data_dir
-from pydantic import Field
+from pydantic import ConfigDict, Field, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -11,6 +12,7 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from agent_skills_mcp.models.base import Model
 from agent_skills_mcp.models.settings import UserSettings
 
 
@@ -29,6 +31,18 @@ class ToolGroup(StrEnum):
     vexicon = "vexicon"
 
 
+class AtlasSettings(Model):
+    """How the build tools of a data atlas cut sources into tasks and how long a worker may hold one."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    unit_lines: PositiveInt = Field(default=150, description="The most lines of one document in one task.")
+    lease: timedelta = Field(
+        default=timedelta(minutes=30), description="How long a worker holds a task before another can claim it."
+    )
+    max_attempts: PositiveInt = Field(default=3, description="Refused submissions after which a task fails.")
+
+
 class ServerSettings(BaseSettings):
     """Environment variables override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
 
@@ -39,6 +53,7 @@ class ServerSettings(BaseSettings):
     data_dir: Path = Field(default_factory=default_data_dir)
     vexicon_requirement: str | None = None
     tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
+    atlas: AtlasSettings = Field(default_factory=AtlasSettings)
 
     @classmethod
     def settings_customise_sources(

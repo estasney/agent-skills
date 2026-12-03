@@ -1,0 +1,639 @@
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from itertools import pairwise
+from pathlib import Path
+
+import pytest
+from fastmcp.exceptions import ToolError
+
+from agent_skills_mcp.atlas.base import WriterName
+from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.files import AtlasFiles
+from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
+
+type ToolCaller = Callable[[str, Mapping[str, object]], str]
+
+
+def recorded() -> datetime:
+    return datetime(2026, 12, 1, tzinfo=UTC)
+
+
+def reported(payload: Payload) -> Claim:
+    return Claim.record(
+        parse(payload),
+        Report(kind="report", origin="the data team", content="stated in a meeting"),
+        Script(kind="script", name="test"),
+        recorded(),
+    )
+
+
+def read_in_code(payload: Payload, document: str, line: int, quote: str) -> Claim:
+    return Claim.record(
+        parse(payload),
+        Passage(kind="passage", document=document, revision="r1", first_line=line, last_line=line, quote=quote),
+        Agent(kind="agent", name="reader", model="small"),
+        recorded(),
+    )
+
+
+def verifier() -> Agent:
+    return Agent(kind="agent", name="verifier", model="top")
+
+
+def load_job() -> Payload:
+    return process(system("dw"), "jobs", "load_customers")
+
+
+def mart_job() -> Payload:
+    return process(system("bi"), "jobs", "build_mart")
+
+
+def declarations() -> list[Claim]:
+    datasets = [
+        dataset("crm", "public", "customer"),
+        dataset("erp", "main", "clients"),
+        dataset("dw", "staging", "customer_raw"),
+        dataset("dw", "sales", "customers"),
+        dataset("bi", "marts", "customer_regions"),
+    ]
+    fields = [
+        field("crm", "public", "customer", "id"),
+        field("crm", "public", "customer", "postal_code"),
+        field("crm", "public", "customer", "deleted_at"),
+        field("erp", "main", "clients", "client_no"),
+        field("dw", "staging", "customer_raw", "id"),
+        field("dw", "sales", "customers", "customer_key"),
+        field("dw", "sales", "customers", "region"),
+        field("dw", "sales", "customers", "lifetime_value"),
+        field("bi", "marts", "customer_regions", "customer_key"),
+        field("bi", "marts", "customer_regions", "region_code"),
+        field("bi", "marts", "customer_regions", "value_band"),
+    ]
+    return [
+        *(reported({"kind": "system", "ref": system(name)}) for name in ("crm", "erp", "dw", "bi")),
+        *(reported({"kind": "dataset", "ref": ref}) for ref in datasets),
+        *(reported({"kind": "field", "ref": ref, "data_type": "text"}) for ref in fields),
+        reported({"kind": "process", "ref": load_job()}),
+        reported({"kind": "process", "ref": mart_job()}),
+        reported({"kind": "concept", "ref": concept("customer"), "definition": "A party that buys from the company."}),
+        reported(
+            {
+                "kind": "rule",
+                "ref": rule("exclude-deleted-records"),
+                "description": "A deleted customer stays in the table with the time of its deletion.",
+                "expression": "deleted_at is null",
+            }
+        ),
+    ]
+
+
+def derivation(target: Payload, source: Payload, transformation: str, **details: object) -> Payload:
+    return {"kind": "derivation", "target": target, "source": source, "transformation": transformation, **details}
+
+
+def rejected_input() -> Claim:
+    return reported(
+        derivation(
+            field("dw", "sales", "customers", "region"), field("erp", "main", "clients", "client_no"), "transformation"
+        )
+    )
+
+
+def load_writes_customers() -> Claim:
+    return read_in_code(
+        {"kind": "access", "process": load_job(), "asset": dataset("dw", "sales", "customers"), "mode": "write"},
+        "dw:jobs/load_customers.sql",
+        1,
+        "insert into sales.customers",
+    )
+
+
+def company_claims() -> list[Claim]:
+    """
+    A customer system with soft-deleted rows, a second upstream system, a warehouse and a reporting system.
+
+    A warehouse job loads a table from the customer system and removes the deleted rows. A raw copy keeps them.
+    A mart job in the reporting system copies and renames warehouse columns and computes a band from a value
+    that the warehouse builds at run time.
+    """
+    load = "dw:jobs/load_customers.sql"
+    return [
+        *declarations(),
+        reported(
+            {
+                "kind": "description",
+                "subject": field("dw", "sales", "customers", "region"),
+                "text": "Two-letter sales area.",
+            }
+        ),
+        reported(
+            {
+                "kind": "rule_scope",
+                "rule": rule("exclude-deleted-records"),
+                "scope": dataset("crm", "public", "customer"),
+                "status": "required",
+            }
+        ),
+        read_in_code(
+            {
+                "kind": "rule_scope",
+                "rule": rule("exclude-deleted-records"),
+                "scope": dataset("dw", "sales", "customers"),
+                "status": "holds",
+            },
+            load,
+            14,
+            "where deleted_at is null",
+        ),
+        load_writes_customers(),
+        read_in_code(
+            derivation(
+                dataset("dw", "sales", "customers"),
+                field("crm", "public", "customer", "deleted_at"),
+                "filter",
+                process=load_job(),
+                expression="deleted_at is null",
+            ),
+            load,
+            14,
+            "where deleted_at is null",
+        ),
+        read_in_code(
+            derivation(
+                field("dw", "sales", "customers", "customer_key"),
+                field("crm", "public", "customer", "id"),
+                "identity",
+                process=load_job(),
+            ),
+            load,
+            11,
+            "id as customer_key",
+        ),
+        read_in_code(
+            derivation(
+                field("dw", "sales", "customers", "region"),
+                field("crm", "public", "customer", "postal_code"),
+                "transformation",
+                process=load_job(),
+                expression="substr(postal_code, 1, 2)",
+            ),
+            load,
+            12,
+            "substr(postal_code, 1, 2) as region",
+        ),
+        rejected_input(),
+        reported(
+            {
+                "kind": "gap",
+                "subject": field("dw", "sales", "customers", "lifetime_value"),
+                "missing": "derivation",
+                "cause": "decided_at_run_time",
+            }
+        ),
+        reported(
+            derivation(
+                field("dw", "staging", "customer_raw", "id"), field("crm", "public", "customer", "id"), "identity"
+            )
+        ),
+        reported(
+            derivation(
+                field("bi", "marts", "customer_regions", "customer_key"),
+                field("dw", "sales", "customers", "customer_key"),
+                "identity",
+                process=mart_job(),
+            )
+        ),
+        reported(
+            derivation(
+                field("bi", "marts", "customer_regions", "region_code"),
+                field("dw", "sales", "customers", "region"),
+                "identity",
+                process=mart_job(),
+            )
+        ),
+        reported(
+            derivation(
+                field("bi", "marts", "customer_regions", "value_band"),
+                field("dw", "sales", "customers", "lifetime_value"),
+                "transformation",
+                process=mart_job(),
+                expression="ntile(4) over (order by lifetime_value)",
+            )
+        ),
+        reported(
+            {
+                "kind": "access",
+                "process": mart_job(),
+                "asset": dataset("bi", "marts", "customer_regions"),
+                "mode": "write",
+            }
+        ),
+        reported(
+            {
+                "kind": "meaning",
+                "asset": field("crm", "public", "customer", "id"),
+                "concept": concept("customer"),
+                "match": "exact",
+            }
+        ),
+        reported(
+            {
+                "kind": "meaning",
+                "asset": field("erp", "main", "clients", "client_no"),
+                "concept": concept("customer"),
+                "match": "exact",
+            }
+        ),
+    ]
+
+
+@pytest.fixture
+def atlas(tmp_path: Path) -> Path:
+    root = tmp_path / "atlas"
+    files = AtlasFiles(root)
+    files.claims.append(WriterName("test"), company_claims())
+    files.verdicts.append(
+        WriterName("verifier"),
+        [
+            Rejected(
+                outcome="rejected",
+                claim=rejected_input().id,
+                producer=verifier(),
+                recorded=recorded(),
+                reason="The job does not read the second upstream system.",
+            ),
+            Upheld(
+                outcome="upheld",
+                claim=load_writes_customers().id,
+                producer=verifier(),
+                recorded=recorded(),
+                method="Read the job.",
+            ),
+        ],
+    )
+    return root
+
+
+def lines_with(text: str, part: str) -> list[str]:
+    return [line for line in text.splitlines() if part in line]
+
+
+def steps(text: str) -> list[tuple[str, str]]:
+    """Each line `step N: claim state: statement | citation` as the step and the statement."""
+    parsed: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        step, _, rest = line.split(": ", 2)
+        parsed.append((step, rest.rsplit(" | ", 1)[0]))
+    return parsed
+
+
+def test_derived_column_is_traced_across_two_steps_and_two_systems(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a reporting column copied under a new name from a warehouse column, which a job computes from an
+    upstream column of another system while it filters the upstream table.
+    Act: trace the reporting column upstream.
+    Assert: the first step reaches the warehouse column, and the second steps reach the upstream column and the
+    upstream field that filters the warehouse table.
+    """
+    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/region_code"})
+
+    assert sorted(steps(text)) == [
+        (
+            "step 1",
+            "field:bi/marts/customer_regions/region_code <- field:dw/sales/customers/region (identity) "
+            "by process:system:bi/jobs/build_mart",
+        ),
+        (
+            "step 2",
+            "dataset:dw/sales/customers <- field:crm/public/customer/deleted_at (filter) "
+            "by process:system:dw/jobs/load_customers [deleted_at is null]",
+        ),
+        (
+            "step 2",
+            "field:dw/sales/customers/region <- field:crm/public/customer/postal_code (transformation) "
+            "by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)]",
+        ),
+    ]
+
+
+def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
+    call_tool: ToolCaller, atlas: Path
+) -> None:
+    """
+    Arrange: a warehouse column computed from part of an upstream column, and a rejected claim of a second input.
+    Act: trace the column upstream.
+    Assert: the input line shows the transformation, the expression, its state and the cited lines, and the
+    rejected input is absent.
+    """
+    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:dw/sales/customers/region"})
+
+    (computed,) = lines_with(text, "<- field:crm/public/customer/postal_code")
+    assert "(transformation) by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)]" in computed
+    assert " unverified: " in computed
+    assert computed.endswith("| dw:jobs/load_customers.sql@r1#L12-L12")
+    assert "erp" not in text
+
+
+def test_process_that_populates_a_table_is_among_the_claims_about_it(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a job that writes a table, with a verdict that upholds the claim.
+    Act: ask about the table.
+    Assert: one line names the job as writer, with the upheld state and the cited line.
+    """
+    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+
+    assert lines_with(text, "writes dataset:dw/sales/customers") == [
+        f"{load_writes_customers().id} upheld: process:system:dw/jobs/load_customers writes "
+        "dataset:dw/sales/customers | dw:jobs/load_customers.sql@r1#L1-L1"
+    ]
+
+
+def test_renamed_copies_are_found_downstream_step_by_step(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: an upstream key column that a raw table copies, a warehouse table copies under a new name, and a
+    reporting table copies from the warehouse.
+    Act: trace the upstream column downstream.
+    Assert: both copies of the first step start at the upstream column, and the second step starts at the renamed
+    warehouse column.
+    """
+    text = call_tool("atlas_downstream", {"atlas_dir": str(atlas), "key": "field:crm/public/customer/id"})
+
+    assert sorted(steps(text)) == [
+        (
+            "step 1",
+            "field:dw/sales/customers/customer_key <- field:crm/public/customer/id (identity) "
+            "by process:system:dw/jobs/load_customers",
+        ),
+        ("step 1", "field:dw/staging/customer_raw/id <- field:crm/public/customer/id (identity)"),
+        (
+            "step 2",
+            "field:bi/marts/customer_regions/customer_key <- field:dw/sales/customers/customer_key (identity) "
+            "by process:system:bi/jobs/build_mart",
+        ),
+    ]
+
+
+def test_columns_with_one_meaning_under_different_names_are_found_by_the_concept(
+    call_tool: ToolCaller, atlas: Path
+) -> None:
+    """
+    Arrange: two columns with different names in two systems that both identify a customer.
+    Act: ask about the concept.
+    Assert: each column has one line that says it stores the concept, with state and citation.
+    """
+    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "concept:customer"})
+
+    assert [line.split(": ", 1)[1] for line in lines_with(text, " stores concept:customer")] == [
+        "field:crm/public/customer/id stores concept:customer (exact) | reported by the data team",
+        "field:erp/main/clients/client_no stores concept:customer (exact) | reported by the data team",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("key", "status", "decided_by"),
+    [
+        pytest.param(
+            "dataset:crm/public/customer",
+            "required",
+            "required on dataset:crm/public/customer",
+            id="the table where it is required",
+        ),
+        pytest.param(
+            "field:dw/staging/customer_raw/id",
+            "required",
+            "required on dataset:crm/public/customer",
+            id="a raw copy in another system",
+        ),
+        pytest.param(
+            "field:bi/marts/customer_regions/customer_key",
+            "holds",
+            "holds on dataset:dw/sales/customers",
+            id="a copy of the table whose load applies it",
+        ),
+    ],
+)
+def test_soft_delete_rule_reaches_downstream_tables(
+    call_tool: ToolCaller, atlas: Path, key: str, status: str, decided_by: str
+) -> None:
+    """
+    Arrange: a soft-delete rule required on an upstream table, a raw copy, and a loaded table where it holds.
+    Act: ask for the rules of a thing.
+    Assert: the rule has its status, its expression on the declaration line, and the claim of the deciding scope.
+    """
+    text = call_tool("atlas_rules", {"atlas_dir": str(atlas), "key": key})
+
+    lines = text.splitlines()
+    assert lines[0] == f"rule:exclude-deleted-records {status}"
+    assert lines[1].endswith("[deleted_at is null] | reported by the data team")
+    assert len(lines) == 3
+    assert lines[2].startswith("  decided by c-")
+    assert decided_by in lines[2]
+
+
+def test_trace_that_stops_at_a_gap_shows_the_gap(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a reporting column computed from a warehouse column whose inputs are decided at run time.
+    Act: trace the reporting column upstream.
+    Assert: the step to the warehouse column is followed by the gap on it.
+    """
+    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/value_band"})
+
+    lines = text.splitlines()
+    assert lines[0].startswith("step 1: ")
+    assert "<- field:dw/sales/customers/lifetime_value (transformation)" in lines[0]
+    assert (
+        "field:dw/sales/customers/lifetime_value has no known derivation (decided_at_run_time)"
+        in lines_with(text, "gap: ")[0]
+    )
+
+
+def test_find_gives_one_key_per_line(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a warehouse column and a reporting column whose names hold one word.
+    Act: find things by the word.
+    Assert: both keys are listed, one per line.
+    """
+    text = call_tool("atlas_find", {"atlas_dir": str(atlas), "text": "REGION"})
+
+    assert text.splitlines() == [
+        "dataset:bi/marts/customer_regions",
+        "field:bi/marts/customer_regions/region_code",
+        "field:dw/sales/customers/region",
+    ]
+
+
+@pytest.mark.parametrize("tool", ["atlas_about", "atlas_upstream", "atlas_downstream", "atlas_rules"])
+def test_unknown_key_names_the_find_tool(call_tool: ToolCaller, atlas: Path, tool: str) -> None:
+    """
+    Arrange: an atlas without the key.
+    Act: call a tool that takes a key.
+    Assert: the error says to call the find tool.
+    """
+    with pytest.raises(ToolError, match="Call atlas_find"):
+        call_tool(tool, {"atlas_dir": str(atlas), "key": "field:crm/public/customer/mail"})
+
+
+def test_atlas_without_records_is_refused(call_tool: ToolCaller, tmp_path: Path) -> None:
+    """
+    Arrange: an empty directory.
+    Act: read its schema.
+    Assert: the error says that the atlas has no claims.
+    """
+    with pytest.raises(ToolError, match="has no claims"):
+        call_tool("atlas_schema", {"atlas_dir": str(tmp_path)})
+
+
+def test_missing_atlas_directory_is_refused_and_not_created(call_tool: ToolCaller, tmp_path: Path) -> None:
+    """
+    Arrange: a path where no directory exists.
+    Act: find a thing in it.
+    Assert: the error says that it is not a directory, and no directory is created.
+    """
+    with pytest.raises(ToolError, match="is not a directory"):
+        call_tool("atlas_find", {"atlas_dir": str(tmp_path / "missing"), "text": "x"})
+
+    assert not (tmp_path / "missing").exists()
+
+
+@pytest.mark.parametrize("sql", ["select nothing from nowhere", "delete from claim"])
+def test_sql_that_the_index_refuses_says_what_to_do(call_tool: ToolCaller, atlas: Path, sql: str) -> None:
+    """
+    Arrange: an atlas.
+    Act: query it with SQL that names no table, or that writes.
+    Assert: the error says to read the schema.
+    """
+    with pytest.raises(ToolError, match="Call atlas_schema"):
+        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql})
+
+
+def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: two jobs that each write a table.
+    Act: select the writers with the state of each claim.
+    Assert: a header line, then one line per writer.
+    """
+    sql = """
+        select access.process, access.asset, claim.state
+        from access join claim on claim.id = access.claim
+        where access.mode = 'write' order by access.process
+    """
+
+    text = call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql})
+
+    assert text.splitlines() == [
+        "process | asset | state",
+        "process:system:bi/jobs/build_mart | dataset:bi/marts/customer_regions | unverified",
+        "process:system:dw/jobs/load_customers | dataset:dw/sales/customers | upheld",
+    ]
+
+
+def test_query_result_is_cut_and_says_how_to_narrow(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: an atlas.
+    Act: select a thousand generated rows.
+    Assert: the result holds a header and 50 rows, then says that it was cut and how to narrow the query.
+    """
+    sql = "with recursive n (x) as (select 1 union all select x + 1 from n where x < 1000) select x from n"
+
+    lines = call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql}).splitlines()
+
+    assert lines[:2] == ["x", "1"]
+    assert lines[50] == "50"
+    assert lines[51:] == ["(only the first 50 rows)", "Narrow the query with a where clause, a limit or an aggregate."]
+
+
+def test_schema_lists_the_tables_and_columns(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: an atlas.
+    Act: read the schema.
+    Assert: the derivation table is listed with its columns.
+    """
+    text = call_tool("atlas_schema", {"atlas_dir": str(atlas)})
+
+    assert "derivation: claim, target, source, transformation, direct, process, expression" in text.splitlines()
+
+
+def chain(length: int) -> list[Claim]:
+    links = [field("dw", "work", "chain", f"f{number}") for number in range(length + 1)]
+    return [
+        reported({"kind": "system", "ref": system("dw")}),
+        reported({"kind": "dataset", "ref": dataset("dw", "work", "chain")}),
+        *(reported({"kind": "field", "ref": link}) for link in links),
+        *(reported(derivation(target, source, "identity")) for source, target in pairwise(links)),
+    ]
+
+
+def test_long_trace_is_cut_and_says_where_to_continue(call_tool: ToolCaller, tmp_path: Path) -> None:
+    """
+    Arrange: a column at the end of a chain of 45 copies.
+    Act: trace it upstream.
+    Assert: the nearest 40 steps are shown in order, then a line says how to follow the trace further.
+    """
+    AtlasFiles(tmp_path).claims.append(WriterName("test"), chain(45))
+
+    lines = call_tool("atlas_upstream", {"atlas_dir": str(tmp_path), "key": "field:dw/work/chain/f45"}).splitlines()
+
+    assert [line.split(":")[0] for line in lines[:40]] == [f"step {hop}" for hop in range(1, 41)]
+    assert lines[40:] == [
+        "(5 more lines cut. Call atlas_upstream with a thing from the last step shown to follow the trace further.)"
+    ]
+
+
+def test_find_matches_a_description(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a column whose description holds words that no name holds.
+    Act: find things by those words.
+    Assert: the column is found.
+    """
+    text = call_tool("atlas_find", {"atlas_dir": str(atlas), "text": "sales AREA"})
+
+    assert text.splitlines() == ["field:dw/sales/customers/region"]
+
+
+@pytest.mark.parametrize(
+    ("key", "contained"),
+    [
+        pytest.param(
+            "dataset:crm/public/customer",
+            [
+                "contains field:crm/public/customer/deleted_at type text",
+                "contains field:crm/public/customer/id type text",
+                "contains field:crm/public/customer/postal_code type text",
+            ],
+            id="the fields of a dataset with their types",
+        ),
+        pytest.param(
+            "system:dw",
+            [
+                "contains dataset:dw/sales/customers",
+                "contains dataset:dw/staging/customer_raw",
+                "contains process:system:dw/jobs/load_customers",
+            ],
+            id="the datasets and processes of a system",
+        ),
+    ],
+)
+def test_about_lists_what_a_thing_contains(call_tool: ToolCaller, atlas: Path, key: str, contained: list[str]) -> None:
+    """
+    Arrange: a system with two tables and a job, and a table with three typed columns.
+    Act: ask about the thing.
+    Assert: after its claims, one line per contained thing, with the data type of each field.
+    """
+    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": key})
+
+    assert lines_with(text, "contains ") == contained
+    assert text.splitlines()[-len(contained) :] == contained
+
+
+def test_long_contents_are_cut_and_say_how_to_narrow(call_tool: ToolCaller, tmp_path: Path) -> None:
+    """
+    Arrange: a table with 205 columns.
+    Act: ask about the table.
+    Assert: 200 columns are listed, then a line says how to select the rest.
+    """
+    AtlasFiles(tmp_path).claims.append(WriterName("test"), chain(204))
+
+    lines = call_tool("atlas_about", {"atlas_dir": str(tmp_path), "key": "dataset:dw/work/chain"}).splitlines()
+
+    assert len([line for line in lines if line.startswith("contains ")]) == 200
+    assert lines[-1].startswith("(5 more lines cut. Select from the thing table with atlas_query where container")
