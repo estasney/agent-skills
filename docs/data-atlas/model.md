@@ -53,7 +53,17 @@ A thing has a typed reference. The reference shows its container.
 1. An atlas is a folder with two subfolders: `claims` and `verdicts`.
 2. Each holds JSON Lines files. Each writer appends to its own file, so writers that run at the same time never share a file.
 
-## 6. Use cases
+## 6. Index and queries
+1. The index is a SQLite database built from the files. It is derived and can be rebuilt at any time.
+2. Each statement type has its own table, so an agent can answer a question with plain SQL.
+3. The `claim` table holds every claim with its state: unverified, upheld, rejected or contested. The statement tables leave out rejected claims.
+4. Four queries need more than one selection.
+    1. Upstream: every derivation between a thing and where its data comes from. A field also follows the derivations of its dataset.
+    2. Downstream: every derivation between a thing and what is derived from it.
+    3. Rules in force: the rules that reach a thing from itself, its containers and its sources. The nearest scope decides. A rule is required if any path delivers it unsatisfied.
+    4. Things found by part of a name.
+
+## 7. Use cases
 | Question | Statements that answer it |
 |---|---|
 | Which columns do the codebases need? | Access by processes whose home is a codebase, then Derivation upstream of those fields. |
@@ -65,7 +75,7 @@ A thing has a typed reference. The reference shows its container.
 | Which columns hold the same data under different names? | Meaning from each field to one concept. A narrower match holds the condition for a subset. |
 | Which filters must a query apply? | Rule scope with status required, on the dataset, its system, or anything it is derived from. A scope with status holds ends the requirement downstream. |
 
-## 7. Concerns
+## 8. Concerns
 1. Knowledge that fits no statement type is not stored. A person must extend the model for it.
 2. Concepts are things that agents refer to. If each agent declares its own concepts, the same idea gets several keys. Concept declarations therefore need a controlled step.
 3. A wrong Meaning creates false duplicates.

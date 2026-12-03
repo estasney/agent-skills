@@ -1,0 +1,130 @@
+-- The index of one atlas. It is derived from the claim and verdict files and can be rebuilt at any time.
+-- A thing is known by its key, such as 'field:crm/public/customer/email'.
+
+-- Every claim, with what its verdicts add up to: unverified, upheld, rejected or contested.
+create table claim (
+    id text primary key,
+    kind text not null,
+    state text not null,
+    producer_kind text not null,
+    producer_name text not null,
+    evidence_kind text not null,
+    recorded text not null,
+    record text not null
+) strict;
+
+create table verdict (
+    claim text not null references claim (id),
+    outcome text not null,
+    producer_kind text not null,
+    producer_name text not null,
+    recorded text not null,
+    record text not null
+) strict;
+
+-- The tables below hold the statements of the claims that are not rejected.
+
+create table thing (
+    key text primary key,
+    kind text not null,
+    container text,
+    name text not null,
+    claim text not null references claim (id)
+) strict;
+
+create index thing_container on thing (container);
+
+create table name (
+    claim text not null references claim (id),
+    subject text not null,
+    name text not null
+) strict;
+
+create table description (
+    claim text not null references claim (id),
+    subject text not null,
+    text text not null
+) strict;
+
+-- direct is 1 where the source supplies the value, and 0 where it only decides which rows or which value.
+create table derivation (
+    claim text not null references claim (id),
+    target text not null,
+    source text not null,
+    transformation text not null,
+    direct integer not null,
+    process text,
+    expression text
+) strict;
+
+create index derivation_target on derivation (target);
+create index derivation_source on derivation (source);
+
+create table access (
+    claim text not null references claim (id),
+    process text not null,
+    asset text not null,
+    mode text not null
+) strict;
+
+create index access_asset on access (asset);
+
+create table meaning (
+    claim text not null references claim (id),
+    asset text not null,
+    concept text not null,
+    match text not null,
+    restriction text
+) strict;
+
+create index meaning_concept on meaning (concept);
+
+create table concept_relation (
+    claim text not null references claim (id),
+    subject text not null,
+    relation text not null,
+    other text not null
+) strict;
+
+create table relationship (
+    claim text not null references claim (id),
+    left_dataset text not null,
+    right_dataset text not null,
+    cardinality text not null
+) strict;
+
+create table relationship_field (
+    claim text not null references claim (id),
+    position integer not null,
+    left_field text not null,
+    right_field text not null
+) strict;
+
+-- A scope on a system that names a field is stored once for each dataset of the system that has the field.
+create table rule_scope (
+    claim text not null references claim (id),
+    rule text not null,
+    scope text not null,
+    status text not null
+) strict;
+
+create index rule_scope_scope on rule_scope (scope);
+
+create table formula (
+    claim text not null references claim (id),
+    concept text not null,
+    expression text not null
+) strict;
+
+create table formula_input (
+    claim text not null references claim (id),
+    field text not null
+) strict;
+
+create table gap (
+    claim text not null references claim (id),
+    subject text not null,
+    missing text not null,
+    cause text not null,
+    detail text
+) strict;

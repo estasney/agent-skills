@@ -9,36 +9,7 @@ from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Repor
 from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, ProcessRef, SystemRef, container_of, key_of
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, undeclared
-
-type Payload = dict[str, object]
-
-
-def system(name: str) -> Payload:
-    return {"kind": "system", "system": name}
-
-
-def dataset(name: str, *path: str) -> Payload:
-    return {"kind": "dataset", "system": name, "path": list(path)}
-
-
-def field(name: str, *path: str) -> Payload:
-    return {"kind": "field", "system": name, "path": list(path[:-1]), "field": path[-1]}
-
-
-def process(home: Payload, *path: str) -> Payload:
-    return {"kind": "process", "home": home, "path": list(path)}
-
-
-def concept(name: str) -> Payload:
-    return {"kind": "concept", "concept": name}
-
-
-def rule(name: str) -> Payload:
-    return {"kind": "rule", "rule": name}
-
-
-def parse(payload: Payload) -> AnyStatement:
-    return TypeAdapter[AnyStatement](Statement).validate_python(payload)
+from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
 def recorded() -> datetime:

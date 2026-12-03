@@ -111,3 +111,22 @@ def container_of(ref: Ref) -> SystemRef | CodebaseRef | DatasetRef | None:
             return None
         case _:
             assert_never(ref)
+
+
+def name_of(ref: Ref) -> str:
+    """The last name of the thing, as its source spells it."""
+    match ref:
+        case SystemRef():
+            return ref.system
+        case CodebaseRef():
+            return ref.codebase
+        case DatasetRef() | ProcessRef():
+            return ref.path[-1]
+        case FieldRef():
+            return ref.field
+        case ConceptRef():
+            return ref.concept
+        case RuleRef():
+            return ref.rule
+        case _:
+            assert_never(ref)
