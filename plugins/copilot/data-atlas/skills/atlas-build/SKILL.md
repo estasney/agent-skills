@@ -53,8 +53,8 @@ When the user decides a contested claim, or confirms or rejects a claim, call `a
 
 Start a subagent with the task tool. The extractor is `atlas-extractor`. The verifier is `atlas-verifier`. Start several in one message to run them in parallel.
 
-1. The prompt of a subagent holds only the atlas directory, the task kind and the model name. The extractor's model name is `claude-haiku-5.5`. The verifier's model name is `fusion`.
-2. A subagent completes up to five tasks, then stops. Start one subagent for each five open tasks, and at most eight at a time.
+1. The prompt of a subagent holds only the atlas directory, the task kind, the model name and the task limit. The extractor's model name is `claude-haiku-5.5`. The verifier's model name is `fusion`.
+2. The task limit is 5. A subagent stops at the limit, so that the context of each subagent stays short and a failed subagent leaves few claimed tasks. Start one subagent for each 5 open tasks, and at most eight at a time.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. A task stays claimed or judging while its subagent holds the lease. If `atlas_progress` still shows such tasks after every subagent finished, a subagent left them. Another subagent can claim them when the lease ends, which the server setting `lease` decides. Tell the user, and start subagents for them then.
 5. A refused submission uses one attempt. After the attempt limit the task fails. Planning does not repeat a failed task. Report it and do not retry it yourself.
