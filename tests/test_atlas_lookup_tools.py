@@ -753,6 +753,33 @@ def test_long_trace_is_cut_and_says_where_to_continue(call_tool: ToolCaller, tmp
     ]
 
 
+def test_trace_bound_follows_the_settings(data_dir: Path, tmp_path: Path) -> None:
+    """
+    Arrange: a column at the end of a chain of 5 copies, and a server whose traces list at most 3 steps.
+    Act: trace the column upstream.
+    Assert: the nearest 3 steps are shown, then a line says how many were cut.
+    """
+    AtlasFiles(tmp_path).claims.append(WriterName("test"), chain(5))
+    settings = ServerSettings(
+        data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", atlas=AtlasSettings(listed_steps=3)
+    )
+
+    async def trace() -> CallToolResult:
+        async with Client(build_server(settings)) as client:
+            return await client.call_tool(
+                "atlas_upstream", {"atlas_dir": str(tmp_path), "key": "field:dw/work/chain/f5"}
+            )
+
+    match asyncio.run(trace()).content:
+        case [TextContent(text=text)]:
+            lines = text.splitlines()
+        case other:
+            pytest.fail(f"expected one text, got {other}")
+
+    assert [line.split(":")[0] for line in lines[:3]] == ["step 1", "step 2", "step 3"]
+    assert lines[3].startswith("(2 more lines cut.")
+
+
 def test_find_matches_a_description(call_tool: ToolCaller, atlas: Path) -> None:
     """
     Arrange: a column whose description holds words that no name holds.

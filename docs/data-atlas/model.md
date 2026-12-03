@@ -221,6 +221,13 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 | `max_attempts` | 3 | Refusals after which a task fails. |
 | `listed_keys` | 40 | The most keys in a claim-task result. |
 | `listed_problems` | 20 | The most problems in a refusal. |
+| `listed_matches` | 50 | The most keys in an `atlas_find` result. |
+| `listed_facts` | 60 | The most lines of facts in an `atlas_about` or `atlas_rules` result. |
+| `listed_contents` | 200 | The most contained things in an `atlas_about` result. |
+| `listed_steps` | 40 | The most derivation lines in a trace. |
+| `listed_gaps` | 20 | The most gap lines in a trace. |
+| `query_rows` | 50 | The most rows of one SQL statement from an agent. |
+| `query_line_width` | 300 | The most characters of one row of an agent's SQL result before the row is cut. |
 | `query_time` | 10 seconds | The longest run of one SQL statement from an agent. |
 
 ## 11. Boundaries
@@ -303,7 +310,7 @@ All tools are in the `atlas` tool group of the shared server. Each tool takes `a
 | `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | lookup skill | The rules in force for a thing, with status, declaration and deciding scopes. |
-| `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most 50 rows and `query_time`. |
+| `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
 | `atlas_schema` | lookup skill, build skill | The index tables and the view, with their comments. |
 
 1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.

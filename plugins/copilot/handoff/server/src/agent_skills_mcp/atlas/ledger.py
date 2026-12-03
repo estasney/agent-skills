@@ -31,7 +31,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.sqlite import Insert, insert
 from sqlalchemy.orm import aliased
-from sqlalchemy.sql.dml import ReturningInsert
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
@@ -41,6 +40,27 @@ from agent_skills_mcp.atlas.submission import SourceUnit
 TaskId = NewType("TaskId", int)
 LeaseId = NewType("LeaseId", int)
 """Identifies one claim of a task by one worker. The worker submits with it, so a later claim of the task ends it."""
+
+type TaskSelect = Select[
+    int,
+    str,
+    str,
+    str,
+    int,
+    list[str],
+    str,
+    str,
+    int | None,
+    str | None,
+    str | None,
+    int | None,
+    int,
+    list[str] | None,
+    list[str] | None,
+]
+"""The columns of `TaskRow`, in its order."""
+
+type Task = PendingTask | ClaimedTask | JudgingTask | DoneTask | FailedTask | SupersededTask
 
 
 class TaskKind(StrEnum):
@@ -118,9 +138,6 @@ class SupersededTask:
     id: TaskId
     kind: TaskKind
     unit: SourceUnit
-
-
-type Task = PendingTask | ClaimedTask | JudgingTask | DoneTask | FailedTask | SupersededTask
 
 
 @dataclass(frozen=True)
@@ -381,10 +398,6 @@ def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[i
     return select(orm.Task.id).where(orm.Task.kind == kind, *conditions).order_by(orm.Task.id).limit(1)
 
 
-def insert_lease(task_id: TaskId) -> ReturningInsert[int]:
-    return insert(orm.Lease).values(task=task_id).returning(orm.Lease.id)
-
-
 def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) -> Update:
     """A judging task that is leased again starts its review again, so its claims to judge are cleared."""
     return (
@@ -399,26 +412,6 @@ def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) ->
             to_judge=None,
         )
     )
-
-
-type TaskSelect = Select[
-    int,
-    str,
-    str,
-    str,
-    int,
-    list[str],
-    str,
-    str,
-    int | None,
-    str | None,
-    str | None,
-    int | None,
-    int,
-    list[str] | None,
-    list[str] | None,
-]
-"""The columns of `TaskRow`, in its order."""
 
 
 def task_rows() -> TaskSelect:
@@ -440,14 +433,6 @@ def task_rows() -> TaskSelect:
         orm.Task.problems,
         orm.Task.to_judge,
     )
-
-
-def task_with_id(task_id: TaskId) -> TaskSelect:
-    return task_rows().where(orm.Task.id == task_id)
-
-
-def failed_tasks() -> TaskSelect:
-    return task_rows().where(orm.Task.state == TaskState.failed).order_by(orm.Task.id)
 
 
 def task_and_latest_lease(lease: LeaseId) -> Select[int, int | None]:
@@ -480,20 +465,6 @@ def supersede_other_revisions(document: str, revision: str) -> Update:
             orm.Task.state.in_([TaskState.pending, TaskState.claimed, TaskState.judging]),
         )
         .values(state=TaskState.superseded, to_judge=None)
-    )
-
-
-def task_counts() -> Select[str, str, int]:
-    return (
-        select(orm.Task.kind, orm.Task.state, func.count())
-        .group_by(orm.Task.kind, orm.Task.state)
-        .order_by(orm.Task.kind, orm.Task.state)
-    )
-
-
-def documents_matched(home: str, patterns: Iterable[str]) -> Select[str]:
-    return select(orm.SourceMatch.document).where(
-        orm.SourceMatch.home == home, orm.SourceMatch.pattern.in_(list(patterns))
     )
 
 
@@ -553,7 +524,9 @@ class LedgerTransaction:
         if found is None:
             return None
         task_id = TaskId(found)
-        lease = LeaseId(self.connection.execute(insert_lease(task_id)).scalar_one())
+        lease = LeaseId(
+            self.connection.execute(insert(orm.Lease).values(task=task_id).returning(orm.Lease.id)).scalar_one()
+        )
         self.connection.execute(lease_task(task_id, lease, worker, now))
         match self.task(task_id):
             case ClaimedTask() as claimed:
@@ -565,7 +538,7 @@ class LedgerTransaction:
 
     def task(self, task_id: TaskId) -> Task:
         """Raises `KeyError` for an id that the ledger does not hold."""
-        row = self.connection.execute(task_with_id(task_id)).one_or_none()
+        row = self.connection.execute(task_rows().where(orm.Task.id == task_id)).one_or_none()
         if row is None:
             raise KeyError(f"no task {task_id}")
         return stored_task(TaskRow.model_validate(row))
@@ -625,7 +598,13 @@ class LedgerTransaction:
         the new matches. So a call covers only documents that its own patterns found, and a call with another
         pattern never counts a document as gone.
         """
-        earlier = frozenset(self.connection.execute(documents_matched(home, found)).scalars())
+        earlier = frozenset(
+            self.connection.scalars(
+                select(orm.SourceMatch.document).where(
+                    orm.SourceMatch.home == home, orm.SourceMatch.pattern.in_(list(found))
+                )
+            )
+        )
         for pattern, documents in found.items():
             for document in documents:
                 self.connection.execute(insert_match(home, pattern, document))
@@ -634,10 +613,15 @@ class LedgerTransaction:
     def progress(self) -> Progress:
         counts = tuple(
             TaskCount(TaskKind(kind), TaskState(state), count)
-            for kind, state, count in self.connection.execute(task_counts())
+            for kind, state, count in self.connection.execute(
+                select(orm.Task.kind, orm.Task.state, func.count())
+                .group_by(orm.Task.kind, orm.Task.state)
+                .order_by(orm.Task.kind, orm.Task.state)
+            )
         )
         failed: list[FailedTask] = []
-        for row in self.connection.execute(failed_tasks()):
+        failed_rows = task_rows().where(orm.Task.state == TaskState.failed).order_by(orm.Task.id)
+        for row in self.connection.execute(failed_rows):
             match stored_task(TaskRow.model_validate(row)):
                 case FailedTask() as failed_task:
                     failed.append(failed_task)

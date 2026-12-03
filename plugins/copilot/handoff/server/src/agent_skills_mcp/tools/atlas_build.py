@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Annotated, assert_never
 
 from fastmcp.exceptions import ValidationError
@@ -50,32 +50,26 @@ from agent_skills_mcp.deps import (
     borrow_atlas_databases,
     borrow_server_settings,
 )
-from agent_skills_mcp.models.atlas import AtlasDir, parse_atlas_dir
+from agent_skills_mcp.models.atlas import (
+    AbsolutePath,
+    AgentName,
+    AtlasDir,
+    GlobPattern,
+    ModelName,
+    SubmittedTaskId,
+)
 from agent_skills_mcp.models.base import parse_slug as make_slug
 from agent_skills_mcp.models.names import Slug
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
+from agent_skills_mcp.tools.atlas_lookup import missing_atlas
 
 
-def parse_pattern(pattern: str) -> str:
-    parts = PurePosixPath(pattern).parts
-    if not parts or PurePosixPath(pattern).is_absolute() or ".." in parts:
-        raise ValueError("must be a glob pattern relative to the root, without '..'")
-    return pattern
-
-
-AbsolutePath = Annotated[Path, AfterValidator(parse_atlas_dir)]
-AgentName = Annotated[Slug, AfterValidator(make_slug), Field(description="Your agent name, such as atlas-extractor.")]
-ModelName = Annotated[Text, Field(description="The model you run on, such as haiku.")]
-SubmittedTaskId = Annotated[LeaseId, Field(description="The task id that your atlas_claim_task call printed.")]
-
-
-def missing_atlas(atlas_dir: Path) -> ToolResult:
-    return ToolResult(
-        content=f"{atlas_dir} is not a directory. Create the atlas directory and run `git init` in it, then call "
-        "the tool again.",
-        is_error=True,
-    )
+def opened_service(atlas_dir: Path, databases: AtlasDatabases, settings: AtlasSettings) -> AtlasService | ToolResult:
+    """The service on the database of the atlas directory, or the refusal of a directory that does not exist."""
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
+    return AtlasService(atlas_dir, databases.open(atlas_dir), settings)
 
 
 def problem_lines(problems: Sequence[str], limit: int) -> list[str]:
@@ -85,25 +79,6 @@ def problem_lines(problems: Sequence[str], limit: int) -> list[str]:
 
 def refused(problems: Sequence[str], limit: int) -> ToolResult:
     return ToolResult(content="\n".join(("Refused:", *problem_lines(problems, limit))), is_error=True)
-
-
-def refusal_result(outcome: Refusal | WrongTask | EndedLease, limit: int) -> ToolResult:
-    match outcome:
-        case Refusal(problems=problems, attempts_left=0):
-            head = "Refused, and the task failed. Go to the next task."
-        case Refusal(problems=problems, attempts_left=left):
-            head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
-        case WrongTask():
-            return ToolResult(content=wrong_task_text(outcome), is_error=True)
-        case EndedLease(lease=lease):
-            return ToolResult(
-                content=f"Task {lease} is no longer yours: its lease ended and another worker claimed it. "
-                "Claim the next task.",
-                is_error=True,
-            )
-        case _:
-            assert_never(outcome)
-    return ToolResult(content="\n".join((head, *problem_lines(problems, limit))), is_error=True)
 
 
 def wrong_task_text(wrong: WrongTask) -> str:
@@ -130,6 +105,25 @@ def wrong_task_text(wrong: WrongTask) -> str:
             )
         case _:
             assert_never(wrong.task)
+
+
+def refusal_result(outcome: Refusal | WrongTask | EndedLease, limit: int) -> ToolResult:
+    match outcome:
+        case Refusal(problems=problems, attempts_left=0):
+            head = "Refused, and the task failed. Go to the next task."
+        case Refusal(problems=problems, attempts_left=left):
+            head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
+        case WrongTask():
+            return ToolResult(content=wrong_task_text(outcome), is_error=True)
+        case EndedLease(lease=lease):
+            return ToolResult(
+                content=f"Task {lease} is no longer yours: its lease ended and another worker claimed it. "
+                "Claim the next task.",
+                is_error=True,
+            )
+        case _:
+            assert_never(outcome)
+    return ToolResult(content="\n".join((head, *problem_lines(problems, limit))), is_error=True)
 
 
 def dataset_line(dataset: NamedDataset) -> str:
@@ -185,6 +179,65 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
     )
 
 
+def findings_that_parse(findings: object) -> dict[int, Finding]:
+    """
+    The findings of a submission that parse on their own, by position. The validation of the whole call already
+    named the problems of the others.
+    """
+    try:
+        items = TypeAdapter(list[object]).validate_python(findings)
+    except PydanticValidationError:
+        return {}
+    parsed: dict[int, Finding] = {}
+    for position, item in enumerate(items):
+        try:
+            parsed[position] = Finding.model_validate(item)
+        except PydanticValidationError:
+            continue
+    return parsed
+
+
+def refuse_arguments(
+    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings, databases: AtlasDatabases
+) -> ToolResult:
+    limit = settings.atlas.listed_problems
+    try:
+        atlas_dir = TypeAdapter(AtlasDir).validate_python(arguments.get("atlas_dir"))
+        lease = TypeAdapter(LeaseId).validate_python(arguments.get("task_id"))
+    except PydanticValidationError:
+        # The problems already name the bad atlas_dir or task_id, or the tool takes no task.
+        return refused(problems, limit)
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            return refusal_result(
+                service.refuse(lease, problems, findings_that_parse(arguments.get("findings"))), limit
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+class SubmissionTool(FunctionTool):
+    """
+    A submission whose arguments do not parse never reaches the function. This tool still answers with one short
+    line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
+    """
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        try:
+            return await super().run(arguments)
+        except ValidationError as error:
+            match error.__cause__:
+                case PydanticValidationError() as cause:
+                    problems = validation_problems(cause)
+                case _:
+                    raise
+        with borrow_server_settings() as settings, borrow_atlas_databases() as databases:
+            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, databases)
+
+
+@SubmissionTool.from_function
 def atlas_declare(
     atlas_dir: AtlasDir,
     statements: Annotated[
@@ -203,9 +256,14 @@ def atlas_declare(
     descriptions, concept relations and rule scopes. Write each thing as its key, as the tools print it; in a
     name, write '%' as %25 and '/' as %2F. Returns the count of recorded claims, or the problems.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).declare(
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.declare(
         statements,
         Report(kind="report", origin=origin, content=content),
         Agent(kind="agent", name=agent, model=model),
@@ -238,15 +296,18 @@ def atlas_import_catalog(
     Returns the counts of new claims, definitions, definitions gone since the last import and planned extract
     tasks, or the bad lines.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
     try:
         content = rows_file.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         return ToolResult(content=f"Could not read {rows_file}: {error}", is_error=True)
-    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).import_catalog(
-        content, datetime.now(UTC)
-    )
+    result = service.import_catalog(content, datetime.now(UTC))
     match result:
         case CatalogImported(claims=claims, definitions=definitions, gone=gone, new_tasks=new_tasks):
             return ToolResult(
@@ -265,7 +326,7 @@ def atlas_add_sources(
     home: Annotated[HomeRef, Field(description="The key of a declared system or codebase, such as codebase:etl.")],
     root: Annotated[AbsolutePath, Field(description="Absolute path of the directory that holds its files.")],
     patterns: Annotated[
-        list[Annotated[str, AfterValidator(parse_pattern)]],
+        list[GlobPattern],
         Field(min_length=1, description="Glob patterns relative to the root, such as **/*.sql."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
@@ -277,12 +338,15 @@ def atlas_add_sources(
     of the same patterns and that is gone. Returns the counts of files, of skipped files that are not text, of
     gone files, and of new tasks.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
     try:
-        result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).add_sources(
-            home, root, patterns, datetime.now(UTC)
-        )
+        result = service.add_sources(home, root, patterns, datetime.now(UTC))
     except OSError as error:
         return ToolResult(content=f"Could not read the sources: {error}", is_error=True)
     match result:
@@ -310,9 +374,14 @@ def atlas_add_datasets(
     The claims on an earlier rendering that differs become stale. Returns the counts of datasets, of datasets
     gone since the last call, and of new tasks.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).add_datasets(system, datetime.now(UTC))
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.add_datasets(system, datetime.now(UTC))
     match result:
         case DatasetsAdded(datasets=datasets, gone=gone, new_tasks=new_tasks):
             return ToolResult(
@@ -334,9 +403,14 @@ def atlas_plan_reviews(
     Plan a review task for each unit whose lines unverified claims of agents or people cite. A unit is reviewed
     once, so the claims that its verifier adds stay unverified. Returns the count of new tasks.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    planned: ReviewsPlanned = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).plan_reviews()
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    planned: ReviewsPlanned = service.plan_reviews()
     unknown = f" {planned.unknown_units} cited passages have no unit in the ledger." if planned.unknown_units else ""
     return ToolResult(content=f"Planned {planned.new_tasks} review tasks.{unknown}")
 
@@ -348,14 +422,13 @@ def atlas_progress(
     databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """Return the task counts by kind and state, the failed tasks with their last problems, and claim counts by state."""
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    return ToolResult(
-        content=progress_text(
-            AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).progress(),
-            settings.atlas.listed_problems,
-        )
-    )
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            return ToolResult(content=progress_text(service.progress(), settings.atlas.listed_problems))
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @plain_tool
@@ -374,73 +447,20 @@ def atlas_claim_task(
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the
     rules in force for it. Or says that no task remains.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    assignment = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).claim_task(
-        kind, Agent(kind="agent", name=agent, model=model), datetime.now(UTC)
-    )
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    assignment = service.claim_task(kind, Agent(kind="agent", name=agent, model=model), datetime.now(UTC))
     if assignment is None:
         return ToolResult(content=f"No {kind} task remains.")
     return ToolResult(content=assignment_text(assignment))
 
 
-class SubmissionTool(FunctionTool):
-    """
-    A submission whose arguments do not parse never reaches the function. This tool still answers with one short
-    line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
-    """
-
-    async def run(self, arguments: dict[str, object]) -> ToolResult:
-        try:
-            return await super().run(arguments)
-        except ValidationError as error:
-            match error.__cause__:
-                case PydanticValidationError() as cause:
-                    problems = validation_problems(cause)
-                case _:
-                    raise
-        with borrow_server_settings() as settings, borrow_atlas_databases() as databases:
-            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, databases)
-
-
-def refuse_arguments(
-    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings, databases: AtlasDatabases
-) -> ToolResult:
-    limit = settings.atlas.listed_problems
-    try:
-        atlas_dir = TypeAdapter(AtlasDir).validate_python(arguments.get("atlas_dir"))
-        lease = TypeAdapter(LeaseId).validate_python(arguments.get("task_id"))
-    except PydanticValidationError:
-        # The problems already name the bad atlas_dir or task_id, or the tool takes no task.
-        return refused(problems, limit)
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    return refusal_result(
-        AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).refuse(
-            lease, problems, findings_that_parse(arguments.get("findings"))
-        ),
-        limit,
-    )
-
-
-def findings_that_parse(findings: object) -> dict[int, Finding]:
-    """
-    The findings of a submission that parse on their own, by position. The validation of the whole call already
-    named the problems of the others.
-    """
-    try:
-        items = TypeAdapter(list[object]).validate_python(findings)
-    except PydanticValidationError:
-        return {}
-    parsed: dict[int, Finding] = {}
-    for position, item in enumerate(items):
-        try:
-            parsed[position] = Finding.model_validate(item)
-        except PydanticValidationError:
-            continue
-    return parsed
-
-
+@SubmissionTool.from_function
 def atlas_submit_findings(
     atlas_dir: AtlasDir,
     task_id: SubmittedTaskId,
@@ -456,11 +476,14 @@ def atlas_submit_findings(
     as %25 and '/' as %2F. Returns the count of accepted claims, or the problems to correct. For a review task,
     the claims that the findings did not reproduce, which then need judgments, and your new claims with their ids.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    outcome = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).submit_findings(
-        task_id, findings, datetime.now(UTC)
-    )
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    outcome = service.submit_findings(task_id, findings, datetime.now(UTC))
     match outcome:
         case Extracted(claims=claims):
             return ToolResult(content=f"Accepted {claims} claims. Task done.")
@@ -484,6 +507,7 @@ def atlas_submit_findings(
             assert_never(outcome)
 
 
+@SubmissionTool.from_function
 def atlas_submit_judgments(
     atlas_dir: AtlasDir,
     task_id: SubmittedTaskId,
@@ -497,11 +521,14 @@ def atlas_submit_judgments(
     Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems.
     Refused if your lease ended and another worker claimed the task.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    outcome = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).submit_judgments(
-        task_id, judgments, datetime.now(UTC)
-    )
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    outcome = service.submit_judgments(task_id, judgments, datetime.now(UTC))
     match outcome:
         case JudgmentsRecorded(verdicts=verdicts):
             return ToolResult(content=f"Recorded {verdicts} verdicts. Task done.")
@@ -511,6 +538,7 @@ def atlas_submit_judgments(
             assert_never(outcome)
 
 
+@SubmissionTool.from_function
 def atlas_record_verdicts(
     atlas_dir: AtlasDir,
     judgments: Annotated[list[Judgment], Field(min_length=1, description="One judgment for each decided claim.")],
@@ -524,11 +552,14 @@ def atlas_record_verdicts(
     Record a person's decisions on claims of the atlas, such as contested ones. Any claim id is accepted, and a
     replacement may be any claim of the atlas. Returns the count of verdicts, or the problems.
     """
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).record_verdicts(
-        judgments, Person(kind="person", name=person), datetime.now(UTC)
-    )
+    match opened_service(atlas_dir, databases, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.record_verdicts(judgments, Person(kind="person", name=person), datetime.now(UTC))
     match result:
         case Judged(verdicts=verdicts):
             return ToolResult(content=f"Recorded {len(verdicts)} verdicts.")
@@ -539,14 +570,14 @@ def atlas_record_verdicts(
 
 
 ATLAS_BUILD_TOOLS: list[Tool] = [
-    SubmissionTool.from_function(atlas_declare),
+    atlas_declare,
     atlas_import_catalog,
     atlas_add_sources,
     atlas_add_datasets,
     atlas_plan_reviews,
     atlas_progress,
     atlas_claim_task,
-    SubmissionTool.from_function(atlas_submit_findings),
-    SubmissionTool.from_function(atlas_submit_judgments),
-    SubmissionTool.from_function(atlas_record_verdicts),
+    atlas_submit_findings,
+    atlas_submit_judgments,
+    atlas_record_verdicts,
 ]

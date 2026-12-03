@@ -9,6 +9,35 @@ from dataclasses import dataclass
 from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, MetaData, Table, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+views = MetaData()
+"""Views that a migration creates. Alembic does not compare them, because they are not in `Base.metadata`."""
+
+rule_in_scope = Table(
+    "rule_in_scope",
+    views,
+    Column("claim", Text, comment="The claim of the scope."),
+    Column("rule", Text),
+    Column("scope", Text, comment="The thing that the rule applies to."),
+    Column("status", Text, comment="'required' or 'holds'."),
+    comment=(
+        "Each scope of a rule on the thing it applies to. A scope on a system that names a field applies to each "
+        "dataset of the system that has a field of that name."
+    ),
+)
+
+
+@dataclass(frozen=True)
+class ColumnDescription:
+    name: str
+    comment: str | None
+
+
+@dataclass(frozen=True)
+class TableDescription:
+    name: str
+    comment: str | None
+    columns: tuple[ColumnDescription, ...]
+
 
 class Base(DeclarativeBase):
     metadata = MetaData(
@@ -50,7 +79,9 @@ class Claim(Derived):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     kind: Mapped[str] = mapped_column(Text, comment="The kind of the statement.")
-    state: Mapped[str] = mapped_column(
+    # Null only inside the transaction that adds the claim, until `index.refresh_state` works the state out. A
+    # reader, an agent's SQL included, never sees it.
+    state: Mapped[str | None] = mapped_column(
         Text,
         comment=(
             "unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a "
@@ -424,40 +455,10 @@ class SourceMatch(Base):
     document: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
-views = MetaData()
-"""Views that a migration creates. Alembic does not compare them, because they are not in `Base.metadata`."""
-
-rule_in_scope = Table(
-    "rule_in_scope",
-    views,
-    Column("claim", Text, comment="The claim of the scope."),
-    Column("rule", Text),
-    Column("scope", Text, comment="The thing that the rule applies to."),
-    Column("status", Text, comment="'required' or 'holds'."),
-    comment=(
-        "Each scope of a rule on the thing it applies to. A scope on a system that names a field applies to each "
-        "dataset of the system that has a field of that name."
-    ),
-)
-
-
 def derived_tables() -> list[Table]:
     """The tables of the index in the order of their foreign keys. Delete their rows in the reverse order."""
     derived = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Derived)}
     return [table for table in Base.metadata.sorted_tables if table in derived]
-
-
-@dataclass(frozen=True)
-class ColumnDescription:
-    name: str
-    comment: str | None
-
-
-@dataclass(frozen=True)
-class TableDescription:
-    name: str
-    comment: str | None
-    columns: tuple[ColumnDescription, ...]
 
 
 def describe_tables(tables: Iterable[Table]) -> list[TableDescription]:

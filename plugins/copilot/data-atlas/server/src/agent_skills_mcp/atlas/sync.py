@@ -145,6 +145,21 @@ def load_folder[R: BaseModel](
     return records
 
 
+def sync_index(connection: Connection, root: Path) -> None:
+    """Runs inside the caller's transaction, which must be an immediate transaction of the writer engine."""
+    files = AtlasFiles(root)
+    marks = stored_marks(connection)
+    if not marks or not marks_hold(root, marks):
+        clear_index(connection)
+        marks = {}
+    build_index(
+        connection,
+        load_folder(connection, root, files.claims, marks),
+        load_folder(connection, root, files.verdicts, marks),
+        load_folder(connection, root, files.readings, marks),
+    )
+
+
 def index_is_behind(connection: Connection, root: Path) -> bool:
     """
     True if a record file holds bytes after its mark, a loaded file changed or is gone, or a marked file is missing.
@@ -176,18 +191,3 @@ def load_new_records(database: AtlasDatabase, root: Path) -> None:
     if behind:
         with database.writer.begin() as connection:
             sync_index(connection, root)
-
-
-def sync_index(connection: Connection, root: Path) -> None:
-    """Runs inside the caller's transaction, which must be an immediate transaction of the writer engine."""
-    files = AtlasFiles(root)
-    marks = stored_marks(connection)
-    if not marks or not marks_hold(root, marks):
-        clear_index(connection)
-        marks = {}
-    build_index(
-        connection,
-        load_folder(connection, root, files.claims, marks),
-        load_folder(connection, root, files.verdicts, marks),
-        load_folder(connection, root, files.readings, marks),
-    )

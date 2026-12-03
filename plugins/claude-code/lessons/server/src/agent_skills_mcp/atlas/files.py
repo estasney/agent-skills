@@ -47,19 +47,6 @@ def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter:
     return records
 
 
-def work_directory(root: Path) -> Path:
-    """
-    The local state of an atlas: derived or private to this machine, so git ignores it. The atlas directory must
-    exist, so that a wrong path does not become a new atlas.
-    """
-    work = root / ".work"
-    work.mkdir(exist_ok=True)
-    ignore = work / ".gitignore"
-    if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
-    return work
-
-
 @dataclass(frozen=True)
 class RecordFolder[R: BaseModel]:
     """One kind of record. Each writer appends to its own file, so writers that run together never share a file."""

@@ -15,8 +15,6 @@ from sqlalchemy.pool import Pool
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import AtlasDatabases, time_bound
 
-RECORDED = "2026-12-01T09:00:00.000000+00:00"
-
 
 def atlas_dir(tmp_path: Path) -> Path:
     """A name with a space and a number sign, which a database URI must escape."""
@@ -104,6 +102,7 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
     is open.
     """
     root = atlas_dir(tmp_path)
+    recorded = "2026-12-01T09:00:00.000000+00:00"
     entered = threading.Event()
 
     with AtlasDatabases() as first, AtlasDatabases() as second:
@@ -112,10 +111,10 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
         def write() -> None:
             with other.writer.begin() as connection:
                 entered.set()
-                connection.execute(insert(orm.Reading).values(document="b", revision="r1", recorded=RECORDED))
+                connection.execute(insert(orm.Reading).values(document="b", revision="r1", recorded=recorded))
 
         with first.open(root).writer.begin() as connection:
-            connection.execute(insert(orm.Reading).values(document="a", revision="r1", recorded=RECORDED))
+            connection.execute(insert(orm.Reading).values(document="a", revision="r1", recorded=recorded))
             thread = threading.Thread(target=write)
             thread.start()
             entered_while_held = entered.wait(0.5)
@@ -254,13 +253,14 @@ def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Pa
         select count(*) from n join reading on reading.document = :document
     """
     root = atlas_dir(tmp_path)
+    recorded = "2026-12-01T09:00:00.000000+00:00"
 
     with AtlasDatabases() as databases:
         database = databases.open(root)
         with database.writer.begin() as connection:
             connection.execute(
                 insert(orm.Reading),
-                [{"document": "a", "revision": revision, "recorded": RECORDED} for revision in ("r1", "r2")],
+                [{"document": "a", "revision": revision, "recorded": recorded} for revision in ("r1", "r2")],
             )
         with database.reader.connect() as reader:
             count = reader.execute(text(sql), {"document": "a"}).scalar_one()

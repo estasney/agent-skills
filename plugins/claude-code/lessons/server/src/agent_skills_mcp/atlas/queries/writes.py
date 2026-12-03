@@ -52,7 +52,6 @@ def claim_insert(claim: Claim) -> Insert:
         .values(
             id=claim.id,
             kind=claim.statement.kind,
-            state="",
             producer_kind=claim.producer.kind,
             producer_name=claim.producer.name,
             evidence_kind=claim.evidence.kind,

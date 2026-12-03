@@ -18,7 +18,7 @@ from urllib.parse import quote
 from pydantic import AwareDatetime, BaseModel, ValidationError
 from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.base import ClaimId, ParsedSlug, WriterName, parse_writer_name
+from agent_skills_mcp.atlas.base import ClaimId, ParsedSlug, WriterName, parse_slug
 from agent_skills_mcp.atlas.catalog import Imported, RowsFile, parse_catalog
 from agent_skills_mcp.atlas.claims import (
     Agent,
@@ -307,8 +307,30 @@ def readings_of(
     ]
 
 
+def readings_with_tasks(
+    index: Connection, tasks: LedgerTransaction, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
+) -> list[Reading]:
+    """
+    One reading for each changed document, as `readings_of` makes it. The unfinished tasks of another revision of
+    each such document end as superseded, since their units no longer show the document.
+    """
+    readings = readings_of(index, changed, producer, recorded)
+    for reading in readings:
+        tasks.supersede(reading.document, reading.revision)
+    return readings
+
+
+def gone_count(readings: Iterable[Reading]) -> int:
+    gone = document_revision("")
+    return sum(reading.revision == gone for reading in readings)
+
+
 def unit_text(unit: SourceUnit) -> str:
     return "\n".join(unit.lines)
+
+
+def window_of(unit: SourceUnit) -> Window:
+    return Window(document=unit.document, revision=unit.revision, first_line=unit.first_line, last_line=unit.last_line)
 
 
 def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None:
@@ -341,15 +363,6 @@ def claims_of_unit(index: Connection, tasks: LedgerTransaction, unit: SourceUnit
             if (holding := holding_unit(found.claim, units)) is not None and window_of(holding) == here
         ),
     ]
-
-
-def gone_count(readings: Iterable[Reading]) -> int:
-    gone = document_revision("")
-    return sum(reading.revision == gone for reading in readings)
-
-
-def window_of(unit: SourceUnit) -> Window:
-    return Window(document=unit.document, revision=unit.revision, first_line=unit.first_line, last_line=unit.last_line)
 
 
 def reviewed_by_model(found: Found) -> bool:
@@ -418,19 +431,6 @@ def named_claims(judgments: Iterable[Judgment]) -> set[str]:
     return named
 
 
-def readings_with_tasks(
-    index: Connection, tasks: LedgerTransaction, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
-) -> list[Reading]:
-    """
-    One reading for each changed document, as `readings_of` makes it. The unfinished tasks of another revision of
-    each such document end as superseded, since their units no longer show the document.
-    """
-    readings = readings_of(index, changed, producer, recorded)
-    for reading in readings:
-        tasks.supersede(reading.document, reading.revision)
-    return readings
-
-
 def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease | None:
     try:
         return tasks.task_of_lease(lease)
@@ -486,7 +486,7 @@ class AtlasService:
             result = accept_declarations(statements, report, declared_keys(index), producer, now)
             match result:
                 case Accepted(claims=claims):
-                    self.append_and_load(index, parse_writer_name(producer.name), claims=claims)
+                    self.append_and_load(index, WriterName(parse_slug(producer.name)), claims=claims)
                 case Refused():
                     pass
                 case _:
@@ -544,7 +544,7 @@ class AtlasService:
             if rows_seen is not None:
                 seen[rows.document] = rows_seen
             readings = readings_with_tasks(index, tasks, changed_documents(current, seen), script, now)
-            writer = parse_writer_name(f"catalog-{system.system}")
+            writer = WriterName(parse_slug(f"catalog-{system.system}"))
             self.append_and_load(index, writer, readings=readings)
             # After the readings, so that a row that the new revision keeps holds its statement.
             new_claims = not_held(imported.claims, claims_of_document(index, rows.document), content)
@@ -592,7 +592,7 @@ class AtlasService:
                 seen.document: seen.revision for seen in documents_below(index, home_key) if seen.document in covered
             }
             readings = readings_with_tasks(index, tasks, changed_documents(texts, seen), script, now)
-            self.append_and_load(index, parse_writer_name(script.name), readings=readings)
+            self.append_and_load(index, WriterName(parse_slug(script.name)), readings=readings)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, home_key)
                 for document, text in texts.items()
@@ -619,7 +619,7 @@ class AtlasService:
             # A dataset key is `dataset:`, the system's name, `/` and the dataset's path.
             seen = {seen.document: seen.revision for seen in documents_below(index, f"dataset:{system.system}")}
             readings = readings_with_tasks(index, tasks, changed_documents(texts, seen), script, now)
-            self.append_and_load(index, parse_writer_name(script.name), readings=readings)
+            self.append_and_load(index, WriterName(parse_slug(script.name)), readings=readings)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, key)
                 for key, text in texts.items()
@@ -731,7 +731,7 @@ class AtlasService:
                     pass
                 case _:
                     assert_never(result)
-            writer = parse_writer_name(task.worker.name)
+            writer = WriterName(parse_slug(task.worker.name))
             match task.kind:
                 case TaskKind.extract:
                     new_claims = not_held(
@@ -789,7 +789,7 @@ class AtlasService:
                 case Refused(problems=problems):
                     return self.refusal(tasks, task, problems)
                 case Judged(verdicts=verdicts):
-                    self.append_and_load(index, parse_writer_name(task.worker.name), verdicts=verdicts)
+                    self.append_and_load(index, WriterName(parse_slug(task.worker.name)), verdicts=verdicts)
                     tasks.complete(task)
                     return JudgmentsRecorded(verdicts=len(verdicts))
                 case _:
@@ -801,7 +801,7 @@ class AtlasService:
             result = record_verdicts(judgments, held_claim_ids(index, named_claims(judgments)), person, now)
             match result:
                 case Judged(verdicts=verdicts):
-                    self.append_and_load(index, parse_writer_name(person.name), verdicts=verdicts)
+                    self.append_and_load(index, WriterName(parse_slug(person.name)), verdicts=verdicts)
                 case Refused():
                     pass
                 case _:

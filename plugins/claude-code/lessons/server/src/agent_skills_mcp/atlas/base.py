@@ -19,10 +19,6 @@ def parse_slug(value: str) -> Slug:
     return Slug(value)
 
 
-def parse_writer_name(value: str) -> WriterName:
-    return WriterName(parse_slug(value))
-
-
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Names = Annotated[tuple[Text, ...], Field(min_length=1)]
 ParsedSlug = Annotated[Slug, AfterValidator(parse_slug)]

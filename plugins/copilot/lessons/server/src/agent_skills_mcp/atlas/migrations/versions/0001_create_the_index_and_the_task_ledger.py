@@ -25,7 +25,7 @@ def upgrade() -> None:
         sa.Column(
             "state",
             sa.Text(),
-            nullable=False,
+            nullable=True,
             comment="unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a document that is not the revision of its latest reading, and that reading does not keep it. A rejected claim is never stale.",
         ),
         sa.Column("producer_kind", sa.Text(), nullable=False),

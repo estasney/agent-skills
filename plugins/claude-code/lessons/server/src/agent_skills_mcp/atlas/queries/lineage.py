@@ -9,6 +9,18 @@ from sqlalchemy import CTE, ColumnElement, Select, SQLColumnExpression, func, li
 from agent_skills_mcp.atlas import orm
 
 
+@dataclass(frozen=True)
+class RuleWalk:
+    """
+    The steps from a thing to everything whose rules can reach it. `containers` selects each reached thing that
+    is declared, with its container or None. `sources` selects pairs of a reached target and a source of a
+    derivation.
+    """
+
+    containers: Select[str, str | None]
+    sources: Select[str, str]
+
+
 def walk_from(keys: Sequence[str]) -> CTE:
     """
     The start of a recursive walk: the keys as rows of the column `key`. `json_each` takes the list as one bound
@@ -18,7 +30,7 @@ def walk_from(keys: Sequence[str]) -> CTE:
     return select(entry.c.value.label("key")).cte("reached", recursive=True)
 
 
-def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[str, str]:
+def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[str, str | None]:
     """The record and state of each derivation whose `joined` column holds a reached key."""
     return (
         select(orm.Claim.record, orm.Claim.state)
@@ -29,7 +41,7 @@ def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[
     )
 
 
-def upstream_select(keys: Sequence[str]) -> Select[str, str]:
+def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
     """
     Every derivation on a path from the things to where their data comes from. A field also follows the
     derivations of its dataset.
@@ -45,7 +57,7 @@ def upstream_select(keys: Sequence[str]) -> Select[str, str]:
     return derivation_claims(reached, orm.Derivation.target)
 
 
-def downstream_select(keys: Sequence[str]) -> Select[str, str]:
+def downstream_select(keys: Sequence[str]) -> Select[str, str | None]:
     """Every derivation on a path from the things to what is derived from them. A dataset includes its fields."""
     start = walk_from(keys)
     reached = start.union(
@@ -63,18 +75,6 @@ def citing_other_than(ignored_document: str | None) -> ColumnElement[bool]:
     if ignored_document is None:
         return true()
     return orm.Claim.document.is_distinct_from(ignored_document)
-
-
-@dataclass(frozen=True)
-class RuleWalk:
-    """
-    The steps from a thing to everything whose rules can reach it. `containers` selects each reached thing that
-    is declared, with its container or None. `sources` selects pairs of a reached target and a source of a
-    derivation.
-    """
-
-    containers: Select[str, str | None]
-    sources: Select[str, str]
 
 
 def rule_walk(key: str, ignored_document: str | None) -> RuleWalk:
@@ -101,7 +101,7 @@ def rule_walk(key: str, ignored_document: str | None) -> RuleWalk:
     )
 
 
-def rule_scopes_select(scopes: Sequence[str], ignored_document: str | None) -> Select[str, str, str, str]:
+def rule_scopes_select(scopes: Sequence[str], ignored_document: str | None) -> Select[str, str, str, str | None]:
     """The rule, scope, claim record and claim state of each rule scope on one of `scopes`."""
     view = orm.rule_in_scope
     return (

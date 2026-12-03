@@ -73,26 +73,9 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.sync import load_new_records
 from agent_skills_mcp.deps import GetAtlasDatabasesDep, GetServerSettingsDep
-from agent_skills_mcp.models.atlas import AtlasDir
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.models.atlas import AtlasDir, QueryParameters, ThingKey
+from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
-
-ThingKey = Annotated[
-    str,
-    Field(
-        min_length=1,
-        description="The key of one thing as atlas_find returns it: its kind, a colon and its path, "
-        "such as field:crm/public/customer/email.",
-    ),
-]
-
-QueryParameters = Annotated[
-    Mapping[str, str | int | float | bool | None],
-    Field(
-        default_factory=dict,
-        description='The value of each :name of the statement, by name, such as {"key": "dataset:shop/crm/customer"}.',
-    ),
-]
 
 
 class Direction(StrEnum):
@@ -422,7 +405,7 @@ def trace_gaps(index: Connection, steps: list[Step], reached: list[Ref], directi
     return [found for key in keys for found in live_claims_about(index, key) if stops_trace(found.claim.statement)]
 
 
-def trace_lines(index: Connection, key: str, direction: Direction) -> ToolResult:
+def trace_lines(index: Connection, key: str, direction: Direction, settings: AtlasSettings) -> ToolResult:
     start = declared_ref(index, key)
     if start is None:
         return unknown_key(key)
@@ -444,11 +427,20 @@ def trace_lines(index: Connection, key: str, direction: Direction) -> ToolResult
         [
             *bounded(
                 step_lines,
-                40,
+                settings.listed_steps,
                 f"Call atlas_{direction} with a thing from the last step shown to follow the trace further.",
             ),
-            *bounded(gap_lines, 20, "Call atlas_about with a thing of the trace to see its gaps."),
+            *bounded(gap_lines, settings.listed_gaps, "Call atlas_about with a thing of the trace to see its gaps."),
         ],
+    )
+
+
+def missing_atlas(atlas_dir: Path) -> ToolResult:
+    """The refusal of an atlas directory that does not exist, for the build tools and the lookup tools."""
+    return ToolResult(
+        content=f"{atlas_dir} is not a directory. Pass the atlas directory, which holds claims/, verdicts/ and "
+        "readings/. To start an atlas, create the directory and run `git init` in it, then call the tool again.",
+        is_error=True,
     )
 
 
@@ -458,10 +450,7 @@ def synced_atlas(atlas_dir: Path, databases: AtlasDatabases) -> AtlasDatabase | 
     empty atlas, so that each tool reads only an atlas with records.
     """
     if not atlas_dir.is_dir():
-        return ToolResult(
-            content=f"{atlas_dir} is not a directory. Pass the atlas directory, which holds claims/, verdicts/ and readings/.",
-            is_error=True,
-        )
+        return missing_atlas(atlas_dir)
     database = databases.open(atlas_dir)
     load_new_records(database, atlas_dir)
     with database.reader.connect() as index:
@@ -499,6 +488,7 @@ def atlas_find(
             description="Part of a name. Letter case is ignored, and a space, '_' and '-' match each other.",
         ),
     ],
+    settings: ServerSettings = GetServerSettingsDep,
     databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """Find the keys of things whose own name, or a name that a claim gives them, holds the text. Returns one key per line."""
@@ -507,13 +497,18 @@ def atlas_find(
         keys = find_things(index, text)
         if not keys:
             return ToolResult(content=f"No thing has a name that holds {text!r}. Try a shorter part or another name.")
-        return answer(index, bounded(plain(keys), 50, "Give a longer part of the name."))
+        return answer(index, bounded(plain(keys), settings.atlas.listed_matches, "Give a longer part of the name."))
 
     return look_up(atlas_dir, databases, read)
 
 
 @plain_tool
-def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
+def atlas_about(
+    atlas_dir: AtlasDir,
+    key: ThingKey,
+    settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
+) -> ToolResult:
     """
     List every claim about the thing with this key that is not rejected: declaration, names, descriptions, meanings,
     accesses, derivations, rule scopes and gaps, and for a dataset the relationships of its fields. Returns one line
@@ -536,7 +531,7 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
             *plain(["contains:"] if contained else []),
             *bounded(
                 plain(f"  {text}" for text in contained),
-                200,
+                settings.atlas.listed_contents,
                 "Select from the thing table with atlas_query where container = :container and a filter on name, "
                 f"with parameters {json.dumps({'container': key})}.",
             ),
@@ -546,7 +541,7 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
             [
                 *bounded(
                     facts(("", item) for item in found),
-                    60,
+                    settings.atlas.listed_facts,
                     "Select from the claim and mention tables with atlas_query to filter by kind, "
                     "with the key and the kind in parameters.",
                 ),
@@ -559,7 +554,12 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
 
 
 @plain_tool
-def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
+def atlas_upstream(
+    atlas_dir: AtlasDir,
+    key: ThingKey,
+    settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
+) -> ToolResult:
     """
     Trace where the data of a dataset or field key comes from; a field also follows the derivations of its dataset.
     Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
@@ -569,12 +569,15 @@ def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases
     identity is an unchanged copy or a rename, transformation and aggregation compute the value, and the other
     transformations only decide which rows or values pass.
     """
-    return look_up(atlas_dir, databases, lambda index: trace_lines(index, key, Direction.upstream))
+    return look_up(atlas_dir, databases, lambda index: trace_lines(index, key, Direction.upstream, settings.atlas))
 
 
 @plain_tool
 def atlas_downstream(
-    atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep
+    atlas_dir: AtlasDir,
+    key: ThingKey,
+    settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Trace what is derived from a dataset or field key; a dataset includes its fields.
@@ -585,11 +588,16 @@ def atlas_downstream(
     rename, transformation and aggregation compute the value, and the other transformations only decide which rows
     or values pass.
     """
-    return look_up(atlas_dir, databases, lambda index: trace_lines(index, key, Direction.downstream))
+    return look_up(atlas_dir, databases, lambda index: trace_lines(index, key, Direction.downstream, settings.atlas))
 
 
 @plain_tool
-def atlas_rules(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
+def atlas_rules(
+    atlas_dir: AtlasDir,
+    key: ThingKey,
+    settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
+) -> ToolResult:
     """
     List the rules in force for the thing with this key, from its own scopes, its containers and the things its data
     comes from. Returns per rule a line with its status (required: a query must apply it; holds: the data already
@@ -617,7 +625,9 @@ def atlas_rules(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
             )
         if not lines:
             return ToolResult(content=f"No rule reaches {key}.")
-        return answer(index, bounded(lines, 60, "Ask for a field or a dataset instead of a system."))
+        return answer(
+            index, bounded(lines, settings.atlas.listed_facts, "Ask for a field or a dataset instead of a system.")
+        )
 
     return look_up(atlas_dir, databases, read)
 
@@ -650,7 +660,7 @@ def atlas_query(
     bound = settings.atlas.query_time
     try:
         with database.reader.connect() as connection, time_bound(connection, bound):
-            result = query_read_only(connection, sql, parameters, 50)
+            result = query_read_only(connection, sql, parameters, settings.atlas.query_rows)
     except ValueError as error:
         return ToolResult(content=str(error), is_error=True)
     except TimeoutError:
@@ -665,7 +675,7 @@ def atlas_query(
             "and send one select statement. A double-quoted word is a name: put each value in parameters.",
             is_error=True,
         )
-    width = 300
+    width = settings.atlas.query_line_width
     rendered = query_lines(result)
     lines = [line if len(line) <= width else f"{line[:width]} …" for line in rendered]
     notes = [

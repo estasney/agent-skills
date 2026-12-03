@@ -29,8 +29,30 @@ from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import ConnectionPoolEntry, NullPool
 
-from agent_skills_mcp.atlas.files import work_directory
 from agent_skills_mcp.atlas.index import index_tables
+
+type Authorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
+
+
+@dataclass(frozen=True)
+class StoredSchema:
+    names: frozenset[str]
+    """The tables and views that the database holds."""
+    at_head: bool
+    """The database stands at the newest migration."""
+
+
+@dataclass(frozen=True)
+class AtlasDatabase:
+    """
+    `writer` serves the code that writes: each of its transactions is an immediate transaction, which serializes
+    writers. `reader` serves reads of the index, the lookups and SQL from an agent: each of its transactions reads
+    one snapshot without a write lock, and the database refuses on it every write and every read outside the
+    index tables and the view.
+    """
+
+    writer: Engine
+    reader: Engine
 
 
 def create_in_wal_mode(path: Path) -> None:
@@ -135,9 +157,6 @@ def driver_connection_of(connection: object) -> sqlite3.Connection:
             raise TypeError(f"expected a connection of the sqlite3 driver, got {type(connection).__name__}")
 
 
-type Authorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
-
-
 def read_authorizer(unreadable: frozenset[str]) -> Authorizer:
     """
     SQLite asks before it compiles each part of a statement. Only a select, a function call, a recursive common
@@ -221,14 +240,6 @@ def migration_config() -> Config:
     return config
 
 
-@dataclass(frozen=True)
-class StoredSchema:
-    names: frozenset[str]
-    """The tables and views that the database holds."""
-    at_head: bool
-    """The database stands at the newest migration."""
-
-
 def stored_schema(path: Path) -> StoredSchema:
     """
     Read on a connection of its own in read-only mode, which takes no lock that blocks a writer. A process that
@@ -258,17 +269,17 @@ def upgrade(engine: Engine) -> None:
         command.upgrade(config, "head")
 
 
-@dataclass(frozen=True)
-class AtlasDatabase:
+def work_directory(root: Path) -> Path:
     """
-    `writer` serves the code that writes: each of its transactions is an immediate transaction, which serializes
-    writers. `reader` serves reads of the index, the lookups and SQL from an agent: each of its transactions reads
-    one snapshot without a write lock, and the database refuses on it every write and every read outside the
-    index tables and the view.
+    The local state of an atlas: derived or private to this machine, so git ignores it. The atlas directory must
+    exist, so that a wrong path does not become a new atlas.
     """
-
-    writer: Engine
-    reader: Engine
+    work = root / ".work"
+    work.mkdir(exist_ok=True)
+    ignore = work / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="utf-8")
+    return work
 
 
 class AtlasDatabases:

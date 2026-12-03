@@ -34,7 +34,8 @@ class ToolGroup(StrEnum):
 class AtlasSettings(Model):
     """
     How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, how long
-    the lists in their results may be, and how long SQL from an agent may run.
+    the lists in the results of the build and lookup tools may be, and how long and how large the result of SQL
+    from an agent may be.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -48,6 +49,19 @@ class AtlasSettings(Model):
         default=40, description="The most keys of declared things that the result of a task claim lists."
     )
     listed_problems: PositiveInt = Field(default=20, description="The most problems that a refusal lists.")
+    listed_matches: PositiveInt = Field(default=50, description="The most keys that atlas_find lists.")
+    listed_facts: PositiveInt = Field(
+        default=60, description="The most lines of facts that atlas_about or atlas_rules lists for one thing."
+    )
+    listed_contents: PositiveInt = Field(
+        default=200, description="The most contained things, such as the fields of a dataset, that atlas_about lists."
+    )
+    listed_steps: PositiveInt = Field(default=40, description="The most derivation lines that a trace lists.")
+    listed_gaps: PositiveInt = Field(default=20, description="The most gap lines that a trace lists.")
+    query_rows: PositiveInt = Field(default=50, description="The most rows of one SQL statement of an agent.")
+    query_line_width: PositiveInt = Field(
+        default=300, description="The most characters of one row of an agent's SQL result before the row is cut."
+    )
     query_time: timedelta = Field(
         default=timedelta(seconds=10), gt=timedelta(0), description="How long one SQL statement of an agent may run."
     )

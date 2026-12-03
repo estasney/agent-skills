@@ -1,13 +1,16 @@
 """
 The derived index of an atlas: the claim states, and the queries that tools and the build answer from it. Every
 function runs on a connection that the caller owns, inside the caller's transaction.
+
+The functions come in four blocks: the claim states and the writes, the rules in force, the lookups, and SQL
+from an agent. The types of all four come first.
 """
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import StrEnum, nonmember
 
 from sqlalchemy import (
     ColumnElement,
@@ -29,7 +32,14 @@ from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
 from agent_skills_mcp.atlas.queries.writes import claim_insert, statement_deletes, statement_inserts, utc_text
 from agent_skills_mcp.atlas.refs import Ref, key_of
-from agent_skills_mcp.atlas.statements import RuleScope, RuleStatus, Transformation, declared_by, mentioned_by
+from agent_skills_mcp.atlas.statements import (
+    AccessMode,
+    RuleScope,
+    RuleStatus,
+    Transformation,
+    declared_by,
+    mentioned_by,
+)
 from agent_skills_mcp.atlas.submission import RuleExpression
 
 type SqlValue = int | float | str | bytes | None
@@ -44,6 +54,16 @@ class State(StrEnum):
     rejected = "rejected"
     contested = "contested"
     stale = "stale"
+
+    in_force_values = nonmember(frozenset({unverified, upheld, contested}))
+    """
+    The values of the states in force, for SQL. A claim in force holds its statement in the statement tables. A
+    rejected or stale claim does not.
+    """
+
+    @property
+    def in_force(self) -> bool:
+        return self in State.in_force_values
 
 
 @dataclass(frozen=True)
@@ -66,21 +86,17 @@ class RuleInForce:
 
 
 @dataclass(frozen=True)
-class Window:
-    """Numbered lines of one document at one revision."""
+class RuleGraph:
+    """
+    What the walk from the thing `key` reached. `containers` maps each reached thing to its container, and
+    `sources` each reached target to the sources of its derivations. `scopes` holds, for each rule, the claims of
+    its scopes by the thing in scope.
+    """
 
-    document: str
-    revision: str
-    first_line: int
-    last_line: int
-
-
-@dataclass(frozen=True)
-class DescribedField:
     key: str
-    data_types: tuple[str, ...]
-    names: tuple[str, ...]
-    descriptions: tuple[str, ...]
+    containers: Mapping[str, str]
+    sources: Mapping[str, Sequence[str]]
+    scopes: Mapping[str, Mapping[str, Sequence[Found]]]
 
 
 @dataclass(frozen=True)
@@ -94,6 +110,38 @@ class RuleInScope:
     status: RuleStatus
     expression: str | None
     own: bool
+
+
+@dataclass(frozen=True)
+class Window:
+    """Numbered lines of one document at one revision."""
+
+    document: str
+    revision: str
+    first_line: int
+    last_line: int
+
+
+@dataclass(frozen=True)
+class SeenDocument:
+    """A document that the atlas saw, with the revision of its latest reading."""
+
+    document: str
+    revision: str
+
+
+@dataclass(frozen=True)
+class Contained:
+    key: str
+    data_types: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DescribedField:
+    key: str
+    data_types: tuple[str, ...]
+    names: tuple[str, ...]
+    descriptions: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -119,14 +167,6 @@ class DescribedDataset:
 
 
 @dataclass(frozen=True)
-class SeenDocument:
-    """A document that the atlas saw, with the revision of its latest reading."""
-
-    document: str
-    revision: str
-
-
-@dataclass(frozen=True)
 class NamedDataset:
     """A dataset named in a text, with its fields named there and the rules in force for it."""
 
@@ -148,12 +188,6 @@ class NamedInText:
 
 
 @dataclass(frozen=True)
-class Contained:
-    key: str
-    data_types: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class QueryResult:
     columns: tuple[str, ...]
     rows: tuple[tuple[SqlValue, ...], ...]
@@ -170,12 +204,6 @@ def latest_reading(document: str) -> Select[int, str]:
     )
 
 
-def latest_revision(connection: Connection, document: str) -> str | None:
-    """The revision of the document's latest reading. None for a document that the atlas never saw."""
-    row = connection.execute(latest_reading(document)).one_or_none()
-    return None if row is None else row.revision
-
-
 def stale(connection: Connection, claim_id: str, document: str | None, revision: str | None) -> bool:
     """
     The latest reading of the cited document has another revision and does not keep the claim. A claim with a
@@ -188,6 +216,26 @@ def stale(connection: Connection, claim_id: str, document: str | None, revision:
         return False
     kept = select(orm.Kept.claim).where(orm.Kept.reading == latest.id, orm.Kept.claim == claim_id)
     return connection.scalar(kept) is None
+
+
+def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> None:
+    """A thing stays declared while another claim that declares it is neither rejected nor stale."""
+    other = connection.scalar(
+        select(orm.Claim.record)
+        .select_from(orm.Mention)
+        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+        .where(
+            orm.Mention.key == key_of(declared),
+            orm.Claim.kind == declared.kind,
+            orm.Claim.id != leaving,
+            orm.Claim.state.in_(State.in_force_values),
+        )
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+        .limit(1)
+    )
+    if other is not None:
+        for statement in statement_inserts(Claim.model_validate_json(other)):
+            connection.execute(statement)
 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
@@ -223,38 +271,18 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
             new = State.upheld
         case _:
             new = State.contested
-    # A claim that was just added has the empty state.
-    excluded = {State.rejected, State.stale, ""}
-    if old not in excluded and new in excluded:
+    # A claim that was just added has no state yet.
+    was_in_force = old is not None and State(old).in_force
+    if was_in_force and not new.in_force:
         for statement in statement_deletes(claim_id):
             connection.execute(statement)
         declared = declared_by(Claim.model_validate_json(record).statement)
         if declared is not None:
             restore_declaration(connection, declared, claim_id)
-    if old in excluded and new not in excluded:
+    if new.in_force and not was_in_force:
         for statement in statement_inserts(Claim.model_validate_json(record)):
             connection.execute(statement)
     connection.execute(update(orm.Claim).where(orm.Claim.id == claim_id).values(state=new))
-
-
-def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> None:
-    """A thing stays declared while another claim that declares it is neither rejected nor stale."""
-    other = connection.scalar(
-        select(orm.Claim.record)
-        .select_from(orm.Mention)
-        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
-        .where(
-            orm.Mention.key == key_of(declared),
-            orm.Claim.kind == declared.kind,
-            orm.Claim.id != leaving,
-            orm.Claim.state.in_((State.unverified, State.upheld, State.contested)),
-        )
-        .order_by(orm.Claim.recorded, orm.Claim.id)
-        .limit(1)
-    )
-    if other is not None:
-        for statement in statement_inserts(Claim.model_validate_json(other)):
-            connection.execute(statement)
 
 
 def subjects_of(claim: Claim) -> list[str]:
@@ -320,32 +348,72 @@ def build_index(
     add_readings(connection, readings)
 
 
-def read_found(rows: Iterable[tuple[str, str]]) -> list[Found]:
-    return [Found(claim=Claim.model_validate_json(record), state=State(state)) for record, state in rows]
+def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
+    """The thing, its container, the container of that, and so on."""
+    chain = [thing]
+    while chain[-1] in containers:
+        chain.append(containers[chain[-1]])
+    return chain
 
 
-def upstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
+def nearest_scopes(graph: RuleGraph, by_scope: Mapping[str, Sequence[Found]]) -> list[Found]:
     """
-    Every derivation on a path from the things to where their data comes from.
-
-    A field also follows the derivations of its dataset, because what filters or joins a dataset shapes each field.
+    The scopes of one rule that decide for `graph.key`. On each path from the thing through its sources, the first
+    thing whose container chain holds a scope decides, and the nearest container in that chain wins.
     """
-    return read_found(connection.execute(upstream_select(list(keys))))
+    nearest: list[Found] = []
+    seen = {graph.key}
+    pending = [graph.key]
+    while pending:
+        chain = container_chain(pending.pop(), graph.containers)
+        deciding = next((thing for thing in chain if thing in by_scope), None)
+        if deciding is not None:
+            nearest.extend(found for found in by_scope[deciding] if found not in nearest)
+            continue
+        unseen = list(
+            dict.fromkeys(source for thing in chain for source in graph.sources.get(thing, ()) if source not in seen)
+        )
+        seen.update(unseen)
+        pending.extend(unseen)
+    return nearest
 
 
-def downstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
-    """Every derivation on a path from the things to what is derived from them. A dataset includes its fields."""
-    return read_found(connection.execute(downstream_select(list(keys))))
+def scope_status(found: Found) -> RuleStatus:
+    match found.claim.statement:
+        case RuleScope(status=status):
+            return status
+        case other:
+            raise TypeError(f"expected a rule scope, got {other.kind}")
 
 
-def rules_in_force(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInForce]:
+def rules_reaching(graph: RuleGraph) -> list[RuleInForce]:
     """
-    The rules that reach a thing from itself, its containers and everything its data comes from.
+    The rules that reach `graph.key` from itself, its containers and everything its data comes from, ordered by
+    rule.
 
     A scope on a thing or on one of its containers decides for that thing, and the nearest one wins. Only where
     none exists do the sources of the thing and of its containers decide. A rule is required if it is required
     on any path, because one input that arrives unfiltered is enough.
+    """
+    own_chain = container_chain(graph.key, graph.containers)
+    in_force: list[RuleInForce] = []
+    for rule, by_scope in sorted(graph.scopes.items()):
+        nearest = nearest_scopes(graph, by_scope)
+        required = any(scope_status(found) is RuleStatus.required for found in nearest)
+        in_force.append(
+            RuleInForce(
+                rule=rule,
+                status=RuleStatus.required if required else RuleStatus.holds,
+                decided_by=tuple(nearest),
+                own=any(thing in by_scope for thing in own_chain),
+            )
+        )
+    return in_force
 
+
+def rules_in_force(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInForce]:
+    """
+    The rules in force for a thing, as `rules_reaching` works them out from the walk that the index holds.
     Derivations and scopes whose claims cite `ignored_document` do not count.
     """
     walk = rule_walk(key, ignored_document)
@@ -363,48 +431,7 @@ def rules_in_force(connection: Connection, key: str, ignored_document: str | Non
     scopes: defaultdict[str, defaultdict[str, list[Found]]] = defaultdict(lambda: defaultdict(list))
     for rule, scope, record, state in connection.execute(rule_scopes_select(sorted(reached), ignored_document)):
         scopes[rule][scope].append(Found(claim=Claim.model_validate_json(record), state=State(state)))
-
-    def with_containers(thing: str) -> list[str]:
-        chain = [thing]
-        while chain[-1] in containers:
-            chain.append(containers[chain[-1]])
-        return chain
-
-    def nearest_scopes(by_scope: dict[str, list[Found]]) -> list[Found]:
-        nearest: list[Found] = []
-        seen = {key}
-        pending = [key]
-        while pending:
-            chain = with_containers(pending.pop())
-            deciding = next((thing for thing in chain if thing in by_scope), None)
-            if deciding is not None:
-                nearest.extend(found for found in by_scope[deciding] if found not in nearest)
-                continue
-            unseen = list(dict.fromkeys(source for thing in chain for source in sources[thing] if source not in seen))
-            seen.update(unseen)
-            pending.extend(unseen)
-        return nearest
-
-    def status_of(found: Found) -> RuleStatus:
-        match found.claim.statement:
-            case RuleScope(status=status):
-                return status
-            case other:
-                raise TypeError(f"expected a rule scope, got {other.kind}")
-
-    in_force: list[RuleInForce] = []
-    for rule, by_scope in sorted(scopes.items()):
-        nearest = nearest_scopes(by_scope)
-        required = any(status_of(found) is RuleStatus.required for found in nearest)
-        in_force.append(
-            RuleInForce(
-                rule=rule,
-                status=RuleStatus.required if required else RuleStatus.holds,
-                decided_by=tuple(nearest),
-                own=any(thing in by_scope for thing in with_containers(key)),
-            )
-        )
-    return in_force
+    return rules_reaching(RuleGraph(key=key, containers=containers, sources=sources, scopes=scopes))
 
 
 def rules_in_scope(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInScope]:
@@ -434,6 +461,30 @@ def required_rules(connection: Connection, dataset_key: str) -> list[RuleExpress
         for rule in rules_in_scope(connection, dataset_key)
         if rule.status is RuleStatus.required and rule.own
     ]
+
+
+def read_found(rows: Iterable[tuple[str, str | None]]) -> list[Found]:
+    return [Found(claim=Claim.model_validate_json(record), state=State(state)) for record, state in rows]
+
+
+def latest_revision(connection: Connection, document: str) -> str | None:
+    """The revision of the document's latest reading. None for a document that the atlas never saw."""
+    row = connection.execute(latest_reading(document)).one_or_none()
+    return None if row is None else row.revision
+
+
+def upstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
+    """
+    Every derivation on a path from the things to where their data comes from.
+
+    A field also follows the derivations of its dataset, because what filters or joins a dataset shapes each field.
+    """
+    return read_found(connection.execute(upstream_select(list(keys))))
+
+
+def downstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
+    """Every derivation on a path from the things to what is derived from them. A dataset includes its fields."""
+    return read_found(connection.execute(downstream_select(list(keys))))
 
 
 def words_of(text: str) -> list[str]:
@@ -560,7 +611,7 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
             orm.Claim,
             (orm.Claim.id == orm.Mention.claim)
             & (orm.Claim.kind == orm.Thing.kind)
-            & orm.Claim.state.in_((State.unverified, State.upheld, State.contested)),
+            & orm.Claim.state.in_(State.in_force_values),
         )
         .where(orm.Thing.container == key)
         .order_by(orm.Thing.key, orm.Claim.recorded, orm.Claim.id)
@@ -703,7 +754,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
             orm.Thing.container == key,
             orm.Thing.kind == "field",
             orm.Claim.kind == "field",
-            orm.Claim.state.in_((State.unverified, State.upheld, State.contested)),
+            orm.Claim.state.in_(State.in_force_values),
             not_from_rendering,
         )
         .order_by(orm.Thing.key, orm.Claim.recorded, orm.Claim.id)
@@ -735,7 +786,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         .distinct()
         .join(orm.Claim, orm.Claim.id == orm.Access.claim)
         .where(
-            orm.Access.mode == "write",
+            orm.Access.mode == AccessMode.write,
             not_from_rendering,
             or_(orm.Access.asset == key, orm.Access.asset.in_(fields_of_dataset)),
         )
@@ -748,14 +799,10 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         .where(orm.Derivation.target == key, not_from_rendering)
         .order_by(orm.Derivation.source, orm.Derivation.transformation, orm.Derivation.expression)
     )
-
-    def unique(texts: list[str]) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(texts))
-
     return DescribedDataset(
         key=key,
-        names=unique(names[key]),
-        descriptions=unique(descriptions[key]),
+        names=tuple(dict.fromkeys(names[key])),
+        descriptions=tuple(dict.fromkeys(descriptions[key])),
         writers=tuple(writers),
         sources=tuple(
             DatasetSource(source=source, transformation=Transformation(transformation), expression=expression)
@@ -765,9 +812,9 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         fields=tuple(
             DescribedField(
                 key=field,
-                data_types=unique(types),
-                names=unique(names[field]),
-                descriptions=unique(descriptions[field]),
+                data_types=tuple(dict.fromkeys(types)),
+                names=tuple(dict.fromkeys(names[field])),
+                descriptions=tuple(dict.fromkeys(descriptions[field])),
             )
             for field, types in data_types.items()
         ),

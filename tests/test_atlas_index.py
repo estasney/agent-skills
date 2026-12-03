@@ -23,6 +23,8 @@ from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases, time_bound
 from agent_skills_mcp.atlas.index import (
     Found,
     NamedDataset,
+    RuleGraph,
+    RuleInForce,
     RuleInScope,
     SeenDocument,
     State,
@@ -44,6 +46,7 @@ from agent_skills_mcp.atlas.index import (
     query_read_only,
     required_rules,
     rules_in_force,
+    rules_reaching,
     things_named_in,
     unverified_by_models,
     upstream_of,
@@ -52,7 +55,7 @@ from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_lines, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
-from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
+from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, rule_scope, system
 
 
 def recorded() -> datetime:
@@ -975,6 +978,91 @@ def test_required_rules_leave_out_a_rule_that_only_reaches_through_sources(
     assert in_force == [("rule:live", RuleStatus.required, False)]
     assert required_on_copy == []
     assert required_on_source == [RuleExpression(rule="rule:live", expression="live")]
+
+
+def upheld_scope(scope: Payload, status: str) -> Found:
+    return Found(claim=claim(rule_scope("live", scope, status)), state=State.upheld)
+
+
+def test_scope_on_a_container_decides_before_a_source() -> None:
+    """
+    Arrange: a field whose dataset has a scope where the rule holds, and a source of the dataset that requires it.
+    Act: work out the rules that reach the field.
+    Assert: the scope on the dataset decides, and the rule is the field's own.
+    """
+    holds = upheld_scope(dataset("dw", "sales", "customers"), "holds")
+    required = upheld_scope(dataset("crm", "public", "customer"), "required")
+    graph = RuleGraph(
+        key="field:dw/sales/customers/region",
+        containers={
+            "field:dw/sales/customers/region": "dataset:dw/sales/customers",
+            "dataset:dw/sales/customers": "system:dw",
+        },
+        sources={"dataset:dw/sales/customers": ["dataset:crm/public/customer"]},
+        scopes={"rule:live": {"dataset:dw/sales/customers": [holds], "dataset:crm/public/customer": [required]}},
+    )
+
+    rules = rules_reaching(graph)
+
+    assert rules == [RuleInForce(rule="rule:live", status=RuleStatus.holds, decided_by=(holds,), own=True)]
+
+
+def test_nearest_scope_in_the_container_chain_decides() -> None:
+    """
+    Arrange: a field with a scope where the rule holds, in a dataset with a scope that requires the rule.
+    Act: work out the rules that reach the field.
+    Assert: the scope on the field decides.
+    """
+    holds = upheld_scope(field("dw", "sales", "customers", "region"), "holds")
+    required = upheld_scope(dataset("dw", "sales", "customers"), "required")
+    graph = RuleGraph(
+        key="field:dw/sales/customers/region",
+        containers={"field:dw/sales/customers/region": "dataset:dw/sales/customers"},
+        sources={},
+        scopes={"rule:live": {"field:dw/sales/customers/region": [holds], "dataset:dw/sales/customers": [required]}},
+    )
+
+    rules = rules_reaching(graph)
+
+    assert rules == [RuleInForce(rule="rule:live", status=RuleStatus.holds, decided_by=(holds,), own=True)]
+
+
+def test_rule_that_one_source_requires_is_required() -> None:
+    """
+    Arrange: a dataset with two sources and no scope of its own: the rule holds on one source and is required on
+    the other.
+    Act: work out the rules that reach the dataset.
+    Assert: the rule is required, both scopes decide, and the rule is not the dataset's own.
+    """
+    holds = upheld_scope(dataset("crm", "public", "customer"), "holds")
+    required = upheld_scope(dataset("erp", "main", "clients"), "required")
+    graph = RuleGraph(
+        key="dataset:dw/sales/customers",
+        containers={},
+        sources={"dataset:dw/sales/customers": ["dataset:crm/public/customer", "dataset:erp/main/clients"]},
+        scopes={"rule:live": {"dataset:crm/public/customer": [holds], "dataset:erp/main/clients": [required]}},
+    )
+
+    [rule_in_force] = rules_reaching(graph)
+
+    assert (rule_in_force.rule, rule_in_force.status, rule_in_force.own) == ("rule:live", RuleStatus.required, False)
+    assert sorted(found.claim.id for found in rule_in_force.decided_by) == sorted([holds.claim.id, required.claim.id])
+
+
+def test_thing_without_scopes_has_no_rules() -> None:
+    """
+    Arrange: a dataset with a source, and no scope of any rule.
+    Act: work out the rules that reach the dataset.
+    Assert: no rule.
+    """
+    graph = RuleGraph(
+        key="dataset:dw/sales/customers",
+        containers={},
+        sources={"dataset:dw/sales/customers": ["dataset:crm/public/customer"]},
+        scopes={},
+    )
+
+    assert rules_reaching(graph) == []
 
 
 def test_text_names_datasets_with_their_fields_and_rules(company: Connection) -> None:
