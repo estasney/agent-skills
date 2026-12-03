@@ -6,9 +6,10 @@ The domain model decides whether the atlas can answer the use cases. Every use c
 1. Objects: system, database, schema, relation (table, view, materialized view, external), column, routine, trigger, scheduled job.
 2. Systems are named by the organization's acronym.
 3. Each object gets a stable id on first sight. The id is separate from its address. A registry keeps each id's address history, so exports can emit current names with aliases.
-4. A rename keeps the id. Rename detection compares snapshots and needs confirmation.
-5. Claims refer to ids, so a rename does not break them.
-6. Tables that are copies of one schema across systems form a schema family, found by a script.
+4. Each registry entry names its parent object, so a column leads to its relation after a rename.
+5. A rename keeps the id. Rename detection compares snapshots and needs confirmation.
+6. Claims refer to ids, so a rename does not break them.
+7. Tables that are copies of one schema across systems form a schema family, found by a script.
 
 ## 2. Operational layer
 1. Service: a named unit the organization writes and supports, with its repositories. Stated by the user in the atlas configuration.
@@ -24,7 +25,7 @@ The domain model decides whether the atlas can answer the use cases. Every use c
 2. Each input carries OpenLineage transformation terms: type direct (identity, transformation, aggregation) or indirect (join, group by, filter, sort, window, conditional), and a masking flag.
 3. Relation lineage: inputs that affect every column of an output relation (filters and joins), stored once.
 4. A rename is an identity input. A column computed from part of another column is a transformation input. A column built from several columns has several direct inputs.
-5. Notice: on a narrowing step, with the rule, scope (rows or one column), original and resulting cardinality, partition key, ordering, and the upstream relation that still holds the un-narrowed data. A downstream step can absorb or override it.
+5. Notice: on a narrowing step, with the rule, scope (rows or one column), original and resulting cardinality, partition key, ordering, and the upstream relation that still holds the un-narrowed data. A downstream step can absorb or override it with a resolution record. Resolutions apply to notices and query conventions alike.
 6. Lineage gap: a column or relation whose inputs are unknown, with a reason (dynamic SQL, no source available, opaque process, parse failure). A person can close a gap with testimony.
 
 ## 4. Semantic layer
@@ -37,7 +38,7 @@ The domain model decides whether the atlas can answer the use cases. Every use c
 7. Grain: the entities one row of a relation stands for.
 8. Glossary term with SKOS labels and broader and narrower terms.
 9. Metric: a parsed expression over columns. Several definitions can coexist. The user marks the standard one.
-10. Query convention: queries on a relation must apply a predicate unless they ask otherwise. Kinds: soft delete, tenant, current effective date, test data exclusion, other. Scope: one relation, or every relation in a system with a named column. A step that applies the predicate absorbs it downstream.
+10. Query convention: queries on a relation must apply a predicate unless they ask otherwise. Kinds: soft delete, tenant, current effective date, test data exclusion, other. Scope: one relation with the columns its predicate reads, or every relation in a system with a named column. It applies downstream along lineage until a step filters on its columns or a resolution absorbs or overrides it.
 
 ## 5. Denotation
 1. A relation denotes an entity at a grain and a population.

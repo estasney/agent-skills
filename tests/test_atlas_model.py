@@ -123,7 +123,7 @@ def test_statement_parses_by_kind(rename: ColumnLineageStatement) -> None:
             {
                 "kind": "query_convention",
                 "convention": "soft_delete",
-                "scope": {"kind": "relation", "relation": "o-" + "1" * 16},
+                "scope": {"kind": "relation", "relation": "o-" + "1" * 16, "columns": ["o-" + "2" * 16]},
                 "predicate": "  ",
             },
             "at least 1",

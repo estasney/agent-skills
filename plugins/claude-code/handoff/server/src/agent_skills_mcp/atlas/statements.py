@@ -197,18 +197,21 @@ class NoticeStatement(AtlasModel):
     unnarrowed_source: ObjectId = Field(description="The upstream relation that still holds the rows the rule drops")
 
 
-class NoticeEffect(StrEnum):
+class ResolutionEffect(StrEnum):
     absorb = "absorb"
     override = "override"
 
 
-class NoticeResolutionStatement(AtlasModel):
-    """A downstream transformation ends a notice, by undoing its narrowing or replacing its rule."""
+class ResolutionStatement(AtlasModel):
+    """A downstream transformation ends a notice or a query convention for everything downstream of it.
 
-    kind: Literal["notice_resolution"] = "notice_resolution"
-    notice: ClaimId
-    relation: ObjectId
-    effect: NoticeEffect
+    It absorbs it by applying or undoing the rule, or overrides it by replacing the rule.
+    """
+
+    kind: Literal["resolution"] = "resolution"
+    resolves: ClaimId = Field(description="The notice or query convention claim")
+    relation: ObjectId = Field(description="The output relation of the resolving transformation")
+    effect: ResolutionEffect
     reason: Text
 
 
@@ -332,6 +335,9 @@ class ConventionKind(StrEnum):
 class RelationConventionScope(AtlasModel):
     kind: Literal["relation"] = "relation"
     relation: ObjectId
+    columns: tuple[ObjectId, ...] = Field(
+        min_length=1, description="Columns the predicate reads. A downstream filter on them absorbs the convention"
+    )
 
 
 class ColumnNameConventionScope(AtlasModel):
@@ -343,7 +349,10 @@ class ColumnNameConventionScope(AtlasModel):
 
 
 class QueryConventionStatement(AtlasModel):
-    """Queries must apply a predicate unless they ask otherwise, such as a soft delete filter."""
+    """Queries must apply a predicate unless they ask otherwise, such as a soft delete filter.
+
+    It applies downstream along lineage too, until a step filters on the predicate columns or a resolution ends it.
+    """
 
     kind: Literal["query_convention"] = "query_convention"
     convention: ConventionKind
@@ -448,7 +457,7 @@ type Statement = Annotated[
     | RelationLineageStatement
     | LineageGapStatement
     | NoticeStatement
-    | NoticeResolutionStatement
+    | ResolutionStatement
     | EntityStatement
     | AttributeStatement
     | EntityRelationshipStatement

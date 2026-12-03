@@ -86,4 +86,7 @@ class PhysicalObject(AtlasModel):
 
     id: ObjectId
     address: Address
+    parent: ObjectId | None = Field(
+        default=None, description="The object this one belongs to, such as a column's relation. Absent for a system"
+    )
     history: tuple[AddressChange, ...] = ()
