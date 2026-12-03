@@ -3,8 +3,9 @@ The database of an atlas directory: `.work/atlas.sqlite`, with the derived index
 ledger. Several server processes can open it at the same time.
 """
 
-# Not for SQL: the authorizer and the progress handler are hooks of the driver's connection, and SQLAlchemy has no
-# construct for them. This module takes the driver connection from SQLAlchemy and needs the driver's constants.
+# Not for SQL: the authorizer, the progress handler and the length limit belong to the driver's connection, and
+# SQLAlchemy has no construct for them. This module takes the driver connection from SQLAlchemy and needs the
+# driver's constants.
 import errno
 import re
 import sqlite3
@@ -43,8 +44,14 @@ def create_in_wal_mode(path: Path) -> None:
         return
     draft = path.with_name(f"{path.name}.{uuid4().hex}")
     engine = create_engine(URL.create("sqlite", database=str(draft)), poolclass=NullPool)
-    with engine.connect() as connection:
-        connection.execute(text("PRAGMA journal_mode=WAL"))
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("PRAGMA journal_mode=WAL"))
+    except OperationalError:
+        # Another process made the file first and removed this draft as a leftover while SQLite wrote it.
+        if not path.exists():
+            raise
+        return
     try:
         path.hardlink_to(draft)
     except FileExistsError:
@@ -83,23 +90,19 @@ def remove_leftover_drafts(path: Path) -> None:
             leftover.unlink(missing_ok=True)
 
 
-def set_writer_pragmas(dbapi_connection: DBAPIConnection, connection_record: ConnectionPoolEntry) -> None:
-    """
-    A full rebuild of a large atlas can hold the write lock for minutes, so a writer waits up to five minutes.
-    Foreign keys are off in SQLite until a connection turns them on.
-    """
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA busy_timeout=300000")
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.execute("PRAGMA synchronous=NORMAL")
-    cursor.close()
-
-
 def begin_immediate(connection: Connection) -> None:
     """
     SQLite takes the write lock of an immediate transaction at its start, so writers that run at the same time
     wait for each other instead of failing when a read transaction tries to become a write transaction.
+
+    Foreign keys are off in SQLite until a connection turns them on, and that pragma does nothing inside a
+    transaction. So the pragmas run before the first BEGIN of each driver connection: the driver runs outside a
+    transaction until this BEGIN, and `connection.info` lives as long as the driver connection.
     """
+    if "pragmas" not in connection.info:
+        connection.execute(text("PRAGMA foreign_keys=ON"))
+        connection.execute(text("PRAGMA synchronous=NORMAL"))
+        connection.info["pragmas"] = True
     connection.execute(text("BEGIN IMMEDIATE"))
 
 
@@ -112,9 +115,13 @@ def writer_engine(path: Path) -> Engine:
     """
     Every transaction of this engine is an immediate transaction. Following the SQLAlchemy documentation for
     SQLite transactions, the driver's own transaction control is off and the `begin` event emits the BEGIN.
+
+    A full rebuild of a large atlas can hold the write lock for minutes, so a writer waits up to five minutes. The
+    driver's `timeout` sets this wait when it opens the file, before any statement runs.
     """
-    engine = create_engine(URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None})
-    event.listen(engine, "connect", set_writer_pragmas)
+    engine = create_engine(
+        URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None, "timeout": 300}
+    )
     event.listen(engine, "begin", begin_immediate)
     return engine
 

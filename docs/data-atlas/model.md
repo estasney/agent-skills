@@ -149,7 +149,7 @@ The atlas directory is its own git repository.
 8. The engine is synchronous. The database file is made in WAL mode under a name of its own, a draft, and then gets its name by a hard link. The link fails if another process made the file first. WAL mode stays with the file.
     1. The atlas directory needs a file system with hard links. On another file system, opening a new atlas fails with an error that says so.
     2. A draft is needed only until the database file exists. A process whose draft is removed after that finds the file and uses it. So each open removes, once the database file exists, every draft and its journal files that a crash left.
-9. A connect listener of the writer engine sets a busy timeout of five minutes, foreign keys and normal synchronous mode.
+9. The writer engine passes the driver a `timeout` of five minutes, which sets the busy timeout when the driver opens the file, before any statement. Before the first `BEGIN IMMEDIATE` of each driver connection, the `begin` listener turns on foreign keys and sets normal synchronous mode with `text()`, because the foreign key pragma does nothing inside a transaction.
 10. Each database has two engines:
     1. The writer engine serves the code that writes. Each of its transactions is an immediate transaction. Writers of one atlas, also in different processes, run one after another.
     2. The reader engine serves the lookups and SQL from an agent. It opens the file in read-only mode and opens a new connection for each use. Each of its transactions is a deferred transaction. It reads one snapshot and takes no write lock.
@@ -303,13 +303,13 @@ All tools are in the `atlas` tool group of the shared server. Each tool takes `a
 | `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | lookup skill | The rules in force for a thing, with status, declaration and deciding scopes. |
-| `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view. At most 50 rows and `query_time`. |
+| `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view, with each value in `parameters` and named in the statement as `:name`. At most 50 rows and `query_time`. |
 | `atlas_schema` | lookup skill, build skill | The index tables and the view, with their comments. |
 
 1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
-4. SQL from an agent goes to the driver unchanged. A key holds a colon, and the agent writes it as a normal string literal.
+4. SQL from an agent runs inside `text()`. The agent names each value, such as a key, a claim state or a name pattern, as `:name` in the statement and gives it in `parameters`, so a value reaches the database only as a bound parameter. The tool refuses a name without a value and a value that the statement does not name, and lists every such problem in one answer.
 5. The lookup skill tells an agent not to use a stale claim as a fact.
 
 ## 15. Order of a build
@@ -330,12 +330,12 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 
 | Question | Statements | Tools |
 |---|---|---|
-| Which columns does a service need? | Access with mode `read` by processes whose home is the service's codebase. A class that maps columns reads each mapped field. | `atlas_about` on the codebase lists its processes. `atlas_query` on `access` joined with `thing`. |
+| Which columns does a service need? | Access with mode `read` by processes whose home is the service's codebase. A class that maps columns reads each mapped field. | `atlas_about` on the codebase lists its processes. `atlas_query` on `access` joined with `thing`, with the codebase key as a parameter, as in `where thing.container = :codebase`. |
 | Where does a column come from? | Derivation, followed toward the origin. A field also follows the dataset-level derivations of its dataset. | `atlas_upstream` |
 | Which process populates a table? | Access with mode `write`. The process of a derivation. | `atlas_about` on the dataset. |
 | Partial traces and renames? | Gap on the thing or process where a trace stops. Derivation with `identity` for a rename. An indirect transformation for a partial input. | `atlas_upstream`, `atlas_downstream` |
 | Which upstream systems are in use? | Derivation upstream of the datasets that the organization's processes write. Each key names its system. | `atlas_upstream`, `atlas_query` |
-| Which columns hold the same data under different names? | Meaning of each field to one concept. A `narrower` match with its restriction for a subset. | `atlas_query` on `meaning` by concept, `atlas_about` on the concept. |
+| Which columns hold the same data under different names? | Meaning of each field to one concept. A `narrower` match with its restriction for a subset. | `atlas_query` on `meaning` by concept, with the concept key as a parameter, as in `select asset, match from meaning where concept = :concept`. `atlas_about` on the concept. |
 | Which filters must a query apply? | Rule scope, propagated as section 13 describes. | `atlas_rules` |
 
 ## 17. Concerns
@@ -347,7 +347,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 6. Text fields that copy the source can differ in form: letter case, quotes, a data type spelling. The review comparison ignores whitespace and optional fields that only copy the source. A difference in a required text field sends a correct claim to judgment. In the rendering, two spellings of one data type show as two types.
 7. A reading keeps a claim when its quote occurs anywhere in the new text. A short quote can occur in another place of the document, after the cited lines changed. The claim then stays in force, and a stale claim comes back. A rejected statement is likewise not claimed again while its short quote occurs anywhere in the unit.
 8. A kept claim cites the lines of the revision where it was read. In the new revision, the quote can be on other lines.
-9. SQL from an agent runs without a parse. The driver gets the text unchanged. The authorizer limits what a statement can do, and the time bound stops a long statement. The authorizer allows every function that the driver offers.
+9. SQL from an agent runs inside `text()` without a parse of its grammar, and its values are bound parameters. The authorizer limits what a statement can do, and the time bound stops a long statement. The authorizer allows every function that the driver offers. Without a parse, the tool cannot refuse a value that an agent writes as a literal: `text()` reads a colon as the start of a name only after a character that is not a letter, a digit or `_`, so a literal such as `'system:shop'` passes unchanged. The skills teach parameters, and the agent's value stays inside the read-only bounds either way.
 10. The verifier's tier is set in its subagent definition. A harness can ignore that setting or map the top tier to a weaker model. The server cannot check this. The agent name and model that a worker passes are self-reported. The rule that a worker never reviews its own extraction, and the rule that a verifier never upholds its own claim, use these names.
 11. The person's name in `atlas_record_verdicts` is an argument. The tool does not verify it. A person's latest verdict overrides all verdicts of agents.
 12. A lookup syncs the index in an immediate transaction of the writer engine before it reads. While a build writes, the sync waits, up to the busy timeout. The read itself takes no write lock.

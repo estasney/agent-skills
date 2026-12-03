@@ -35,7 +35,7 @@ A state that a person decided names the person. Name the person when you use the
 5. For a question that these tools do not answer, call `atlas_schema` once, then `atlas_query`. Such questions include the same concept stored in several fields, and the processes of a codebase with the fields they read.
    1. `atlas_query` runs one select statement on the index tables and the view that `atlas_schema` lists. No other table is readable.
    2. A statement has a time limit. A statement that runs longer is stopped. Filter by key, and give a recursive common table expression a condition that ends it.
-   3. A key holds a colon. Write it as a normal string literal, such as `'system:shop'`.
+   3. Put each value, such as a key, a claim state or a name pattern, in `parameters`, and name it in the statement as `:name`, as in `select kind from thing where key = :key` with `parameters` `{"key": "system:shop"}`. Do not write a value into the statement.
 6. Write the SQL in the dialect of the system that holds the datasets. Spell names as the atlas spells them.
 
 ## Answer

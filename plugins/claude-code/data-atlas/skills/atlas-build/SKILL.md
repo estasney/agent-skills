@@ -49,7 +49,7 @@ A claim whose quoted text is still in the new source keeps its state and its ver
 
 ## Decisions of the user
 
-When the user decides a contested claim, or confirms or rejects a claim, call `atlas_record_verdicts` with one judgment for each claim and `person` set to the user's name. To list the contested claims, select them from the claim table with `atlas_query`.
+When the user decides a contested claim, or confirms or rejects a claim, call `atlas_record_verdicts` with one judgment for each claim and `person` set to the user's name. To list the contested claims, select them from the claim table with `atlas_query`, with the state as a parameter: `select id from claim where state = :state` with `parameters` `{"state": "contested"}`.
 
 ## Subagents
 

@@ -644,32 +644,34 @@ def test_claim_counts_hold_every_state(company: Connection) -> None:
 def test_read_only_query_reads_the_index_tables_and_the_view(company: Connection) -> None:
     """
     Arrange: an index with claims, and a rule scope on a table.
-    Act: join two index tables, and select from the view of rule scopes.
+    Act: join two index tables with a key as a parameter, and select from the view of rule scopes.
     Assert: both statements run and return the rows of the index.
     """
     joined = query_read_only(
         company,
-        "select count(*) from claim join mention on mention.claim = claim.id where mention.key = 'system:crm'",
+        "select count(*) from claim join mention on mention.claim = claim.id where mention.key = :key",
+        {"key": "system:crm"},
         10,
     )
-    scopes = query_read_only(company, "select scope, status from rule_in_scope order by scope", 10)
+    scopes = query_read_only(company, "select scope, status from rule_in_scope order by scope", {}, 10)
 
     assert joined.rows != ((0,),)
     assert ("dataset:dw/sales/customers", "holds") in scopes.rows
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "parameters"),
     [
-        pytest.param("delete from claim", id="delete"),
-        pytest.param("create table extra (x)", id="create"),
-        pytest.param("pragma user_version = 1", id="pragma"),
-        pytest.param("attach ':memory:' as extra", id="attach"),
-        pytest.param("select count(*) from task", id="ledger table"),
+        pytest.param("delete from claim", {}, id="delete"),
+        pytest.param("create table extra (x)", {}, id="create"),
+        pytest.param("pragma user_version = 1", {}, id="pragma"),
+        pytest.param("attach :path as extra", {"path": ":memory:"}, id="attach"),
+        pytest.param("select count(*) from task", {}, id="ledger table"),
+        pytest.param("delete from claim where id = :id", {"id": "x"}, id="delete with a parameter"),
     ],
 )
 def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
-    company_database: AtlasDatabase, company: Connection, sql: str
+    company_database: AtlasDatabase, company: Connection, sql: str, parameters: dict[str, str]
 ) -> None:
     """
     Arrange: an index with claims.
@@ -677,10 +679,20 @@ def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
     Assert: the database refuses it, and the claims are unchanged.
     """
     with pytest.raises(DatabaseError, match="not authorized"):
-        query_read_only(company, sql, 10)
+        query_read_only(company, sql, parameters, 10)
 
     with company_database.reader.connect() as connection:
         assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
+
+
+def test_read_only_query_runs_one_statement_only(company: Connection) -> None:
+    """
+    Arrange: an index with claims.
+    Act: send a select followed by a delete.
+    Assert: the driver refuses the second statement, so neither runs.
+    """
+    with pytest.raises(DatabaseError, match="one statement at a time"):
+        query_read_only(company, "select 1; delete from claim", {}, 10)
 
 
 def test_read_only_query_that_does_not_end_is_stopped(company: Connection) -> None:
@@ -692,22 +704,71 @@ def test_read_only_query_that_does_not_end_is_stopped(company: Connection) -> No
     sql = "with recursive n (x) as (select 1 union all select x + 1 from n) select count(*) from n"
 
     with pytest.raises(TimeoutError), time_bound(company, timedelta(milliseconds=100)):
-        query_read_only(company, sql, 10)
+        query_read_only(company, sql, {}, 10)
 
 
-def test_read_only_query_passes_a_key_literal_unchanged(company: Connection) -> None:
+def test_read_only_query_binds_a_key_and_a_pattern_with_colons(company: Connection) -> None:
     """
     Arrange: an index with keys that hold colons.
-    Act: select a key by a literal key and by a pattern in which a colon follows a percent sign.
-    Assert: the key is found, so no part of either literal was read as a bound parameter.
+    Act: select a key by the key and by a pattern in which a colon follows a percent sign, both as parameters.
+    Assert: the key is found.
     """
     result = query_read_only(
         company,
-        "select distinct key from mention where key = 'dataset:dw/sales/customers' and key like '%:dw/%'",
+        "select distinct key from mention where key = :key and key like :pattern",
+        {"key": "dataset:dw/sales/customers", "pattern": "%:dw/%"},
         10,
     )
 
     assert result.rows == (("dataset:dw/sales/customers",),)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param("x' or '1' = '1", id="quote and condition"),
+        pytest.param("x'; delete from claim; --", id="quote and second statement"),
+    ],
+)
+def test_read_only_query_reads_a_parameter_as_plain_data(
+    company_database: AtlasDatabase, company: Connection, value: str
+) -> None:
+    """
+    Arrange: an index with claims.
+    Act: select the claims with a key equal to a value that holds a quote and SQL, and select the value itself.
+    Assert: no claim matches, the value comes back unchanged, and the claims are unchanged.
+    """
+    matched = query_read_only(
+        company,
+        "select count(*) from claim join mention on mention.claim = claim.id where mention.key = :key",
+        {"key": value},
+        10,
+    )
+    echoed = query_read_only(company, "select :value", {"value": value}, 10)
+
+    assert matched.rows == ((0,),)
+    assert echoed.rows == ((value,),)
+    with company_database.reader.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
+
+
+def test_read_only_query_names_every_name_without_a_value_and_every_unused_value(company: Connection) -> None:
+    """
+    Arrange: an index with claims.
+    Act: send a statement with a key literal whose colon follows a quote, and a name without a value, with one
+    parameter that the statement does not name.
+    Assert: one error names both names of the statement and the unused parameter, and says how to pass a value.
+    """
+    sql = "select key from mention where key like ':crm/%' and claim = :claim"
+
+    with pytest.raises(ValueError, match="Put each value in parameters") as raised:
+        query_read_only(company, sql, {"kind": "dataset"}, 10)
+
+    assert str(raised.value).splitlines()[:3] == [
+        "The statement names :claim, and parameters holds no value for it.",
+        "The statement names :crm, and parameters holds no value for it.",
+        "parameters holds 'kind', which the statement does not name as :kind. Remove it, or name it.",
+    ]
 
 
 def test_read_only_query_returns_at_most_the_row_limit(company: Connection) -> None:
@@ -716,7 +777,7 @@ def test_read_only_query_returns_at_most_the_row_limit(company: Connection) -> N
     Act: select the claim states with a limit of two rows.
     Assert: two rows are rendered after the header, and a last line says that rows were left out.
     """
-    result = query_read_only(company, "select kind, state from claim order by id", 2)
+    result = query_read_only(company, "select kind, state from claim order by id", {}, 2)
 
     assert result.truncated
     assert len(query_lines(result)) == 4

@@ -52,12 +52,14 @@ def task_id_of(claimed: str) -> int:
         pytest.param("atlas_declare", 7_200, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
+        pytest.param("atlas_query", 1_200, id="query"),
     ],
 )
 def test_submission_tool_definition_stays_small(data_dir: Path, name: str, bound: int) -> None:
     """
     Arrange: the MCP server over an in-memory client.
-    Act: list the tools and measure the definition of one submission tool.
+    Act: list the tools and measure the definition of one submission tool, or of the query tool with its
+    parameters.
     Assert: the definition stays within its bound, because each agent that uses the tool pays for it on each start.
     """
     tool = listed_tools(data_dir)[name]

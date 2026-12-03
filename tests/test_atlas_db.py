@@ -1,5 +1,4 @@
 import errno
-import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -10,11 +9,11 @@ import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import URL, create_engine, event, func, insert, select, text
-from sqlalchemy.exc import DatabaseError, DBAPIError, OperationalError
+from sqlalchemy.exc import DatabaseError, DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import AtlasDatabases, driver_connection_of, time_bound
+from agent_skills_mcp.atlas.db import AtlasDatabases, time_bound
 
 RECORDED = "2026-12-01T09:00:00.000000+00:00"
 
@@ -155,31 +154,30 @@ def test_reader_refuses_statements_other_than_reads_of_the_index(tmp_path: Path,
         databases.open(atlas_dir(tmp_path)).reader.connect() as reader,
         pytest.raises(DatabaseError, match=r"not authorized|prohibited"),
     ):
-        reader.exec_driver_sql(sql)
+        reader.execute(text(sql))
 
 
 @pytest.mark.parametrize(
     "sql",
     [
-        pytest.param("attach '{target}' as copy", id="attach"),
-        pytest.param("vacuum into '{target}'", id="vacuum into"),
+        pytest.param("attach :target as copy", id="attach"),
+        pytest.param("vacuum into :target", id="vacuum into"),
     ],
 )
 def test_reader_creates_no_file(tmp_path: Path, sql: str) -> None:
     """
-    Arrange: an opened atlas database, and a path where no file exists.
-    Act: on the driver connection of the reader, outside a transaction, where SQLite would run the statement,
-    attach a database at that path, or copy the database to it.
+    Arrange: an opened atlas database, a path where no file exists, and a reader connection whose transaction a
+    `commit` ended, because SQLite runs neither statement inside a transaction.
+    Act: on that connection, attach a database at that path, or copy the database to it, with the path as a bound
+    parameter.
     Assert: the authorizer refuses the statement, and no file exists at the path.
     """
     target = tmp_path / "copy.db"
 
-    with (
-        AtlasDatabases() as databases,
-        databases.open(atlas_dir(tmp_path)).reader.connect() as reader,
-        pytest.raises(sqlite3.DatabaseError, match=r"not authorized|authorization denied"),
-    ):
-        driver_connection_of(reader.connection.driver_connection).execute(sql.format(target=target))
+    with AtlasDatabases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
+        reader.execute(text("commit"))
+        with pytest.raises(DatabaseError, match=r"not authorized|authorization denied"):
+            reader.execute(text(sql), {"target": str(target)})
 
     assert not target.exists()
 
@@ -196,9 +194,9 @@ def test_reader_refuses_a_value_longer_than_its_length_limit(tmp_path: Path) -> 
     with AtlasDatabases() as databases:
         database = databases.open(atlas_dir(tmp_path))
         with database.writer.begin() as writer:
-            built = writer.exec_driver_sql(sql).scalar_one()
+            built = writer.execute(text(sql)).scalar_one()
         with database.reader.connect() as reader, pytest.raises(DBAPIError, match="too big"):
-            reader.exec_driver_sql(sql).scalar_one()
+            reader.execute(text(sql)).scalar_one()
 
     assert built == 20_000_000
 
@@ -250,7 +248,7 @@ def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Pa
     """
     sql = """
         with recursive n (x) as (select 1 union all select x + 1 from n where x < 3)
-        select count(*) from n join reading on reading.document = 'a'
+        select count(*) from n join reading on reading.document = :document
     """
     root = atlas_dir(tmp_path)
 
@@ -262,7 +260,7 @@ def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Pa
                 [{"document": "a", "revision": revision, "recorded": RECORDED} for revision in ("r1", "r2")],
             )
         with database.reader.connect() as reader:
-            count = reader.exec_driver_sql(sql).scalar_one()
+            count = reader.execute(text(sql), {"document": "a"}).scalar_one()
 
     assert count == 6
 
@@ -278,7 +276,7 @@ def test_statement_that_runs_past_the_bound_is_interrupted(tmp_path: Path) -> No
     with AtlasDatabases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
         started = monotonic()
         with pytest.raises(TimeoutError), time_bound(reader, timedelta(milliseconds=100)):
-            reader.exec_driver_sql(sql).scalar_one()
+            reader.execute(text(sql)).scalar_one()
         elapsed = monotonic() - started
 
     assert elapsed < 5
@@ -428,3 +426,32 @@ def test_describe_tables_gives_comments() -> None:
     assert described.comment.startswith("Each scope of a rule")
     assert [column.name for column in described.columns] == ["claim", "rule", "scope", "status"]
     assert described.columns[3] == orm.ColumnDescription(name="status", comment="'required' or 'holds'.")
+
+
+def test_writer_connections_check_foreign_keys_and_wait_for_the_lock(tmp_path: Path) -> None:
+    """
+    Arrange: an opened atlas database, and two writer connections open at the same time, so that the pool gives
+    each its own driver connection.
+    Act: on each in turn, read the pragmas and insert a lease of a task that does not exist, then roll back.
+    Assert: each driver connection checks foreign keys, syncs at the normal level and waits five minutes for the
+    lock, and each refuses the lease.
+    """
+    pragmas = text("select * from pragma_foreign_keys, pragma_synchronous, pragma_busy_timeout")
+    read: list[tuple[object, ...]] = []
+    refused: list[str] = []
+
+    with AtlasDatabases() as databases:
+        writer = databases.open(atlas_dir(tmp_path)).writer
+        with writer.connect() as first, writer.connect() as second:
+            drivers = {id(first.connection.driver_connection), id(second.connection.driver_connection)}
+            for connection in (first, second):
+                read.append(tuple(connection.execute(pragmas).one()))
+                try:
+                    connection.execute(insert(orm.Lease).values(task=99))
+                except IntegrityError as error:
+                    refused.append(str(error.orig))
+                connection.rollback()
+
+    assert len(drivers) == 2
+    assert read == [(1, 1, 300_000)] * 2
+    assert refused == ["FOREIGN KEY constraint failed"] * 2

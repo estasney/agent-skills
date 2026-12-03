@@ -594,22 +594,67 @@ def test_missing_atlas_directory_is_refused_and_not_created(call_tool: ToolCalle
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "parameters"),
     [
-        "select nothing from nowhere",
-        "delete from claim",
-        "select count(*) from task",
-        "attach '/nonexistent/atlas.db' as e",
+        pytest.param("select nothing from nowhere", {}, id="no table"),
+        pytest.param("delete from claim where id = :id", {"id": "c1"}, id="write"),
+        pytest.param("select count(*) from task", {}, id="ledger table"),
+        pytest.param("attach :path as e", {"path": "/nonexistent/atlas.db"}, id="attach"),
+        pytest.param("pragma query_only = off", {}, id="pragma"),
+        pytest.param("select 1; select 2", {}, id="two statements"),
+        pytest.param("select length(zeroblob(20000000))", {}, id="value past the length limit"),
     ],
 )
-def test_sql_that_the_index_refuses_says_what_to_do(call_tool: ToolCaller, atlas: Path, sql: str) -> None:
+def test_sql_that_the_index_refuses_says_what_to_do(
+    call_tool: ToolCaller, atlas: Path, sql: str, parameters: dict[str, str]
+) -> None:
     """
     Arrange: an atlas.
-    Act: query it with SQL that names no table, that writes, that reads the task ledger, or that attaches a file.
+    Act: query it with SQL that names no table, that writes, that reads the task ledger, that attaches a file,
+    that sets a pragma, that holds two statements, or that builds a value longer than the length limit.
     Assert: the error says to read the schema.
     """
     with pytest.raises(ToolError, match="Call atlas_schema"):
-        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql})
+        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": parameters})
+
+
+def test_query_without_a_value_for_a_name_says_how_to_pass_it(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: an atlas.
+    Act: query it with a key pattern whose colon follows a percent sign, and with a parameter that the statement
+    does not name.
+    Assert: the error names the placeholder and the unused parameter, and shows a key passed as a parameter.
+    """
+    sql = "select key from thing where key like '%:dw/%'"
+
+    with pytest.raises(ToolError) as raised:
+        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": {"key": "dataset:dw/x"}})
+
+    assert str(raised.value).splitlines() == [
+        "The statement names :dw, and parameters holds no value for it.",
+        "parameters holds 'key', which the statement does not name as :key. Remove it, or name it.",
+        "Put each value in parameters and name it in the statement as :name, as in "
+        '`select kind from thing where key = :key` with parameters {"key": "dataset:shop/crm/customer"}. '
+        "A colon inside a quoted literal also starts a name, so such a literal goes into parameters too.",
+    ]
+
+
+def test_query_reads_a_parameter_as_plain_data(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: an atlas.
+    Act: select the things whose key equals a value with a quote and a second statement, then count the claims.
+    Assert: the first query matches nothing, and the claims are all still there.
+    """
+    base = {"atlas_dir": str(atlas)}
+    before = call_tool("atlas_query", {**base, "sql": "select count(*) from claim"})
+
+    matched = call_tool(
+        "atlas_query",
+        {**base, "sql": "select key from thing where key = :key", "parameters": {"key": "x'; delete from claim; --"}},
+    )
+
+    assert matched.splitlines() == ["key"]
+    assert call_tool("atlas_query", {**base, "sql": "select count(*) from claim"}) == before
 
 
 def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller, atlas: Path) -> None:
@@ -621,10 +666,10 @@ def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller,
     sql = """
         select access.process, access.asset, claim.state
         from access join claim on claim.id = access.claim
-        where access.mode = 'write' order by access.process
+        where access.mode = :mode order by access.process
     """
 
-    text = call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql})
+    text = call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": {"mode": "write"}})
 
     assert text.splitlines() == [
         "process | asset | state",

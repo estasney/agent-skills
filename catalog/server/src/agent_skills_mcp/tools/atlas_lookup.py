@@ -5,6 +5,7 @@ An agent that reads these results pays for each token, so a result has one line 
 result that is longer than its bound is cut with a line that says how to ask a narrower question.
 """
 
+import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -82,6 +83,14 @@ ThingKey = Annotated[
         min_length=1,
         description="The key of one thing as atlas_find returns it: its kind, a colon and its path, "
         "such as field:crm/public/customer/email.",
+    ),
+]
+
+QueryParameters = Annotated[
+    Mapping[str, str | int | float | bool | None],
+    Field(
+        default_factory=dict,
+        description='The value of each :name of the statement, by name, such as {"key": "dataset:shop/crm/customer"}.',
     ),
 ]
 
@@ -528,7 +537,8 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
             *bounded(
                 plain(f"  {text}" for text in contained),
                 200,
-                f"Select from the thing table with atlas_query where container = '{key}' and a filter on name.",
+                "Select from the thing table with atlas_query where container = :container and a filter on name, "
+                f"with parameters {json.dumps({'container': key})}.",
             ),
         ]
         return answer(
@@ -537,7 +547,8 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
                 *bounded(
                     facts(("", item) for item in found),
                     60,
-                    "Select from the claim and mention tables with atlas_query to filter by kind.",
+                    "Select from the claim and mention tables with atlas_query to filter by kind, "
+                    "with the key and the kind in parameters.",
                 ),
                 *contained_lines,
                 *plain([f"({rejected} rejected claims left out)"] if rejected else []),
@@ -614,13 +625,20 @@ def atlas_rules(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = 
 @plain_tool
 def atlas_query(
     atlas_dir: AtlasDir,
-    sql: Annotated[str, Field(description="One select statement in SQLite on the tables that atlas_schema lists.")],
+    sql: Annotated[
+        str,
+        Field(
+            description="One select statement in SQLite on the tables that atlas_schema lists. Name each value, "
+            "such as a key, a state or a name pattern, as :name, as in `where key = :key`."
+        ),
+    ],
+    parameters: QueryParameters,
     settings: ServerSettings = GetServerSettingsDep,
     databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
-    Run one select statement on the atlas index. Returns a header line and one line per row, at most 50 rows,
-    with values separated by ' | '. A statement that runs too long is stopped.
+    Run one select statement on the atlas index, with its values in parameters. Returns a header line and one line
+    per row, at most 50 rows, with values separated by ' | '. A statement that runs too long is stopped.
     """
     match synced_atlas(atlas_dir, databases):
         case ToolResult() as refusal:
@@ -632,7 +650,9 @@ def atlas_query(
     bound = settings.atlas.query_time
     try:
         with database.reader.connect() as connection, time_bound(connection, bound):
-            result = query_read_only(connection, sql, 50)
+            result = query_read_only(connection, sql, parameters, 50)
+    except ValueError as error:
+        return ToolResult(content=str(error), is_error=True)
     except TimeoutError:
         return ToolResult(
             content=f"The SQL ran longer than {bound.total_seconds():g} seconds and was stopped. Narrow the query "

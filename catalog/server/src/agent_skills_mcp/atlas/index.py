@@ -5,7 +5,7 @@ function runs on a connection that the caller owns, inside the caller's transact
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -18,6 +18,7 @@ from sqlalchemy import (
     insert,
     or_,
     select,
+    text,
     union,
     union_all,
     update,
@@ -32,6 +33,7 @@ from agent_skills_mcp.atlas.statements import RuleScope, RuleStatus, Transformat
 from agent_skills_mcp.atlas.submission import RuleExpression
 
 type SqlValue = int | float | str | bytes | None
+type SqlParameter = str | int | float | bool | None
 
 
 class State(StrEnum):
@@ -718,7 +720,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
     ):
         names[subject].append(name)
     descriptions: defaultdict[str, list[str]] = defaultdict(list)
-    for subject, text in connection.execute(
+    for subject, description in connection.execute(
         select(orm.Description.subject, orm.Description.text)
         .join(orm.Claim, orm.Claim.id == orm.Description.claim)
         .where(
@@ -727,7 +729,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         )
         .order_by(orm.Description.subject, orm.Description.text)
     ):
-        descriptions[subject].append(text)
+        descriptions[subject].append(description)
     writers = connection.scalars(
         select(orm.Access.process)
         .distinct()
@@ -801,14 +803,39 @@ def claim_counts(connection: Connection) -> dict[State, int]:
     return {state: counted.get(state.value, 0) for state in State}
 
 
-def query_read_only(connection: Connection, sql: str, row_limit: int) -> QueryResult:
+def query_read_only(
+    connection: Connection, sql: str, parameters: Mapping[str, SqlParameter], row_limit: int
+) -> QueryResult:
     """
-    One SQL statement from an agent, on a connection of the reader engine. The database refuses a statement other
-    than a read of the index with `sqlalchemy.exc.DatabaseError`. Rows after `row_limit` are not read.
+    One SQL statement from an agent, on a connection of the reader engine. The statement names each value as
+    `:name`, and `parameters` holds the values, which reach the database only as bound parameters. A name without
+    a value, or a value that the statement does not name, raises `ValueError` with one line per problem. The
+    database refuses a statement other than a read of the index with `sqlalchemy.exc.DatabaseError`. Rows after
+    `row_limit` are not read.
     """
-    # The driver gets the agent's text unchanged. text() would read ':name' as a bound parameter, also inside a
-    # string literal such as '%:crm/%', and fail for want of a value.
-    result = connection.exec_driver_sql(sql)
+    statement = text(sql)
+    named = set(statement.compile().params)
+    without_value = sorted(named - parameters.keys())
+    problems = [
+        *(f"The statement names :{name}, and parameters holds no value for it." for name in without_value),
+        *(
+            f"parameters holds {name!r}, which the statement does not name as :{name}. Remove it, or name it."
+            for name in sorted(parameters.keys() - named)
+        ),
+        *(
+            [
+                "Put each value in parameters and name it in the statement as :name, as in "
+                "`select kind from thing where key = :key` with parameters "
+                '{"key": "dataset:shop/crm/customer"}. A colon inside a quoted literal also starts a name, '
+                "so such a literal goes into parameters too."
+            ]
+            if without_value
+            else []
+        ),
+    ]
+    if problems:
+        raise ValueError("\n".join(problems))
+    result = connection.execute(statement, parameters)
     if not result.returns_rows:
         return QueryResult(columns=(), rows=(), truncated=False)
     try:
