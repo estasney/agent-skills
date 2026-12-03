@@ -29,11 +29,8 @@ def utc_text(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def claim_insert(claim: Claim) -> Insert:
-    """
-    Adds the claim without a state, so that the caller works the state out. A claim whose id is stored is the same
-    statement on the same evidence, and the insert skips it: its row count is then 0.
-    """
+def build_claim_insert(claim: Claim) -> Insert:
+    """Insert without a state. A stored id is skipped, with row count 0."""
     match claim.evidence:
         case Passage(document=document, revision=revision, first_line=first_line, last_line=last_line):
             pass

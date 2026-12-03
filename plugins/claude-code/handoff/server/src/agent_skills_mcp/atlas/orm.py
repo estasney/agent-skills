@@ -58,23 +58,19 @@ class Claim(Derived):
         Index("claim_document", "document", "revision"),
         {
             "sqlite_strict": True,
-            "comment": (
-                "Every claim, with its state. A thing is known by its key, such as 'field:crm/public/customer/email'. "
-                "Times are UTC in ISO 8601."
-            ),
+            "comment": "Every claim and its state. Keys look like 'field:crm/public/customer/email'. Times are UTC ISO 8601.",
         },
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text, comment="The kind of the statement.")
+    kind: Mapped[str] = mapped_column(Text, comment="Statement kind.")
     # Null only inside the transaction that adds the claim, until `index.refresh_state` works the state out. A
     # reader, an agent's SQL included, never sees it.
     state: Mapped[str | None] = mapped_column(
         Text,
         comment=(
-            "unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a "
-            "document that is not the revision of its latest reading, and that reading does not keep it. A rejected "
-            "claim is never stale."
+            "unverified, upheld, rejected, contested or stale. Stale: cites a revision other than the latest "
+            "reading's, and that reading does not keep it. Rejected is never stale."
         ),
     )
     producer_kind: Mapped[str] = mapped_column(Text)
@@ -87,7 +83,7 @@ class Claim(Derived):
     first_line: Mapped[int | None] = mapped_column(Integer)
     last_line: Mapped[int | None] = mapped_column(Integer)
     recorded: Mapped[str] = mapped_column(Text)
-    record: Mapped[str] = mapped_column(Text, comment="The whole claim as JSON.")
+    record: Mapped[str] = mapped_column(Text, comment="The claim as JSON.")
 
 
 class Mention(Derived):
@@ -96,10 +92,7 @@ class Mention(Derived):
         Index("mention_key", "key"),
         {
             "sqlite_strict": True,
-            "comment": (
-                "Each thing that a claim is about, for claims in every state. "
-                "A declaration is about the thing it declares."
-            ),
+            "comment": "Each thing a claim is about, in any state. A declaration is about its thing.",
         },
     )
 
@@ -114,14 +107,11 @@ class Reading(Derived):
         Index("reading_document", "document", "recorded"),
         {
             "sqlite_strict": True,
-            "comment": (
-                "The atlas saw the document at the revision at the time recorded. The latest reading of a document "
-                "decides which revision its claims must cite."
-            ),
+            "comment": "A revision of a document seen at a time. The latest reading sets the revision claims must cite.",
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders readings that have the same time.")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders readings with equal times.")
     document: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
     recorded: Mapped[str] = mapped_column(Text)
@@ -129,16 +119,7 @@ class Reading(Derived):
 
 class Kept(Derived):
     __tablename__ = "kept"
-    __table_args__ = (
-        {
-            "sqlite_strict": True,
-            "comment": (
-                "A claim that a reading keeps: it cites another revision of the document, and its quote still "
-                "occurs in the revision read. While the reading is the latest of its document, the claim is not "
-                "stale."
-            ),
-        },
-    )
+    __table_args__ = ({"sqlite_strict": True},)
 
     reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
     # No foreign key, as for a verdict: the index still loads a reading whose kept claim is missing from the files.
@@ -149,7 +130,7 @@ class Verdict(Derived):
     __tablename__ = "verdict"
     __table_args__ = ({"sqlite_strict": True, "comment": "A judgment on a claim."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders verdicts that have the same time.")
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders verdicts with equal times.")
     # No foreign key: a person may judge a claim that the index has not loaded.
     claim: Mapped[str] = mapped_column(Text, comment="The judged claim.")
     outcome: Mapped[str] = mapped_column(Text, comment="'upheld' or 'rejected'.")
@@ -165,23 +146,21 @@ class Thing(Derived):
         Index("thing_container", "container"),
         {
             "sqlite_strict": True,
-            "comment": "A declared thing. This table and those below hold the claims that are neither rejected nor stale.",
+            "comment": "A declared thing. This table and those below hold claims neither rejected nor stale.",
         },
     )
 
     key: Mapped[str] = mapped_column(Text, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
-    container: Mapped[str | None] = mapped_column(
-        Text, comment="The key of the system, codebase or dataset that holds the thing."
-    )
-    name: Mapped[str] = mapped_column(Text, comment="The last name of the key.")
+    container: Mapped[str | None] = mapped_column(Text, comment="Key of the holding system, codebase or dataset.")
+    name: Mapped[str] = mapped_column(Text, comment="Last name of the key.")
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), comment="The declaration in force.")
 
 
 class Name(Derived):
     __tablename__ = "name"
     __table_args__ = (
-        {"sqlite_strict": True, "comment": "A name that a claim gives the subject, besides the last name of its key."},
+        {"sqlite_strict": True, "comment": "A name a claim gives the subject, besides its key's last name."},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -216,19 +195,19 @@ class Derivation(Derived):
     direct: Mapped[int] = mapped_column(
         Integer,
         comment=(
-            "1 where the source supplies the value (identity, transformation, aggregation), and 0 where it only "
-            "decides which rows or which value (join, filter and others)."
+            "1 where the source supplies the value (identity, transformation, aggregation). "
+            "0 where it only selects rows or values (join, filter, others)."
         ),
     )
     process: Mapped[str | None] = mapped_column(Text, comment="The process that does it.")
-    expression: Mapped[str | None] = mapped_column(Text, comment="The source text that computes the target.")
+    expression: Mapped[str | None] = mapped_column(Text, comment="Source text that computes the target.")
 
 
 class Access(Derived):
     __tablename__ = "access"
     __table_args__ = (
         Index("access_asset", "asset"),
-        {"sqlite_strict": True, "comment": "The process reads or writes the asset, a dataset or a field."},
+        {"sqlite_strict": True, "comment": "The process reads or writes the asset (dataset or field)."},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -249,10 +228,8 @@ class Meaning(Derived):
     claim: Mapped[str] = claim_key()
     asset: Mapped[str] = mapped_column(Text)
     concept: Mapped[str] = mapped_column(Text)
-    match: Mapped[str] = mapped_column(Text, comment="exact, narrower (part of the concept), broader or related.")
-    restriction: Mapped[str | None] = mapped_column(
-        Text, comment="The condition that selects the part for a narrower match."
-    )
+    match: Mapped[str] = mapped_column(Text, comment="exact, narrower, broader or related.")
+    restriction: Mapped[str | None] = mapped_column(Text, comment="For narrower: the condition that selects the part.")
 
 
 class ConceptRelation(Derived):
@@ -271,10 +248,7 @@ class Relationship(Derived):
     __table_args__ = (
         {
             "sqlite_strict": True,
-            "comment": (
-                "Records of the two datasets match where each left field equals the right field at the same "
-                "position in relationship_field."
-            ),
+            "comment": "Records match where each left field equals the right field at its relationship_field position.",
         },
     )
 
@@ -282,7 +256,7 @@ class Relationship(Derived):
     claim: Mapped[str] = claim_key()
     left_dataset: Mapped[str] = mapped_column(Text)
     right_dataset: Mapped[str] = mapped_column(Text)
-    cardinality: Mapped[str] = mapped_column(Text, comment="Counts left records to right records.")
+    cardinality: Mapped[str] = mapped_column(Text, comment="Left records to right records.")
 
 
 class RelationshipField(Derived):
@@ -309,13 +283,10 @@ class RuleScope(Derived):
     scope: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(
         Text,
-        comment=(
-            "'required': a reader of the scope must apply the rule. "
-            "'holds': the data in the scope already satisfies it."
-        ),
+        comment="'required': readers must apply the rule. 'holds': the data satisfies it.",
     )
     having_field: Mapped[str | None] = mapped_column(
-        Text, comment="Limits a scope on a system to its datasets that have a field of that name."
+        Text, comment="Limits a system scope to its datasets with a field of this name."
     )
 
 
@@ -324,7 +295,7 @@ class Formula(Derived):
     __table_args__ = (
         {
             "sqlite_strict": True,
-            "comment": "The concept is computed by the expression from the fields in formula_input.",
+            "comment": "The concept, computed by the expression from the formula_input fields.",
         },
     )
 
@@ -348,7 +319,7 @@ class Gap(Derived):
     __table_args__ = (
         {
             "sqlite_strict": True,
-            "comment": "The atlas knows that it does not know the missing statement of the subject.",
+            "comment": "A statement of the subject known to be missing.",
         },
     )
 
@@ -364,17 +335,15 @@ class SourceFile(Derived):
     __table_args__ = (
         {
             "sqlite_strict": True,
-            "comment": "How far the index has loaded each JSON Lines file of the atlas.",
+            "comment": "How far the index has loaded each JSON Lines file.",
         },
     )
 
     path: Mapped[str] = mapped_column(Text, primary_key=True, comment="Relative to the atlas directory.")
     loaded_bytes: Mapped[int] = mapped_column(Integer)
     loaded_lines: Mapped[int] = mapped_column(Integer)
-    tail_start: Mapped[int] = mapped_column(Integer, comment="Where the last loaded line starts.")
-    tail_hash: Mapped[str] = mapped_column(
-        Text, comment="The hash of the last loaded line, so that a file that was rewritten is noticed."
-    )
+    tail_start: Mapped[int] = mapped_column(Integer, comment="Offset of the last loaded line.")
+    tail_hash: Mapped[str] = mapped_column(Text, comment="Hash of the last loaded line, to notice a rewritten file.")
 
 
 class Task(Base):
@@ -382,7 +351,7 @@ class Task(Base):
     __table_args__ = (
         UniqueConstraint("document", "revision", "first_line", "last_line", "kind"),
         Index("task_by_kind_state", "kind", "state"),
-        {"comment": "A unit of source that waits for an agent, is held by one, or has ended."},
+        {"comment": "A unit of source: waiting, held by an agent, or ended."},
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -392,36 +361,31 @@ class Task(Base):
     first_line: Mapped[int] = mapped_column(Integer)
     last_line: Mapped[int] = mapped_column(Integer)
     lines: Mapped[list[str]] = mapped_column(
-        JSON, comment="The text of the unit at planning time, so that a worker and its verifier read the same lines."
+        JSON, comment="The unit's text at planning time, so worker and verifier read the same lines."
     )
-    about: Mapped[str] = mapped_column(Text, comment="The key of the thing that the unit's document is about.")
+    about: Mapped[str] = mapped_column(Text, comment="Key of the thing the unit's document is about.")
     state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done, failed or superseded.")
-    lease: Mapped[int | None] = mapped_column(
-        Integer, comment="The latest lease. A submission under an older lease of the task is refused."
-    )
+    lease: Mapped[int | None] = mapped_column(Integer, comment="The latest lease. Older leases cannot submit.")
     worker_name: Mapped[str | None] = mapped_column(
-        Text, comment="The agent of the latest lease. A done task keeps it, so that the agent never reviews the unit."
+        Text, comment="Agent of the latest lease. Kept when done, so that agent never reviews the unit."
     )
     worker_model: Mapped[str | None] = mapped_column(Text)
     leased_at: Mapped[int | None] = mapped_column(
         Integer,
-        comment=(
-            "Microseconds since the epoch when the lease started. Whole microseconds, so that a stored time "
-            "compares equal to the time that the caller read."
-        ),
+        comment="Lease start, in whole microseconds since the epoch, so stored and read times compare equal.",
     )
-    attempts: Mapped[int] = mapped_column(Integer, default=0, comment="The count of refused submissions.")
+    attempts: Mapped[int] = mapped_column(Integer, default=0, comment="Refused submissions.")
     problems: Mapped[list[str] | None] = mapped_column(
-        JSON(none_as_null=True), comment="The problems of the latest refused submission."
+        JSON(none_as_null=True), comment="Problems of the latest refused submission."
     )
     to_judge: Mapped[list[str] | None] = mapped_column(
-        JSON(none_as_null=True), comment="The ids of the claims that a judging verifier must judge."
+        JSON(none_as_null=True), comment="Claim ids a judging verifier must judge."
     )
 
 
 class Lease(Base):
     __tablename__ = "lease"
-    __table_args__ = ({"comment": "One claim of a task by one worker. Its id is the lease id."},)
+    __table_args__ = ({"comment": "One worker's hold on a task. Its id is the lease id."},)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"))
@@ -430,12 +394,7 @@ class Lease(Base):
 class SourceMatch(Base):
     __tablename__ = "source_match"
     __table_args__ = (
-        {
-            "comment": (
-                "A document that a pattern of an earlier source plan of the home found. A later plan with the same "
-                "pattern counts a document that is no longer found as gone."
-            )
-        },
+        {"comment": "A document a source plan pattern of the home found. A later plan that misses it marks it gone."},
     )
 
     home: Mapped[str] = mapped_column(Text, primary_key=True, comment="The key of the system or codebase.")

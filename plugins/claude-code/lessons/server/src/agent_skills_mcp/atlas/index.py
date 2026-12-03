@@ -32,7 +32,7 @@ from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDes
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
-from agent_skills_mcp.atlas.queries.writes import claim_insert, statement_deletes, statement_inserts, utc_text
+from agent_skills_mcp.atlas.queries.writes import build_claim_insert, statement_deletes, statement_inserts, utc_text
 from agent_skills_mcp.atlas.refs import Ref, key_of
 from agent_skills_mcp.atlas.statements import (
     AccessMode,
@@ -209,7 +209,7 @@ def subjects_of(claim: Claim) -> list[str]:
 def add_claims(connection: Connection, claims: Iterable[Claim]) -> None:
     """A claim whose id is already stored is skipped, because it is the same statement on the same evidence."""
     for claim in claims:
-        if connection.execute(claim_insert(claim)).rowcount:
+        if connection.execute(build_claim_insert(claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
             refresh_state(connection, claim.id)
 

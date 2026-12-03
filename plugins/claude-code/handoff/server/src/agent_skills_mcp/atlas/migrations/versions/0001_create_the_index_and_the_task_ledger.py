@@ -21,12 +21,12 @@ def upgrade() -> None:
     op.create_table(
         "claim",
         sa.Column("id", sa.Text(), nullable=False),
-        sa.Column("kind", sa.Text(), nullable=False, comment="The kind of the statement."),
+        sa.Column("kind", sa.Text(), nullable=False, comment="Statement kind."),
         sa.Column(
             "state",
             sa.Text(),
             nullable=True,
-            comment="unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a document that is not the revision of its latest reading, and that reading does not keep it. A rejected claim is never stale.",
+            comment="unverified, upheld, rejected, contested or stale. Stale: cites a revision other than the latest reading's, and that reading does not keep it. Rejected is never stale.",
         ),
         sa.Column("producer_kind", sa.Text(), nullable=False),
         sa.Column("producer_name", sa.Text(), nullable=False),
@@ -41,9 +41,9 @@ def upgrade() -> None:
         sa.Column("first_line", sa.Integer(), nullable=True),
         sa.Column("last_line", sa.Integer(), nullable=True),
         sa.Column("recorded", sa.Text(), nullable=False),
-        sa.Column("record", sa.Text(), nullable=False, comment="The whole claim as JSON."),
+        sa.Column("record", sa.Text(), nullable=False, comment="The claim as JSON."),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_claim")),
-        comment="Every claim, with its state. A thing is known by its key, such as 'field:crm/public/customer/email'. Times are UTC in ISO 8601.",
+        comment="Every claim and its state. Keys look like 'field:crm/public/customer/email'. Times are UTC ISO 8601.",
         sqlite_strict=True,
     )
     with op.batch_alter_table("claim", schema=None) as batch_op:
@@ -51,12 +51,12 @@ def upgrade() -> None:
 
     op.create_table(
         "reading",
-        sa.Column("id", sa.Integer(), nullable=False, comment="Orders readings that have the same time."),
+        sa.Column("id", sa.Integer(), nullable=False, comment="Orders readings with equal times."),
         sa.Column("document", sa.Text(), nullable=False),
         sa.Column("revision", sa.Text(), nullable=False),
         sa.Column("recorded", sa.Text(), nullable=False),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_reading")),
-        comment="The atlas saw the document at the revision at the time recorded. The latest reading of a document decides which revision its claims must cite.",
+        comment="A revision of a document seen at a time. The latest reading sets the revision claims must cite.",
         sqlite_strict=True,
     )
     with op.batch_alter_table("reading", schema=None) as batch_op:
@@ -67,15 +67,15 @@ def upgrade() -> None:
         sa.Column("path", sa.Text(), nullable=False, comment="Relative to the atlas directory."),
         sa.Column("loaded_bytes", sa.Integer(), nullable=False),
         sa.Column("loaded_lines", sa.Integer(), nullable=False),
-        sa.Column("tail_start", sa.Integer(), nullable=False, comment="Where the last loaded line starts."),
+        sa.Column("tail_start", sa.Integer(), nullable=False, comment="Offset of the last loaded line."),
         sa.Column(
             "tail_hash",
             sa.Text(),
             nullable=False,
-            comment="The hash of the last loaded line, so that a file that was rewritten is noticed.",
+            comment="Hash of the last loaded line, to notice a rewritten file.",
         ),
         sa.PrimaryKeyConstraint("path", name=op.f("pk_source_file")),
-        comment="How far the index has loaded each JSON Lines file of the atlas.",
+        comment="How far the index has loaded each JSON Lines file.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -84,7 +84,7 @@ def upgrade() -> None:
         sa.Column("pattern", sa.Text(), nullable=False),
         sa.Column("document", sa.Text(), nullable=False),
         sa.PrimaryKeyConstraint("home", "pattern", "document", name=op.f("pk_source_match")),
-        comment="A document that a pattern of an earlier source plan of the home found. A later plan with the same pattern counts a document that is no longer found as gone.",
+        comment="A document a source plan pattern of the home found. A later plan that misses it marks it gone.",
     )
     op.create_table(
         "task",
@@ -98,54 +98,52 @@ def upgrade() -> None:
             "lines",
             sa.JSON(),
             nullable=False,
-            comment="The text of the unit at planning time, so that a worker and its verifier read the same lines.",
+            comment="The unit's text at planning time, so worker and verifier read the same lines.",
         ),
-        sa.Column(
-            "about", sa.Text(), nullable=False, comment="The key of the thing that the unit's document is about."
-        ),
+        sa.Column("about", sa.Text(), nullable=False, comment="Key of the thing the unit's document is about."),
         sa.Column("state", sa.Text(), nullable=False, comment="pending, claimed, judging, done, failed or superseded."),
         sa.Column(
             "lease",
             sa.Integer(),
             nullable=True,
-            comment="The latest lease. A submission under an older lease of the task is refused.",
+            comment="The latest lease. Older leases cannot submit.",
         ),
         sa.Column(
             "worker_name",
             sa.Text(),
             nullable=True,
-            comment="The agent of the latest lease. A done task keeps it, so that the agent never reviews the unit.",
+            comment="Agent of the latest lease. Kept when done, so that agent never reviews the unit.",
         ),
         sa.Column("worker_model", sa.Text(), nullable=True),
         sa.Column(
             "leased_at",
             sa.Integer(),
             nullable=True,
-            comment="Microseconds since the epoch when the lease started. Whole microseconds, so that a stored time compares equal to the time that the caller read.",
+            comment="Lease start, in whole microseconds since the epoch, so stored and read times compare equal.",
         ),
-        sa.Column("attempts", sa.Integer(), nullable=False, comment="The count of refused submissions."),
+        sa.Column("attempts", sa.Integer(), nullable=False, comment="Refused submissions."),
         sa.Column(
             "problems",
             sa.JSON(none_as_null=True),
             nullable=True,
-            comment="The problems of the latest refused submission.",
+            comment="Problems of the latest refused submission.",
         ),
         sa.Column(
             "to_judge",
             sa.JSON(none_as_null=True),
             nullable=True,
-            comment="The ids of the claims that a judging verifier must judge.",
+            comment="Claim ids a judging verifier must judge.",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_task")),
         sa.UniqueConstraint("document", "revision", "first_line", "last_line", "kind", name=op.f("uq_task_document")),
-        comment="A unit of source that waits for an agent, is held by one, or has ended.",
+        comment="A unit of source: waiting, held by an agent, or ended.",
     )
     with op.batch_alter_table("task", schema=None) as batch_op:
         batch_op.create_index("task_by_kind_state", ["kind", "state"], unique=False)
 
     op.create_table(
         "verdict",
-        sa.Column("id", sa.Integer(), nullable=False, comment="Orders verdicts that have the same time."),
+        sa.Column("id", sa.Integer(), nullable=False, comment="Orders verdicts with equal times."),
         sa.Column("claim", sa.Text(), nullable=False, comment="The judged claim."),
         sa.Column("outcome", sa.Text(), nullable=False, comment="'upheld' or 'rejected'."),
         sa.Column("producer_kind", sa.Text(), nullable=False),
@@ -162,7 +160,6 @@ def upgrade() -> None:
         sa.Column("claim", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(["reading"], ["reading.id"], name=op.f("fk_kept_reading_reading")),
         sa.PrimaryKeyConstraint("reading", "claim", name=op.f("pk_kept")),
-        comment="A claim that a reading keeps: it cites another revision of the document, and its quote still occurs in the revision read. While the reading is the latest of its document, the claim is not stale.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -174,7 +171,7 @@ def upgrade() -> None:
         sa.Column("mode", sa.Text(), nullable=False, comment="'read' or 'write'."),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_access_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_access")),
-        comment="The process reads or writes the asset, a dataset or a field.",
+        comment="The process reads or writes the asset (dataset or field).",
         sqlite_strict=True,
     )
     with op.batch_alter_table("access", schema=None) as batch_op:
@@ -203,10 +200,10 @@ def upgrade() -> None:
             "direct",
             sa.Integer(),
             nullable=False,
-            comment="1 where the source supplies the value (identity, transformation, aggregation), and 0 where it only decides which rows or which value (join, filter and others).",
+            comment="1 where the source supplies the value (identity, transformation, aggregation). 0 where it only selects rows or values (join, filter, others).",
         ),
         sa.Column("process", sa.Text(), nullable=True, comment="The process that does it."),
-        sa.Column("expression", sa.Text(), nullable=True, comment="The source text that computes the target."),
+        sa.Column("expression", sa.Text(), nullable=True, comment="Source text that computes the target."),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_derivation_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_derivation")),
         comment="The target gets data from the source.",
@@ -235,7 +232,7 @@ def upgrade() -> None:
         sa.Column("expression", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_formula_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_formula")),
-        comment="The concept is computed by the expression from the fields in formula_input.",
+        comment="The concept, computed by the expression from the formula_input fields.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -257,7 +254,7 @@ def upgrade() -> None:
         sa.Column("cause", sa.Text(), nullable=False, comment="Why the statement is missing."),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_gap_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_gap")),
-        comment="The atlas knows that it does not know the missing statement of the subject.",
+        comment="A statement of the subject known to be missing.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -266,7 +263,7 @@ def upgrade() -> None:
         sa.Column("task", sa.Integer(), nullable=False),
         sa.ForeignKeyConstraint(["task"], ["task.id"], name=op.f("fk_lease_task_task")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_lease")),
-        comment="One claim of a task by one worker. Its id is the lease id.",
+        comment="One worker's hold on a task. Its id is the lease id.",
     )
     op.create_table(
         "meaning",
@@ -274,11 +271,9 @@ def upgrade() -> None:
         sa.Column("claim", sa.Text(), nullable=False, comment="The claim that states the row."),
         sa.Column("asset", sa.Text(), nullable=False),
         sa.Column("concept", sa.Text(), nullable=False),
+        sa.Column("match", sa.Text(), nullable=False, comment="exact, narrower, broader or related."),
         sa.Column(
-            "match", sa.Text(), nullable=False, comment="exact, narrower (part of the concept), broader or related."
-        ),
-        sa.Column(
-            "restriction", sa.Text(), nullable=True, comment="The condition that selects the part for a narrower match."
+            "restriction", sa.Text(), nullable=True, comment="For narrower: the condition that selects the part."
         ),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_meaning_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_meaning")),
@@ -295,7 +290,7 @@ def upgrade() -> None:
         sa.Column("key", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_mention_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_mention")),
-        comment="Each thing that a claim is about, for claims in every state. A declaration is about the thing it declares.",
+        comment="Each thing a claim is about, in any state. A declaration is about its thing.",
         sqlite_strict=True,
     )
     with op.batch_alter_table("mention", schema=None) as batch_op:
@@ -309,7 +304,7 @@ def upgrade() -> None:
         sa.Column("name", sa.Text(), nullable=False),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_name_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_name")),
-        comment="A name that a claim gives the subject, besides the last name of its key.",
+        comment="A name a claim gives the subject, besides its key's last name.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -318,10 +313,10 @@ def upgrade() -> None:
         sa.Column("claim", sa.Text(), nullable=False, comment="The claim that states the row."),
         sa.Column("left_dataset", sa.Text(), nullable=False),
         sa.Column("right_dataset", sa.Text(), nullable=False),
-        sa.Column("cardinality", sa.Text(), nullable=False, comment="Counts left records to right records."),
+        sa.Column("cardinality", sa.Text(), nullable=False, comment="Left records to right records."),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_relationship_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_relationship")),
-        comment="Records of the two datasets match where each left field equals the right field at the same position in relationship_field.",
+        comment="Records match where each left field equals the right field at its relationship_field position.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -346,13 +341,13 @@ def upgrade() -> None:
             "status",
             sa.Text(),
             nullable=False,
-            comment="'required': a reader of the scope must apply the rule. 'holds': the data in the scope already satisfies it.",
+            comment="'required': readers must apply the rule. 'holds': the data satisfies it.",
         ),
         sa.Column(
             "having_field",
             sa.Text(),
             nullable=True,
-            comment="Limits a scope on a system to its datasets that have a field of that name.",
+            comment="Limits a system scope to its datasets with a field of this name.",
         ),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_rule_scope_claim_claim")),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_rule_scope")),
@@ -370,13 +365,13 @@ def upgrade() -> None:
             "container",
             sa.Text(),
             nullable=True,
-            comment="The key of the system, codebase or dataset that holds the thing.",
+            comment="Key of the holding system, codebase or dataset.",
         ),
-        sa.Column("name", sa.Text(), nullable=False, comment="The last name of the key."),
+        sa.Column("name", sa.Text(), nullable=False, comment="Last name of the key."),
         sa.Column("claim", sa.Text(), nullable=False, comment="The declaration in force."),
         sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f("fk_thing_claim_claim")),
         sa.PrimaryKeyConstraint("key", name=op.f("pk_thing")),
-        comment="A declared thing. This table and those below hold the claims that are neither rejected nor stale.",
+        comment="A declared thing. This table and those below hold claims neither rejected nor stale.",
         sqlite_strict=True,
     )
     with op.batch_alter_table("thing", schema=None) as batch_op:

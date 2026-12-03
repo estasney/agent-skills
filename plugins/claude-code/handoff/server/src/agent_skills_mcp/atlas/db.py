@@ -157,14 +157,8 @@ def driver_connection_of(connection: object) -> sqlite3.Connection:
             raise TypeError(f"expected a connection of the sqlite3 driver, got {type(connection).__name__}")
 
 
-def read_authorizer(unreadable: frozenset[str]) -> Authorizer:
-    """
-    SQLite asks before it compiles each part of a statement. Only a select, a function call, a recursive common
-    table expression, a transaction and a read pass. So the database refuses a write, an `ATTACH`, the attach that
-    a `VACUUM INTO` makes, and a pragma. A read passes unless it names a table of `unreadable` or one of SQLite's
-    own tables, whose names start with `sqlite_`. The names are refused and not the others allowed, because SQLite
-    names no database for a common table expression and for a table read without its columns, as in `count(*)`.
-    """
+def build_read_authorizer(unreadable: frozenset[str]) -> Authorizer:
+    """Deny-list tables. SQLite names no database for CTE or count(*)."""
 
     def authorize(action: int, table: str | None, column: str | None, database: str | None, view: str | None) -> int:
         match action:
@@ -186,27 +180,19 @@ def read_only_url(path: Path) -> URL:
     return URL.create("sqlite", database=f"file:{quote(str(path))}", query={"mode": "ro", "uri": "true"})
 
 
-def reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
+def build_reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
     """
-    Each connection is new, because a statement from an agent could otherwise change the connection for the next
-    one. `mode=ro` keeps the database file read-only, and the authorizer limits what a statement may do.
-
-    The time bound stops a statement only between two of its steps, and one call of a function such as `replace`
-    on a long text is one step. So no string or blob may be longer than ten million bytes, far more than any value
-    or row of the index, and a function call cannot build a value of gigabytes.
-
-    SQLite reads a double-quoted word that names no column as a string. The reader turns that off, so a statement
-    can carry text only through a bound parameter: a double-quoted word is a name, and SQL from an agent holds no
-    single quote (`query_read_only`). DDL is refused anyway, so its setting stays.
+    A new read-only connection per use. The length limit stops one function call from building a huge value. With
+    double-quoted strings off, a statement carries text only through bound parameters.
     """
+    max_value_bytes = 10_000_000
     engine = create_engine(read_only_url(path), poolclass=NullPool, connect_args={"isolation_level": None})
 
     def set_reader_limits(dbapi_connection: DBAPIConnection, connection_record: ConnectionPoolEntry) -> None:
         driver = driver_connection_of(dbapi_connection)
-        driver.set_authorizer(read_authorizer(unreadable))
-        driver.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)
-        double_quoted_strings = False
-        driver.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, double_quoted_strings)
+        driver.set_authorizer(build_read_authorizer(unreadable))
+        driver.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max_value_bytes)
+        driver.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)  # noqa: FBT003 - the parameter is positional-only
 
     event.listen(engine, "connect", set_reader_limits)
     event.listen(engine, "begin", begin_deferred)
@@ -323,5 +309,5 @@ class AtlasDatabases:
                         stored = stored_schema(path)
                     on_failure.pop_all()
                 unreadable = stored.names - {table.name for table in index_tables()}
-                self.opened[key] = AtlasDatabase(writer=writer, reader=reader_engine(path, unreadable))
+                self.opened[key] = AtlasDatabase(writer=writer, reader=build_reader_engine(path, unreadable))
             return self.opened[key]
