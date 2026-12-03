@@ -52,11 +52,15 @@ class Found:
 
 @dataclass(frozen=True)
 class RuleInForce:
-    """A rule that reaches a thing, with the nearest scopes that decide its status."""
+    """
+    A rule that reaches a thing, with the nearest scopes that decide its status. `own` is true if those scopes are
+    on the thing or on one of its containers, and false if the rule reaches the thing through its sources.
+    """
 
     rule: str
     status: RuleStatus
     decided_by: tuple[Found, ...]
+    own: bool
 
 
 @dataclass(frozen=True)
@@ -79,11 +83,15 @@ class DescribedField:
 
 @dataclass(frozen=True)
 class RuleInScope:
-    """A rule in force for a thing. `expression` is None if no declaration in force gives the rule one."""
+    """
+    A rule in force for a thing. `expression` is None if no declaration in force gives the rule one. `own` is as in
+    `RuleInForce`.
+    """
 
     rule: str
     status: RuleStatus
     expression: str | None
+    own: bool
 
 
 @dataclass(frozen=True)
@@ -388,7 +396,10 @@ def rules_in_force(connection: Connection, key: str, ignored_document: str | Non
         required = any(status_of(found) is RuleStatus.required for found in nearest)
         in_force.append(
             RuleInForce(
-                rule=rule, status=RuleStatus.required if required else RuleStatus.holds, decided_by=tuple(nearest)
+                rule=rule,
+                status=RuleStatus.required if required else RuleStatus.holds,
+                decided_by=tuple(nearest),
+                own=any(thing in by_scope for thing in with_containers(key)),
             )
         )
     return in_force
@@ -404,15 +415,22 @@ def rules_in_scope(connection: Connection, key: str, ignored_document: str | Non
             .where(orm.Thing.key.in_([rule.rule for rule in in_force]))
         ).all()
     )
-    return [RuleInScope(rule=rule.rule, status=rule.status, expression=expressions.get(rule.rule)) for rule in in_force]
+    return [
+        RuleInScope(rule=rule.rule, status=rule.status, expression=expressions.get(rule.rule), own=rule.own)
+        for rule in in_force
+    ]
 
 
 def required_rules(connection: Connection, dataset_key: str) -> list[RuleExpression]:
-    """The rules that a reader of the dataset must apply, so that a derivation from it must state what it did."""
+    """
+    The rules that a scope on the dataset or on one of its containers requires, so that a derivation from the
+    dataset must state what it did with them. A rule that reaches the dataset only through its sources is left
+    out: the derivation that brought it there already stated it, and it keeps reaching what derives from the dataset.
+    """
     return [
         RuleExpression(rule=rule.rule, expression=rule.expression)
         for rule in rules_in_scope(connection, dataset_key)
-        if rule.status is RuleStatus.required
+        if rule.status is RuleStatus.required and rule.own
     ]
 
 
@@ -509,11 +527,15 @@ def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]
 def find_things(connection: Connection, text: str) -> list[str]:
     """
     The keys of things whose own name, a name that a claim gives them, or a description of them holds the text.
-    Letter case is ignored.
+    Letter case is ignored, and a space, an underscore and a hyphen count as the same character, since names
+    join their words with any of them.
     """
 
+    def joined_with_spaces(value: SQLColumnExpression[str] | str) -> ColumnElement[str]:
+        return func.replace(func.replace(func.lower(value), "_", " "), "-", " ")
+
     def holds_text(column: SQLColumnExpression[str]) -> ColumnElement[bool]:
-        return func.instr(func.lower(column), func.lower(text)) > 0
+        return func.instr(joined_with_spaces(column), joined_with_spaces(text)) > 0
 
     found = union(
         select(orm.Thing.key.label("key")).where(holds_text(orm.Thing.name)),
@@ -555,6 +577,29 @@ def declared_keys(connection: Connection) -> frozenset[str]:
 def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:
     """The ids among `claim_ids` of the claims that the index holds, in any state."""
     return frozenset(connection.scalars(select(orm.Claim.id).where(orm.Claim.id.in_(sorted(claim_ids)))))
+
+
+def claims_with_ids(connection: Connection, claim_ids: Iterable[str]) -> dict[str, Found]:
+    """The claims among `claim_ids` that the index holds, in every state, by id."""
+    rows = connection.execute(select(orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(sorted(set(claim_ids)))))
+    return {found.claim.id: found for found in read_found(rows)}
+
+
+def relationships_of_fields(connection: Connection, dataset_key: str) -> list[Found]:
+    """The relationships, in every state, that pair a field of the dataset with a field of a dataset."""
+    rows = connection.execute(
+        select(orm.Claim.record, orm.Claim.state)
+        .where(
+            orm.Claim.kind == "relationship",
+            orm.Claim.id.in_(
+                select(orm.Mention.claim)
+                .join(orm.Thing, orm.Thing.key == orm.Mention.key)
+                .where(orm.Thing.container == dataset_key, orm.Thing.kind == "field")
+            ),
+        )
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    )
+    return read_found(rows)
 
 
 def claims_about(connection: Connection, key: str) -> list[Found]:

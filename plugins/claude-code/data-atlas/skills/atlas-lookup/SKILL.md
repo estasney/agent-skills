@@ -18,10 +18,10 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 ## Claim states
 
 1. upheld: a verifier reproduced or upheld it from the source. Prefer these.
-2. unverified: no verifier judged it.
-   1. A claim that a script produced from a catalog is exact catalog metadata, although its state is unverified. No model reviews it. Rely on it for datasets, fields, types, descriptions and foreign keys.
-   2. A claim from an extractor: use it, and say that it is unverified.
-   3. A claim reported by a person: use it, and name who reported it.
+2. unverified: no verifier judged it. The state names the producer of the claim.
+   1. `unverified by script`: exact catalog metadata, although no model reviews it. Rely on it for datasets, fields, types, descriptions and foreign keys.
+   2. `unverified by agent` and an agent name, such as `atlas-extractor` or `atlas-verifier`: an agent read it in the cited source. Use it, and say that it is unverified.
+   3. A citation `reported by`: a person stated it. Use it, and name who reported it.
 3. contested: verifiers disagree on the claim. Show the claim with its citation and say that it is contested.
 4. stale: the cited text is gone from the source. A stale claim is history, not a fact. Do not use it in an answer or a query. You can say that the atlas once held it.
 5. rejected: never use it. `atlas_about` leaves rejected claims out and gives their count.
@@ -30,8 +30,8 @@ A state that a person decided names the person. Name the person when you use the
 
 ## Steps
 
-1. Find the things. Call `atlas_find` with each name in the question. If a name matches several keys, choose by system and path, or ask the user.
-2. Call `atlas_about` with each key. For a dataset it also lists the fields, with their types, that a query needs.
+1. Find the things. Call `atlas_find` with each name in the question. A space, `_` and `-` match each other. If a name matches several keys, choose by system and path, or ask the user.
+2. Call `atlas_about` with each key. For a dataset it also lists the fields, with their types, that a query needs, and the relationships of its fields, which give the join paths.
 3. Follow the lineage with `atlas_upstream` and `atlas_downstream`. A gap means the trace stops there.
 4. For a query, call `atlas_rules` for each dataset it reads. Apply each `required` rule in the query, and name it.
 5. For a question that these tools do not answer, call `atlas_schema` once, then `atlas_query`. Such questions include the same concept stored in several fields, and the processes of a codebase with the fields they read.

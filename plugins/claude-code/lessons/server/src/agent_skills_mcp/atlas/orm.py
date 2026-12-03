@@ -376,7 +376,7 @@ class Task(Base):
         JSON, comment="The text of the unit at planning time, so that a worker and its verifier read the same lines."
     )
     about: Mapped[str] = mapped_column(Text, comment="The key of the thing that the unit's document is about.")
-    state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done or failed.")
+    state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done, failed or superseded.")
     lease: Mapped[int | None] = mapped_column(
         Integer, comment="The latest lease. A submission under an older lease of the task is refused."
     )

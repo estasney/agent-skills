@@ -16,7 +16,17 @@ from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_v
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage
-from agent_skills_mcp.atlas.refs import CodebaseRef, DatasetRef, FieldRef, ProcessRef, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import (
+    CodebaseRef,
+    ConceptRef,
+    DatasetRef,
+    FieldRef,
+    ProcessRef,
+    Ref,
+    RuleRef,
+    SystemRef,
+    key_of,
+)
 from agent_skills_mcp.atlas.statements import (
     Access,
     AnyStatement,
@@ -34,6 +44,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     declared_by,
+    mentioned_by,
     undeclared,
 )
 
@@ -115,9 +126,12 @@ class Grounding:
     declared: AbstractSet[str]
     """The key of each declared thing."""
     required_rules: Mapping[str, Sequence[RuleExpression]]
-    """The rules required on each source of `dataset_flows`, by the key of the source."""
+    """
+    The rules that a scope on each source of `dataset_flows`, or on one of its containers, requires, by the key of
+    the source.
+    """
     rules_in_scope: Mapping[str, Sequence[RuleExpression]]
-    """The rules in force on each dataset that a scope of a newly declared rule names, by the key of the dataset."""
+    """The rules in force, of either status, on each dataset of `rule_comparison_datasets`, by the key of the dataset."""
     held_scopes: Sequence[RuleScope]
     """The rule scopes that the atlas holds on the targets of `dataset_flows`."""
 
@@ -239,31 +253,36 @@ def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list
     return problems
 
 
-def new_rule_datasets(findings: Iterable[Finding], declared: AbstractSet[str]) -> list[str]:
-    """The keys of the datasets that findings scope a rule on, where the findings declare the rule and the atlas not."""
-    new_rules = {
-        key_of(statement.ref)
-        for finding in findings
-        if isinstance(statement := finding.statement, RuleDeclaration) and key_of(statement.ref) not in declared
-    }
-    return sorted(
-        {
-            key_of(dataset)
-            for _, scope in rule_scopes(dict(enumerate(findings)))
-            if key_of(scope.rule) in new_rules and (dataset := scoped_dataset(scope)) is not None
-        }
-    )
-
-
-def scoped_dataset(scope: RuleScope) -> DatasetRef | None:
-    """The dataset of a scope on a dataset or a field. A scope on a system names no single dataset."""
-    match scope.scope:
-        case SystemRef():
-            return None
+def dataset_named_by(ref: Ref) -> DatasetRef | None:
+    """The dataset itself, or the dataset of a field. Other things name no single dataset."""
+    match ref:
         case DatasetRef() | FieldRef():
-            return dataset_of(scope.scope)
+            return dataset_of(ref)
+        case SystemRef() | CodebaseRef() | ProcessRef() | ConceptRef() | RuleRef():
+            return None
         case _:
-            assert_never(scope.scope)
+            assert_never(ref)
+
+
+def rule_comparison_datasets(findings: Sequence[Finding], declared: AbstractSet[str]) -> list[str]:
+    """
+    The keys of the datasets that the findings mention or declare, if they declare a new rule. A new rule is
+    compared with the rules in scope on each of them, wherever the findings scope it, because a rule that holds
+    only on a target is still the same rule on its source.
+    """
+    declares_new_rule = any(
+        isinstance(statement := finding.statement, RuleDeclaration) and key_of(statement.ref) not in declared
+        for finding in findings
+    )
+    if not declares_new_rule:
+        return []
+    refs: list[Ref] = []
+    for finding in findings:
+        refs.extend(mentioned_by(finding.statement))
+        declared_ref = declared_by(finding.statement)
+        if declared_ref is not None:
+            refs.append(declared_ref)
+    return sorted({key_of(dataset) for ref in refs if (dataset := dataset_named_by(ref)) is not None})
 
 
 def comparable_expression(expression: str) -> str:
@@ -272,28 +291,28 @@ def comparable_expression(expression: str) -> str:
 
 def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
     """
-    A newly declared rule whose expression equals the expression of a rule already in force on a dataset that the
-    findings scope it on is the same rule under a second key. Whitespace and letter case do not count.
+    A new rule whose expression equals the expression of a rule in scope on a dataset of `rules_in_scope` is the
+    same rule under a second key. Whitespace and letter case do not count. Each existing rule is named once.
     """
-    expressions = {
-        key_of(statement.ref): comparable_expression(statement.expression)
-        for finding in findings.values()
-        if isinstance(statement := finding.statement, RuleDeclaration) and statement.expression is not None
-    }
+    in_scope: dict[str, tuple[str, str]] = {}
+    for dataset, rules in grounding.rules_in_scope.items():
+        for existing in rules:
+            if existing.expression is not None:
+                in_scope.setdefault(existing.rule, (comparable_expression(existing.expression), dataset))
     problems: list[str] = []
-    for position, scope in rule_scopes(findings):
-        rule = key_of(scope.rule)
-        scoped = scoped_dataset(scope)
-        if rule not in expressions or scoped is None:
+    for position, finding in findings.items():
+        statement = finding.statement
+        if not isinstance(statement, RuleDeclaration) or statement.expression is None:
             continue
-        dataset = key_of(scoped)
+        rule = key_of(statement.ref)
+        if rule in grounding.declared:
+            continue
+        expression = comparable_expression(statement.expression)
         problems.extend(
-            f"findings.{position}: {rule} has the expression of {existing.rule}, which is in force on {dataset}: "
-            f"use {existing.rule} instead of declaring a new rule"
-            for existing in grounding.rules_in_scope.get(dataset, ())
-            if existing.rule != rule
-            and existing.expression is not None
-            and comparable_expression(existing.expression) == expressions[rule]
+            f"findings.{position}: {rule} has the expression of {existing}, which is in scope on {dataset}: "
+            f"use {existing} instead of declaring a new rule"
+            for existing, (other, dataset) in in_scope.items()
+            if existing != rule and other == expression
         )
     return problems
 

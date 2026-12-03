@@ -840,6 +840,40 @@ def test_required_rules_of_a_dataset_carry_their_expression(
     assert required_rules(company, key) == expected
 
 
+def test_required_rules_leave_out_a_rule_that_only_reaches_through_sources(
+    databases: AtlasDatabases, tmp_path: Path
+) -> None:
+    """
+    Arrange: a rule required on a source table, and a raw copy of that table with no scope of the rule.
+    Act: read the rules in force and the required rules of the copy and of the source.
+    Assert: the rule is required on the copy through its source, but only the source requires it by a scope of
+    its own, so a derivation from the copy needs no scope of the rule.
+    """
+    source = dataset("crm", "public", "customer")
+    copy = dataset("dw", "staging", "customer_raw")
+    payloads: list[Payload] = [
+        *({"kind": "system", "ref": system(name)} for name in ("crm", "dw")),
+        {"kind": "dataset", "ref": source},
+        {"kind": "dataset", "ref": copy},
+        {"kind": "rule", "ref": rule("live"), "description": "Deleted rows stay.", "expression": "live"},
+        {"kind": "rule_scope", "rule": rule("live"), "scope": source, "status": "required"},
+        {"kind": "derivation", "target": copy, "source": source, "transformation": "identity"},
+    ]
+    database = indexed(databases, tmp_path, [claim(payload) for payload in payloads])
+
+    with database.reader.connect() as connection:
+        in_force = [
+            (found.rule, found.status, found.own)
+            for found in rules_in_force(connection, "dataset:dw/staging/customer_raw")
+        ]
+        required_on_copy = required_rules(connection, "dataset:dw/staging/customer_raw")
+        required_on_source = required_rules(connection, "dataset:crm/public/customer")
+
+    assert in_force == [("rule:live", RuleStatus.required, False)]
+    assert required_on_copy == []
+    assert required_on_source == [RuleExpression(rule="rule:live", expression="live")]
+
+
 def test_text_names_datasets_with_their_fields_and_rules(company: Connection) -> None:
     """
     Arrange: an atlas with tables, fields, systems and a job.
@@ -858,7 +892,10 @@ def test_text_names_datasets_with_their_fields_and_rules(company: Connection) ->
             fields=("field:crm/public/customer/customer_id", "field:crm/public/customer/deleted_at"),
             rules=(
                 RuleInScope(
-                    rule="rule:exclude-deleted-records", status=RuleStatus.required, expression="deleted_at is null"
+                    rule="rule:exclude-deleted-records",
+                    status=RuleStatus.required,
+                    expression="deleted_at is null",
+                    own=True,
                 ),
             ),
         ),

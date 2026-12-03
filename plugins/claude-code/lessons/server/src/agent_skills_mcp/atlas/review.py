@@ -16,7 +16,18 @@ from pydantic import AwareDatetime, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId
-from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Person, Reason, Rejected, Report, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Person,
+    Reason,
+    Rejected,
+    Report,
+    Upheld,
+    claims_quoted_in,
+)
 from agent_skills_mcp.atlas.index import Found, State
 from agent_skills_mcp.atlas.render import cite, describe
 from agent_skills_mcp.atlas.statements import comparison_key
@@ -33,29 +44,37 @@ class Comparison:
     """The unverified claims whose statement the verifier did not reproduce."""
 
 
-def held_statements(document_claims: Iterable[Found]) -> set[str]:
+def held_statements(document_claims: Iterable[Found], text: str) -> set[str]:
     """
     The comparison keys of the statements that claims of one document hold: the claims that are unverified,
-    upheld or contested. A stale or rejected claim holds no statement, so the same statement can be claimed again.
+    upheld or contested, and the rejected claims whose quote occurs in `text`, the text that new claims cite. A
+    rejection thus stands while the text that it judged stands. A stale claim holds no statement, and neither does
+    a rejected claim whose text is gone, so a new revision can state it again.
     """
     held: set[str] = set()
+    rejected: list[Claim] = []
     for found in document_claims:
         match found.state:
             case State.unverified | State.upheld | State.contested:
                 held.add(comparison_key(found.claim.statement))
-            case State.rejected | State.stale:
+            case State.rejected:
+                rejected.append(found.claim)
+            case State.stale:
                 pass
             case _:
                 assert_never(found.state)
+    quoted = set(claims_quoted_in(text, rejected))
+    held.update(comparison_key(claim.statement) for claim in rejected if claim.id in quoted)
     return held
 
 
-def not_held(claims: Iterable[Claim], document_claims: Sequence[Found]) -> tuple[Claim, ...]:
+def not_held(claims: Iterable[Claim], document_claims: Sequence[Found], text: str) -> tuple[Claim, ...]:
     """
-    The claims whose statement no claim of their document holds yet, and whose id the atlas does not hold. A
-    claim that a new revision keeps holds its statement, so a second extraction adds no copy of it.
+    The claims whose statement no claim of their document holds yet (`held_statements`, with `text` the text
+    that the claims cite), and whose id the atlas does not hold. A claim that a new revision keeps holds its
+    statement, so a second extraction adds no copy of it.
     """
-    held = held_statements(document_claims)
+    held = held_statements(document_claims, text)
     known_ids = {found.claim.id for found in document_claims}
     return tuple(claim for claim in claims if claim.id not in known_ids and comparison_key(claim.statement) not in held)
 
@@ -63,6 +82,7 @@ def not_held(claims: Iterable[Claim], document_claims: Sequence[Found]) -> tuple
 def compare_extractions(
     unit_claims: Iterable[Found],
     document_claims: Iterable[Found],
+    unit_text: str,
     reproduced: Accepted,
     producer: Agent,
     recorded: AwareDatetime,
@@ -73,12 +93,12 @@ def compare_extractions(
     already upheld, rejected or contested keeps its verdicts, and its statement is not new. A stale claim cites
     text that is gone, so it takes no part.
 
-    `document_claims` holds every claim of the unit's document. A statement that one of them holds is not new
-    either, also when the verifier itself claimed it in an earlier lease of the task. Statements that differ only
-    in what `comparison_key` ignores are the same statement.
+    `document_claims` holds every claim of the unit's document. A statement that one of them holds in
+    `unit_text` is not new either, also when the verifier itself claimed it in an earlier lease of the task.
+    Statements that differ only in what `comparison_key` ignores are the same statement.
     """
     unverified: list[Claim] = []
-    known = held_statements(document_claims)
+    known = held_statements(document_claims, unit_text)
     for found in unit_claims:
         if found.claim.producer == producer:
             continue

@@ -31,6 +31,7 @@ from agent_skills_mcp.atlas.index import (
     find_things,
     index_tables,
     query_read_only,
+    relationships_of_fields,
     rules_in_force,
     upstream_of,
 )
@@ -174,7 +175,8 @@ def bounded(lines: Sequence[Line], limit: int, narrow: str) -> list[Line]:
 def rendered(lines: Sequence[Line], decided_by: Mapping[str, str]) -> str:
     """
     Each fact, then its claims as `id state, detail, citation`, separated by semicolons. A state that a person's
-    verdict decided is followed by `by person` and the person's name, from `decided_by` by claim id. The first
+    verdict decided is followed by `by person` and the person's name, from `decided_by` by claim id. An unverified
+    state is followed by its producer, so that a claim of a verifier stands apart from one of an extractor. The first
     citation of a document gives its revision and later ones leave it out, unless the result cites the document at
     two revisions.
     """
@@ -202,15 +204,24 @@ def rendered(lines: Sequence[Line], decided_by: Mapping[str, str]) -> str:
             case _:
                 assert_never(claim.evidence)
 
-    def decider(claim_id: str) -> str:
-        person = decided_by.get(claim_id)
-        return "" if person is None else f" by person {person}"
+    def state_text(found: Found) -> str:
+        person = decided_by.get(found.claim.id)
+        if person is not None:
+            return f"{found.state} by person {person}"
+        match found.state:
+            case State.unverified:
+                producer = found.claim.producer
+                return f"{found.state} by {producer.kind} {producer.name}"
+            case State.upheld | State.rejected | State.contested | State.stale:
+                return found.state
+            case _:
+                assert_never(found.state)
 
     def claims(stated: tuple[Stated, ...]) -> str:
         return "; ".join(
             ", ".join(
                 [
-                    f"{item.found.claim.id} {item.found.state}{decider(item.found.claim.id)}",
+                    f"{item.found.claim.id} {state_text(item.found)}",
                     *([item.detail] if item.detail else []),
                     citation(item.found.claim),
                 ]
@@ -472,7 +483,13 @@ def look_up(atlas_dir: Path, databases: AtlasDatabases, read: Callable[[Connecti
 @plain_tool
 def atlas_find(
     atlas_dir: AtlasDir,
-    text: Annotated[str, Field(min_length=1, description="Part of a name. Letter case is ignored.")],
+    text: Annotated[
+        str,
+        Field(
+            min_length=1,
+            description="Part of a name. Letter case is ignored, and a space, '_' and '-' match each other.",
+        ),
+    ],
     databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """Find the keys of things whose own name, or a name that a claim gives them, holds the text. Returns one key per line."""
@@ -490,17 +507,19 @@ def atlas_find(
 def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
     """
     List every claim about the thing with this key that is not rejected: declaration, names, descriptions, meanings,
-    accesses, derivations, rule scopes and gaps. Returns one line per fact, `fact | claim state, citation`, with the
-    claims that state the same fact separated by semicolons, then `contains:` and one line per contained thing, such
-    as each field of a dataset with its data type or each dataset and process of a system, then the count of
-    rejected claims left out. A state that a person decided names the person. A document's revision is given at its
-    first citation only.
+    accesses, derivations, rule scopes and gaps, and for a dataset the relationships of its fields. Returns one line
+    per fact, `fact | claim state, citation`, with the claims that state the same fact separated by semicolons, then
+    `contains:` and one line per contained thing, such as each field of a dataset with its data type or each dataset
+    and process of a system, then the count of rejected claims left out. A state that a person decided names the
+    person, and an unverified state names its producer. A document's revision is given at its first citation only.
     """
 
     def read(index: Connection) -> ToolResult:
-        about = claims_about(index, key)
-        if not about:
+        own = claims_about(index, key)
+        if not own:
             return unknown_key(key)
+        own_ids = {item.claim.id for item in own}
+        about = [*own, *(item for item in relationships_of_fields(index, key) if item.claim.id not in own_ids)]
         found = [item for item in about if item.state is not State.rejected]
         rejected = len(about) - len(found)
         contained = [labelled(thing.key, thing.data_types, (), ()) for thing in contents_of(index, key)]

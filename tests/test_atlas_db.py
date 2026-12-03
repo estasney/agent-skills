@@ -1,3 +1,5 @@
+import errno
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -12,7 +14,7 @@ from sqlalchemy.exc import DatabaseError, DBAPIError, OperationalError
 from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import AtlasDatabases, time_bound
+from agent_skills_mcp.atlas.db import AtlasDatabases, driver_connection_of, time_bound
 
 RECORDED = "2026-12-01T09:00:00.000000+00:00"
 
@@ -166,19 +168,78 @@ def test_reader_refuses_statements_other_than_reads_of_the_index(tmp_path: Path,
 def test_reader_creates_no_file(tmp_path: Path, sql: str) -> None:
     """
     Arrange: an opened atlas database, and a path where no file exists.
-    Act: on the reader, attach a database at that path, or copy the database to it.
-    Assert: the database refuses the statement, and no file exists at the path.
+    Act: on the driver connection of the reader, outside a transaction, where SQLite would run the statement,
+    attach a database at that path, or copy the database to it.
+    Assert: the authorizer refuses the statement, and no file exists at the path.
     """
     target = tmp_path / "copy.db"
 
     with (
         AtlasDatabases() as databases,
         databases.open(atlas_dir(tmp_path)).reader.connect() as reader,
-        pytest.raises(DBAPIError),
+        pytest.raises(sqlite3.DatabaseError, match=r"not authorized|authorization denied"),
     ):
-        reader.exec_driver_sql(sql.format(target=target))
+        driver_connection_of(reader.connection.driver_connection).execute(sql.format(target=target))
 
     assert not target.exists()
+
+
+def test_reader_refuses_a_value_longer_than_its_length_limit(tmp_path: Path) -> None:
+    """
+    Arrange: an opened atlas database.
+    Act: build a blob of twenty million bytes on the writer and on the reader.
+    Assert: the writer builds it, and the reader refuses it, so one function call of an agent's SQL cannot build a
+    value of gigabytes.
+    """
+    sql = "select length(zeroblob(20000000))"
+
+    with AtlasDatabases() as databases:
+        database = databases.open(atlas_dir(tmp_path))
+        with database.writer.begin() as writer:
+            built = writer.exec_driver_sql(sql).scalar_one()
+        with database.reader.connect() as reader, pytest.raises(DBAPIError, match="too big"):
+            reader.exec_driver_sql(sql).scalar_one()
+
+    assert built == 20_000_000
+
+
+def test_file_system_without_hard_links_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: a file system that refuses each hard link, as some network and FAT file systems do.
+    Act: open a new atlas.
+    Assert: the error says that the atlas directory needs a file system with hard links, and no draft is left.
+    """
+    root = atlas_dir(tmp_path)
+
+    def refuse_link(self: Path, target: Path) -> None:
+        raise PermissionError(errno.EPERM, "Operation not permitted", str(self), str(target))
+
+    monkeypatch.setattr(Path, "hardlink_to", refuse_link)
+
+    with AtlasDatabases() as databases, pytest.raises(PermissionError, match="needs a file system with hard links"):
+        databases.open(root)
+
+    assert sorted(path.name for path in (root / ".work").iterdir()) == [".gitignore"]
+
+
+def test_open_removes_drafts_that_a_crash_left(tmp_path: Path) -> None:
+    """
+    Arrange: a work directory with a draft database and its WAL file, as a crash leaves them, and another file
+    whose name starts with the database's name.
+    Act: open the atlas.
+    Assert: the draft and its WAL file are gone, and the other file stays.
+    """
+    root = atlas_dir(tmp_path)
+    work = root / ".work"
+    work.mkdir()
+    draft = f"atlas.sqlite.{'0123456789abcdef' * 2}"
+    for name in (draft, f"{draft}-wal", "atlas.sqlite.notes"):
+        (work / name).write_bytes(b"left")
+
+    with AtlasDatabases() as databases:
+        databases.open(root)
+
+    assert sorted(path.name for path in work.iterdir()) == [".gitignore", "atlas.sqlite", "atlas.sqlite.notes"]
 
 
 def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Path) -> None:

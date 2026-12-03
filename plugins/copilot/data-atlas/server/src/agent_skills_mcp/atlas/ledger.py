@@ -54,6 +54,7 @@ class TaskState(StrEnum):
     judging = "judging"
     done = "done"
     failed = "failed"
+    superseded = "superseded"
 
 
 @dataclass(frozen=True)
@@ -110,7 +111,16 @@ class FailedTask:
     problems: tuple[str, ...]
 
 
-type Task = PendingTask | ClaimedTask | JudgingTask | DoneTask | FailedTask
+@dataclass(frozen=True)
+class SupersededTask:
+    """The document was seen at another revision before the task ended, so the task ended without a result."""
+
+    id: TaskId
+    kind: TaskKind
+    unit: SourceUnit
+
+
+type Task = PendingTask | ClaimedTask | JudgingTask | DoneTask | FailedTask | SupersededTask
 
 
 @dataclass(frozen=True)
@@ -215,6 +225,8 @@ def stored_task(row: TaskRow) -> Task:
             if row.problems is None:
                 raise ValueError(f"task {row.id} failed but records no problems")
             return FailedTask(task_id, row.kind, unit, row.problems)
+        case TaskState.superseded:
+            return SupersededTask(task_id, row.kind, unit)
         case _:
             assert_never(row.state)
 
@@ -254,12 +266,31 @@ def held_state(task: ClaimedTask | JudgingTask) -> TaskState:
             assert_never(task)
 
 
+def reopened_if_superseded(statement: Insert) -> Insert:
+    """
+    A unit that already has a task of the kind gets no second one. A superseded task of the unit is pending again,
+    because its document is back at the unit's revision and the unit has no result.
+    """
+    return statement.on_conflict_do_update(
+        index_elements=[orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.last_line, orm.Task.kind],
+        set_={
+            "state": TaskState.pending,
+            "lease": None,
+            "worker_name": None,
+            "worker_model": None,
+            "leased_at": None,
+            "attempts": 0,
+            "problems": None,
+            "to_judge": None,
+        },
+        where=orm.Task.state == TaskState.superseded,
+    )
+
+
 def insert_extract(planned: PlannedUnit) -> Insert:
-    """Inserts nothing if the unit already has an extract task."""
     unit = planned.unit
-    return (
-        insert(orm.Task)
-        .values(
+    return reopened_if_superseded(
+        insert(orm.Task).values(
             kind=TaskKind.extract,
             document=unit.document,
             revision=unit.revision,
@@ -269,7 +300,6 @@ def insert_extract(planned: PlannedUnit) -> Insert:
             about=planned.about,
             state=TaskState.pending,
         )
-        .on_conflict_do_nothing()
     )
 
 
@@ -299,7 +329,7 @@ def extract_units_of(document: str, revision: str) -> Select[str, str, int, list
 
 
 def insert_review_of(extract_task: int) -> Insert:
-    """A pending review task on the unit of the extract task. Inserts nothing if the unit already has one."""
+    """A pending review task on the unit of the extract task."""
     unit_of_extract = select(
         literal(TaskKind.review, orm.Task.kind.type),
         orm.Task.document,
@@ -311,7 +341,7 @@ def insert_review_of(extract_task: int) -> Insert:
         literal(TaskState.pending, orm.Task.state.type),
     ).where(orm.Task.id == extract_task)
     columns = ["kind", "document", "revision", "first_line", "last_line", "lines", "about", "state"]
-    return insert(orm.Task).from_select(columns, unit_of_extract).on_conflict_do_nothing()
+    return reopened_if_superseded(insert(orm.Task).from_select(columns, unit_of_extract))
 
 
 def extracted_by(worker: Agent) -> ColumnElement[bool]:
@@ -440,6 +470,19 @@ def unchanged(task: ClaimedTask | JudgingTask) -> Update:
     )
 
 
+def supersede_other_revisions(document: str, revision: str) -> Update:
+    """Ends each unfinished task of the document whose unit has another revision."""
+    return (
+        update(orm.Task)
+        .where(
+            orm.Task.document == document,
+            orm.Task.revision != revision,
+            orm.Task.state.in_([TaskState.pending, TaskState.claimed, TaskState.judging]),
+        )
+        .values(state=TaskState.superseded, to_judge=None)
+    )
+
+
 def task_counts() -> Select[str, str, int]:
     return (
         select(orm.Task.kind, orm.Task.state, func.count())
@@ -472,7 +515,10 @@ class LedgerTransaction:
         self.max_attempts = max_attempts
 
     def plan_extracts(self, planned: Iterable[PlannedUnit]) -> int:
-        """Returns the count of new tasks. A unit that already has an extract task gets no second one."""
+        """
+        Returns the count of new and reopened tasks. A unit that already has an extract task gets no second one,
+        and a superseded one is pending again.
+        """
         return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
 
     def plan_reviews(self, passages: Iterable[CitedLines]) -> ReviewsPlanned:
@@ -512,7 +558,7 @@ class LedgerTransaction:
         match self.task(task_id):
             case ClaimedTask() as claimed:
                 return claimed
-            case PendingTask() | JudgingTask() | DoneTask() | FailedTask() as other:
+            case PendingTask() | JudgingTask() | DoneTask() | FailedTask() | SupersededTask() as other:
                 raise ValueError(f"task {other.id} was claimed but reads as {type(other).__name__}")
             case _ as unreachable:
                 assert_never(unreachable)
@@ -544,7 +590,7 @@ class LedgerTransaction:
         match self.task(task.id):
             case ClaimedTask() | JudgingTask() | FailedTask() as refused:
                 return refused
-            case PendingTask() | DoneTask() as other:
+            case PendingTask() | DoneTask() | SupersededTask() as other:
                 raise ValueError(f"task {other.id} was refused but reads as {type(other).__name__}")
             case _ as unreachable:
                 assert_never(unreachable)
@@ -564,6 +610,13 @@ class LedgerTransaction:
     def complete(self, task: ClaimedTask | JudgingTask) -> None:
         """The task keeps its worker, so that the agent that extracted a unit never reviews it."""
         self.change(task, unchanged(task).values(state=TaskState.done, to_judge=None))
+
+    def supersede(self, document: str, revision: str) -> int:
+        """
+        The document was seen at `revision`. Each pending, claimed or judging task of another revision of it ends
+        without a result, since its unit no longer shows the document. Returns the count of ended tasks.
+        """
+        return self.connection.execute(supersede_other_revisions(document, revision)).rowcount
 
     def earlier_matches(self, home: str, found: Mapping[str, Iterable[str]]) -> frozenset[str]:
         """
@@ -588,7 +641,7 @@ class LedgerTransaction:
             match stored_task(TaskRow.model_validate(row)):
                 case FailedTask() as failed_task:
                     failed.append(failed_task)
-                case PendingTask() | ClaimedTask() | JudgingTask() | DoneTask() as other:
+                case PendingTask() | ClaimedTask() | JudgingTask() | DoneTask() | SupersededTask() as other:
                     raise ValueError(f"task {other.id} is listed as failed but reads as {type(other).__name__}")
                 case _ as unreachable:
                     assert_never(unreachable)

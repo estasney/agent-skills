@@ -5,6 +5,8 @@ ledger. Several server processes can open it at the same time.
 
 # Not for SQL: the authorizer and the progress handler are hooks of the driver's connection, and SQLAlchemy has no
 # construct for them. This module takes the driver connection from SQLAlchemy and needs the driver's constants.
+import errno
+import re
 import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
@@ -33,8 +35,9 @@ from agent_skills_mcp.atlas.index import index_tables
 def create_in_wal_mode(path: Path) -> None:
     """
     SQLite does not wait for a lock when it switches a database to WAL. Processes that open a new atlas at the same
-    time would fail with `database is locked`. So the file is made in WAL mode under a name of its own, and then
-    gets its name by a hard link, which fails if another process made the file first. WAL mode stays with the file.
+    time would fail with `database is locked`. So the file is made in WAL mode under a name of its own, a draft,
+    and then gets its name by a hard link, which fails if another process made the file first. WAL mode stays with
+    the file. A file system without hard links cannot hold an atlas, and the error says so.
     """
     if path.exists():
         return
@@ -45,9 +48,39 @@ def create_in_wal_mode(path: Path) -> None:
     try:
         path.hardlink_to(draft)
     except FileExistsError:
+        # Another process made the file first.
         pass
+    except FileNotFoundError:
+        # Another process made the file first and removed this draft as a leftover (`remove_leftover_drafts`).
+        if not path.exists():
+            raise
+    except OSError as error:
+        match error.errno:
+            case errno.EPERM | errno.EOPNOTSUPP | errno.ENOTSUP:
+                raise OSError(
+                    error.errno,
+                    f"The atlas directory needs a file system with hard links: the database is made as {draft.name} "
+                    f"and then linked to {path.name}, and the file system refused the link ({error.strerror})",
+                    str(path.parent),
+                ) from error
+            case _:
+                raise
     finally:
         draft.unlink(missing_ok=True)
+
+
+def remove_leftover_drafts(path: Path) -> None:
+    """
+    Removes the drafts of `create_in_wal_mode` that a crash left beside the database, with their journal files. A
+    draft is needed only until the database file exists: a process whose draft is removed later finds the file
+    and uses it. So once the database file exists, each draft is a leftover. The caller ensures that it exists.
+    """
+    if not path.exists():
+        raise FileNotFoundError(f"{path} must exist before its drafts are removed")
+    draft = re.compile(rf"{re.escape(path.name)}\.[0-9a-f]{{32}}(-wal|-shm|-journal)?")
+    for leftover in path.parent.iterdir():
+        if draft.fullmatch(leftover.name) is not None:
+            leftover.unlink(missing_ok=True)
 
 
 def set_writer_pragmas(dbapi_connection: DBAPIConnection, connection_record: ConnectionPoolEntry) -> None:
@@ -131,11 +164,17 @@ def reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
     """
     Each connection is new, because a statement from an agent could otherwise change the connection for the next
     one. `mode=ro` keeps the database file read-only, and the authorizer limits what a statement may do.
+
+    The time bound stops a statement only between two of its steps, and one call of a function such as `replace`
+    on a long text is one step. So no string or blob may be longer than ten million bytes, far more than any value
+    or row of the index, and a function call cannot build a value of gigabytes.
     """
     engine = create_engine(read_only_url(path), poolclass=NullPool, connect_args={"isolation_level": None})
 
     def set_reader_limits(dbapi_connection: DBAPIConnection, connection_record: ConnectionPoolEntry) -> None:
-        driver_connection_of(dbapi_connection).set_authorizer(read_authorizer(unreadable))
+        driver = driver_connection_of(dbapi_connection)
+        driver.set_authorizer(read_authorizer(unreadable))
+        driver.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)
 
     event.listen(engine, "connect", set_reader_limits)
     event.listen(engine, "begin", begin_deferred)
@@ -250,6 +289,7 @@ class AtlasDatabases:
             if key not in self.opened:
                 path = work_directory(key) / "atlas.sqlite"
                 create_in_wal_mode(path)
+                remove_leftover_drafts(path)
                 writer = writer_engine(path)
                 with ExitStack() as on_failure:
                     on_failure.callback(writer.dispose)

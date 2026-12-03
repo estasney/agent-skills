@@ -443,7 +443,7 @@ def new_rule_scope(name: str) -> Payload:
         pytest.param(
             "Deleted_At  IS NULL",
             (
-                "findings.1: rule:not-deleted has the expression of rule:exclude-deleted, which is in force on "
+                "findings.0: rule:not-deleted has the expression of rule:exclude-deleted, which is in scope on "
                 "dataset:dw/sales/customers: use rule:exclude-deleted instead of declaring a new rule",
             ),
             id="same expression in other case and spacing",

@@ -90,7 +90,7 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 6. "Latest" orders by the recorded time, then by load order.
 7. A rejected claim stays rejected. It never becomes stale.
 8. A claim with a report as evidence is never stale.
-9. A lookup result names the person when a person's verdict decided the state.
+9. A lookup result names the person when a person's verdict decided the state. It names the producer of an unverified claim, so that a reader can tell a claim of a verifier from a claim of an extractor.
 10. The statement tables of the index hold only claims that are unverified, upheld or contested. A rejected or stale claim stays in the claim table with its state.
 11. A thing is declared while at least one of its declarations is neither rejected nor stale.
 
@@ -100,18 +100,23 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 3. The revision of a document is the first 16 hexadecimal digits of a SHA-256 hash of its text.
 4. A script writes readings when it plans or imports a document. The producer is a script. A worker's submission writes no reading.
 5. A script writes a reading only if the latest reading of the document has another revision.
-6. Before it writes a reading, the script checks each claim of the document that cites another revision and is not stale. If the claim's quote occurs in the new text, the reading keeps the claim. The check counts each run of whitespace, line breaks included, as one space.
-7. A kept claim keeps its id, its verdicts and its state. Its citation still names the revision and the lines where it was read.
-8. A claim that the latest reading does not keep, and that cites another revision, is stale. Its source text is gone. It is history, not a fact.
-9. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
-10. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
-11. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
+6. Before it writes a reading, the script checks each claim of the document that cites another revision and is not rejected, a stale claim included. If the claim's quote occurs in the new text, the reading keeps the claim. The check counts each run of whitespace, line breaks included, as one space.
+7. A stale claim whose quote comes back in a later revision is kept by that revision's reading. A claim comes back when its quote comes back.
+8. A rejected claim is never kept. It stays rejected and never shows as stale.
+9. One statement is in force once. The reading does not keep a claim if a claim that cites the new revision, and is not rejected, has the same comparison key (section 11.1). Of several claims with one comparison key, the reading keeps only the first: a claim in force before a stale claim, then the earliest.
+10. A kept claim keeps its id, its verdicts and its state. Its citation still names the revision and the lines where it was read.
+11. A claim that the latest reading does not keep, and that cites another revision, is stale. Its source text is gone. It is history, not a fact.
+12. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
+13. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
+14. When the script writes a reading, the unfinished tasks of other revisions of the document end as superseded (section 10.1).
+15. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
 
 ### 7.1 A statement that the atlas already holds
 1. A claim holds its statement while it is unverified, upheld or contested.
 2. A new statement that a claim of the same document already holds creates no second claim. This applies to an extraction, a review and a catalog import.
-3. Two statements are the same statement when their comparison keys are equal (section 11.1).
-4. A stale or rejected claim holds no statement. A new revision can therefore state it again as a new claim.
+3. A new statement creates no claim either if a rejected claim of the same document has the same comparison key and its quote occurs in the text that the new claim cites: the text of the unit, or the rows file of a catalog import. A rejection stands while the text that it judged stands.
+4. Two statements are the same statement when their comparison keys are equal (section 11.1).
+5. A stale claim holds no statement, and neither does a rejected claim whose quote is gone. A new revision can therefore state it again as a new claim.
 
 ## 8. Files of an atlas directory
 The atlas directory is its own git repository.
@@ -141,13 +146,15 @@ The atlas directory is its own git repository.
 5. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
 6. Alembic owns the schema. The server runs Alembic from code, without an ini file, when it opens the database of a directory for the first time in a process. The migration runs inside one immediate transaction. After the migration, a foreign key check runs.
 7. The view `rule_in_scope` is created in a migration. Python code refers to it through a table object in a separate metadata, so Alembic does not compare it.
-8. The engine is synchronous. The database file is made in WAL mode under a name of its own, and then gets its name by a hard link. The link fails if another process made the file first. WAL mode stays with the file.
+8. The engine is synchronous. The database file is made in WAL mode under a name of its own, a draft, and then gets its name by a hard link. The link fails if another process made the file first. WAL mode stays with the file.
+    1. The atlas directory needs a file system with hard links. On another file system, opening a new atlas fails with an error that says so.
+    2. A draft is needed only until the database file exists. A process whose draft is removed after that finds the file and uses it. So each open removes, once the database file exists, every draft and its journal files that a crash left.
 9. A connect listener of the writer engine sets a busy timeout of five minutes, foreign keys and normal synchronous mode.
 10. Each database has two engines:
     1. The writer engine serves the code that writes. Each of its transactions is an immediate transaction. Writers of one atlas, also in different processes, run one after another.
     2. The reader engine serves the lookups and SQL from an agent. It opens the file in read-only mode and opens a new connection for each use. Each of its transactions is a deferred transaction. It reads one snapshot and takes no write lock.
 11. An authorizer on each connection of the reader engine refuses each part of a statement except a select, a function call, a recursive common table expression, a transaction and a read. It refuses a read of a ledger table and of the tables of SQLite itself. So the database refuses a write, `ATTACH`, `VACUUM INTO` and a pragma.
-12. SQL from an agent has a time bound, the setting `query_time`. A progress handler stops the statement when the bound has passed.
+12. SQL from an agent has a time bound, the setting `query_time`. A progress handler stops the statement when the bound has passed. The handler runs only between two steps of a statement, and one function call on a long text is one step. So the reader engine limits each string and blob to ten million bytes, far more than a value or a row of the index, and one function call cannot build a value of gigabytes.
 13. The atlas directory must exist. Opening a database does not create it.
 14. A registry in the server's lifespan holds the engines of each opened directory. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
 
@@ -174,7 +181,7 @@ The atlas directory is its own git repository.
 3. A long document becomes several units of at most `unit_lines` lines. A window ends at the last blank line in its second half, if one exists. A window of blank lines is left out. Line numbers are the document's own line numbers.
 4. The ledger stores the text of each unit at planning time. A worker and its verifier read the same text, also after the file changed.
 5. A task is one unit, a kind (`extract` or `review`) and the key of the thing that the document is about.
-6. Planning is idempotent. The same document, revision, lines and kind give no second task.
+6. Planning is idempotent. The same document, revision, lines and kind give no second task. A superseded task is pending again when a plan finds its unit again, because its document is back at that revision.
 7. The rendering of a dataset shows its names and descriptions, the processes that write it, its dataset-level sources with the transformation, the rules in force, and one line per field with types, names and descriptions. Claims that cite the rendering itself are left out of it.
 8. A claim-task result gives the lease id, the document, the thing it is about and the unit as numbered lines. It then lists declared things by key, at most `listed_keys`:
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
@@ -190,13 +197,14 @@ The atlas directory is its own git repository.
 | judging | review | The verifier must judge the claims it did not reproduce. |
 | done | extract, review | The task ended with records. It keeps its worker. |
 | failed | extract, review | The last refusal used the last attempt. It keeps its problems. |
+| superseded | extract, review | The document was seen at another revision before the task ended. The task ended without a result. Progress counts it apart from failed tasks. |
 
 Each state is a separate type. A stored row that lacks a field its state needs raises an error.
 
 ### 10.2 Leases and attempts
 1. A worker claims the oldest open task of a kind. An open task is pending, or claimed or judging with a lease older than the lease time.
 2. Each claim writes a new lease. The id that the claim result prints is the lease id.
-3. A submission under a lease that is not the latest lease of its task is refused.
+3. A submission under a lease that is not the latest lease of its task is refused. A submission to a superseded task is refused with a text that says that the document changed.
 4. A judging task that another worker claims starts again in state claimed. Its list of claims to judge is cleared. Verdicts and claims of the earlier lease stay.
 5. A worker never gets the review task of a unit whose extract task it held last, by agent name and model.
 6. A refused submission adds one attempt. The refusal that reaches the attempt limit fails the task.
@@ -222,7 +230,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 |---|---|---|---|
 | Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. | A statement that does not parse. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase or concept. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
-| Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit, or the judged claim itself. |
+| Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
 | Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, names, descriptions, concept relations and rule scopes, with a report as evidence. The producer is the agent. | A mention of an undeclared thing. Any derivation, access, meaning, formula or gap. |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
 | Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a mention of an undeclared thing. Each problem names its line. |
@@ -233,16 +241,16 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 ### 11.1 Review
 1. A claim belongs to a unit in two cases:
-    1. It cites lines of the unit at the unit's revision.
-    2. The latest reading of its document keeps it, and its quote occurs in the unit's text.
-2. Review tasks are planned for the extract units that hold unverified passage claims of agents or people. A kept claim is reviewed in the units of the latest revision whose text holds its quote. A script's claims are not reviewed.
+    1. It cites lines of the unit at the unit's revision, and the latest reading of its document does not keep it for another revision.
+    2. The latest reading of its document keeps it, and the unit is the first unit of the latest revision, in the order of lines, whose text holds its quote. A kept claim belongs to one unit only. One function decides this for review planning and for the claims of a unit.
+2. Review tasks are planned for the extract units that hold unverified passage claims of agents or people. A kept claim is reviewed in the one unit that it belongs to. A script's claims are not reviewed.
 3. A unit gets one review task. The claims that its verifier adds stay unverified.
 4. The verifier gets the unit text and the declared things that the unit names. It also gets the keys of the processes and rules that the claims of the unit declared. It sees no derivation, access, meaning or rule scope of a claim.
 5. The verifier extracts again. Its findings pass the extraction boundary. All its findings go into its first accepted submission. After that submission, the task is done or waits for judgments, and it takes no more findings.
 6. The script compares the verifier's statements with the claims of the unit that the verifier did not produce. A verifier never upholds its own claim.
-7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text, such as the expression of a derivation. A required text field counts.
+7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
-9. A statement of the verifier that no claim of the document holds (section 7.1) becomes a new claim by the verifier.
+9. A statement of the verifier that no claim of the document holds (section 7.1), in the text of the unit, becomes a new claim by the verifier.
 10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids, so that a rejection can name a replacement. The task is then judging.
 
 ### 11.2 Catalog import
@@ -256,11 +264,11 @@ Each boundary parses its input and checks it before a record is written. One pro
 ### 11.3 Names that the extraction boundary checks
 1. A process that a finding declares with a codebase as home, on a file of that codebase, has the segments of the file's relative path as the first names of its path. The boundary refuses another path. The problem prints the expected first names.
 2. A file that creates a database routine declares a database process. Its home is the system, and its path is the qualified name, split at the dots.
-3. A new rule whose expression equals the expression of a rule already in scope on the same dataset is refused. The comparison ignores whitespace and letter case. The problem names the existing rule.
+3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. So a rule that holds only on the target of a derivation still counts for a new rule on the source. The comparison ignores whitespace and letter case. The problem names the existing rule.
 
 ## 12. Rule check for derivations
 1. A submission that derives a dataset, or one of its fields, from another dataset forms a dataset flow. A field stands for its dataset.
-2. For each flow, the script gets the rules that are required on the source dataset, as rule propagation (section 13) computes them.
+2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out. The derivation that brought it to the source already needed its status, and propagation still carries it to the target.
 3. For each such rule, a rule scope on the target dataset must exist, in the atlas or in the same submission. Any status answers.
 4. If it is missing, the submission is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
 5. The check is a pure function. The caller passes in the required rules of each source.
@@ -285,20 +293,20 @@ All tools are in the `atlas` tool group of the shared server. Each tool takes `a
 | `atlas_add_sources` | build skill | Read matching text files below a root, write readings, plan extract tasks. |
 | `atlas_add_datasets` | build skill | Render each dataset of a system, write readings, plan extract tasks. |
 | `atlas_plan_reviews` | build skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_progress` | build skill | Task counts by kind and state, failed tasks with their first problem, claim counts by state. |
+| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, claim counts by state. |
 | `atlas_record_verdicts` | build skill | Record a person's verdicts on claims. |
 | `atlas_claim_task` | extractor, verifier | Claim the next task. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 8 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
-| `atlas_find` | lookup skill, build skill, subagents | Keys of things whose name, a given name or a description holds the text. |
-| `atlas_about` | lookup skill, build skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. |
+| `atlas_find` | lookup skill, build skill, subagents | Keys of things whose name, a given name or a description holds the text. Letter case is ignored, and a space, `_` and `-` match each other. |
+| `atlas_about` | lookup skill, build skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
 | `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | lookup skill | The rules in force for a thing, with status, declaration and deciding scopes. |
 | `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view. At most 50 rows and `query_time`. |
 | `atlas_schema` | lookup skill, build skill | The index tables and the view, with their comments. |
 
-1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person.
+1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. SQL from an agent goes to the driver unchanged. A key holds a colon, and the agent writes it as a normal string literal.
@@ -337,7 +345,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 4. Claims that a verifier adds stay unverified. A unit gets one review only.
 5. Claims with a report as evidence are never reviewed. A person's verdict is the only way to change their state.
 6. Text fields that copy the source can differ in form: letter case, quotes, a data type spelling. The review comparison ignores whitespace and optional fields that only copy the source. A difference in a required text field sends a correct claim to judgment. In the rendering, two spellings of one data type show as two types.
-7. A reading keeps a claim when its quote occurs anywhere in the new text. A short quote can occur in another place of the document, after the cited lines changed. The claim then stays in force.
+7. A reading keeps a claim when its quote occurs anywhere in the new text. A short quote can occur in another place of the document, after the cited lines changed. The claim then stays in force, and a stale claim comes back. A rejected statement is likewise not claimed again while its short quote occurs anywhere in the unit.
 8. A kept claim cites the lines of the revision where it was read. In the new revision, the quote can be on other lines.
 9. SQL from an agent runs without a parse. The driver gets the text unchanged. The authorizer limits what a statement can do, and the time bound stops a long statement. The authorizer allows every function that the driver offers.
 10. The verifier's tier is set in its subagent definition. A harness can ignore that setting or map the top tier to a weaker model. The server cannot check this. The agent name and model that a worker passes are self-reported. The rule that a worker never reviews its own extraction, and the rule that a verifier never upholds its own claim, use these names.
@@ -345,7 +353,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 12. A lookup syncs the index in an immediate transaction of the writer engine before it reads. While a build writes, the sync waits, up to the busy timeout. The read itself takes no write lock.
 13. The rendering of a dataset changes when other knowledge of the dataset changes. Claims whose quote is gone from the new rendering go stale, and the changed units are extracted and reviewed again.
 14. A rendering shows no field-level derivations. A meaning task cannot see where a single field comes from.
-15. The ledger is local. A new clone of the atlas has no tasks and no source matches. Reviews cannot be planned for claims whose unit is not in the ledger. A file that an earlier plan found and that is gone is not noticed.
+15. The ledger is local. A new clone of the atlas has no tasks and no source matches. Reviews cannot be planned for claims whose unit is not in the ledger. A file that an earlier plan found and that is gone is not noticed. A reading that arrives from another clone supersedes no local task.
 16. A declaration that goes stale removes the thing from the declared keys. Claims in force that mention that thing stay in the statement tables.
 17. Claim files are named by the writer name. All extractors write to one file. Two clones that build at the same time give a merge conflict in git on that file.
 18. The sync notices a rewritten file only through its last loaded line. A change before that line, with the last line unchanged in place, is not noticed until the index is rebuilt. Deleting `.work/` forces a rebuild, but also deletes the ledger.

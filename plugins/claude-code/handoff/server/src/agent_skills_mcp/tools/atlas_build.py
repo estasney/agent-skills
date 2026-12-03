@@ -24,6 +24,7 @@ from agent_skills_mcp.atlas.ledger import (
     LeaseId,
     PendingTask,
     ReviewsPlanned,
+    SupersededTask,
     TaskKind,
 )
 from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
@@ -114,11 +115,19 @@ def wrong_task_text(wrong: WrongTask) -> str:
         case ClaimedTask():
             return f"Task {wrong.lease} waits for findings, not judgments."
         case JudgingTask():
-            return f"Task {wrong.lease} waits for judgments of its listed claims."
+            return (
+                f"Task {wrong.lease} already has your findings and takes no more. Call atlas_submit_judgments with "
+                "one judgment for each claim that the result of your findings listed."
+            )
         case DoneTask():
             return f"Task {wrong.lease} is done."
         case FailedTask():
             return f"Task {wrong.lease} failed."
+        case SupersededTask():
+            return (
+                f"The document of task {wrong.lease} changed since the task was planned, so the task ended without "
+                "a result. Claim the next task."
+            )
         case _:
             assert_never(wrong.task)
 

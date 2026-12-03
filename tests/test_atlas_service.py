@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.base import WriterName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -22,8 +23,18 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.declaration import ControlledStatement
+from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.index import State, rules_in_force
-from agent_skills_mcp.atlas.ledger import ClaimedTask, EndedLease, FailedTask, LeaseId, TaskCount, TaskKind, TaskState
+from agent_skills_mcp.atlas.ledger import (
+    ClaimedTask,
+    EndedLease,
+    FailedTask,
+    LeaseId,
+    SupersededTask,
+    TaskCount,
+    TaskKind,
+    TaskState,
+)
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef
 from agent_skills_mcp.atlas.review import Judged, Judgment
 from agent_skills_mcp.atlas.service import (
@@ -1094,3 +1105,264 @@ def test_dropped_column_whose_name_another_table_has_goes_stale(
         for claim in catalog_claims
         if claim.statement == statement
     ] == [State.stale, State.unverified]
+
+
+def test_claims_of_a_restored_file_come_back(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a source file whose line 2 changed, so that the new revision keeps three of its four claims.
+    Act: delete the file and add the sources, then restore the same file and add the sources again.
+    Assert: the three claims go stale with the file and come back with it, since their quotes came back; the
+    claim whose quote the restored file lacks stays stale.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    line_two_changed(service, tmp_path)
+    changed = (tmp_path / "etl/load.sql").read_text(encoding="utf-8")
+    kept = (claims.rule.id, claims.scope.id, claims.customer.id)
+
+    (tmp_path / "etl/load.sql").unlink()
+    service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=2))
+    gone = claim_states(service)
+    (tmp_path / "etl/load.sql").write_text(changed, encoding="utf-8")
+    service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=3))
+    restored = claim_states(service)
+
+    assert [gone[claim_id] for claim_id in kept] == [State.stale] * 3
+    assert [restored[claim_id] for claim_id in kept] == [State.unverified] * 3
+    assert restored[claims.id.id] is State.stale
+
+
+def test_returning_revision_keeps_one_claim_per_statement(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a claim that declares customer.id on line 2 of a source file. Line 2 changes, which makes the claim
+    stale, and a second claim states the same declaration with a quote from line 3, which both revisions hold.
+    Act: restore the first revision and add the sources again.
+    Assert: the first claim is in force again, and the reading does not keep the second claim, so one claim holds
+    the statement.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    line_two_changed(service, tmp_path)
+    extracted(service, [finding(id_declaration(), 3, "from crm.customer")])
+    second = records(tmp_path / "atlas/claims/atlas-extractor.jsonl", TypeAdapter(Claim))[-1]
+
+    (tmp_path / "etl/load.sql").write_text(load_sql("select id"), encoding="utf-8")
+    service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=2))
+    states = claim_states(service)
+    things, _ = statement_rows(service)
+
+    assert second.statement == claims.id.statement
+    assert (states[claims.id.id], states[second.id]) == (State.unverified, State.stale)
+    assert ("field:shop/crm/customer/id", claims.id.id) in things
+
+
+def test_rejected_claim_is_not_kept_and_its_statement_is_not_claimed_again(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a source file whose claim on line 3, the declaration of customer, a person rejected.
+    Act: change line 2 and add the file again, then extract the new revision with the rejected statement on the
+    unchanged line 3.
+    Assert: the new reading does not keep the rejected claim, which stays rejected; the extraction adds no claim,
+    because the rejected claim's quote is still in the unit.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    service.record_verdicts(
+        judgments_of([{"outcome": "rejected", "claim": claims.customer.id, "reason": "not_stated"}]),
+        Person(kind="person", name="jane-doe"),
+        now(),
+    )
+
+    line_two_changed(service, tmp_path)
+    task = claimed(service, TaskKind.extract, extractor())
+    result = service.submit_findings(task.lease, [finding(customer_declaration(), 3, "from crm.customer")], now())
+
+    reading = records(tmp_path / "atlas/readings/add-sources.jsonl", TypeAdapter(Reading))[-1]
+    assert set(reading.kept) == {claims.rule.id, claims.scope.id}
+    assert claim_states(service)[claims.customer.id] is State.rejected
+    assert result == Extracted(claims=0)
+
+
+def repeated_quote_lines(first: str) -> str:
+    """Sixty lines, two units of forty and twenty lines, with the same text on line 5 and on line 50."""
+    lines = [first, *(f"line {number}" for number in range(2, 61))]
+    lines[4] = lines[49] = "where deleted_at is null"
+    return "\n".join(lines) + "\n"
+
+
+def test_kept_claim_whose_quote_occurs_in_two_units_is_reviewed_once(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a source file of two units with a claim on line 5, whose quote line 50 repeats. Line 1 changes, so the
+    new revision keeps the claim, and both new units are extracted without findings.
+    Act: plan reviews, and claim the review task.
+    Assert: one review task, on the first unit of the new revision, the unit that the claim belongs to.
+    """
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
+    root = tmp_path / "etl"
+    root.mkdir()
+    (root / "load.sql").write_text(repeated_quote_lines("-- revision one"), encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now())
+    extracted(service, [finding(soft_delete_rule(), 5, "where deleted_at is null")])
+    extracted(service, [])
+    (root / "load.sql").write_text(repeated_quote_lines("-- revision two"), encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now() + timedelta(hours=1))
+    extracted(service, [])
+    extracted(service, [])
+
+    planned = service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+
+    assert (planned.new_tasks, planned.unknown_units) == (1, 0)
+    assert (review.unit.revision, review.unit.first_line) == (
+        document_revision(repeated_quote_lines("-- revision two")),
+        1,
+    )
+
+
+def test_tasks_of_an_older_revision_end_when_the_document_changes(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a claimed extract task of a source file.
+    Act: change the file and add it again, submit findings under the old task, then restore the first text and add
+    it again.
+    Assert: the old task is superseded and its submission is refused; progress counts it apart from failed tasks;
+    the next task is on the new revision; the restored text makes the superseded task pending again.
+    """
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
+    (tmp_path / "etl").mkdir()
+    (tmp_path / "etl/load.sql").write_text(load_sql("select id"), encoding="utf-8")
+    service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now())
+    old = claimed(service, TaskKind.extract, extractor())
+
+    line_two_changed(service, tmp_path)
+    late = service.submit_findings(old.lease, [], now())
+    counts = service.progress().tasks.counts
+    current = claimed(service, TaskKind.extract, extractor())
+    (tmp_path / "etl/load.sql").write_text(load_sql("select id"), encoding="utf-8")
+    restored = service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=2))
+
+    assert late == WrongTask(old.lease, SupersededTask(old.id, TaskKind.extract, old.unit))
+    assert TaskCount(TaskKind.extract, TaskState.superseded, 1) in counts
+    assert not any(count.state is TaskState.failed for count in counts)
+    assert current.unit.revision == document_revision(load_sql("select customer_id"))
+    assert restored == SourcesAdded(files=1, not_text=0, gone=0, new_tasks=1)
+    assert claimed(service, TaskKind.extract, extractor()).id == old.id
+
+
+def test_judgments_are_recorded_after_a_reading_from_another_clone(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a review of the second revision of a source file that waits for judgments of the three claims that
+    the revision kept. Then a reading of a third revision without their quotes arrives in the record files, as a
+    pull from another clone of the atlas brings it.
+    Act: submit a judgment for each listed claim.
+    Assert: the verdicts are recorded, since the claims to judge are read by the ids that the task lists.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    line_two_changed(service, tmp_path)
+    extracted(service, [])
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+    service.submit_findings(review.lease, [], now())
+    AtlasFiles(tmp_path / "atlas").readings.append(
+        WriterName("add-sources"),
+        [
+            Reading(
+                document="codebase:etl/load.sql",
+                revision=document_revision("-- another text\n"),
+                producer=Script(kind="script", name="add-sources"),
+                recorded=now() + timedelta(hours=2),
+            )
+        ],
+    )
+
+    result = service.submit_judgments(
+        review.lease,
+        judgments_of(
+            [
+                {"outcome": "upheld", "claim": claim.id, "method": "stated"}
+                for claim in (claims.rule, claims.scope, claims.customer)
+            ]
+        ),
+        now(),
+    )
+
+    assert result == JudgmentsRecorded(verdicts=3)
+
+
+def test_new_rule_with_the_expression_of_a_rule_held_on_the_target_is_refused(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a rule live whose only scope holds on the view active_customer, and a claimed extract task on the
+    view's SQL.
+    Act: submit a new rule with the same expression, required on the table customer, and the derivation of the
+    view from the table.
+    Assert: the submission is refused, and the problem names the rule live.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    declare(
+        service,
+        {"kind": "rule", "ref": rule("live"), "description": "Only live rows.", "expression": "deleted_at is null"},
+        rule_scope("live", dataset("shop", "crm", "active_customer"), "holds"),
+    )
+    task = claimed(service, TaskKind.extract, extractor())
+    new_rule: Payload = {
+        "kind": "rule",
+        "ref": rule("soft-delete"),
+        "description": "where deleted_at is null",
+        "expression": "deleted_at IS NULL",
+    }
+
+    result = service.submit_findings(
+        task.lease,
+        [
+            finding(new_rule, 3, "where deleted_at is null"),
+            finding(rule_scope("soft-delete", dataset("shop", "crm", "customer"), "required"), 3, "deleted_at"),
+            finding(view_id_from_table(), 1, "select id"),
+        ],
+        now(),
+    )
+
+    assert result == Refusal(
+        problems=(
+            "findings.0: rule:soft-delete has the expression of rule:live, which is in scope on "
+            "dataset:shop/crm/active_customer: use rule:live instead of declaring a new rule",
+        ),
+        attempts_left=1,
+    )
+
+
+def test_kept_claim_is_judged_only_in_the_unit_it_belongs_to(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a source file of two units with a claim on line 5, whose quote line 50 repeats. Line 1 changes, so the
+    new revision keeps the claim, and the second new unit gets a claim of its own.
+    Act: plan reviews, and submit no findings in the review of each unit.
+    Assert: the kept claim is judged in the first unit only, and the second unit judges only its own claim.
+    """
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
+    root = tmp_path / "etl"
+    root.mkdir()
+    (root / "load.sql").write_text(repeated_quote_lines("-- revision one"), encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now())
+    extracted(service, [finding(soft_delete_rule(), 5, "where deleted_at is null")])
+    extracted(service, [])
+    (root / "load.sql").write_text(repeated_quote_lines("-- revision two"), encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now() + timedelta(hours=1))
+    extracted(service, [])
+    extracted(service, [finding(customer_declaration(), 45, "line 45")])
+    kept, own = records(tmp_path / "atlas/claims/atlas-extractor.jsonl", TypeAdapter(Claim))
+
+    service.plan_reviews()
+    judged: dict[int, set[str]] = {}
+    for _ in range(2):
+        review = claimed(service, TaskKind.review, verifier())
+        match service.submit_findings(review.lease, [], now()):
+            case Reviewed(comparison=comparison):
+                judged[review.unit.first_line] = {claim.id for claim in comparison.to_judge}
+            case other:
+                pytest.fail(f"expected a review, got {other}")
+
+    assert judged == {1: {kept.id}, 41: {own.id}}

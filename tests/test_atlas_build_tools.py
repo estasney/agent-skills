@@ -430,3 +430,62 @@ def test_build_tool_refuses_a_missing_atlas_directory(
 
     assert "is not a directory" in text
     assert not missing.exists()
+
+
+def test_second_findings_of_a_judging_review_say_to_submit_judgments(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a review that waits for the judgment of the claim that its findings did not reproduce.
+    Act: submit findings again under the same task.
+    Assert: the refusal says to submit the judgments.
+    """
+    atlas = tmp_path / "atlas"
+    atlas.mkdir()
+    base = {"atlas_dir": str(atlas)}
+    declared_and_imported(atlas, tmp_path / "shop.jsonl", call_tool)
+    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    call_tool(
+        "atlas_submit_findings",
+        {**base, "task_id": task_id_of(extract), "findings": [finding(soft_delete_filter(), 3, "deleted_at is null")]},
+    )
+    call_tool("atlas_plan_reviews", base)
+    review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+    submission: dict[str, object] = {**base, "task_id": task_id_of(review), "findings": []}
+    call_tool("atlas_submit_findings", submission)
+
+    again = refusal(call_tool, "atlas_submit_findings", submission)
+
+    assert again == (
+        f"Task {task_id_of(review)} already has your findings and takes no more. Call atlas_submit_judgments with "
+        "one judgment for each claim that the result of your findings listed."
+    )
+
+
+def test_submission_after_the_document_changed_says_so(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a claimed extract task of a source file.
+    Act: change the file and add it again, then submit findings under the task, and read progress.
+    Assert: the refusal says that the document changed, and progress counts the task as superseded.
+    """
+    atlas = tmp_path / "atlas"
+    atlas.mkdir()
+    base = {"atlas_dir": str(atlas)}
+    declared_and_imported(atlas, tmp_path / "shop.jsonl", call_tool)
+    root = tmp_path / "etl"
+    root.mkdir()
+    sources = {**base, "home": "system:shop", "root": str(root), "patterns": ["*.sql"]}
+    (root / "load.sql").write_text("select 1\n", encoding="utf-8")
+    call_tool("atlas_add_sources", sources)
+    claimed = ""
+    while "load.sql" not in claimed:
+        claimed = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "h"})
+    (root / "load.sql").write_text("select 2\n", encoding="utf-8")
+    call_tool("atlas_add_sources", sources)
+
+    refused = refusal(call_tool, "atlas_submit_findings", {**base, "task_id": task_id_of(claimed), "findings": []})
+    progress = call_tool("atlas_progress", base)
+
+    assert refused == (
+        f"The document of task {task_id_of(claimed)} changed since the task was planned, so the task ended without "
+        "a result. Claim the next task."
+    )
+    assert "superseded 1" in progress.splitlines()[0]

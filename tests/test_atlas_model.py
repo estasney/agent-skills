@@ -506,6 +506,47 @@ def test_derivations_that_differ_only_in_an_optional_copy_compare_as_one(copied:
 
 
 @pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        pytest.param(
+            {"kind": "rule", "ref": rule("live"), "description": "Only live rows.", "expression": "deleted_at is null"},
+            {
+                "kind": "rule",
+                "ref": rule("live"),
+                "description": "Only live rows.",
+                "expression": "deleted_at is not null",
+            },
+            id="rule expression",
+        ),
+        pytest.param(
+            {
+                "kind": "meaning",
+                "asset": field("shop", "crm", "orders", "amount"),
+                "concept": concept("revenue"),
+                "match": "narrower",
+                "restriction": "status = 'paid'",
+            },
+            {
+                "kind": "meaning",
+                "asset": field("shop", "crm", "orders", "amount"),
+                "concept": concept("revenue"),
+                "match": "narrower",
+                "restriction": "status = 'refunded'",
+            },
+            id="meaning restriction",
+        ),
+    ],
+)
+def test_conditions_that_an_agent_writes_count_in_the_comparison(first: Payload, second: Payload) -> None:
+    """
+    Arrange: two rule declarations whose expressions differ, and two meanings whose restrictions differ.
+    Act: take the comparison key of each.
+    Assert: the keys differ, because an agent writes such a condition, and another condition is another statement.
+    """
+    assert comparison_key(parse(first)) != comparison_key(parse(second))
+
+
+@pytest.mark.parametrize(
     ("verdict", "problem"),
     [
         pytest.param({"outcome": "upheld", "method": "Read the cited lines."}, "method", id="free text as a method"),

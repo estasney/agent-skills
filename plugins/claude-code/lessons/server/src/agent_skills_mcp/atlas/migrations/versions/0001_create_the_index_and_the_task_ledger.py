@@ -103,7 +103,7 @@ def upgrade() -> None:
         sa.Column(
             "about", sa.Text(), nullable=False, comment="The key of the thing that the unit's document is about."
         ),
-        sa.Column("state", sa.Text(), nullable=False, comment="pending, claimed, judging, done or failed."),
+        sa.Column("state", sa.Text(), nullable=False, comment="pending, claimed, judging, done, failed or superseded."),
         sa.Column(
             "lease",
             sa.Integer(),

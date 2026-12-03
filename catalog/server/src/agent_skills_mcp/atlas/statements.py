@@ -36,8 +36,10 @@ from agent_skills_mcp.atlas.refs import (
 @dataclass(frozen=True)
 class SourceCopy:
     """
-    Marks an optional field that only copies text of the source. Two statements that differ only in such fields
-    state one fact, because two readers copy the same source text in different ways.
+    Marks an optional field that only copies text of the source, and without which the statement is the same
+    statement. Two statements that differ only in such fields state one fact, because two readers copy the same
+    source text in different ways. A condition that an agent writes, such as a rule's expression, is not such a
+    copy: two conditions that differ are two statements.
     """
 
 
@@ -96,7 +98,9 @@ class RuleDeclaration(AtlasRecord):
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="What the source says the rule is and why, copied from it.")
-    expression: OptionalCopy = Field(default=None, description="The condition as a query would write it.")
+    expression: Text | SkipJsonSchema[None] = Field(
+        default=None, description="The condition as a query would write it."
+    )
 
 
 class Name(AtlasRecord):
@@ -194,7 +198,7 @@ class Meaning(AtlasRecord):
     asset: DataRef
     concept: ConceptRef
     match: Match
-    restriction: OptionalCopy = Field(
+    restriction: Text | SkipJsonSchema[None] = Field(
         default=None,
         description="For a narrower match: the condition that selects the part, as a query would write it.",
     )

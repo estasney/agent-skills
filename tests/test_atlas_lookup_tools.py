@@ -400,7 +400,7 @@ def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
     (computed,) = lines_with(text, "<- field:crm/public/customer/postal_code (transformation) | ")
     (claim,) = claims_of(computed)
     assert claim.split(" ", 1)[1] == (
-        "unverified, by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)], "
+        "unverified by agent reader, by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)], "
         "dw:jobs/load_customers.sql#L12-L12"
     )
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
@@ -953,3 +953,51 @@ def test_trace_of_a_field_leaves_out_the_other_fields_of_its_dataset(
     text = call_tool(tool, {"atlas_dir": str(atlas), "key": key})
 
     assert sorted(steps(text)) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("customer regions", ["dataset:bi/marts/customer_regions"], id="a space for an underscore"),
+        pytest.param("Region-Code", ["field:bi/marts/customer_regions/region_code"], id="a hyphen for an underscore"),
+    ],
+)
+def test_find_counts_a_space_an_underscore_and_a_hyphen_as_one(
+    call_tool: ToolCaller, atlas: Path, text: str, expected: list[str]
+) -> None:
+    """
+    Arrange: a mart table and a column whose names join their words with underscores.
+    Act: find them with the words joined by a space or a hyphen.
+    Assert: each is found.
+    """
+    found = call_tool("atlas_find", {"atlas_dir": str(atlas), "text": text})
+
+    assert found.splitlines() == expected
+
+
+def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCaller, tmp_path: Path) -> None:
+    """
+    Arrange: a mart table whose column customer_key matches the column customer_key of a warehouse table.
+    Act: ask about each table.
+    Assert: both answers list the relationship, so that one call gives a join path.
+    """
+    root = tmp_path / "atlas"
+    joined = reported(
+        {
+            "kind": "relationship",
+            "left": [field("bi", "marts", "customer_regions", "customer_key")],
+            "right": [field("dw", "sales", "customers", "customer_key")],
+            "cardinality": "many_to_one",
+        }
+    )
+    AtlasFiles(root).claims.append(WriterName("test"), [*declarations(), joined])
+    expected = "join field:bi/marts/customer_regions/customer_key = field:dw/sales/customers/customer_key (many_to_one)"
+
+    answers = [
+        call_tool("atlas_about", {"atlas_dir": str(root), "key": key})
+        for key in ("dataset:bi/marts/customer_regions", "dataset:dw/sales/customers")
+    ]
+
+    assert [lines_with(text, expected) for text in answers] == [
+        [f"{expected} | {joined.id} unverified by script test, reported by the data team"]
+    ] * 2
