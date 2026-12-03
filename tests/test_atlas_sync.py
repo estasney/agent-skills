@@ -1,13 +1,17 @@
-import sqlite3
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy import Connection, delete, func, insert, select
+
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import WriterName
 from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Reading, Report, Script, Upheld
+from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.index import State, claim_counts
-from agent_skills_mcp.atlas.sync import synced_index
+from agent_skills_mcp.atlas.sync import sync_index
 from agent_skills_mcp.atlas.units import document_revision
 from tests.atlas_payloads import parse, system
 
@@ -35,15 +39,27 @@ def upheld(claim: Claim) -> Upheld:
     )
 
 
+def synced[T](atlas: Path, read: Callable[[Connection], T]) -> T:
+    """Open the database as a new server process does, sync the index, and read it in the same transaction."""
+    with AtlasDatabases() as databases, databases.open(atlas).writer.begin() as connection:
+        sync_index(connection, atlas)
+        return read(connection)
+
+
 def counts(atlas: Path) -> dict[State, int]:
-    with synced_index(atlas) as connection:
-        return claim_counts(connection)
+    return synced(atlas, claim_counts)
+
+
+def row_count(connection: Connection, table: type[orm.Base]) -> int:
+    return connection.execute(select(func.count()).select_from(table)).scalar_one()
 
 
 def verdict_rows(atlas: Path) -> int:
-    with synced_index(atlas) as connection:
-        (count,) = connection.execute("select count(*) from verdict").fetchone()
-        return count
+    return synced(atlas, lambda connection: row_count(connection, orm.Verdict))
+
+
+def thing_keys(connection: Connection) -> list[str]:
+    return list(connection.scalars(select(orm.Thing.key).order_by(orm.Thing.key)))
 
 
 def test_sync_loads_what_two_writers_append_after_the_last_sync(tmp_path: Path) -> None:
@@ -80,8 +96,7 @@ def test_repeated_sync_loads_nothing(tmp_path: Path) -> None:
     files.verdicts.append(WriterName("a"), [upheld(crm)])
     counts(tmp_path)
 
-    with synced_index(tmp_path) as connection:
-        changes = connection.total_changes
+    changes = synced(tmp_path, lambda connection: connection.execute(select(func.total_changes())).scalar_one())
 
     assert changes == 0
 
@@ -97,8 +112,7 @@ def test_shortened_file_rebuilds_the_index(tmp_path: Path) -> None:
     counts(tmp_path)
     files.claims.replace(WriterName("import"), [declaration("dw")])
 
-    with synced_index(tmp_path) as connection:
-        keys = [key for (key,) in connection.execute("select key from thing")]
+    keys = synced(tmp_path, thing_keys)
 
     assert keys == ["system:dw"]
 
@@ -114,8 +128,7 @@ def test_rewritten_file_of_the_same_length_rebuilds_the_index(tmp_path: Path) ->
     counts(tmp_path)
     files.claims.replace(WriterName("import"), [declaration("bbb")])
 
-    with synced_index(tmp_path) as connection:
-        keys = [key for (key,) in connection.execute("select key from thing")]
+    keys = synced(tmp_path, thing_keys)
 
     assert keys == ["system:bbb"]
 
@@ -161,18 +174,33 @@ def test_syncs_that_run_together_load_each_line_once(tmp_path: Path) -> None:
 
 def test_outdated_index_is_rebuilt(tmp_path: Path) -> None:
     """
-    Arrange: an index file whose schema version is not the current one.
+    Arrange: an index synced with a claim and its verdict, then its offsets deleted as a migration that changes a
+    derived table deletes them, beside a derived row that no file holds.
     Act: sync.
-    Assert: the claims of the files are loaded into the current schema.
+    Assert: the row that no file holds is gone, and the claim and its verdict are loaded once.
     """
-    AtlasFiles(tmp_path).claims.append(WriterName("a"), [declaration("crm")])
-    (tmp_path / ".work").mkdir()
-    old = sqlite3.connect(tmp_path / ".work" / "index.sqlite")
-    old.execute("create table claim (id text)")
-    old.commit()
-    old.close()
+    files = AtlasFiles(tmp_path)
+    crm = declaration("crm")
+    files.claims.append(WriterName("a"), [crm])
+    files.verdicts.append(WriterName("a"), [upheld(crm)])
+    counts(tmp_path)
+    with AtlasDatabases() as databases, databases.open(tmp_path).writer.begin() as connection:
+        connection.execute(delete(orm.SourceFile))
+        connection.execute(
+            insert(orm.Reading).values(document="gone.py", revision="r0", recorded="2026-11-01T00:00:00.000000+00:00")
+        )
 
-    assert counts(tmp_path)[State.unverified] == 1
+    loaded = synced(
+        tmp_path,
+        lambda connection: (
+            claim_counts(connection)[State.upheld],
+            row_count(connection, orm.Claim),
+            row_count(connection, orm.Verdict),
+            row_count(connection, orm.Reading),
+        ),
+    )
+
+    assert loaded == (1, 1, 1, 0)
 
 
 def test_work_directory_is_ignored_by_git(tmp_path: Path) -> None:
@@ -183,7 +211,7 @@ def test_work_directory_is_ignored_by_git(tmp_path: Path) -> None:
     """
     counts(tmp_path)
 
-    assert (tmp_path / ".work" / "index.sqlite").is_file()
+    assert (tmp_path / ".work" / "atlas.sqlite").is_file()
     assert (tmp_path / ".work" / ".gitignore").read_text() == "*\n"
 
 
@@ -235,17 +263,19 @@ def cited(name: str, revision: str) -> Claim:
 
 def states(atlas: Path) -> dict[str, State]:
     """The state of each dataset declaration, by the last name of the dataset."""
-    with synced_index(atlas) as connection:
-        rows = connection.execute(
-            "select mention.key, claim.state from claim join mention on mention.claim = claim.id"
-            " where claim.kind = 'dataset'"
-        ).fetchall()
+    rows = synced(
+        atlas,
+        lambda connection: connection.execute(
+            select(orm.Mention.key, orm.Claim.state)
+            .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+            .where(orm.Claim.kind == "dataset")
+        ).all(),
+    )
     return {key.rsplit("/", 1)[-1]: State(state) for key, state in rows}
 
 
 def declared(atlas: Path) -> list[str]:
-    with synced_index(atlas) as connection:
-        return [key for (key,) in connection.execute("select key from thing order by key")]
+    return synced(atlas, thing_keys)
 
 
 def file_with_claims_of_one_revision(atlas: Path) -> AtlasFiles:

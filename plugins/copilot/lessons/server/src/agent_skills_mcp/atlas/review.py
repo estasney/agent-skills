@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Annotated, Literal, assert_never
 
 from pydantic import AwareDatetime, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Person, Reason, Rejected, Report, Upheld
@@ -86,7 +87,7 @@ class UpheldJudgment(AtlasRecord):
     """The source shows that the claim is correct."""
 
     outcome: Literal["upheld"]
-    claim: ParsedClaimId = Field(description="The id of the claim, such as c-0123456789abcdef.")
+    claim: ParsedClaimId
     method: Literal[Method.stated, Method.implied] = Field(
         description=(
             "stated: the cited lines state the claim. "
@@ -99,11 +100,11 @@ class RejectedJudgment(AtlasRecord):
     """The source does not show the claim."""
 
     outcome: Literal["rejected"]
-    claim: ParsedClaimId = Field(description="The id of the claim, such as c-0123456789abcdef.")
+    claim: ParsedClaimId
     reason: Reason
-    replacement: ParsedClaimId | None = Field(
+    replacement: ParsedClaimId | SkipJsonSchema[None] = Field(
         default=None,
-        description="The id of a claim that states the fact correctly, such as one of your new claims, or none.",
+        description="A claim that states the fact correctly, such as one of your new claims.",
     )
 
 

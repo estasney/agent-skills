@@ -1,23 +1,27 @@
 """
 Keeps the derived index of an atlas directory up to date with its JSON Lines files.
 
-Each sync loads only the lines appended since the last sync. It runs inside an immediate transaction on the
-index, so processes that sync at the same time load each line once. A file that no longer starts with the
-bytes that were loaded, a missing file, or an index of an older schema causes a full rebuild.
+Each sync loads only the lines appended since the last sync, tracked by one offset row per file. It runs inside
+the caller's transaction, which is an immediate transaction of the writer engine, so processes that sync at the
+same time load each line once.
+
+A full rebuild deletes every derived row and loads all files again. It happens when a file no longer starts with
+the bytes that were loaded, when a loaded file is missing, and when no offset is stored. A migration that changes
+a derived table deletes the offset rows, so the first sync after it rebuilds the index in the new schema.
 """
 
 import hashlib
-import sqlite3
-from collections.abc import Generator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
 
 from pydantic import BaseModel
+from sqlalchemy import Connection, Insert, delete, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from agent_skills_mcp.atlas.files import AtlasFiles, RecordFolder, parse_lines, work_directory
-from agent_skills_mcp.atlas.index import add_claims, add_readings, add_verdicts, create_index, index_is_current
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.files import AtlasFiles, RecordFolder, parse_lines
+from agent_skills_mcp.atlas.index import build_index
 from agent_skills_mcp.atlas.units import numbered_lines
 
 
@@ -76,10 +80,36 @@ def read_from(path: Path, offset: int) -> bytes:
         return file.read()
 
 
-def stored_marks(connection: sqlite3.Connection) -> dict[str, Mark]:
+def mark_upsert(path: str, mark: Mark) -> Insert:
+    """Stores the mark of the file at `path`, relative to the atlas directory, over an older one."""
+    statement = sqlite_insert(orm.SourceFile).values(
+        path=path,
+        loaded_bytes=mark.loaded_bytes,
+        loaded_lines=mark.loaded_lines,
+        tail_start=mark.tail_start,
+        tail_hash=mark.tail_hash,
+    )
+    return statement.on_conflict_do_update(
+        index_elements=[orm.SourceFile.path],
+        set_={
+            orm.SourceFile.loaded_bytes: statement.excluded.loaded_bytes,
+            orm.SourceFile.loaded_lines: statement.excluded.loaded_lines,
+            orm.SourceFile.tail_start: statement.excluded.tail_start,
+            orm.SourceFile.tail_hash: statement.excluded.tail_hash,
+        },
+    )
+
+
+def stored_marks(connection: Connection) -> dict[str, Mark]:
     rows = connection.execute(
-        "select path, loaded_bytes, loaded_lines, tail_start, tail_hash from source_file"
-    ).fetchall()
+        select(
+            orm.SourceFile.path,
+            orm.SourceFile.loaded_bytes,
+            orm.SourceFile.loaded_lines,
+            orm.SourceFile.tail_start,
+            orm.SourceFile.tail_hash,
+        )
+    )
     return {
         path: Mark(loaded_bytes=loaded_bytes, loaded_lines=loaded_lines, tail_start=tail_start, tail_hash=tail_hash)
         for path, loaded_bytes, loaded_lines, tail_start, tail_hash in rows
@@ -93,16 +123,14 @@ def marks_hold(root: Path, marks: dict[str, Mark]) -> bool:
     )
 
 
-def clear_index(connection: sqlite3.Connection) -> None:
-    objects = connection.execute(
-        "select type, name from sqlite_schema where type in ('view', 'table') and name not like 'sqlite_%'"
-    ).fetchall()
-    for kind, name in sorted(objects, key=lambda item: item[0] != "view"):
-        connection.execute(f'drop {kind} "{name}"')
+def clear_index(connection: Connection) -> None:
+    """Deletes every derived row, the offsets included. A table is emptied before the tables it refers to."""
+    for table in reversed(orm.derived_tables()):
+        connection.execute(delete(table))
 
 
 def load_folder[R: BaseModel](
-    connection: sqlite3.Connection, root: Path, folder: RecordFolder[R], marks: dict[str, Mark]
+    connection: Connection, root: Path, folder: RecordFolder[R], marks: dict[str, Mark]
 ) -> list[R]:
     """Parse the lines appended to each file of the folder and move the marks past them."""
     records: list[R] = []
@@ -112,45 +140,20 @@ def load_folder[R: BaseModel](
         appended = appended_after(mark, read_from(path, mark.loaded_bytes))
         records.extend(parse_lines(path, appended.lines, appended.first_number, folder.adapter))
         if appended.mark != mark:
-            connection.execute(
-                "insert or replace into source_file values (?, ?, ?, ?, ?)",
-                (
-                    relative,
-                    appended.mark.loaded_bytes,
-                    appended.mark.loaded_lines,
-                    appended.mark.tail_start,
-                    appended.mark.tail_hash,
-                ),
-            )
+            connection.execute(mark_upsert(relative, appended.mark))
     return records
 
 
-def sync_index(connection: sqlite3.Connection, root: Path) -> None:
-    """The connection must be in autocommit mode, so that this function controls the transaction."""
+def sync_index(connection: Connection, root: Path) -> None:
+    """Runs inside the caller's transaction, which must be an immediate transaction of the writer engine."""
     files = AtlasFiles(root)
-    connection.execute("begin immediate")
-    try:
-        marks = stored_marks(connection) if index_is_current(connection) else None
-        if marks is None or not marks_hold(root, marks):
-            clear_index(connection)
-            create_index(connection)
-            marks = {}
-        add_claims(connection, load_folder(connection, root, files.claims, marks))
-        add_verdicts(connection, load_folder(connection, root, files.verdicts, marks))
-        add_readings(connection, load_folder(connection, root, files.readings, marks))
-        connection.execute("commit")
-    finally:
-        if connection.in_transaction:
-            connection.execute("rollback")
-
-
-@contextmanager
-def synced_index(root: Path) -> Generator[sqlite3.Connection]:
-    """A connection to the index of the atlas directory, synced with its files. It closes when the block ends."""
-    # A full rebuild of a large atlas can hold the lock for a long time, and other processes wait for it.
-    connection = sqlite3.connect(work_directory(root) / "index.sqlite", timeout=300, autocommit=True)
-    try:
-        sync_index(connection, root)
-        yield connection
-    finally:
-        connection.close()
+    marks = stored_marks(connection)
+    if not marks or not marks_hold(root, marks):
+        clear_index(connection)
+        marks = {}
+    build_index(
+        connection,
+        load_folder(connection, root, files.claims, marks),
+        load_folder(connection, root, files.verdicts, marks),
+        load_folder(connection, root, files.readings, marks),
+    )

@@ -16,6 +16,7 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
     Verdict,
 )
+from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset, State, rules_in_force
 from agent_skills_mcp.atlas.ledger import ClaimedTask, EndedLease, FailedTask, LeaseId, TaskCount, TaskKind, TaskState
@@ -32,10 +33,10 @@ from agent_skills_mcp.atlas.service import (
     Reviewed,
     SourcesAdded,
     WrongTask,
+    synced_index,
 )
 from agent_skills_mcp.atlas.statements import RuleStatus
 from agent_skills_mcp.atlas.submission import Accepted, Finding, Refused
-from agent_skills_mcp.atlas.sync import synced_index
 from agent_skills_mcp.atlas.units import document_revision, numbered_lines
 from agent_skills_mcp.settings import AtlasSettings
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
@@ -45,8 +46,12 @@ def now() -> datetime:
     return datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
 
 
-def open_service(atlas: Path) -> AtlasService:
-    return AtlasService(atlas, AtlasSettings(unit_lines=40, lease=timedelta(minutes=10), max_attempts=2))
+def service_settings() -> AtlasSettings:
+    return AtlasSettings(unit_lines=40, lease=timedelta(minutes=10), max_attempts=2)
+
+
+def open_service(atlas: Path, databases: AtlasDatabases) -> AtlasService:
+    return AtlasService(atlas, databases.open(atlas), service_settings())
 
 
 def person() -> Agent:
@@ -78,9 +83,9 @@ def declare(service: AtlasService, *statements: Payload) -> None:
             pytest.fail(f"expected the declarations to be accepted, got {problems}")
 
 
-def declared_atlas(atlas: Path) -> AtlasService:
+def declared_atlas(atlas: Path, databases: AtlasDatabases) -> AtlasService:
     """An atlas that declares the system shop, the codebase etl and the concept customer."""
-    service = open_service(atlas)
+    service = open_service(atlas, databases)
     declare(
         service,
         {"kind": "system", "ref": system("shop")},
@@ -114,8 +119,8 @@ def shop_row_payloads() -> list[Payload]:
     ]
 
 
-def imported_atlas(atlas: Path) -> AtlasService:
-    service = declared_atlas(atlas)
+def imported_atlas(atlas: Path, databases: AtlasDatabases) -> AtlasService:
+    service = declared_atlas(atlas, databases)
     match service.import_catalog(shop_rows(), now()):
         case CatalogImported():
             return service
@@ -173,14 +178,16 @@ def definition_document() -> str:
     return "catalog/shop/definitions/dataset/crm/active_customer.sql"
 
 
-def test_import_keeps_the_rows_and_definitions_and_plans_their_extraction(tmp_path: Path) -> None:
+def test_import_keeps_the_rows_and_definitions_and_plans_their_extraction(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
     """
     Arrange: an atlas that declares the system shop.
     Act: import a rows file with a table and a view, then claim an extract task.
     Assert: the atlas keeps the rows file and the view's SQL as files, a script claims each row, a script reads
     the rows file and the definition, and the only extract task is on the view's SQL and is about the view.
     """
-    service = declared_atlas(tmp_path)
+    service = declared_atlas(tmp_path, atlas_databases)
 
     result = service.import_catalog(shop_rows(), now())
     task = claimed(service, TaskKind.extract, extractor())
@@ -203,13 +210,13 @@ def test_import_keeps_the_rows_and_definitions_and_plans_their_extraction(tmp_pa
     assert task.unit.lines == ("select id", "from crm.customer", "where deleted_at is null")
 
 
-def test_second_import_of_the_same_file_adds_nothing(tmp_path: Path) -> None:
+def test_second_import_of_the_same_file_adds_nothing(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an atlas that imported the shop catalog.
     Act: import the same file again.
     Assert: no claim, reading or task is added.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
 
     again = service.import_catalog(shop_rows(), now() + timedelta(days=1))
 
@@ -218,14 +225,14 @@ def test_second_import_of_the_same_file_adds_nothing(tmp_path: Path) -> None:
     assert len(records(tmp_path / "readings/catalog-shop.jsonl", TypeAdapter(Reading))) == 2
 
 
-def test_catalog_imported_as_a_then_b_then_a(tmp_path: Path) -> None:
+def test_catalog_imported_as_a_then_b_then_a(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an atlas that imported catalog A, with a view, and holds an extractor's claim on the view's SQL.
     Act: import catalog B, which lacks the view, then import A again.
     Assert: after B the claims of A and the claim on the view's SQL are stale; after A again only the claims
     of B are stale, and no task or claim is added.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [finding(view_id_from_table(), 1, "select id")])
     catalog_b = rows_text(shop_row_payloads()[:3])
 
@@ -242,13 +249,13 @@ def test_catalog_imported_as_a_then_b_then_a(tmp_path: Path) -> None:
     assert (after_a[State.stale], after_a[State.unverified]) == (4, 10)
 
 
-def test_import_for_an_undeclared_system_is_refused(tmp_path: Path) -> None:
+def test_import_for_an_undeclared_system_is_refused(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an empty atlas.
     Act: import the shop catalog.
     Assert: the import is refused because shop is not declared, and nothing is written.
     """
-    service = open_service(tmp_path)
+    service = open_service(tmp_path, atlas_databases)
 
     result = service.import_catalog(shop_rows(), now())
 
@@ -257,14 +264,16 @@ def test_import_for_an_undeclared_system_is_refused(tmp_path: Path) -> None:
     assert not (tmp_path / "catalog").exists()
 
 
-def test_sources_skip_files_that_are_not_text_or_outside_the_root(tmp_path: Path) -> None:
+def test_sources_skip_files_that_are_not_text_or_outside_the_root(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
     """
     Arrange: a codebase directory with a text file, a binary file and a link to a file outside it.
     Act: add its SQL files as sources, then claim the extract task.
     Assert: only the text file becomes a task, its document is the codebase key and its path, the task is about
     the codebase, a script reads the file, and the binary file is counted.
     """
-    service = declared_atlas(tmp_path / "atlas")
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
     root = tmp_path / "etl"
     (root / "jobs").mkdir(parents=True)
     (root / "jobs/load.sql").write_text("select id\nfrom crm.customer\n", encoding="utf-8")
@@ -285,13 +294,15 @@ def test_sources_skip_files_that_are_not_text_or_outside_the_root(tmp_path: Path
     )
 
 
-def test_changed_file_makes_its_claims_stale_when_it_is_added_again(tmp_path: Path) -> None:
+def test_changed_file_makes_its_claims_stale_when_it_is_added_again(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
     """
     Arrange: a source file with an extracted claim.
     Act: change the file and add it again.
     Assert: the claim is stale before any worker extracts the new revision, and one new task is planned.
     """
-    service = declared_atlas(tmp_path / "atlas")
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
     root = tmp_path / "etl"
     root.mkdir()
     (root / "load.sql").write_text("select id\nfrom crm.customer\n", encoding="utf-8")
@@ -306,7 +317,9 @@ def test_changed_file_makes_its_claims_stale_when_it_is_added_again(tmp_path: Pa
     assert (claims[State.stale], claims[State.unverified]) == (1, 3)
 
 
-def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path) -> None:
+def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
     """
     Arrange: a SQL file and a note, both added in one call and each with an extracted claim, then the SQL file
     deleted.
@@ -314,7 +327,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
     Assert: the call for the notes leaves the SQL file's claim as it was; the call for the SQL files counts the
     file as gone, reads it at the revision of the empty text, and its claim is stale.
     """
-    service = declared_atlas(tmp_path / "atlas")
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
     root = tmp_path / "etl"
     root.mkdir()
     (root / "load.sql").write_text("select id\nfrom crm.customer\n", encoding="utf-8")
@@ -336,7 +349,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
     assert (readings[-1].document, readings[-1].revision) == ("codebase:etl/load.sql", document_revision(""))
 
 
-def test_sources_of_an_undeclared_home_are_refused(tmp_path: Path) -> None:
+def test_sources_of_an_undeclared_home_are_refused(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an empty atlas and a directory with one file.
     Act: add the file as a source of the codebase etl.
@@ -344,19 +357,19 @@ def test_sources_of_an_undeclared_home_are_refused(tmp_path: Path) -> None:
     """
     (tmp_path / "load.sql").write_text("select 1\n", encoding="utf-8")
 
-    result = open_service(tmp_path / "atlas").add_sources(etl(), tmp_path, ["*.sql"], now())
+    result = open_service(tmp_path / "atlas", atlas_databases).add_sources(etl(), tmp_path, ["*.sql"], now())
 
     assert result == Refused(("codebase:etl is not declared",))
 
 
-def test_refused_extractions_use_up_the_attempts(tmp_path: Path) -> None:
+def test_refused_extractions_use_up_the_attempts(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: a claimed extract task on the view's SQL, and two attempts per task.
     Act: submit a finding whose quote is not in its line, twice.
     Assert: the first refusal leaves one attempt, the second fails the task, progress lists its problems, and no
     claim of the extractor is written.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
     wrong = [finding(view_id_from_table(), 1, "select name")]
 
@@ -371,13 +384,13 @@ def test_refused_extractions_use_up_the_attempts(tmp_path: Path) -> None:
     assert not (tmp_path / "claims/atlas-extractor.jsonl").exists()
 
 
-def test_unparsed_submission_costs_an_attempt(tmp_path: Path) -> None:
+def test_unparsed_submission_costs_an_attempt(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: a claimed extract task.
     Act: refuse a submission that did not parse.
     Assert: the task keeps one attempt.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
 
     result = service.refuse(task.lease, ("findings: Input should be a valid list",))
@@ -385,13 +398,13 @@ def test_unparsed_submission_costs_an_attempt(tmp_path: Path) -> None:
     assert result == Refusal(problems=("findings: Input should be a valid list",), attempts_left=1)
 
 
-def test_accepted_extraction_writes_claims_and_no_reading(tmp_path: Path) -> None:
+def test_accepted_extraction_writes_claims_and_no_reading(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: a claimed extract task on the view's SQL.
     Act: submit one finding.
     Assert: the claim cites the definition file, the worker writes no reading, and the task is done.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
 
     result = service.submit_findings(task.lease, [finding(view_id_from_table(), 1, "select id")], now())
@@ -404,13 +417,13 @@ def test_accepted_extraction_writes_claims_and_no_reading(tmp_path: Path) -> Non
     assert TaskCount(TaskKind.extract, TaskState.done, 1) in service.progress().tasks.counts
 
 
-def test_empty_extraction_completes_the_task(tmp_path: Path) -> None:
+def test_empty_extraction_completes_the_task(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: a claimed extract task.
     Act: submit no findings.
     Assert: the task is done and no claim file of the worker is written.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
 
     result = service.submit_findings(task.lease, [], now())
@@ -420,13 +433,15 @@ def test_empty_extraction_completes_the_task(tmp_path: Path) -> None:
     assert not (tmp_path / "claims/atlas-extractor.jsonl").exists()
 
 
-def test_submission_after_the_lease_ended_and_another_worker_claimed_is_refused(tmp_path: Path) -> None:
+def test_submission_after_the_lease_ended_and_another_worker_claimed_is_refused(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
     """
     Arrange: worker A claims the extract task, its lease ends, and worker B claims the task.
     Act: A submits findings, then B submits findings.
     Assert: A's submission is refused as an ended lease and writes nothing; B's submission completes the task.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     first = claimed(service, TaskKind.extract, extractor())
     other = Agent(kind="agent", name="atlas-extractor-b", model="small")
     later = now() + timedelta(minutes=11)
@@ -442,7 +457,9 @@ def test_submission_after_the_lease_ended_and_another_worker_claimed_is_refused(
     assert current == Extracted(claims=0)
 
 
-def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(tmp_path: Path) -> None:
+def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
     """
     Arrange: the table customer with a soft-delete rule required on it, and a claimed extract task on the SQL of
     the view that loads from it.
@@ -450,7 +467,7 @@ def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(tmp_pat
     Assert: the first submission is refused with a problem that names the rule, its expression, the source and
     the target; the second is accepted, and the rule is then in force on the view as holding, not required.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     declare(
         service,
         {
@@ -469,7 +486,7 @@ def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(tmp_pat
 
     refused = service.submit_findings(task.lease, [derivation], now())
     accepted = service.submit_findings(task.lease, [derivation, holds], now())
-    with synced_index(tmp_path) as index:
+    with synced_index(atlas_databases.open(tmp_path), tmp_path) as index:
         in_force = rules_in_force(index, "dataset:shop/crm/active_customer")
 
     assert refused == Refusal(
@@ -487,7 +504,7 @@ def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(tmp_pat
     ]
 
 
-def test_review_upholds_what_it_reproduces_and_judges_the_rest(tmp_path: Path) -> None:
+def test_review_upholds_what_it_reproduces_and_judges_the_rest(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an extraction of the view's SQL with two claims, and a planned review.
     Act: the verifier reproduces one claim and finds a new name, then rejects the claim it did not reproduce,
@@ -495,7 +512,7 @@ def test_review_upholds_what_it_reproduces_and_judges_the_rest(tmp_path: Path) -
     Assert: the reproduced claim is upheld, the name is a new claim of the verifier, the other claim is listed
     for judgment and then rejected, progress counts the verdicts, and the verifier's new claim gets no review.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     extracted(
         service, [finding(view_id_from_table(), 1, "select id"), finding(view_filter(), 3, "where deleted_at is null")]
     )
@@ -536,14 +553,14 @@ def test_review_upholds_what_it_reproduces_and_judges_the_rest(tmp_path: Path) -
     assert again.new_tasks == 0
 
 
-def test_a_person_decides_a_claim_that_a_verifier_rejected(tmp_path: Path) -> None:
+def test_a_person_decides_a_claim_that_a_verifier_rejected(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an extractor's claim that a verifier rejected.
     Act: a person records an upheld verdict on it, and a verdict on a claim id that the atlas does not hold.
     Assert: the claim is upheld by the person's verdict, written with a person producer; the unknown id is
     refused.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [finding(view_filter(), 3, "where deleted_at is null")])
     (claim,) = records(tmp_path / "claims/atlas-extractor.jsonl", TypeAdapter(Claim))
     service.plan_reviews()
@@ -582,13 +599,13 @@ def test_a_person_decides_a_claim_that_a_verifier_rejected(tmp_path: Path) -> No
     assert len(records(tmp_path / "verdicts/jane-doe.jsonl", TypeAdapter[Upheld | Rejected](Verdict))) == 1
 
 
-def test_judgments_that_miss_a_listed_claim_are_refused(tmp_path: Path) -> None:
+def test_judgments_that_miss_a_listed_claim_are_refused(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: a review task that waits for the judgment of one claim.
     Act: submit no judgment.
     Assert: the submission is refused and names the claim.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [finding(view_filter(), 3, "where deleted_at is null")])
     service.plan_reviews()
     review = claimed(service, TaskKind.review, verifier())
@@ -600,13 +617,13 @@ def test_judgments_that_miss_a_listed_claim_are_refused(tmp_path: Path) -> None:
     assert result == Refusal(problems=(f"{claim.id} has no judgment",), attempts_left=1)
 
 
-def test_submission_to_a_task_in_another_stage_is_refused(tmp_path: Path) -> None:
+def test_submission_to_a_task_in_another_stage_is_refused(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: a claimed extract task.
     Act: submit judgments for it, and findings for a task that does not exist.
     Assert: both name the task and its stage, and cost no attempt.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
 
     judgments = service.submit_judgments(task.lease, [], now())
@@ -616,14 +633,14 @@ def test_submission_to_a_task_in_another_stage_is_refused(tmp_path: Path) -> Non
     assert unknown == WrongTask(LeaseId(99), None)
 
 
-def test_datasets_are_rendered_with_their_fields(tmp_path: Path) -> None:
+def test_datasets_are_rendered_with_their_fields(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: an atlas that imported the shop catalog and finished the extraction of the view's SQL.
     Act: add the datasets of shop, then claim the next extract task.
     Assert: each dataset is one task, whose document is the dataset key and whose lines name its fields; the
     result lists the system that the lines name, the view with its field, then the other declared things.
     """
-    service = imported_atlas(tmp_path)
+    service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [])
 
     result = service.add_datasets(shop(), now())
@@ -645,15 +662,15 @@ def test_datasets_are_rendered_with_their_fields(tmp_path: Path) -> None:
             pytest.fail("no dataset task to claim")
 
 
-def test_the_list_of_declared_things_is_bounded(tmp_path: Path) -> None:
+def test_the_list_of_declared_things_is_bounded(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
     """
     Arrange: the shop catalog imported into an atlas that lists at most two keys per task.
     Act: claim the extract task on the view's SQL.
     Assert: two keys are listed and the result counts the keys left out.
     """
-    imported_atlas(tmp_path)
+    imported_atlas(tmp_path, atlas_databases)
     service = AtlasService(
-        tmp_path, AtlasSettings(unit_lines=40, lease=timedelta(minutes=10), max_attempts=2, listed_keys=2)
+        tmp_path, atlas_databases.open(tmp_path), service_settings().model_copy(update={"listed_keys": 2})
     )
 
     assignment = service.claim_task(TaskKind.extract, extractor(), now())

@@ -59,8 +59,6 @@ type ExtractedStatement = Annotated[
 
 
 class Finding(AtlasRecord):
-    """One statement with the lines of the unit that show it."""
-
     statement: ExtractedStatement
     first_line: PositiveInt
     last_line: PositiveInt

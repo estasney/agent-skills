@@ -1,3 +1,6 @@
+import random
+import re
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,7 +21,21 @@ from agent_skills_mcp.atlas.claims import (
     Verdict,
 )
 from agent_skills_mcp.atlas.files import AtlasFiles
-from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, ProcessRef, SystemRef, container_of, key_of
+from agent_skills_mcp.atlas.refs import (
+    AnyRef,
+    CodebaseRef,
+    ConceptRef,
+    DataRef,
+    DatasetRef,
+    FieldRef,
+    ProcessRef,
+    Ref,
+    RuleRef,
+    SystemRef,
+    container_of,
+    key_of,
+    parse_key,
+)
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key, undeclared
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
@@ -474,3 +491,217 @@ def test_verdict_takes_its_method_or_reason_from_a_closed_list(verdict: Payload,
 
     with pytest.raises(ValidationError, match=problem):
         TypeAdapter[Upheld | Rejected](Verdict).validate_python(payload)
+
+
+def ref_of(key: object) -> AnyRef:
+    return TypeAdapter[AnyRef](Ref).validate_python(key)
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        pytest.param(SystemRef(kind="system", system=Slug("crm")), id="system"),
+        pytest.param(CodebaseRef(kind="codebase", codebase=Slug("billing-etl")), id="codebase"),
+        pytest.param(DatasetRef(kind="dataset", system=Slug("crm"), path=("public", "customer")), id="dataset"),
+        pytest.param(
+            DatasetRef(kind="dataset", system=Slug("files"), path=("exports/daily", "100% sample", "a%2Fb")),
+            id="dataset whose names hold the separator, the escape sign and an escape",
+        ),
+        pytest.param(
+            FieldRef(kind="field", system=Slug("crm"), path=("public", "customer"), field="e-mail address"),
+            id="field",
+        ),
+        pytest.param(FieldRef(kind="field", system=Slug("crm"), path=("a/b",), field="x%y"), id="escaped field"),
+        pytest.param(
+            ProcessRef(kind="process", home=SystemRef(kind="system", system=Slug("dw")), path=("jobs", "load")),
+            id="process in a system",
+        ),
+        pytest.param(
+            ProcessRef(
+                kind="process",
+                home=CodebaseRef(kind="codebase", codebase=Slug("billing")),
+                path=("reports/revenue.py", "Report.monthly"),
+            ),
+            id="process in code",
+        ),
+        pytest.param(ConceptRef(kind="concept", concept=Slug("customer")), id="concept"),
+        pytest.param(RuleRef(kind="rule", rule=Slug("exclude-deleted-records")), id="rule"),
+    ],
+)
+def test_key_reads_back_as_its_reference(ref: AnyRef) -> None:
+    """
+    Arrange: a reference of one type.
+    Act: print its key, then read the key as that type, as any reference, and as a key alone.
+    Assert: each reading gives the same reference, and its key is the printed key.
+    """
+    key = key_of(ref)
+
+    assert type(ref).model_validate(key) == ref
+    assert ref_of(key) == ref
+    assert parse_key(key) == ref
+    assert key_of(parse_key(key)) == key
+
+
+def random_refs(rng: random.Random) -> list[AnyRef]:
+    """One reference of each type, with names that hold the separator, the escape sign and inner spaces."""
+
+    def slug() -> Slug:
+        return Slug("-".join(rng.choice(["a", "b9", "crm", "0"]) for _ in range(rng.randint(1, 3))))
+
+    def name() -> str:
+        edge = "ab9/%25F:.-"
+        middle = "".join(rng.choice(edge + " ") for _ in range(rng.randint(0, 4)))
+        return rng.choice(edge) + middle + rng.choice(edge)
+
+    def names() -> tuple[str, ...]:
+        return tuple(name() for _ in range(rng.randint(1, 3)))
+
+    home = rng.choice([SystemRef(kind="system", system=slug()), CodebaseRef(kind="codebase", codebase=slug())])
+    return [
+        SystemRef(kind="system", system=slug()),
+        CodebaseRef(kind="codebase", codebase=slug()),
+        DatasetRef(kind="dataset", system=slug(), path=names()),
+        FieldRef(kind="field", system=slug(), path=names(), field=name()),
+        ProcessRef(kind="process", home=home, path=names()),
+        ConceptRef(kind="concept", concept=slug()),
+        RuleRef(kind="rule", rule=slug()),
+    ]
+
+
+def test_parse_of_a_printed_key_gives_the_reference_for_generated_names() -> None:
+    """
+    Arrange: many generated references of each type, with names that hold '/', '%', escapes and spaces.
+    Act: print the key of each and read it back as its type.
+    Assert: each reads back as the same reference.
+    """
+    rng = random.Random(20261203)
+    refs = [ref for _ in range(300) for ref in random_refs(rng)]
+
+    assert [type(ref).model_validate(key_of(ref)) for ref in refs] == refs
+
+
+def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
+    """
+    Arrange: many generated texts that start with a kind and hold names, separators, escapes and spaces.
+    Act: read each as a key, and print the key of each that is accepted.
+    Assert: some texts are accepted and some refused, and each accepted text is printed unchanged.
+    """
+    rng = random.Random(20261204)
+    kinds = ["system:", "codebase:", "dataset:", "field:", "process:system:", "process:codebase:", "concept:", "rule:"]
+    fragments = ["crm", "x y", "%25", "%2F", "%2f", "%", " ", "Q", "-", ""]
+
+    def text() -> str:
+        names = "".join(
+            "/" + "".join(rng.choice(fragments) for _ in range(rng.randint(1, 2))) for _ in range(rng.randint(0, 3))
+        )
+        return rng.choice(kinds) + rng.choice(["crm", "a-b", "a--b", "Crm", ""]) + names
+
+    texts = [text() for _ in range(2000)]
+    accepted: list[str] = []
+    for candidate in texts:
+        try:
+            ref = parse_key(candidate)
+        except ValueError:
+            continue
+        accepted.append(candidate)
+        assert key_of(ref) == candidate
+
+    assert 100 < len(accepted) < len(texts) - 100
+
+
+@pytest.mark.parametrize(
+    ("read", "key", "problem"),
+    [
+        pytest.param(
+            DatasetRef.model_validate,
+            "dataset:crm",
+            "must be dataset:<system>/<name>/...",
+            id="a dataset without a name",
+        ),
+        pytest.param(
+            FieldRef.model_validate,
+            "field:crm/customer",
+            "must be field:<system>/<dataset names>/<field>",
+            id="a field without a dataset",
+        ),
+        pytest.param(
+            SystemRef.model_validate, "system:crm/public", "must be system:<system>", id="a system with a name after it"
+        ),
+        pytest.param(
+            SystemRef.model_validate, "system:CRM", "must be system:<system>", id="a system name that is not a slug"
+        ),
+        pytest.param(
+            DatasetRef.model_validate, "dataset:crm/ customer", "must be dataset:", id="a name that starts with a space"
+        ),
+        pytest.param(DatasetRef.model_validate, "dataset:crm//customer", "must be dataset:", id="an empty name"),
+        pytest.param(
+            DatasetRef.model_validate, "dataset:crm/100%", "must be dataset:", id="an escape sign outside an escape"
+        ),
+        pytest.param(DatasetRef.model_validate, "dataset:crm/a%2fb", "must be dataset:", id="an escape in lower case"),
+        pytest.param(
+            ProcessRef.model_validate, "process:concept:x/load", "must be process:", id="a process at home in a concept"
+        ),
+        pytest.param(
+            SystemRef.model_validate,
+            "dataset:crm/customer",
+            "must be system:<system>, not the key of a dataset",
+            id="another type",
+        ),
+        pytest.param(
+            TypeAdapter[AnyRef](Ref).validate_python,
+            "table:crm/customer",
+            "must be a key that starts with system:",
+            id="an unknown kind",
+        ),
+        pytest.param(
+            TypeAdapter[DatasetRef | FieldRef](DataRef).validate_python,
+            "system:crm",
+            "does not match any of the expected tags: 'dataset', 'field'",
+            id="a kind outside a union",
+        ),
+        pytest.param(
+            DatasetRef.model_validate,
+            "crm.public.customer",
+            "must be a key that starts with",
+            id="a qualified table name",
+        ),
+    ],
+)
+def test_key_in_another_form_is_refused_with_the_expected_form(
+    read: Callable[[str], object], key: str, problem: str
+) -> None:
+    """
+    Arrange: a key that differs from the printed form in one way.
+    Act: read it as the reference type of its place.
+    Assert: validation fails, and the error states the form it expects.
+    """
+    with pytest.raises(ValidationError, match=re.escape(problem)):
+        read(key)
+
+
+def test_statement_written_with_keys_is_the_statement_written_with_objects() -> None:
+    """
+    Arrange: a derivation written with keys, and the same derivation written with reference objects.
+    Act: parse both and record a claim of each.
+    Assert: the statements are equal, the claims share an id, and the record holds the references as objects.
+    """
+    with_keys: Payload = {
+        "kind": "derivation",
+        "target": "field:dw/sales/customers/region",
+        "source": "field:crm/public/customer/postal_code",
+        "transformation": "transformation",
+        "process": "process:system:dw/jobs/load_customers",
+    }
+    with_objects: Payload = {
+        "kind": "derivation",
+        "target": field("dw", "sales", "customers", "region"),
+        "source": field("crm", "public", "customer", "postal_code"),
+        "transformation": "transformation",
+        "process": process(system("dw"), "jobs", "load_customers"),
+    }
+
+    claim = claim_of(with_keys)
+
+    assert parse(with_keys) == parse(with_objects)
+    assert claim.id == claim_of(with_objects).id
+    assert claim.model_dump(mode="json")["statement"]["source"] == field("crm", "public", "customer", "postal_code")

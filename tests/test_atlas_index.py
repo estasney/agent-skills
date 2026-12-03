@@ -1,8 +1,12 @@
-import sqlite3
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from sqlalchemy import Connection, func, select
+from sqlalchemy.exc import OperationalError
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -15,6 +19,7 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     Upheld,
 )
+from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases
 from agent_skills_mcp.atlas.index import (
     Found,
     NamedDataset,
@@ -44,7 +49,7 @@ from agent_skills_mcp.atlas.index import (
     upstream_of,
 )
 from agent_skills_mcp.atlas.refs import key_of
-from agent_skills_mcp.atlas.render import claim_line, dataset_lines, query_lines, render_claims, schema_lines
+from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_lines, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RequiredRule
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
@@ -203,7 +208,27 @@ def company_statements() -> list[Payload]:
 
 
 @pytest.fixture
-def company() -> sqlite3.Connection:
+def databases() -> Iterator[AtlasDatabases]:
+    with AtlasDatabases() as opened:
+        yield opened
+
+
+def indexed(
+    databases: AtlasDatabases,
+    root: Path,
+    claims: Iterable[Claim],
+    verdicts: Iterable[Upheld | Rejected] = (),
+    readings: Iterable[Reading] = (),
+) -> AtlasDatabase:
+    """The database of the atlas directory, migrated by Alembic, with the records in its index."""
+    database = databases.open(root)
+    with database.writer.begin() as connection:
+        build_index(connection, claims, verdicts, readings)
+    return database
+
+
+@pytest.fixture
+def company_database(databases: AtlasDatabases, tmp_path: Path) -> AtlasDatabase:
     verifier = Agent(kind="agent", name="verifier", model="top")
     verdicts = [
         Rejected(
@@ -221,9 +246,13 @@ def company() -> sqlite3.Connection:
             method=Method.stated,
         ),
     ]
-    connection = sqlite3.connect(":memory:")
-    build_index(connection, [claim(payload) for payload in company_statements()], verdicts)
-    return connection
+    return indexed(databases, tmp_path, [claim(payload) for payload in company_statements()], verdicts)
+
+
+@pytest.fixture
+def company(company_database: AtlasDatabase) -> Iterator[Connection]:
+    with company_database.reader.connect() as connection:
+        yield connection
 
 
 def derivations(found: list[Found]) -> list[Derivation]:
@@ -237,22 +266,19 @@ def derivations(found: list[Found]) -> list[Derivation]:
     return statements
 
 
-def test_assets_that_a_codebase_needs_include_what_its_reads_come_from(company: sqlite3.Connection) -> None:
+def test_assets_that_a_codebase_needs_include_what_its_reads_come_from(company: Connection) -> None:
     """
     Arrange: a codebase with one process that reads one column of a report table.
     Act: select what the processes of the codebase read, then follow those assets upstream.
     Assert: the column that is read comes from a warehouse column, an upstream column and the upstream field that filters them.
     """
-    read = [
-        asset
-        for (asset,) in company.execute(
-            """
-            select access.asset
-            from access join thing on thing.key = access.process
-            where thing.container = 'codebase:billing' and access.mode = 'read'
-            """
+    read = list(
+        company.scalars(
+            select(orm.Access.asset)
+            .join(orm.Thing, orm.Thing.key == orm.Access.process)
+            .where(orm.Thing.container == "codebase:billing", orm.Access.mode == "read")
         )
-    ]
+    )
 
     sources = {key_of(derivation.source) for derivation in derivations(upstream_of(company, read))}
 
@@ -264,7 +290,7 @@ def test_assets_that_a_codebase_needs_include_what_its_reads_come_from(company: 
     }
 
 
-def test_origin_of_a_computed_column_shows_how_it_is_computed(company: sqlite3.Connection) -> None:
+def test_origin_of_a_computed_column_shows_how_it_is_computed(company: Connection) -> None:
     """
     Arrange: a column computed from part of an upstream column, and a rejected claim that names a second input.
     Act: follow the column upstream and keep the inputs that supply its value.
@@ -278,52 +304,52 @@ def test_origin_of_a_computed_column_shows_how_it_is_computed(company: sqlite3.C
     assert direct.expression == "substr(postal_code, 1, 2)"
 
 
-def test_process_that_populates_a_table_is_a_plain_selection(company: sqlite3.Connection) -> None:
+def test_process_that_populates_a_table_is_a_plain_selection(company: Connection) -> None:
     """
     Arrange: a job that writes a table, with a verdict that upholds the claim.
     Act: select the writers of the table with the state of each claim.
     Assert: the job is the one writer and its claim is upheld.
     """
     writers = company.execute(
-        """
-        select access.process, claim.state
-        from access join claim on claim.id = access.claim
-        where access.asset = 'dataset:dw/sales/customers' and access.mode = 'write'
-        """
-    ).fetchall()
+        select(orm.Access.process, orm.Claim.state)
+        .join(orm.Claim, orm.Claim.id == orm.Access.claim)
+        .where(orm.Access.asset == "dataset:dw/sales/customers", orm.Access.mode == "write")
+    ).all()
 
     assert writers == [("process:system:dw/jobs/load_customers", State.upheld)]
 
 
-def test_column_whose_inputs_are_not_known_has_a_gap(company: sqlite3.Connection) -> None:
+def test_column_whose_inputs_are_not_known_has_a_gap(company: Connection) -> None:
     """
     Arrange: a column that a job builds at run time, so no derivation is recorded.
     Act: follow the column upstream, then select its gaps.
     Assert: no field supplies its value, and the gap says which statement is missing and why.
     """
     upstream = derivations(upstream_of(company, ["field:dw/sales/customers/total"]))
-    gaps = company.execute("select missing, cause from gap where subject = 'field:dw/sales/customers/total'").fetchall()
+    gaps = company.execute(
+        select(orm.Gap.missing, orm.Gap.cause).where(orm.Gap.subject == "field:dw/sales/customers/total")
+    ).all()
 
     assert [derivation for derivation in upstream if derivation.transformation.is_direct] == []
     assert gaps == [("derivation", "decided_at_run_time")]
 
 
-def test_upstream_systems_of_a_dataset_are_named_by_its_sources(company: sqlite3.Connection) -> None:
+def test_upstream_systems_of_a_dataset_are_named_by_its_sources(company: Connection) -> None:
     """
     Arrange: a report table whose column comes from a loaded table, which a job loads from one upstream system.
     Act: follow the fields of the report table upstream and keep the system of each source.
     Assert: the warehouse and the one upstream system in use are found, and the second upstream system is not.
     """
-    fields = [
-        key for (key,) in company.execute("select key from thing where container = 'dataset:dw/reports/top_customers'")
-    ]
+    fields = list(
+        company.scalars(select(orm.Thing.key).where(orm.Thing.container == "dataset:dw/reports/top_customers"))
+    )
 
     systems = {derivation.source.system for derivation in derivations(upstream_of(company, fields))}
 
     assert systems == {"dw", "crm"}
 
 
-def test_things_derived_from_an_upstream_column_are_found_downstream(company: sqlite3.Connection) -> None:
+def test_things_derived_from_an_upstream_column_are_found_downstream(company: Connection) -> None:
     """
     Arrange: an upstream column that the warehouse copies into a raw table and a loaded table, and from there into a report.
     Act: follow the upstream column downstream.
@@ -338,15 +364,17 @@ def test_things_derived_from_an_upstream_column_are_found_downstream(company: sq
     }
 
 
-def test_columns_that_store_one_concept_are_grouped_with_their_limits(company: sqlite3.Connection) -> None:
+def test_columns_that_store_one_concept_are_grouped_with_their_limits(company: Connection) -> None:
     """
     Arrange: two columns with different names in two systems that store one concept, one of them for a subset.
     Act: select the columns by concept.
     Assert: both columns are found for the concept, and the subset condition is on the column it limits.
     """
     rows = company.execute(
-        "select asset, match, restriction from meaning where concept = 'concept:customer' order by asset"
-    ).fetchall()
+        select(orm.Meaning.asset, orm.Meaning.match, orm.Meaning.restriction)
+        .where(orm.Meaning.concept == "concept:customer")
+        .order_by(orm.Meaning.asset)
+    ).all()
 
     assert rows == [
         ("field:crm/public/customer/customer_id", "exact", None),
@@ -381,7 +409,7 @@ def test_columns_that_store_one_concept_are_grouped_with_their_limits(company: s
     ],
 )
 def test_rule_follows_the_data_until_a_dataset_satisfies_it(
-    company: sqlite3.Connection, key: str, expected: list[RuleStatus]
+    company: Connection, key: str, expected: list[RuleStatus]
 ) -> None:
     """
     Arrange: a rule required on each dataset of a system that has a named field, and one loaded table where it holds.
@@ -401,7 +429,7 @@ def test_rule_follows_the_data_until_a_dataset_satisfies_it(
         pytest.param("buys from", ["concept:customer"], id="words of a description"),
     ],
 )
-def test_thing_is_found_by_any_of_its_names(company: sqlite3.Connection, text: str, expected: list[str]) -> None:
+def test_thing_is_found_by_any_of_its_names(company: Connection, text: str, expected: list[str]) -> None:
     """
     Arrange: a system with a full name beside its key, and a table known only by its own name.
     Act: find things by part of a name.
@@ -410,19 +438,21 @@ def test_thing_is_found_by_any_of_its_names(company: sqlite3.Connection, text: s
     assert find_things(company, text) == expected
 
 
-def test_rejected_claim_keeps_its_record_and_leaves_the_statement_tables(company: sqlite3.Connection) -> None:
+def test_rejected_claim_keeps_its_record_and_leaves_the_statement_tables(company: Connection) -> None:
     """
     Arrange: a derivation that a verdict rejected.
     Act: select its claim, and select the derivation by its source.
     Assert: the claim is stored as rejected, and no derivation names the source.
     """
-    states = company.execute("select state from claim where id = ?", (claim(rejected_input()).id,)).fetchall()
-    stored = company.execute(
-        "select count(*) from derivation where source = 'field:erp/main/clients/client_no'"
-    ).fetchall()
+    states = list(company.scalars(select(orm.Claim.state).where(orm.Claim.id == claim(rejected_input()).id)))
+    stored = company.scalar(
+        select(func.count())
+        .select_from(orm.Derivation)
+        .where(orm.Derivation.source == "field:erp/main/clients/client_no")
+    )
 
-    assert states == [(State.rejected,)]
-    assert stored == [(0,)]
+    assert states == [State.rejected]
+    assert stored == 0
 
 
 def passage(document: str, first_line: int, last_line: int, quote: str) -> Passage:
@@ -477,13 +507,12 @@ def customer_claims() -> list[Claim]:
 
 
 @pytest.fixture
-def customers() -> sqlite3.Connection:
-    connection = sqlite3.connect(":memory:")
-    build_index(connection, customer_claims(), [])
-    return connection
+def customers(databases: AtlasDatabases, tmp_path: Path) -> Iterator[Connection]:
+    with indexed(databases, tmp_path, customer_claims()).reader.connect() as connection:
+        yield connection
 
 
-def test_declared_keys_are_the_things_with_a_live_declaration(customers: sqlite3.Connection) -> None:
+def test_declared_keys_are_the_things_with_a_live_declaration(customers: Connection) -> None:
     """
     Arrange: a system, a table and two fields declared by a catalog and a script.
     Act: read the declared keys.
@@ -497,7 +526,7 @@ def test_declared_keys_are_the_things_with_a_live_declaration(customers: sqlite3
     }
 
 
-def test_thing_stays_declared_while_another_declaration_lives() -> None:
+def test_thing_stays_declared_while_another_declaration_lives(databases: AtlasDatabases, tmp_path: Path) -> None:
     """
     Arrange: a system declared by two reports, and a verdict that rejects the report stored first.
     Act: read the declared keys.
@@ -517,29 +546,30 @@ def test_thing_stays_declared_while_another_declaration_lives() -> None:
         recorded=recorded(),
         reason=Reason.not_stated,
     )
-    connection = sqlite3.connect(":memory:")
 
-    build_index(connection, [first, second], [verdict])
+    database = indexed(databases, tmp_path, [first, second], [verdict])
 
-    assert declared_keys(connection) == {"system:crm"}
+    with database.reader.connect() as connection:
+        assert declared_keys(connection) == {"system:crm"}
 
 
-def test_claims_about_a_thing_render_one_line_each(customers: sqlite3.Connection) -> None:
+def test_claims_about_a_thing_render_one_line_each(customers: Connection) -> None:
     """
     Arrange: a field with a declaration, a name and two descriptions.
     Act: read the claims about the field and render them.
     Assert: each claim is one line with its state and citation.
     """
     lines = [
-        claim_line(found.claim, found.state) for found in claims_about(customers, "field:crm/public/customer/email")
+        (found.state, describe(found.claim.statement), cite(found.claim))
+        for found in claims_about(customers, "field:crm/public/customer/email")
     ]
 
     assert len(lines) == 4
-    assert all(line.count("\n") == 0 and " unverified: " in line for line in lines)
-    assert any(line.endswith("| app/models.py@r1#L3-L4") and "'E-Mail'" in line for line in lines)
+    assert all(state is State.unverified and "\n" not in text for state, text, _ in lines)
+    assert any(citation == "app/models.py@r1#L3-L4" and "'E-Mail'" in text for _, text, citation in lines)
 
 
-def test_claims_citing_a_window_hold_only_its_lines(customers: sqlite3.Connection) -> None:
+def test_claims_citing_a_window_hold_only_its_lines(customers: Connection) -> None:
     """
     Arrange: claims that cite lines 3-4 and line 10 of one document.
     Act: read the claims that cite lines 1-5.
@@ -552,7 +582,7 @@ def test_claims_citing_a_window_hold_only_its_lines(customers: sqlite3.Connectio
     ]
 
 
-def test_review_skips_claims_that_a_script_produced(customers: sqlite3.Connection) -> None:
+def test_review_skips_claims_that_a_script_produced(customers: Connection) -> None:
     """
     Arrange: unverified passage claims of an agent and of a catalog script.
     Act: read the lines that unverified claims cite.
@@ -564,7 +594,7 @@ def test_review_skips_claims_that_a_script_produced(customers: sqlite3.Connectio
     }
 
 
-def test_dataset_renders_one_line_per_field_without_its_own_rendering(customers: sqlite3.Connection) -> None:
+def test_dataset_renders_one_line_per_field_without_its_own_rendering(customers: Connection) -> None:
     """
     Arrange: a table with two fields, and a description that cites the rendering of the table.
     Act: describe the table and render it.
@@ -579,7 +609,7 @@ def test_dataset_renders_one_line_per_field_without_its_own_rendering(customers:
     )
 
 
-def test_unknown_dataset_is_refused(customers: sqlite3.Connection) -> None:
+def test_unknown_dataset_is_refused(customers: Connection) -> None:
     """
     Arrange: an index without the named dataset.
     Act: describe it.
@@ -589,7 +619,7 @@ def test_unknown_dataset_is_refused(customers: sqlite3.Connection) -> None:
         describe_dataset(customers, "dataset:crm/public/orders")
 
 
-def test_dataset_keys_of_a_system(customers: sqlite3.Connection) -> None:
+def test_dataset_keys_of_a_system(customers: Connection) -> None:
     """
     Arrange: a system with one table.
     Act: read the dataset keys of the system.
@@ -598,7 +628,7 @@ def test_dataset_keys_of_a_system(customers: sqlite3.Connection) -> None:
     assert dataset_keys(customers, "system:crm") == ["dataset:crm/public/customer"]
 
 
-def test_claim_counts_hold_every_state(company: sqlite3.Connection) -> None:
+def test_claim_counts_hold_every_state(company: Connection) -> None:
     """
     Arrange: claims with one upheld and one rejected.
     Act: count the claims by state.
@@ -616,23 +646,50 @@ def test_claim_counts_hold_every_state(company: sqlite3.Connection) -> None:
     [
         pytest.param("delete from claim", id="delete"),
         pytest.param("create table extra (x)", id="create"),
-        pytest.param("attach ':memory:' as extra", id="attach"),
         pytest.param("pragma user_version = 1", id="pragma"),
     ],
 )
-def test_read_only_query_refuses_a_write(company: sqlite3.Connection, sql: str) -> None:
+def test_read_only_query_refuses_a_write(company_database: AtlasDatabase, company: Connection, sql: str) -> None:
     """
     Arrange: an index with claims.
     Act: run a statement that writes.
     Assert: the database refuses it, and the claims are unchanged.
     """
-    with pytest.raises(sqlite3.DatabaseError):
+    with pytest.raises(OperationalError, match="readonly"):
         query_read_only(company, sql, 10)
 
-    assert company.execute("select count(*) from claim").fetchone() == (len(company_statements()),)
+    with company_database.reader.connect() as connection:
+        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
 
 
-def test_read_only_query_returns_at_most_the_row_limit(company: sqlite3.Connection) -> None:
+def test_read_only_query_refuses_a_write_to_an_attached_database(company: Connection) -> None:
+    """
+    Arrange: an index with claims, on a connection where an agent attached a second database.
+    Act: create a table in the attached database.
+    Assert: the database refuses it.
+    """
+    query_read_only(company, "attach ':memory:' as extra", 10)
+
+    with pytest.raises(OperationalError, match="readonly"):
+        query_read_only(company, "create table extra.notes (x)", 10)
+
+
+def test_read_only_query_passes_a_key_literal_unchanged(company: Connection) -> None:
+    """
+    Arrange: an index with keys that hold colons.
+    Act: select a key by a literal key and by a pattern in which a colon follows a percent sign.
+    Assert: the key is found, so no part of either literal was read as a bound parameter.
+    """
+    result = query_read_only(
+        company,
+        "select distinct key from mention where key = 'dataset:dw/sales/customers' and key like '%:dw/%'",
+        10,
+    )
+
+    assert result.rows == (("dataset:dw/sales/customers",),)
+
+
+def test_read_only_query_returns_at_most_the_row_limit(company: Connection) -> None:
     """
     Arrange: an index with more claims than the row limit.
     Act: select the claim states with a limit of two rows.
@@ -645,19 +702,22 @@ def test_read_only_query_returns_at_most_the_row_limit(company: sqlite3.Connecti
     assert query_lines(result)[0] == "kind | state"
 
 
-def test_schema_lists_each_table_with_its_columns(company: sqlite3.Connection) -> None:
+def test_schema_lists_each_table_with_its_columns() -> None:
     """
-    Arrange: an index.
-    Act: read and render its tables.
-    Assert: one line per table, with the columns of the derivation table.
+    Arrange: the tables and the view of the index.
+    Act: render them.
+    Assert: one line per table, with the columns of the derivation table and of the view, and comments below.
     """
-    lines = schema_lines(index_tables(company))
+    lines = schema_lines(index_tables())
+    table_lines = [line for line in lines if not line.startswith(" ")]
 
-    assert "derivation: claim, target, source, transformation, direct, process, expression" in lines
-    assert len(lines) == len(set(lines))
+    assert "derivation: id, claim, target, source, transformation, direct, process, expression" in table_lines
+    assert "rule_in_scope: claim, rule, scope, status" in table_lines
+    assert "  status: 'required' or 'holds'." in lines
+    assert len(table_lines) == len(set(table_lines))
 
 
-def test_contents_of_a_dataset_are_its_fields_with_types(customers: sqlite3.Connection) -> None:
+def test_contents_of_a_dataset_are_its_fields_with_types(customers: Connection) -> None:
     """
     Arrange: a table with two typed fields.
     Act: read the contents of the table and of its system.
@@ -672,30 +732,32 @@ def test_contents_of_a_dataset_are_its_fields_with_types(customers: sqlite3.Conn
     ]
 
 
-def test_gap_of_a_process_is_stored_and_rendered() -> None:
+def test_gap_of_a_process_is_stored_and_rendered(databases: AtlasDatabases, tmp_path: Path) -> None:
     """
     Arrange: a job whose reads the source builds at run time, stated as a gap of the job.
     Act: index it, select the gap, and render the claims about the job.
     Assert: the gap is stored on the job and is one of its claim lines.
     """
     gap = claim({"kind": "gap", "subject": load_job(), "missing": "access", "cause": "decided_at_run_time"})
-    connection = sqlite3.connect(":memory:")
-    build_index(connection, [*(claim(payload) for payload in company_statements()), gap], [])
+    database = indexed(databases, tmp_path, [*(claim(payload) for payload in company_statements()), gap])
 
-    stored = connection.execute("select subject, missing from gap where claim = ?", (gap.id,)).fetchall()
-    lines = [
-        claim_line(found.claim, found.state)
-        for found in claims_about(connection, "process:system:dw/jobs/load_customers")
-    ]
+    with database.reader.connect() as connection:
+        stored = connection.execute(select(orm.Gap.subject, orm.Gap.missing).where(orm.Gap.claim == gap.id)).all()
+        lines = [
+            (found.claim.id, found.state, describe(found.claim.statement), cite(found.claim))
+            for found in claims_about(connection, "process:system:dw/jobs/load_customers")
+        ]
 
     assert stored == [("process:system:dw/jobs/load_customers", "access")]
     assert (
-        f"{gap.id} unverified: process:system:dw/jobs/load_customers has no known access (decided_at_run_time)"
-        " | reported by test"
+        gap.id,
+        State.unverified,
+        "process:system:dw/jobs/load_customers has no known access (decided_at_run_time)",
+        "reported by test",
     ) in lines
 
 
-def test_dataset_rendering_shows_its_writers_sources_and_rules(company: sqlite3.Connection) -> None:
+def test_dataset_rendering_shows_its_writers_sources_and_rules(company: Connection) -> None:
     """
     Arrange: a loaded table that a job writes, filtered from an upstream table on which a rule is required.
     Act: describe the loaded table and render it.
@@ -714,7 +776,9 @@ def test_dataset_rendering_shows_its_writers_sources_and_rules(company: sqlite3.
     )
 
 
-def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(customers: sqlite3.Connection) -> None:
+def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(
+    databases: AtlasDatabases, tmp_path: Path
+) -> None:
     """
     Arrange: a rule scope on a table that an agent read from the rendering of the table itself.
     Act: describe the table.
@@ -727,10 +791,10 @@ def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(custo
             passage("dataset:crm/public/customer", 1, 1, "customer"),
         ),
     ]
-    connection = sqlite3.connect(":memory:")
-    build_index(connection, [*customer_claims(), *rule_claims], [])
+    database = indexed(databases, tmp_path, [*customer_claims(), *rule_claims])
 
-    assert describe_dataset(connection, "dataset:crm/public/customer").rules == ()
+    with database.reader.connect() as connection:
+        assert describe_dataset(connection, "dataset:crm/public/customer").rules == ()
 
 
 @pytest.mark.parametrize(
@@ -745,7 +809,7 @@ def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(custo
     ],
 )
 def test_required_rules_of_a_dataset_carry_their_expression(
-    company: sqlite3.Connection, key: str, expected: list[RequiredRule]
+    company: Connection, key: str, expected: list[RequiredRule]
 ) -> None:
     """
     Arrange: a rule required on a source system, which holds on a table whose load applies it.
@@ -755,7 +819,7 @@ def test_required_rules_of_a_dataset_carry_their_expression(
     assert required_rules(company, key) == expected
 
 
-def test_text_names_datasets_with_their_fields_and_rules(company: sqlite3.Connection) -> None:
+def test_text_names_datasets_with_their_fields_and_rules(company: Connection) -> None:
     """
     Arrange: an atlas with tables, fields, systems and a job.
     Act: look up the things that a query text names.
@@ -781,25 +845,25 @@ def test_text_names_datasets_with_their_fields_and_rules(company: sqlite3.Connec
     assert named.left_out == 0
 
 
-def test_text_names_only_whole_words() -> None:
+def test_text_names_only_whole_words(databases: AtlasDatabases, tmp_path: Path) -> None:
     """
     Arrange: a table named orders and a system named erp.
     Act: look up a text that holds both names only inside longer words.
     Assert: nothing is named.
     """
-    connection = sqlite3.connect(":memory:")
-    build_index(
-        connection,
+    database = indexed(
+        databases,
+        tmp_path,
         [claim({"kind": "system", "ref": system("erp")}), claim({"kind": "dataset", "ref": dataset("erp", "orders")})],
-        [],
     )
 
-    named = things_named_in(connection, "select * from preorders join erp_main", 20)
+    with database.reader.connect() as connection:
+        named = things_named_in(connection, "select * from preorders join erp_main", 20)
 
     assert (named.things, named.datasets) == ((), ())
 
 
-def test_names_in_text_are_bounded(company: sqlite3.Connection) -> None:
+def test_names_in_text_are_bounded(company: Connection) -> None:
     """
     Arrange: an atlas with three systems, a concept and a table named customer.
     Act: look up a text that names the systems, the concept and the table, with a limit of two keys.
@@ -810,7 +874,9 @@ def test_names_in_text_are_bounded(company: sqlite3.Connection) -> None:
     assert (named.things, named.datasets, named.left_out) == (("concept:customer", "system:crm"), (), 3)
 
 
-def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared() -> None:
+def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared(
+    databases: AtlasDatabases, tmp_path: Path
+) -> None:
     """
     Arrange: claims on lines of one file that declare a job, a rule and a table, and a rejected declaration.
     Act: read the processes and rules declared inside the window of the unit.
@@ -836,10 +902,10 @@ def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared()
         recorded=recorded(),
         reason=Reason.not_stated,
     )
-    connection = sqlite3.connect(":memory:")
-    build_index(connection, declarations, [rejection])
+    database = indexed(databases, tmp_path, declarations, [rejection])
 
-    keys = processes_and_rules_declared_in(connection, Window("codebase:billing/jobs.py", "r1", 1, 10))
+    with database.reader.connect() as connection:
+        keys = processes_and_rules_declared_in(connection, Window("codebase:billing/jobs.py", "r1", 1, 10))
 
     assert keys == ["process:codebase:billing/jobs.py/load", "rule:active-only"]
 
@@ -853,16 +919,16 @@ def reading(document: str, revision: str, hour: int) -> Reading:
     )
 
 
-def test_documents_below_a_home_carry_their_latest_revision() -> None:
+def test_documents_below_a_home_carry_their_latest_revision(databases: AtlasDatabases, tmp_path: Path) -> None:
     """
     Arrange: readings of two files of a codebase, one of them read twice, and of a file of a codebase whose name
     starts with the same letters.
     Act: read the documents below the codebase, and the latest revision of the file read twice.
     Assert: both files of the codebase with their latest revisions, and not the file of the other codebase.
     """
-    connection = sqlite3.connect(":memory:")
-    build_index(
-        connection,
+    database = indexed(
+        databases,
+        tmp_path,
         [],
         [],
         [
@@ -873,45 +939,14 @@ def test_documents_below_a_home_carry_their_latest_revision() -> None:
         ],
     )
 
-    assert documents_below(connection, "codebase:billing") == [
+    with database.reader.connect() as connection:
+        below = documents_below(connection, "codebase:billing")
+        latest = latest_revision(connection, "codebase:billing/b.py")
+        never_seen = latest_revision(connection, "codebase:billing/none.py")
+
+    assert below == [
         SeenDocument(document="codebase:billing/a.py", revision="r1"),
         SeenDocument(document="codebase:billing/b.py", revision="r2"),
     ]
-    assert latest_revision(connection, "codebase:billing/b.py") == "r2"
-    assert latest_revision(connection, "codebase:billing/none.py") is None
-
-
-def test_claims_render_the_revision_of_a_document_once(customers: sqlite3.Connection) -> None:
-    """
-    Arrange: claims about a field that cite two documents at one revision each, and a report.
-    Act: render the claims about the field.
-    Assert: the claim lines cite documents and lines only, and one line per document names its revision.
-    """
-    rendered = render_claims(claims_about(customers, "field:crm/public/customer/email"))
-
-    assert all("@" not in line for line in rendered.lines)
-    assert any(line.endswith("| app/models.py#L3-L4") for line in rendered.lines)
-    assert rendered.revisions == (
-        "revision app/models.py@r1",
-        "revision dataset:crm/public/customer@r1",
-        "revision rows:crm.csv@r1",
-    )
-
-
-def test_claims_that_cite_two_revisions_of_a_document_keep_the_revision_on_each_line() -> None:
-    """
-    Arrange: two claims that cite two revisions of one document.
-    Act: render them.
-    Assert: each line keeps its revision, and no revision line is added.
-    """
-    old = Passage(kind="passage", document="a.py", revision="r1", first_line=1, last_line=1, quote="crm")
-    new = old.model_copy(update={"revision": "r2"})
-    found = [
-        Found(claim=extracted({"kind": "system", "ref": system("crm")}, evidence), state=state)
-        for evidence, state in ((old, State.stale), (new, State.unverified))
-    ]
-
-    rendered = render_claims(found)
-
-    assert [line.rsplit("| ", 1)[-1] for line in rendered.lines] == ["a.py@r1#L1-L1", "a.py@r2#L1-L1"]
-    assert rendered.revisions == ()
+    assert latest == "r2"
+    assert never_seen is None

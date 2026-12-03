@@ -5,8 +5,6 @@ An agent that reads these results pays for each token, so a result has one line 
 result that is longer than its bound is cut with a line that says how to ask a narrower question.
 """
 
-import re
-import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
@@ -17,8 +15,11 @@ from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
 from pydantic import Field
+from sqlalchemy import Connection
+from sqlalchemy.exc import DBAPIError
 
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
+from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases
 from agent_skills_mcp.atlas.index import (
     Found,
     State,
@@ -27,7 +28,6 @@ from agent_skills_mcp.atlas.index import (
     contents_of,
     downstream_of,
     find_things,
-    index_schema,
     index_tables,
     query_read_only,
     rules_in_force,
@@ -45,6 +45,7 @@ from agent_skills_mcp.atlas.refs import (
     key_of,
 )
 from agent_skills_mcp.atlas.render import bracketed, cite, describe, labelled, query_lines, schema_lines
+from agent_skills_mcp.atlas.service import synced_index
 from agent_skills_mcp.atlas.statements import (
     Access,
     AccessMode,
@@ -68,8 +69,7 @@ from agent_skills_mcp.atlas.statements import (
     SystemDeclaration,
     declared_by,
 )
-from agent_skills_mcp.atlas.sync import synced_index
-from agent_skills_mcp.atlas.units import numbered_lines
+from agent_skills_mcp.deps import GetAtlasDatabasesDep
 from agent_skills_mcp.models.atlas import AtlasDir
 from agent_skills_mcp.text_tools import plain_tool
 
@@ -214,12 +214,12 @@ def rendered(lines: Sequence[Line]) -> str:
     return "\n".join(line.text if not line.stated else f"{line.text} | {claims(line.stated)}" for line in lines)
 
 
-def live_claims_about(index: sqlite3.Connection, key: str) -> list[Found]:
+def live_claims_about(index: Connection, key: str) -> list[Found]:
     """The claims about a thing that are neither rejected nor stale."""
     return [found for found in claims_about(index, key) if found.state not in {State.rejected, State.stale}]
 
 
-def declared_ref(index: sqlite3.Connection, key: str) -> Ref | None:
+def declared_ref(index: Connection, key: str) -> Ref | None:
     """The reference of a thing that a claim in force declares."""
     for found in live_claims_about(index, key):
         declared = declared_by(found.claim.statement)
@@ -368,7 +368,7 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
     return processes
 
 
-def trace_gaps(index: sqlite3.Connection, steps: list[Step], reached: list[Ref], direction: Direction) -> list[Found]:
+def trace_gaps(index: Connection, steps: list[Step], reached: list[Ref], direction: Direction) -> list[Found]:
     """
     The gaps in force where the trace stops: on each thing it reached or the dataset of such a field, on each
     process of its steps, and on each process that writes what it reached (upstream) or reads it (downstream).
@@ -389,7 +389,7 @@ def trace_gaps(index: sqlite3.Connection, steps: list[Step], reached: list[Ref],
     return [found for key in keys for found in live_claims_about(index, key) if stops_trace(found.claim.statement)]
 
 
-def trace_lines(index: sqlite3.Connection, key: str, direction: Direction) -> ToolResult:
+def trace_lines(index: Connection, key: str, direction: Direction) -> ToolResult:
     start = declared_ref(index, key)
     if start is None:
         return unknown_key(key)
@@ -420,55 +420,58 @@ def trace_lines(index: sqlite3.Connection, key: str, direction: Direction) -> To
     )
 
 
-def table_notes(script: str) -> dict[str, str]:
-    """The comment right above each `create table` or `create view` of the index schema script, by table name."""
-    notes: dict[str, str] = {}
-    comment: list[str] = []
-    for line in numbered_lines(script):
-        if line.startswith("--"):
-            comment.append(line.removeprefix("--").strip())
-            continue
-        created = re.match(r"create (?:table|view) (\w+)", line)
-        if created is not None and comment:
-            notes[created[1]] = " ".join(comment)
-        comment = []
-    return notes
-
-
-def look_up(atlas_dir: Path, read: Callable[[sqlite3.Connection], ToolResult]) -> ToolResult:
-    """Refuse a missing or empty atlas, so that each tool reads only an atlas with records."""
+def synced_atlas(atlas_dir: Path, databases: AtlasDatabases) -> AtlasDatabase | ToolResult:
+    """
+    The database of the atlas directory, with the sync of its index committed, or the refusal of a missing or empty
+    atlas, so that each tool reads only an atlas with records.
+    """
     if not atlas_dir.is_dir():
         return ToolResult(
             content=f"{atlas_dir} is not a directory. Pass the atlas directory, which holds claims/, verdicts/ and readings/.",
             is_error=True,
         )
-    with synced_index(atlas_dir) as index:
-        if sum(claim_counts(index).values()) == 0:
-            return ToolResult(
-                content=f"The atlas at {atlas_dir} has no claims. Check the path, or build the atlas first.",
-                is_error=True,
-            )
-        return read(index)
+    database = databases.open(atlas_dir)
+    with synced_index(database, atlas_dir) as index:
+        claims = sum(claim_counts(index).values())
+    if claims == 0:
+        return ToolResult(
+            content=f"The atlas at {atlas_dir} has no claims. Check the path, or build the atlas first.",
+            is_error=True,
+        )
+    return database
+
+
+def look_up(atlas_dir: Path, databases: AtlasDatabases, read: Callable[[Connection], ToolResult]) -> ToolResult:
+    """`read` runs in one transaction of the writer engine, so that all its queries see one state of the index."""
+    match synced_atlas(atlas_dir, databases):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasDatabase() as database:
+            with database.writer.begin() as index:
+                return read(index)
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @plain_tool
 def atlas_find(
     atlas_dir: AtlasDir,
     text: Annotated[str, Field(min_length=1, description="Part of a name. Letter case is ignored.")],
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """Find the keys of things whose own name, or a name that a claim gives them, holds the text. Returns one key per line."""
 
-    def read(index: sqlite3.Connection) -> ToolResult:
+    def read(index: Connection) -> ToolResult:
         keys = find_things(index, text)
         if not keys:
             return ToolResult(content=f"No thing has a name that holds {text!r}. Try a shorter part or another name.")
         return ToolResult(content=rendered(bounded(plain(keys), 50, "Give a longer part of the name.")))
 
-    return look_up(atlas_dir, read)
+    return look_up(atlas_dir, databases, read)
 
 
 @plain_tool
-def atlas_about(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
+def atlas_about(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
     """
     List every claim about the thing with this key: declaration, names, descriptions, meanings, accesses,
     derivations, rule scopes and gaps. Returns one line per fact, `fact | claim state, citation`, with the claims
@@ -476,7 +479,7 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     each field of a dataset with its data type or each dataset and process of a system. A document's revision is given at its first citation only.
     """
 
-    def read(index: sqlite3.Connection) -> ToolResult:
+    def read(index: Connection) -> ToolResult:
         found = claims_about(index, key)
         if not found:
             return unknown_key(key)
@@ -502,11 +505,11 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
             )
         )
 
-    return look_up(atlas_dir, read)
+    return look_up(atlas_dir, databases, read)
 
 
 @plain_tool
-def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
+def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
     """
     Trace where the data of a dataset or field key comes from; a field also follows the derivations of its dataset.
     Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
@@ -515,11 +518,13 @@ def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     A document's revision is given at its first citation only. identity is an unchanged copy or a rename, transformation and
     aggregation compute the value, and the other transformations only decide which rows or values pass.
     """
-    return look_up(atlas_dir, lambda index: trace_lines(index, key, Direction.upstream))
+    return look_up(atlas_dir, databases, lambda index: trace_lines(index, key, Direction.upstream))
 
 
 @plain_tool
-def atlas_downstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
+def atlas_downstream(
+    atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep
+) -> ToolResult:
     """
     Trace what is derived from a dataset or field key; a dataset includes its fields.
     Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
@@ -528,11 +533,11 @@ def atlas_downstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     at its first citation only. identity is an unchanged copy or a rename, transformation and
     aggregation compute the value, and the other transformations only decide which rows or values pass.
     """
-    return look_up(atlas_dir, lambda index: trace_lines(index, key, Direction.downstream))
+    return look_up(atlas_dir, databases, lambda index: trace_lines(index, key, Direction.downstream))
 
 
 @plain_tool
-def atlas_rules(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
+def atlas_rules(atlas_dir: AtlasDir, key: ThingKey, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
     """
     List the rules in force for the thing with this key, from its own scopes, its containers and the things its data
     comes from. Returns per rule a line with its status (required: a query must apply it; holds: the data already
@@ -540,7 +545,7 @@ def atlas_rules(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     `fact | claim state, citation`. A document's revision is given at its first citation only.
     """
 
-    def read(index: sqlite3.Connection) -> ToolResult:
+    def read(index: Connection) -> ToolResult:
         if declared_ref(index, key) is None:
             return unknown_key(key)
         lines: list[Line] = []
@@ -561,62 +566,62 @@ def atlas_rules(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
             return ToolResult(content=f"No rule reaches {key}.")
         return ToolResult(content=rendered(bounded(lines, 60, "Ask for a field or a dataset instead of a system.")))
 
-    return look_up(atlas_dir, read)
+    return look_up(atlas_dir, databases, read)
 
 
 @plain_tool
 def atlas_query(
     atlas_dir: AtlasDir,
     sql: Annotated[str, Field(description="One read-only SQLite statement on the tables that atlas_schema lists.")],
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Run one read-only SQL statement on the atlas index. Returns a header line and one line per row, at most 50 rows,
     with values separated by ' | '.
     """
-
-    def read(index: sqlite3.Connection) -> ToolResult:
-        try:
-            result = query_read_only(index, sql, 50)
-        except sqlite3.DatabaseError as error:
-            return ToolResult(
-                content=f"The index refused the SQL: {error}. Call atlas_schema for the tables and columns, "
-                "and send one select statement.",
-                is_error=True,
-            )
-        width = 300
-        rendered = query_lines(result)
-        lines = [line if len(line) <= width else f"{line[:width]} …" for line in rendered]
-        notes = [
-            *(("Narrow the query with a where clause, a limit or an aggregate.",) if result.truncated else ()),
-            *(("Long rows were cut. Select fewer or shorter columns.",) if lines != list(rendered) else ()),
-        ]
-        return ToolResult(content="\n".join([*lines, *notes]))
-
-    return look_up(atlas_dir, read)
+    match synced_atlas(atlas_dir, databases):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasDatabase() as database:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    try:
+        with database.reader.connect() as connection:
+            result = query_read_only(connection, sql, 50)
+    except DBAPIError as error:
+        return ToolResult(
+            content=f"The index refused the SQL: {str(error.orig).rstrip('.')}. Call atlas_schema for the tables and columns, "
+            "and send one select statement.",
+            is_error=True,
+        )
+    width = 300
+    rendered = query_lines(result)
+    lines = [line if len(line) <= width else f"{line[:width]} …" for line in rendered]
+    notes = [
+        *(("Narrow the query with a where clause, a limit or an aggregate.",) if result.truncated else ()),
+        *(("Long rows were cut. Select fewer or shorter columns.",) if lines != list(rendered) else ()),
+    ]
+    return ToolResult(content="\n".join([*lines, *notes]))
 
 
 @plain_tool
-def atlas_schema(atlas_dir: AtlasDir) -> ToolResult:
+def atlas_schema(atlas_dir: AtlasDir, databases: AtlasDatabases = GetAtlasDatabasesDep) -> ToolResult:
     """
     List the tables of the atlas index with their columns, for atlas_query. Returns one line per table, followed by
-    an indented line that explains its columns where the schema does.
+    indented lines with the comments of the table and of its columns.
     """
-
-    def read(index: sqlite3.Connection) -> ToolResult:
-        notes = table_notes(index_schema()[0])
-        tables = index_tables(index)
-        lines: list[str] = []
-        for table, line in zip(tables, schema_lines(tables), strict=True):
-            lines.append(line)
-            if table.table in notes:
-                lines.append(f"  {notes[table.table]}")
-        note = (
-            "Tables other than claim, mention, reading, verdict and source_file hold only claims that are neither "
-            "rejected nor stale. Join claim on claim.id = <table>.claim for the state and the citation."
-        )
-        return ToolResult(content="\n".join([*lines, note]))
-
-    return look_up(atlas_dir, read)
+    match synced_atlas(atlas_dir, databases):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasDatabase():
+            note = (
+                "Tables other than claim, mention, reading, verdict and source_file hold only claims that are neither "
+                "rejected nor stale. Join claim on claim.id = <table>.claim for the state and the citation."
+            )
+            return ToolResult(content="\n".join([*schema_lines(index_tables()), note]))
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 ATLAS_LOOKUP_TOOLS: list[Tool] = [

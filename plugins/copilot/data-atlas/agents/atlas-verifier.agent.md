@@ -19,7 +19,7 @@ The message that starts you gives the atlas directory, the task kind and your mo
 
 ## Keys
 
-`atlas_claim_task` names what the unit is about. It lists the declared things that the unit names, by key, with the rules in scope for each listed dataset, and the processes and rules that claims of this unit declared. Use those keys. For a name that the list lacks, call `atlas_find`. Declare a dataset, field, process or rule only if neither has it, and name a new process as the schema of its reference says. A key is the kind, a colon, and the names joined by `/`. A `/` inside a name is written `%2F`. A reference in a finding holds the same names as separate members.
+`atlas_claim_task` names what the unit is about. It lists the declared things that the unit names, by key, with the rules in scope for each listed dataset, and the processes and rules that claims of this unit declared. Use those keys. For a name that the list lacks, call `atlas_find`. Declare a dataset, field, process or rule only if neither has it, and name a new process as the schema of its reference says. A finding writes each reference as its key, in the form that the tools print. A key is the kind, a colon, and the names joined by `/`, such as `field:shop/crm/customer/id` or `process:codebase:etl/jobs%2Fload_orders.py/load_orders`. Inside a name, `/` is written `%2F` and `%` is written `%25`.
 
 ## What to state
 

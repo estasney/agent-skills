@@ -12,6 +12,7 @@ from enum import Enum, StrEnum
 from typing import Annotated, Literal, Self, assert_never
 
 from pydantic import Field, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.refs import (
@@ -24,6 +25,7 @@ from agent_skills_mcp.atlas.refs import (
     Ref,
     RuleRef,
     ScopeRef,
+    SubjectRef,
     SystemRef,
     container_of,
     key_of,
@@ -44,7 +46,9 @@ class DatasetDeclaration(AtlasRecord):
     """The source defines or uses this dataset."""
 
     kind: Literal["dataset"]
-    ref: DatasetRef
+    ref: DatasetRef = Field(
+        description="dataset:<system>/<name>/...: the names from the system down to the dataset, as the system spells them."
+    )
 
 
 class FieldDeclaration(AtlasRecord):
@@ -52,14 +56,20 @@ class FieldDeclaration(AtlasRecord):
 
     kind: Literal["field"]
     ref: FieldRef
-    data_type: Text | None = Field(default=None, description="The type as the system reports it.")
+    data_type: Text | SkipJsonSchema[None] = Field(default=None, description="The type as the system reports it.")
 
 
 class ProcessDeclaration(AtlasRecord):
     """The source defines or runs this process."""
 
     kind: Literal["process"]
-    ref: ProcessRef
+    ref: ProcessRef = Field(
+        description=(
+            "In a database: process:system:<system>/<its qualified name there, split at the dots>. In code: "
+            "process:codebase:<codebase>/<file path, '/' as %2F>/<qualified name of the function or class>. "
+            "A file that runs as a whole: its path alone."
+        )
+    )
 
 
 class ConceptDeclaration(AtlasRecord):
@@ -74,7 +84,9 @@ class RuleDeclaration(AtlasRecord):
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="What the source says the rule is and why, copied from it.")
-    expression: Text | None = Field(default=None, description="The condition as a query would write it.")
+    expression: Text | SkipJsonSchema[None] = Field(
+        default=None, description="The condition as a query would write it."
+    )
 
 
 class Name(AtlasRecord):
@@ -125,8 +137,8 @@ class Derivation(AtlasRecord):
     target: DataRef
     source: DataRef
     transformation: Transformation
-    process: ProcessRef | None = Field(default=None, description="The process that does it.")
-    expression: Text | None = Field(default=None, description="The text of the unit that computes the target.")
+    process: ProcessRef | SkipJsonSchema[None] = Field(default=None, description="The process that does it.")
+    expression: Text | SkipJsonSchema[None] = Field(default=None, description="The text that computes the target.")
 
     @model_validator(mode="after")
     def check_distinct(self) -> Self:
@@ -172,7 +184,7 @@ class Meaning(AtlasRecord):
     asset: DataRef
     concept: ConceptRef
     match: Match
-    restriction: Text | None = Field(
+    restriction: Text | SkipJsonSchema[None] = Field(
         default=None,
         description="For a narrower match: the condition that selects the part, as a query would write it.",
     )
@@ -245,13 +257,13 @@ class RuleStatus(StrEnum):
 
 
 class RuleScope(AtlasRecord):
-    """Where a rule applies. It also applies to what the scope contains and to what is derived from the scope."""
+    """Where a rule applies: the scope, what the scope contains and what derives from the scope."""
 
     kind: Literal["rule_scope"]
     rule: RuleRef
     scope: ScopeRef
     status: RuleStatus
-    having_field: Text | None = Field(
+    having_field: Text | SkipJsonSchema[None] = Field(
         default=None,
         description="For a system scope: the rule applies only to datasets that have a field of this name.",
     )
@@ -279,8 +291,6 @@ class Formula(AtlasRecord):
 
 
 class Missing(StrEnum):
-    """What the source does not show about the subject."""
-
     derivation = "derivation"
     access = "access"
     meaning = "meaning"
@@ -288,8 +298,8 @@ class Missing(StrEnum):
 
 class Cause(StrEnum):
     """
-    Why the source does not show it. source_unavailable: the code or definition that would show it is not
-    available. decided_at_run_time: the source builds it while it runs. not_parsed: the source could not be parsed.
+    source_unavailable: the code or definition that would show it is not available. decided_at_run_time: the
+    source builds it while it runs. not_parsed: the source could not be parsed.
     """
 
     source_unavailable = "source_unavailable"
@@ -301,7 +311,7 @@ class Gap(AtlasRecord):
     """The subject has a derivation, an access or a meaning that the unit does not show. Quote where it stops."""
 
     kind: Literal["gap"]
-    subject: Annotated[DatasetRef | FieldRef | ProcessRef, Field(discriminator="kind")]
+    subject: SubjectRef
     missing: Missing
     cause: Cause
 

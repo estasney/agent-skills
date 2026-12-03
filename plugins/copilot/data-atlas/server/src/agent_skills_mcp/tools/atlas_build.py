@@ -7,11 +7,12 @@ from typing import Annotated, assert_never
 from fastmcp.exceptions import ValidationError
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.function_tool import FunctionTool
-from pydantic import AfterValidator, Field, PlainValidator, TypeAdapter, WithJsonSchema
+from pydantic import AfterValidator, Field, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from agent_skills_mcp.atlas.base import Text, parse_slug
+from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.claims import Agent, Person, Report
+from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset, State
 from agent_skills_mcp.atlas.ledger import (
@@ -25,7 +26,7 @@ from agent_skills_mcp.atlas.ledger import (
     ReviewsPlanned,
     TaskKind,
 )
-from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef
+from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
 from agent_skills_mcp.atlas.service import (
@@ -42,7 +43,12 @@ from agent_skills_mcp.atlas.service import (
     WrongTask,
 )
 from agent_skills_mcp.atlas.submission import Accepted, Finding, Refused, validation_problems
-from agent_skills_mcp.deps import GetServerSettingsDep, borrow_server_settings
+from agent_skills_mcp.deps import (
+    GetAtlasDatabasesDep,
+    GetServerSettingsDep,
+    borrow_atlas_databases,
+    borrow_server_settings,
+)
 from agent_skills_mcp.models.atlas import AtlasDir, parse_atlas_dir
 from agent_skills_mcp.models.base import parse_slug as make_slug
 from agent_skills_mcp.models.names import Slug
@@ -55,24 +61,6 @@ def parse_pattern(pattern: str) -> str:
     if not parts or PurePosixPath(pattern).is_absolute() or ".." in parts:
         raise ValueError("must be a glob pattern relative to the root, without '..'")
     return pattern
-
-
-def parse_home_key(value: object) -> SystemRef | CodebaseRef:
-    match value:
-        case str() if value.startswith("system:"):
-            return SystemRef(kind="system", system=parse_slug(value.removeprefix("system:")))
-        case str() if value.startswith("codebase:"):
-            return CodebaseRef(kind="codebase", codebase=parse_slug(value.removeprefix("codebase:")))
-        case _:
-            raise ValueError("must be the key of a system or codebase, such as system:shop or codebase:etl")
-
-
-def parse_system_key(value: object) -> SystemRef:
-    match value:
-        case str() if value.startswith("system:"):
-            return SystemRef(kind="system", system=parse_slug(value.removeprefix("system:")))
-        case _:
-            raise ValueError("must be the key of a system, such as system:shop")
 
 
 AbsolutePath = Annotated[Path, AfterValidator(parse_atlas_dir)]
@@ -191,12 +179,14 @@ def atlas_declare(
     agent: AgentName,
     model: ModelName,
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Record statements that a person made: systems, codebases, concepts and other declarations, names,
-    descriptions, concept relations and rule scopes. Returns the count of recorded claims, or the problems.
+    descriptions, concept relations and rule scopes. Write each thing as its key, as the tools print it; in a
+    name, write '%' as %25 and '/' as %2F. Returns the count of recorded claims, or the problems.
     """
-    result = AtlasService(atlas_dir, settings.atlas).declare(
+    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).declare(
         statements,
         Report(kind="report", origin=origin, content=content),
         Agent(kind="agent", name=agent, model=model),
@@ -216,6 +206,7 @@ def atlas_import_catalog(
     atlas_dir: AtlasDir,
     rows_file: Annotated[AbsolutePath, Field(description="Absolute path of the rows file of one system.")],
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Import the catalog metadata of one declared system from a rows file: JSON Lines, one object per line, whose
@@ -232,7 +223,9 @@ def atlas_import_catalog(
         content = rows_file.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         return ToolResult(content=f"Could not read {rows_file}: {error}", is_error=True)
-    result = AtlasService(atlas_dir, settings.atlas).import_catalog(content, datetime.now(UTC))
+    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).import_catalog(
+        content, datetime.now(UTC)
+    )
     match result:
         case CatalogImported(claims=claims, definitions=definitions, gone=gone, new_tasks=new_tasks):
             return ToolResult(
@@ -248,19 +241,14 @@ def atlas_import_catalog(
 @plain_tool
 def atlas_add_sources(
     atlas_dir: AtlasDir,
-    home: Annotated[
-        SystemRef | CodebaseRef,
-        PlainValidator(parse_home_key),
-        WithJsonSchema(
-            {"type": "string", "description": "The key of a declared system or codebase, such as codebase:etl."}
-        ),
-    ],
+    home: Annotated[HomeRef, Field(description="The key of a declared system or codebase, such as codebase:etl.")],
     root: Annotated[AbsolutePath, Field(description="Absolute path of the directory that holds its files.")],
     patterns: Annotated[
         list[Annotated[str, AfterValidator(parse_pattern)]],
         Field(min_length=1, description="Glob patterns relative to the root, such as **/*.sql."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Plan extract tasks for the text files below the root that match a pattern. Call it again after files change:
@@ -269,7 +257,9 @@ def atlas_add_sources(
     gone files, and of new tasks.
     """
     try:
-        result = AtlasService(atlas_dir, settings.atlas).add_sources(home, root, patterns, datetime.now(UTC))
+        result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).add_sources(
+            home, root, patterns, datetime.now(UTC)
+        )
     except OSError as error:
         return ToolResult(content=f"Could not read the sources: {error}", is_error=True)
     match result:
@@ -287,12 +277,9 @@ def atlas_add_sources(
 @plain_tool
 def atlas_add_datasets(
     atlas_dir: AtlasDir,
-    system: Annotated[
-        SystemRef,
-        PlainValidator(parse_system_key),
-        WithJsonSchema({"type": "string", "description": "The key of a declared system, such as system:shop."}),
-    ],
+    system: Annotated[SystemRef, Field(description="The key of a declared system, such as system:shop.")],
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Plan one extract task for each dataset of the system, on a rendering of what the atlas knows of the dataset:
@@ -300,7 +287,7 @@ def atlas_add_datasets(
     The claims on an earlier rendering that differs become stale. Returns the counts of datasets, of datasets
     gone since the last call, and of new tasks.
     """
-    result = AtlasService(atlas_dir, settings.atlas).add_datasets(system, datetime.now(UTC))
+    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).add_datasets(system, datetime.now(UTC))
     match result:
         case DatasetsAdded(datasets=datasets, gone=gone, new_tasks=new_tasks):
             return ToolResult(
@@ -313,21 +300,32 @@ def atlas_add_datasets(
 
 
 @plain_tool
-def atlas_plan_reviews(atlas_dir: AtlasDir, settings: ServerSettings = GetServerSettingsDep) -> ToolResult:
+def atlas_plan_reviews(
+    atlas_dir: AtlasDir,
+    settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
+) -> ToolResult:
     """
     Plan a review task for each unit whose lines unverified claims of agents or people cite. A unit is reviewed
     once, so the claims that its verifier adds stay unverified. Returns the count of new tasks.
     """
-    planned: ReviewsPlanned = AtlasService(atlas_dir, settings.atlas).plan_reviews()
+    planned: ReviewsPlanned = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).plan_reviews()
     unknown = f" {planned.unknown_units} cited passages have no unit in the ledger." if planned.unknown_units else ""
     return ToolResult(content=f"Planned {planned.new_tasks} review tasks.{unknown}")
 
 
 @plain_tool
-def atlas_progress(atlas_dir: AtlasDir, settings: ServerSettings = GetServerSettingsDep) -> ToolResult:
+def atlas_progress(
+    atlas_dir: AtlasDir,
+    settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
+) -> ToolResult:
     """Return the task counts by kind and state, the failed tasks with their last problems, and claim counts by state."""
     return ToolResult(
-        content=progress_text(AtlasService(atlas_dir, settings.atlas).progress(), settings.atlas.listed_problems)
+        content=progress_text(
+            AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).progress(),
+            settings.atlas.listed_problems,
+        )
     )
 
 
@@ -338,6 +336,7 @@ def atlas_claim_task(
     agent: AgentName,
     model: ModelName,
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Claim the next task of the kind. You never get the review of a unit that you extracted. Returns the task id,
@@ -345,7 +344,7 @@ def atlas_claim_task(
     mention: a line of keys, then each dataset that the unit names with the names of its fields there and the rules
     in force for it. Or says that no task remains.
     """
-    assignment = AtlasService(atlas_dir, settings.atlas).claim_task(
+    assignment = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).claim_task(
         kind, Agent(kind="agent", name=agent, model=model), datetime.now(UTC)
     )
     if assignment is None:
@@ -368,12 +367,12 @@ class SubmissionTool(FunctionTool):
                     problems = validation_problems(cause)
                 case _:
                     raise
-        with borrow_server_settings() as settings:
-            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings)
+        with borrow_server_settings() as settings, borrow_atlas_databases() as databases:
+            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, databases)
 
 
 def refuse_arguments(
-    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings
+    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings, databases: AtlasDatabases
 ) -> ToolResult:
     limit = settings.atlas.listed_problems
     try:
@@ -382,7 +381,9 @@ def refuse_arguments(
     except PydanticValidationError:
         # The problems already name the bad atlas_dir or task_id, or the tool takes no task.
         return refused(problems, limit)
-    return refusal_result(AtlasService(atlas_dir, settings.atlas).refuse(lease, problems), limit)
+    return refusal_result(
+        AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).refuse(lease, problems), limit
+    )
 
 
 def atlas_submit_findings(
@@ -390,16 +391,19 @@ def atlas_submit_findings(
     task_id: SubmittedTaskId,
     findings: Annotated[
         list[Finding],
-        Field(description="What the unit shows, one statement each. An empty list is valid when it shows nothing."),
+        Field(description="One finding per statement that the unit shows. An empty list is valid."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
-    Submit findings for a claimed task. Returns the count of accepted claims, or the problems to correct. For a
-    review task, the claims that the findings did not reproduce, which then need judgments, and your new claims
-    with their ids. Refused if your lease ended and another worker claimed the task.
+    Submit findings for a claimed task. Write each thing as its key, as the tools print it; in a name, write '%'
+    as %25 and '/' as %2F. Returns the count of accepted claims, or the problems to correct. For a review task,
+    the claims that the findings did not reproduce, which then need judgments, and your new claims with their ids.
     """
-    outcome = AtlasService(atlas_dir, settings.atlas).submit_findings(task_id, findings, datetime.now(UTC))
+    outcome = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).submit_findings(
+        task_id, findings, datetime.now(UTC)
+    )
     match outcome:
         case Extracted(claims=claims):
             return ToolResult(content=f"Accepted {claims} claims. Task done.")
@@ -430,12 +434,15 @@ def atlas_submit_judgments(
         list[Judgment], Field(description="One judgment for each claim that atlas_submit_findings listed.")
     ],
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems.
     Refused if your lease ended and another worker claimed the task.
     """
-    outcome = AtlasService(atlas_dir, settings.atlas).submit_judgments(task_id, judgments, datetime.now(UTC))
+    outcome = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).submit_judgments(
+        task_id, judgments, datetime.now(UTC)
+    )
     match outcome:
         case JudgmentsRecorded(verdicts=verdicts):
             return ToolResult(content=f"Recorded {verdicts} verdicts. Task done.")
@@ -452,12 +459,13 @@ def atlas_record_verdicts(
         Slug, AfterValidator(make_slug), Field(description="The bare name of the person who decided, such as jane-doe.")
     ],
     settings: ServerSettings = GetServerSettingsDep,
+    databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
     Record a person's decisions on claims of the atlas, such as contested ones. Any claim id is accepted, and a
     replacement may be any claim of the atlas. Returns the count of verdicts, or the problems.
     """
-    result = AtlasService(atlas_dir, settings.atlas).record_verdicts(
+    result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).record_verdicts(
         judgments, Person(kind="person", name=person), datetime.now(UTC)
     )
     match result:

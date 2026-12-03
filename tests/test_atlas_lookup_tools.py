@@ -626,13 +626,15 @@ def test_schema_lists_the_tables_and_columns(call_tool: ToolCaller, atlas: Path)
     """
     Arrange: an atlas.
     Act: read the schema.
-    Assert: the derivation table is listed with its columns, and the next line explains them.
+    Assert: the derivation table is listed with its columns, the next line gives the table's comment, and a line
+    after it explains the column direct.
     """
     text = call_tool("atlas_schema", {"atlas_dir": str(atlas)})
 
     lines = text.splitlines()
-    position = lines.index("derivation: claim, target, source, transformation, direct, process, expression")
-    assert lines[position + 1].startswith("  The target gets data from the source. direct is 1 where")
+    position = lines.index("derivation: id, claim, target, source, transformation, direct, process, expression")
+    assert lines[position + 1] == "  The target gets data from the source."
+    assert any(line.startswith("  direct: 1 where") for line in lines[position + 2 : position + 6])
 
 
 def chain(length: int) -> list[Claim]:

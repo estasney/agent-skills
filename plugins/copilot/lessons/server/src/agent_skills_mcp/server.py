@@ -5,6 +5,7 @@ from typing import assert_never
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
+from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.deps import server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
@@ -17,11 +18,12 @@ from agent_skills_mcp.vexicon import vexicon_paths, vexicon_proxy
 
 def build_server(settings: ServerSettings) -> FastMCP:
     store = HandoffStore(settings.data_dir / "handoffs")
+    atlas_databases = AtlasDatabases() if ToolGroup.atlas in settings.tool_groups else None
     mcp = FastMCP(
         "agent-skills",
         # TODO: write server instructions.
         instructions="",
-        lifespan=server_lifespan(settings, store),
+        lifespan=server_lifespan(settings, store, atlas_databases),
     )
 
     def add_tools(tools: Sequence[Tool]) -> None:

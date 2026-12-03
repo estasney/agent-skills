@@ -2,25 +2,26 @@
 The imperative shell of one atlas directory. It reads sources, the index and the ledger, hands what it read to the
 tested parts, and writes their results.
 
-Each write to the record files happens inside one ledger transaction, together with the task change that goes with
-it. So the writers of one atlas run one after another, and a write that fails leaves the task as it was. The caller
+Each operation runs in one immediate transaction of the atlas database, which first syncs the index. So the
+writers of one atlas run one after another, and each operation reads an index that holds every record. The caller
 reads the clock once and passes the time in.
 """
 
-import json
 import shutil
-import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import assert_never
 from urllib.parse import quote
 
 from pydantic import AwareDatetime, BaseModel, ValidationError
+from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.base import ClaimId, ParsedSlug, parse_writer_name
+from agent_skills_mcp.atlas.base import ClaimId, ParsedSlug, WriterName, parse_writer_name
 from agent_skills_mcp.atlas.catalog import Imported, RowsFile, parse_catalog
-from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Reading, Report, Script
+from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Reading, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.db import AtlasDatabase
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations
 from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.index import (
@@ -36,6 +37,7 @@ from agent_skills_mcp.atlas.index import (
     declared_keys,
     describe_dataset,
     documents_below,
+    held_claim_ids,
     latest_revision,
     processes_and_rules_declared_in,
     required_rules,
@@ -81,7 +83,7 @@ from agent_skills_mcp.atlas.submission import (
     dataset_flows,
     validation_problems,
 )
-from agent_skills_mcp.atlas.sync import synced_index
+from agent_skills_mcp.atlas.sync import sync_index
 from agent_skills_mcp.atlas.units import document_revision, numbered_lines, split_into_units
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -275,7 +277,7 @@ def in_force(found: Found) -> bool:
             assert_never(found.state)
 
 
-def grounding_of(index: sqlite3.Connection, findings: Sequence[Finding]) -> Grounding:
+def grounding_of(index: Connection, findings: Sequence[Finding]) -> Grounding:
     """
     What the index holds that the findings must agree with: the declared things, the rules required on each
     dataset that the findings derive from, and the rule scopes in force on each dataset derived from it.
@@ -312,14 +314,6 @@ def named_claims(judgments: Iterable[Judgment]) -> set[str]:
     return named
 
 
-def held_claims(index: sqlite3.Connection, claim_ids: Iterable[str]) -> frozenset[str]:
-    """The ids among `claim_ids` of claims that the atlas holds, in any state."""
-    rows = index.execute(
-        "select id from claim where id in (select value from json_each(?))", (json.dumps(sorted(claim_ids)),)
-    )
-    return frozenset(claim_id for (claim_id,) in rows)
-
-
 def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease | None:
     try:
         return tasks.task_of_lease(lease)
@@ -327,23 +321,55 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
         return None
 
 
-class AtlasService:
-    """The build operations on one atlas directory."""
+@contextmanager
+def synced_index(database: AtlasDatabase, atlas_dir: Path) -> Generator[Connection]:
+    """
+    An immediate transaction of the writer engine, in which the index already holds every complete line of the
+    record files. A read runs in it too: a sync writes, and a read in the same transaction sees what it loaded.
+    """
+    with database.writer.begin() as connection:
+        sync_index(connection, atlas_dir)
+        yield connection
 
-    def __init__(self, atlas_dir: Path, settings: AtlasSettings) -> None:
+
+class AtlasService:
+    """The build operations on one atlas directory, on the database of that directory."""
+
+    def __init__(self, atlas_dir: Path, database: AtlasDatabase, settings: AtlasSettings) -> None:
         self.atlas_dir = atlas_dir
+        self.database = database
         self.settings = settings
         self.files = AtlasFiles(atlas_dir)
-        self.ledger = Ledger(atlas_dir, lease=settings.lease, max_attempts=settings.max_attempts)
+        self.ledger = Ledger(lease=settings.lease, max_attempts=settings.max_attempts)
+
+    def append_and_load(
+        self,
+        index: Connection,
+        writer: WriterName,
+        claims: Sequence[Claim] = (),
+        verdicts: Sequence[Upheld | Rejected] = (),
+        readings: Sequence[Reading] = (),
+    ) -> None:
+        """Appends the records to the writer's files and loads them into the index, inside the caller's transaction."""
+        # The files are written before the task changes and before the commit. A crash in between leaves records
+        # that the next sync loads, and a task that is as it was and is claimed again when its lease ends. A
+        # commit first could leave a done task whose records were never written.
+        if claims:
+            self.files.claims.append(writer, claims)
+        if verdicts:
+            self.files.verdicts.append(writer, verdicts)
+        if readings:
+            self.files.readings.append(writer, readings)
+        sync_index(index, self.atlas_dir)
 
     def declare(
         self, statements: Sequence[ControlledStatement], report: Report, producer: Agent, now: AwareDatetime
     ) -> Accepted | Refused:
-        with self.ledger.transaction(), synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
             result = accept_declarations(statements, report, declared_keys(index), producer, now)
             match result:
                 case Accepted(claims=claims):
-                    self.files.claims.append(parse_writer_name(producer.name), claims)
+                    self.append_and_load(index, parse_writer_name(producer.name), claims=claims)
                 case Refused():
                     pass
                 case _:
@@ -368,7 +394,8 @@ class AtlasService:
             document=f"catalog/{system.system}/rows.jsonl", revision=document_revision(content), system=system
         )
         script = Script(kind="script", name="catalog-import")
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             match parse_catalog(content, rows, declared_keys(index), script, now):
                 case Refused() as refused:
                     return refused
@@ -405,11 +432,9 @@ class AtlasService:
             if rows_seen is not None:
                 seen[rows.document] = rows_seen
             readings = readings_to_write(current, seen, script, now)
-            writer = parse_writer_name(f"catalog-{system.system}")
-            if new_claims:
-                self.files.claims.append(writer, new_claims)
-            if readings:
-                self.files.readings.append(writer, readings)
+            self.append_and_load(
+                index, parse_writer_name(f"catalog-{system.system}"), claims=new_claims, readings=readings
+            )
             new_tasks = tasks.plan_extracts(planned)
         return CatalogImported(
             claims=len(new_claims),
@@ -444,7 +469,8 @@ class AtlasService:
                     texts[document] = text
                     found[pattern].append(document)
         script = Script(kind="script", name="add-sources")
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             if home_key not in declared_keys(index):
                 return Refused((f"{home_key} is not declared",))
             covered = tasks.earlier_matches(home_key, found) | texts.keys()
@@ -453,8 +479,7 @@ class AtlasService:
             }
             current = {document: document_revision(text) for document, text in texts.items()}
             readings = readings_to_write(current, seen, script, now)
-            if readings:
-                self.files.readings.append(parse_writer_name(script.name), readings)
+            self.append_and_load(index, parse_writer_name(script.name), readings=readings)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, home_key)
                 for document, text in texts.items()
@@ -469,7 +494,8 @@ class AtlasService:
         the rendering of a dataset that the atlas no longer declares gets a reading of the empty text.
         """
         script = Script(kind="script", name="add-datasets")
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             system_key = key_of(system)
             if system_key not in declared_keys(index):
                 return Refused((f"{system_key} is not declared",))
@@ -482,8 +508,7 @@ class AtlasService:
             readings = readings_to_write(
                 {key: document_revision(text) for key, text in texts.items()}, seen, script, now
             )
-            if readings:
-                self.files.readings.append(parse_writer_name(script.name), readings)
+            self.append_and_load(index, parse_writer_name(script.name), readings=readings)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, key)
                 for key, text in texts.items()
@@ -492,11 +517,13 @@ class AtlasService:
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings), new_tasks=new_tasks)
 
     def plan_reviews(self) -> ReviewsPlanned:
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             return tasks.plan_reviews(cited_by_unverified(index))
 
     def progress(self) -> AtlasProgress:
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             return AtlasProgress(tasks=tasks.progress(), claims=claim_counts(index))
 
     def claim_task(self, kind: TaskKind, worker: Agent, now: AwareDatetime) -> Assignment | None:
@@ -505,7 +532,8 @@ class AtlasService:
         that claims of the unit declare; the things other than datasets and fields that the unit's text names;
         each dataset that the text names, with its fields; then the other systems, codebases and concepts.
         """
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             claimed = tasks.claim_next(kind, worker, now)
             if claimed is None:
                 return None
@@ -540,7 +568,8 @@ class AtlasService:
         An extract task ends with the claims. A review task upholds the claims that the findings reproduce, adds
         the findings that state something new, and waits for judgments of the rest.
         """
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
                     pass
@@ -563,8 +592,7 @@ class AtlasService:
             writer = parse_writer_name(task.worker.name)
             match task.kind:
                 case TaskKind.extract:
-                    if result.claims:
-                        self.files.claims.append(writer, result.claims)
+                    self.append_and_load(index, writer, claims=result.claims)
                     tasks.complete(task)
                     return Extracted(claims=len(result.claims))
                 case TaskKind.review:
@@ -572,10 +600,7 @@ class AtlasService:
                         found for found in claims_citing(index, window_of(task.unit)) if reviewed_by_model(found)
                     ]
                     comparison = compare_extractions(existing, result, task.worker, now)
-                    if comparison.new_claims:
-                        self.files.claims.append(writer, comparison.new_claims)
-                    if comparison.upheld:
-                        self.files.verdicts.append(writer, comparison.upheld)
+                    self.append_and_load(index, writer, claims=comparison.new_claims, verdicts=comparison.upheld)
                     if comparison.to_judge:
                         tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now)
                     else:
@@ -587,7 +612,8 @@ class AtlasService:
     def submit_judgments(
         self, lease: LeaseId, judgments: Sequence[Judgment], now: AwareDatetime
     ) -> JudgmentsRecorded | Refusal | WrongTask | EndedLease:
-        with self.ledger.transaction() as tasks, synced_index(self.atlas_dir) as index:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
                 case JudgingTask() as task:
                     pass
@@ -614,7 +640,7 @@ class AtlasService:
                 case Refused(problems=problems):
                     return self.refusal(tasks, task, problems)
                 case Judged(verdicts=verdicts):
-                    self.files.verdicts.append(parse_writer_name(task.worker.name), verdicts)
+                    self.append_and_load(index, parse_writer_name(task.worker.name), verdicts=verdicts)
                     tasks.complete(task)
                     return JudgmentsRecorded(verdicts=len(verdicts))
                 case _:
@@ -622,11 +648,11 @@ class AtlasService:
 
     def record_verdicts(self, judgments: Sequence[Judgment], person: Person, now: AwareDatetime) -> Judged | Refused:
         """A person's decisions on any claims of the atlas, such as contested ones. No task is involved."""
-        with self.ledger.transaction(), synced_index(self.atlas_dir) as index:
-            result = record_verdicts(judgments, held_claims(index, named_claims(judgments)), person, now)
+        with synced_index(self.database, self.atlas_dir) as index:
+            result = record_verdicts(judgments, held_claim_ids(index, named_claims(judgments)), person, now)
             match result:
                 case Judged(verdicts=verdicts):
-                    self.files.verdicts.append(parse_writer_name(person.name), verdicts)
+                    self.append_and_load(index, parse_writer_name(person.name), verdicts=verdicts)
                 case Refused():
                     pass
                 case _:
@@ -635,7 +661,8 @@ class AtlasService:
 
     def refuse(self, lease: LeaseId, problems: tuple[str, ...]) -> Refusal | WrongTask | EndedLease:
         """For a submission that did not parse, so no stage of the task could look at it. It still costs an attempt."""
-        with self.ledger.transaction() as tasks:
+        with synced_index(self.database, self.atlas_dir) as index:
+            tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() | JudgingTask() as task:
                     return self.refusal(tasks, task, problems)

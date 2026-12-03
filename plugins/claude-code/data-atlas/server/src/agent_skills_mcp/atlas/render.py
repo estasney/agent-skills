@@ -1,12 +1,11 @@
 """One line of text per statement, so that a lookup spends few tokens."""
 
-from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import assert_never
 
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
-from agent_skills_mcp.atlas.index import DescribedDataset, Found, QueryResult, SqlValue, TableColumns
+from agent_skills_mcp.atlas.index import DescribedDataset, QueryResult, SqlValue
+from agent_skills_mcp.atlas.orm import TableDescription
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     Access,
@@ -95,56 +94,6 @@ def cite(claim: Claim) -> str:
             assert_never(claim.evidence)
 
 
-def claim_line(claim: Claim, state: str) -> str:
-    return cited_line(claim, state, cite(claim))
-
-
-def cited_line(claim: Claim, state: str, citation: str) -> str:
-    return f"{claim.id} {state}: {describe(claim.statement)} | {citation}"
-
-
-@dataclass(frozen=True)
-class RenderedClaims:
-    """
-    `lines` holds one line per claim, in the order given. `revisions` holds one line per document whose revision
-    the claim lines leave out.
-    """
-
-    lines: tuple[str, ...]
-    revisions: tuple[str, ...]
-
-
-def render_claims(found: Sequence[Found]) -> RenderedClaims:
-    """
-    Claim lines that cite a passage by document and lines, with each document's revision printed once after them.
-    A document that the claims cite at two or more revisions keeps the revision on each of its lines.
-    """
-    revisions: defaultdict[str, set[str]] = defaultdict(set)
-    for item in found:
-        match item.claim.evidence:
-            case Passage(document=document, revision=revision):
-                revisions[document].add(revision)
-            case Report():
-                pass
-            case _:
-                assert_never(item.claim.evidence)
-    once = {document: next(iter(cited)) for document, cited in revisions.items() if len(cited) == 1}
-
-    def short_cite(claim: Claim) -> str:
-        match claim.evidence:
-            case Passage() as passage if passage.document in once:
-                return f"{passage.document}#L{passage.first_line}-L{passage.last_line}"
-            case Passage() | Report():
-                return cite(claim)
-            case _:
-                assert_never(claim.evidence)
-
-    return RenderedClaims(
-        lines=tuple(cited_line(item.claim, item.state, short_cite(item.claim)) for item in found),
-        revisions=tuple(f"revision {document}@{revision}" for document, revision in sorted(once.items())),
-    )
-
-
 def labelled(key: str, data_types: tuple[str, ...], names: tuple[str, ...], descriptions: tuple[str, ...]) -> str:
     typed = f" type {', '.join(one_line(data_type) for data_type in data_types)}" if data_types else ""
     named = f" named {', '.join(repr(one_line(name)) for name in names)}" if names else ""
@@ -197,5 +146,14 @@ def query_lines(result: QueryResult) -> tuple[str, ...]:
     )
 
 
-def schema_lines(tables: list[TableColumns]) -> tuple[str, ...]:
-    return tuple(f"{table.table}: {', '.join(table.columns)}" for table in tables)
+def schema_lines(tables: Sequence[TableDescription]) -> tuple[str, ...]:
+    """Per table a line with its columns, then indented lines with the table's comment and each column's comment."""
+    return tuple(
+        line
+        for table in tables
+        for line in (
+            f"{table.name}: {', '.join(column.name for column in table.columns)}",
+            *(() if table.comment is None else (f"  {one_line(table.comment)}",)),
+            *(f"  {column.name}: {one_line(column.comment)}" for column in table.columns if column.comment is not None),
+        )
+    )
