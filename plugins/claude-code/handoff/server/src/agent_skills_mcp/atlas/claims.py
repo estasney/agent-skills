@@ -1,43 +1,11 @@
 import hashlib
 import json
-from enum import StrEnum
 from typing import Annotated, Literal, Self
 
-from pydantic import AwareDatetime, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
-from agent_skills_mcp.atlas.names import ClaimId, ParsedClaimId, ParsedTermName, ParsedThingKey, Text
-from agent_skills_mcp.models.base import Model
-
-
-class AtlasRecord(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class ThingValue(AtlasRecord):
-    thing: ParsedThingKey
-
-
-class TextValue(AtlasRecord):
-    text: Text
-
-
-type Value = ThingValue | TextValue
-
-
-class Qualifier(AtlasRecord):
-    """A named value that narrows a statement. The name is a predicate of the vocabulary."""
-
-    name: ParsedTermName
-    value: Value
-
-
-class Statement(AtlasRecord):
-    """One fact: the subject, a predicate of the vocabulary, and a thing or a text value."""
-
-    subject: ParsedThingKey
-    predicate: ParsedTermName
-    value: Value
-    qualifiers: tuple[Qualifier, ...] = ()
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
+from agent_skills_mcp.atlas.statements import AnyStatement, Statement
 
 
 class Passage(AtlasRecord):
@@ -87,7 +55,7 @@ class Person(AtlasRecord):
 type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
 
 
-def compute_claim_id(statement: Statement, evidence: Evidence) -> ClaimId:
+def compute_claim_id(statement: AnyStatement, evidence: Passage | Report) -> ClaimId:
     """Fields left at their default are not hashed, so a new optional field keeps every existing id."""
     hashed = {
         "statement": statement.model_dump(mode="json", exclude_defaults=True),
@@ -107,7 +75,13 @@ class Claim(AtlasRecord):
     recorded: AwareDatetime
 
     @classmethod
-    def record(cls, statement: Statement, evidence: Evidence, producer: Producer, recorded: AwareDatetime) -> Self:
+    def record(
+        cls,
+        statement: AnyStatement,
+        evidence: Passage | Report,
+        producer: Script | Agent | Person,
+        recorded: AwareDatetime,
+    ) -> Self:
         return cls(
             id=compute_claim_id(statement, evidence),
             statement=statement,
@@ -148,35 +122,3 @@ class Rejected(AtlasRecord):
 
 
 type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
-
-
-class Trait(StrEnum):
-    """What a general query may assume about a predicate. A query reads traits and never a predicate's name."""
-
-    classifies = "classifies"
-    """The text value names a kind of the subject."""
-    names = "names"
-    """The text value is a name that people or systems use for the subject."""
-    derivation = "derivation"
-    """The subject's data comes from the object."""
-    applies_to_contents = "applies_to_contents"
-    """The statement also holds for each thing that the subject contains."""
-    applies_to_derived = "applies_to_derived"
-    """The statement also holds for each thing whose data comes from the subject."""
-
-
-class Kind(AtlasRecord):
-    term: Literal["kind"]
-    name: ParsedTermName
-    definition: Text = Field(description="Tells an agent when a thing is of this kind.")
-    broader: ParsedTermName | None = Field(default=None, description="A kind that includes this one.")
-
-
-class Predicate(AtlasRecord):
-    term: Literal["predicate"]
-    name: ParsedTermName
-    definition: Text = Field(description="Tells an agent when to state this and what the value holds.")
-    traits: tuple[Trait, ...] = ()
-
-
-type Term = Annotated[Kind | Predicate, Field(discriminator="term")]

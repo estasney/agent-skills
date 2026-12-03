@@ -4,8 +4,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from agent_skills_mcp.atlas.names import WriterName
-from agent_skills_mcp.atlas.records import Claim, Kind, Predicate, Rejected, Term, Upheld, Verdict
+from agent_skills_mcp.atlas.base import WriterName
+from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
 
 
 def append_records(path: Path, records: Iterable[BaseModel]) -> None:
@@ -47,4 +47,3 @@ class AtlasFiles:
     def __init__(self, root: Path) -> None:
         self.claims = RecordFolder(root / "claims", TypeAdapter(Claim))
         self.verdicts = RecordFolder(root / "verdicts", TypeAdapter[Upheld | Rejected](Verdict))
-        self.terms = RecordFolder(root / "terms", TypeAdapter[Kind | Predicate](Term))
