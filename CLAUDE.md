@@ -1,15 +1,16 @@
 # agent-skills
 
-One catalog of skills, built into a plugin for each harness.
+One catalog of skills, built into one marketplace per harness that lists several plugins.
 
 - Edit `catalog/`. Never edit `plugins/`, `catalog/schemas/`, `.claude-plugin/marketplace.json` or `.github/plugin/marketplace.json` by hand: the build writes them.
 - `catalog/skills/<name>/`: a `.j2` file is a Jinja template, every other file is copied as is.
-- `catalog/harnesses/<harness>.yaml`: the skills, plugin directory, manifest path, marketplace path and template variables for one harness.
-- `catalog/server/`: the shared MCP server, copied into every plugin. Features that a harness does not provide go here, not into per-harness code.
+- `catalog/plugins/<plugin>.yaml`: one plugin's name, version, description, skills and the server tool groups it turns on. A plugin without `server` gets no MCP server and no hooks.
+- `catalog/harnesses/<harness>.yaml`: the plugins, plugins directory, manifest path, marketplace path, server hooks and template variables for one harness. The build writes each plugin to `<plugins_dir>/<plugin>/`.
+- `catalog/server/`: the shared MCP server, copied into every plugin that has `server`. `--tool-groups` selects which tools it serves. Features that a harness does not provide go here, not into per-harness code.
 - vexicon: the shared server starts the vexicon release pinned in `[tool.agent-skills-mcp]` of `catalog/server/pyproject.toml` with `uvx` and mounts it through a FastMCP proxy with the `vexicon_` tool prefix.
-- `catalog/hooks/<harness>.json`: hooks in that harness's own format. The build writes it to `hooks/hooks.json` in that harness's plugin.
-- `catalog/mcp.yaml`: MCP servers for every harness. `{plugin_root}` becomes the harness's `plugin_root` variable.
-- `catalog/plugin.yaml`: name, version and author shared by every harness.
+- `catalog/hooks/<harness>.json`: server hooks in that harness's own format. The build writes it to `hooks/hooks.json` in each plugin that has `server`.
+- `catalog/mcp.yaml`: MCP servers for every plugin that has `server`. `{plugin_root}` becomes the harness's `plugin_root` variable, and `{tool_groups}` becomes the plugin's tool groups.
+- `catalog/marketplace.yaml`: marketplace name, homepage and author shared by every plugin.
 - `src/skillbuild/models.py`: pydantic models for those YAML files. The build writes their JSON schemas to `catalog/schemas/`. A new template variable goes into `Variables` first.
 - `make build` after a change, `make check` before a commit, and commit the generated files. CI runs `make check`.
 - `make check` fails when the committed output or a schema differs from a fresh build.

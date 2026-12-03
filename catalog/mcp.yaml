@@ -11,3 +11,4 @@ servers:
       - --no-dev
       - --no-python-downloads
       - agent-skills-mcp
+      - '--tool-groups={tool_groups}'

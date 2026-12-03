@@ -1,5 +1,34 @@
 {
   "$defs": {
+    "ServerHooks": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "description": "Hooks file in this harness's own format, relative to `catalog/`",
+          "format": "path",
+          "title": "Source",
+          "type": "string"
+        },
+        "manifest_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Manifest key that points at `hooks/hooks.json`, for a harness that does not find it there itself",
+          "title": "Manifest Field"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "ServerHooks",
+      "type": "object"
+    },
     "Variables": {
       "additionalProperties": false,
       "description": "Template variables. Every harness must set every one.",
@@ -15,7 +44,7 @@
           "type": "string"
         },
         "tool_prefix": {
-          "description": "Prefix of this plugin's MCP tool names in tool permissions",
+          "description": "Prefix of a plugin's MCP tool names in tool permissions. `{plugin}` becomes the plugin name",
           "title": "Tool Prefix",
           "type": "string"
         },
@@ -73,14 +102,14 @@
       "title": "Name",
       "type": "string"
     },
-    "plugin_dir": {
-      "description": "Plugin output directory, relative to the repository root",
+    "plugins_dir": {
+      "description": "Directory that holds one directory per plugin, relative to the repository root. The build replaces it.",
       "format": "path",
-      "title": "Plugin Dir",
+      "title": "Plugins Dir",
       "type": "string"
     },
     "manifest": {
-      "description": "Manifest path, relative to `plugin_dir`",
+      "description": "Manifest path, relative to a plugin's directory",
       "format": "path",
       "title": "Manifest",
       "type": "string"
@@ -91,34 +120,32 @@
       "title": "Marketplace",
       "type": "string"
     },
-    "skills": {
-      "description": "Skill directory names under `catalog/skills/`",
+    "plugins": {
+      "description": "Plugin names under `catalog/plugins/`",
       "items": {
         "type": "string"
       },
       "minItems": 1,
-      "title": "Skills",
+      "title": "Plugins",
       "type": "array"
     },
     "manifest_fields": {
       "additionalProperties": true,
-      "description": "Extra fields for this harness's manifest",
+      "description": "Extra fields for every manifest",
       "title": "Manifest Fields",
       "type": "object"
     },
-    "hooks": {
+    "server_hooks": {
       "anyOf": [
         {
-          "format": "path",
-          "type": "string"
+          "$ref": "#/$defs/ServerHooks"
         },
         {
           "type": "null"
         }
       ],
       "default": null,
-      "description": "Hooks file in this harness's own format, relative to `catalog/`. The build writes it to `hooks/hooks.json` in the plugin.",
-      "title": "Hooks"
+      "description": "Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it."
     },
     "variables": {
       "$ref": "#/$defs/Variables"
@@ -126,10 +153,10 @@
   },
   "required": [
     "name",
-    "plugin_dir",
+    "plugins_dir",
     "manifest",
     "marketplace",
-    "skills",
+    "plugins",
     "variables"
   ],
   "title": "Harness",

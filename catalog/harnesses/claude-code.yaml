@@ -1,21 +1,20 @@
 # yaml-language-server: $schema=../schemas/harness.schema.json
 name: claude-code
-plugin_dir: plugins/claude-code/agent-skills
+plugins_dir: plugins/claude-code
 manifest: .claude-plugin/plugin.json
 marketplace: .claude-plugin/marketplace.json
-skills:
+plugins:
   - handoff
-  - import
   - jb-db-parser
-  - learn
-  - read-handoff
+  - lessons
   - repo-tree
 manifest_fields: {}
-hooks: hooks/claude-code.json
+server_hooks:
+  source: hooks/claude-code.json
 variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir_note: ''
-  tool_prefix: 'mcp__plugin_agent-skills_agent-skills__'
+  tool_prefix: 'mcp__plugin_{plugin}_agent-skills__'
   agent_name: 'Claude'
   arguments: '`$ARGUMENTS`'
   reconnect: 'reconnects it with `/mcp`'

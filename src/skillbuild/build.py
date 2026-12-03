@@ -8,11 +8,17 @@ from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from skillbuild.models import Harness, McpConfig, Plugin, load_yaml, schemas
+from skillbuild.models import Harness, Marketplace, McpConfig, Plugin, ServerUse, load_yaml, schemas
 
 
-def load_plugin(catalog: Path) -> Plugin:
-    return load_yaml(Plugin, catalog / "plugin.yaml")
+def load_plugin(catalog: Path, name: str) -> Plugin:
+    path = catalog / "plugins" / f"{name}.yaml"
+    if not path.is_file():
+        raise FileNotFoundError(f"plugin {name!r} has no {path}")
+    plugin = load_yaml(Plugin, path)
+    if plugin.name != name:
+        raise ValueError(f"{path} names plugin {plugin.name!r}, not {name!r}")
+    return plugin
 
 
 def load_harnesses(catalog: Path) -> list[Harness]:
@@ -55,61 +61,76 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
                 shutil.copy2(source, target)
 
 
-def mcp_servers(catalog: Path, harness: Harness) -> dict[str, object]:
-    path = catalog / "mcp.yaml"
-    if not path.is_file():
-        return {}
-    config = load_yaml(McpConfig, path)
-    return {name: server.build_manifest_entry(harness.variables.plugin_root) for name, server in config.servers.items()}
+def mcp_servers(catalog: Path, harness: Harness, server: ServerUse) -> dict[str, object]:
+    config = load_yaml(McpConfig, catalog / "mcp.yaml")
+    return {
+        name: entry.build_manifest_entry(harness.variables.plugin_root, server.tool_groups)
+        for name, entry in config.servers.items()
+    }
 
 
-def copy_bundles(catalog: Path, plugin: Plugin, plugin_root: Path) -> None:
-    for bundle in plugin.bundles:
-        shutil.copytree(
-            catalog / bundle,
-            plugin_root / bundle,
-            ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
+def bundle_server(catalog: Path, harness: Harness, server: ServerUse, plugin_root: Path) -> dict[str, object]:
+    """Copy the server and its hooks into the plugin and return the manifest fields that start it."""
+    shutil.copytree(
+        catalog / "server",
+        plugin_root / "server",
+        ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
+    )
+    hook_fields: dict[str, object] = {}
+    if harness.server_hooks is not None:
+        write_json(
+            plugin_root / "hooks" / "hooks.json",
+            json.loads((catalog / harness.server_hooks.source).read_text(encoding="utf-8")),
         )
+        if harness.server_hooks.manifest_field is not None:
+            hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"
+    return {**hook_fields, "mcpServers": mcp_servers(catalog, harness, server)}
 
 
-def write_hooks(catalog: Path, harness: Harness, plugin_root: Path) -> None:
-    if harness.hooks is not None:
-        write_json(plugin_root / "hooks" / "hooks.json", json.loads((catalog / harness.hooks).read_text(encoding="utf-8")))
-
-
-def build_harness(env: Environment, catalog: Path, out: Path, plugin: Plugin, harness: Harness) -> None:
-    plugin_root = out / harness.plugin_dir
-    shutil.rmtree(plugin_root, ignore_errors=True)
-    context = {"harness": harness.name, **harness.variables.model_dump()}
-    for name in harness.skills:
+def build_plugin(
+    env: Environment, catalog: Path, out: Path, marketplace: Marketplace, harness: Harness, plugin: Plugin
+) -> None:
+    plugin_root = out / harness.plugins_dir / plugin.name
+    context = {
+        "harness": harness.name,
+        **harness.variables.model_dump(),
+        "tool_prefix": harness.variables.tool_prefix.replace("{plugin}", plugin.name),
+    }
+    for name in plugin.skills:
         render_skill(env, catalog / "skills", name, plugin_root / "skills" / name, context)
-    copy_bundles(catalog, plugin, plugin_root)
-    write_hooks(catalog, harness, plugin_root)
-    servers = mcp_servers(catalog, harness)
+    server_fields = {} if plugin.server is None else bundle_server(catalog, harness, plugin.server, plugin_root)
     write_json(
         plugin_root / harness.manifest,
         {
             "name": plugin.name,
             "version": plugin.version,
             "description": plugin.description,
-            "author": plugin.author.model_dump(),
-            "homepage": plugin.homepage,
+            "author": marketplace.author.model_dump(),
+            "homepage": marketplace.homepage,
             **harness.manifest_fields,
-            **({"mcpServers": servers} if servers else {}),
+            **server_fields,
         },
     )
+
+
+def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marketplace, harness: Harness) -> None:
+    shutil.rmtree(out / harness.plugins_dir, ignore_errors=True)
+    plugins = [load_plugin(catalog, name) for name in harness.plugins]
+    for plugin in plugins:
+        build_plugin(env, catalog, out, marketplace, harness, plugin)
     write_json(
         out / harness.marketplace,
         {
-            "name": plugin.marketplace,
-            "owner": {"name": plugin.author.name},
+            "name": marketplace.name,
+            "owner": {"name": marketplace.author.name},
             "plugins": [
                 {
                     "name": plugin.name,
-                    "source": f"./{harness.plugin_dir.as_posix()}",
+                    "source": f"./{(harness.plugins_dir / plugin.name).as_posix()}",
                     "description": plugin.description,
                     "version": plugin.version,
                 }
+                for plugin in plugins
             ],
         },
     )
@@ -125,10 +146,10 @@ def build(root: Path, out: Path) -> list[Harness]:
         lstrip_blocks=True,
     )
     write_schemas(out / "catalog")
-    plugin = load_plugin(catalog)
+    marketplace = load_yaml(Marketplace, catalog / "marketplace.yaml")
     harnesses = load_harnesses(catalog)
     for harness in harnesses:
-        build_harness(env, catalog, out, plugin, harness)
+        build_harness(env, catalog, out, marketplace, harness)
     return harnesses
 
 
@@ -136,8 +157,8 @@ def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
     plugin_files = {
         path.relative_to(base): path.read_bytes()
         for harness in harnesses
-        if (base / harness.plugin_dir).is_dir()
-        for path in (base / harness.plugin_dir).rglob("*")
+        if (base / harness.plugins_dir).is_dir()
+        for path in (base / harness.plugins_dir).rglob("*")
         if path.is_file() and not {".venv", "__pycache__"} & set(path.relative_to(base).parts)
     }
     marketplace_files = {
@@ -180,4 +201,4 @@ def main() -> None:
             print("Generated output is up to date.")
         case False:
             for harness in build(root, root):
-                print(f"{harness.name}: {len(harness.skills)} skills -> {harness.plugin_dir}")
+                print(f"{harness.name}: {', '.join(harness.plugins)} -> {harness.plugins_dir}")

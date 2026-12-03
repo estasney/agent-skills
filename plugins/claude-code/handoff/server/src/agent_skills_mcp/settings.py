@@ -1,0 +1,62 @@
+from enum import StrEnum
+from pathlib import Path
+
+import yaml
+from platformdirs import user_data_dir
+from pydantic import Field
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    PyprojectTomlConfigSettingsSource,
+    SettingsConfigDict,
+)
+
+from agent_skills_mcp.models.settings import UserSettings
+
+
+def default_data_dir() -> Path:
+    """Creates the directory when it is missing."""
+    path = Path(user_data_dir("agent-skills", appauthor=False))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+class ToolGroup(StrEnum):
+    """Tools that a plugin can turn on. `get_settings` is always on."""
+
+    handoffs = "handoffs"
+    vexicon = "vexicon"
+
+
+class ServerSettings(BaseSettings):
+    """Environment variables override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="AGENT_SKILLS_", extra="ignore", pyproject_toml_table_header=("tool", "agent-skills-mcp")
+    )
+
+    data_dir: Path = Field(default_factory=default_data_dir)
+    vexicon_requirement: str | None = None
+    tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return init_settings, env_settings, PyprojectTomlConfigSettingsSource(settings_cls)
+
+    @property
+    def settings_file(self) -> Path:
+        return self.data_dir / "settings.yaml"
+
+
+def load_user_settings(path: Path) -> UserSettings:
+    """Missing or empty files give the defaults."""
+    if not path.is_file():
+        return UserSettings()
+    return UserSettings.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
