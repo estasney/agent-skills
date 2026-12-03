@@ -8,6 +8,8 @@ from fastmcp.tools import Tool
 from agent_skills_mcp.deps import server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
+from agent_skills_mcp.tools.atlas_build import ATLAS_BUILD_TOOLS
+from agent_skills_mcp.tools.atlas_lookup import ATLAS_LOOKUP_TOOLS
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_TOOLS
 from agent_skills_mcp.vexicon import vexicon_paths, vexicon_proxy
@@ -30,6 +32,9 @@ def build_server(settings: ServerSettings) -> FastMCP:
     user_settings = load_user_settings(settings.settings_file)
     for group in sorted(settings.tool_groups):
         match group:
+            case ToolGroup.atlas:
+                add_tools(ATLAS_BUILD_TOOLS)
+                add_tools(ATLAS_LOOKUP_TOOLS)
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:

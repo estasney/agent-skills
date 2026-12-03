@@ -12,11 +12,21 @@ create table claim (
     evidence_kind text not null,
     document text,
     revision text,
+    first_line integer,
+    last_line integer,
     recorded text not null,
     record text not null
 ) strict;
 
-create index claim_document on claim (document);
+create index claim_document on claim (document, revision);
+
+-- Each thing that a claim is about, for claims in every state. A declaration is about the thing it declares.
+create table mention (
+    claim text not null references claim (id),
+    key text not null
+) strict;
+
+create index mention_key on mention (key);
 
 create table reading (
     document text not null,
@@ -153,4 +163,14 @@ create table gap (
     missing text not null,
     cause text not null,
     detail text
+) strict;
+
+-- How far the index has loaded each JSON Lines file of the atlas, by its path relative to the atlas directory.
+-- The last loaded line starts at tail_start and has the hash tail_hash, so a file that was rewritten is noticed.
+create table source_file (
+    path text primary key,
+    loaded_bytes integer not null,
+    loaded_lines integer not null,
+    tail_start integer not null,
+    tail_hash text not null
 ) strict;

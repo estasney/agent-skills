@@ -1,0 +1,138 @@
+import hashlib
+import json
+from typing import Annotated, Literal, Self
+
+from pydantic import AwareDatetime, Field, PositiveInt, model_validator
+
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
+from agent_skills_mcp.atlas.statements import AnyStatement, Statement
+
+
+class Passage(AtlasRecord):
+    """Lines of text that a verifier can open again."""
+
+    kind: Literal["passage"]
+    document: Text
+    revision: Text = Field(description="A commit or content hash that fixes the text of the document.")
+    first_line: PositiveInt
+    last_line: PositiveInt
+    quote: Text = Field(description="Text copied from the cited lines that shows the statement.")
+
+    @model_validator(mode="after")
+    def check_line_order(self) -> Self:
+        if self.last_line < self.first_line:
+            raise ValueError("last_line must not be before first_line")
+        return self
+
+
+class Report(AtlasRecord):
+    """What a person or a tool reported. A verifier cannot open it again."""
+
+    kind: Literal["report"]
+    origin: Text = Field(description="Who or what reported it.")
+    content: Text = Field(description="What it reported, in its own words.")
+
+
+type Evidence = Annotated[Passage | Report, Field(discriminator="kind")]
+
+
+class Script(AtlasRecord):
+    kind: Literal["script"]
+    name: Text
+
+
+class Agent(AtlasRecord):
+    kind: Literal["agent"]
+    name: Text
+    model: Text
+
+
+class Person(AtlasRecord):
+    kind: Literal["person"]
+    name: Text
+
+
+type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
+
+
+def compute_claim_id(statement: AnyStatement, evidence: Passage | Report) -> ClaimId:
+    """Fields left at their default are not hashed, so a new optional field keeps every existing id."""
+    hashed = {
+        "statement": statement.model_dump(mode="json", exclude_defaults=True),
+        "evidence": evidence.model_dump(mode="json", exclude_defaults=True),
+    }
+    digest = hashlib.sha256(json.dumps(hashed, sort_keys=True).encode()).hexdigest()
+    return ClaimId(f"c-{digest[:16]}")
+
+
+class Claim(AtlasRecord):
+    """One statement with its evidence. A claim is never edited: a verdict or a new claim follows it."""
+
+    id: ParsedClaimId
+    statement: Statement
+    evidence: Evidence
+    producer: Producer
+    recorded: AwareDatetime
+
+    @classmethod
+    def record(
+        cls,
+        statement: AnyStatement,
+        evidence: Passage | Report,
+        producer: Script | Agent | Person,
+        recorded: AwareDatetime,
+    ) -> Self:
+        return cls(
+            id=compute_claim_id(statement, evidence),
+            statement=statement,
+            evidence=evidence,
+            producer=producer,
+            recorded=recorded,
+        )
+
+    @model_validator(mode="after")
+    def check_id(self) -> Self:
+        expected = compute_claim_id(self.statement, self.evidence)
+        if self.id != expected:
+            raise ValueError(f"id must be {expected}, the hash of the statement and evidence")
+        return self
+
+
+class Upheld(AtlasRecord):
+    outcome: Literal["upheld"]
+    claim: ParsedClaimId
+    producer: Producer
+    recorded: AwareDatetime
+    method: Text = Field(description="How the producer checked the claim.")
+
+
+class Rejected(AtlasRecord):
+    outcome: Literal["rejected"]
+    claim: ParsedClaimId
+    producer: Producer
+    recorded: AwareDatetime
+    reason: Text
+    replacement: ParsedClaimId | None = Field(default=None, description="The claim that states the fact correctly.")
+
+    @model_validator(mode="after")
+    def check_replacement(self) -> Self:
+        if self.replacement == self.claim:
+            raise ValueError("a claim cannot replace itself")
+        return self
+
+
+type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
+
+
+class Reading(AtlasRecord):
+    """
+    A producer read lines of a document at one revision. A reading is stored even when it finds nothing,
+    so the atlas knows which revision of a document its claims must cite.
+    """
+
+    document: Text
+    revision: Text
+    first_line: PositiveInt
+    last_line: PositiveInt
+    producer: Producer
+    recorded: AwareDatetime

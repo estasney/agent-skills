@@ -98,8 +98,18 @@
           "type": "string"
         },
         "tool_prefix": {
-          "description": "Prefix of a plugin's MCP tool names in tool permissions. `{plugin}` becomes the plugin name",
+          "description": "Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. `{plugin}` becomes the plugin name",
           "title": "Tool Prefix",
+          "type": "string"
+        },
+        "subagent": {
+          "description": "How a skill names one of its plugin's subagents. `{plugin}` becomes the plugin name, and `{name}` the subagent name",
+          "title": "Subagent",
+          "type": "string"
+        },
+        "subagent_tool": {
+          "description": "How a skill names the tool that starts a subagent, after `Start a subagent with`",
+          "title": "Subagent Tool",
           "type": "string"
         },
         "agent_name": {
@@ -137,6 +147,8 @@
         "plugin_root",
         "skill_dir_note",
         "tool_prefix",
+        "subagent",
+        "subagent_tool",
         "agent_name",
         "arguments",
         "shell",

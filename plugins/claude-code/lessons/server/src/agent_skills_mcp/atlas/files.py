@@ -14,15 +14,30 @@ def append_records(path: Path, records: Iterable[BaseModel]) -> None:
         file.writelines(record.model_dump_json(exclude_defaults=True) + "\n" for record in records)
 
 
-def read_records[R](path: Path, adapter: TypeAdapter[R]) -> list[R]:
+def parse_lines[R](path: Path, lines: Iterable[str | bytes], first_number: int, adapter: TypeAdapter[R]) -> list[R]:
+    """`first_number` is the line number of the first line in the file, for the error message."""
     records: list[R] = []
-    with path.open(encoding="utf-8") as file:
-        for number, line in enumerate(file, start=1):
-            try:
-                records.append(adapter.validate_json(line))
-            except ValidationError as error:
-                raise ValueError(f"{path}:{number}: {error}") from error
+    for number, line in enumerate(lines, start=first_number):
+        try:
+            records.append(adapter.validate_json(line))
+        except ValidationError as error:
+            raise ValueError(f"{path}:{number}: {error}") from error
     return records
+
+
+def read_records[R](path: Path, adapter: TypeAdapter[R]) -> list[R]:
+    with path.open(encoding="utf-8") as file:
+        return parse_lines(path, file, 1, adapter)
+
+
+def work_directory(root: Path) -> Path:
+    """The local state of an atlas: derived or private to this machine, so git ignores it."""
+    work = root / ".work"
+    work.mkdir(parents=True, exist_ok=True)
+    ignore = work / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text("*\n", encoding="utf-8")
+    return work
 
 
 @dataclass(frozen=True)
@@ -41,10 +56,11 @@ class RecordFolder[R: BaseModel]:
         path.unlink(missing_ok=True)
         append_records(path, records)
 
+    def paths(self) -> list[Path]:
+        return sorted(self.directory.glob("*.jsonl"))
+
     def read_all(self) -> list[R]:
-        return [
-            record for path in sorted(self.directory.glob("*.jsonl")) for record in read_records(path, self.adapter)
-        ]
+        return [record for path in self.paths() for record in read_records(path, self.adapter)]
 
 
 class AtlasFiles:

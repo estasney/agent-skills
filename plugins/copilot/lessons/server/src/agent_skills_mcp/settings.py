@@ -24,6 +24,7 @@ def default_data_dir() -> Path:
 class ToolGroup(StrEnum):
     """Tools that a plugin can turn on. `get_settings` is always on."""
 
+    atlas = "atlas"
     handoffs = "handoffs"
     vexicon = "vexicon"
 

@@ -3,17 +3,28 @@ from datetime import UTC, datetime
 
 import pytest
 
-from agent_skills_mcp.atlas.claims import Agent, Claim, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Report, Script, Upheld
 from agent_skills_mcp.atlas.index import (
     Found,
     State,
+    Window,
     build_index,
+    cited_by_unverified,
+    claim_counts,
+    claims_about,
+    claims_citing,
+    dataset_keys,
+    declared_keys,
+    describe_dataset,
     downstream_of,
     find_things,
+    index_tables,
+    query_read_only,
     rules_in_force,
     upstream_of,
 )
 from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.render import claim_line, dataset_lines, query_lines, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
@@ -389,3 +400,235 @@ def test_rejected_claim_keeps_its_record_and_leaves_the_statement_tables(company
 
     assert states == [(State.rejected,)]
     assert stored == [(0,)]
+
+
+def passage(document: str, first_line: int, last_line: int, quote: str) -> Passage:
+    return Passage(
+        kind="passage", document=document, revision="r1", first_line=first_line, last_line=last_line, quote=quote
+    )
+
+
+def extracted(payload: Payload, evidence: Passage) -> Claim:
+    return Claim.record(parse(payload), evidence, Agent(kind="agent", name="reader", model="small"), recorded())
+
+
+def imported(payload: Payload, evidence: Passage) -> Claim:
+    return Claim.record(parse(payload), evidence, Script(kind="script", name="catalog"), recorded())
+
+
+def customer() -> Payload:
+    return dataset("crm", "public", "customer")
+
+
+def email() -> Payload:
+    return field("crm", "public", "customer", "email")
+
+
+def customer_claims() -> list[Claim]:
+    """
+    A customer table whose fields a catalog import declares, with a name from code, a description from the
+    catalog, and a description that an agent read from the rendering of the table itself.
+    """
+    return [
+        claim({"kind": "system", "ref": system("crm")}),
+        claim({"kind": "dataset", "ref": customer()}),
+        imported({"kind": "field", "ref": email(), "data_type": "varchar"}, passage("rows:crm.csv", 2, 2, "email")),
+        imported(
+            {"kind": "field", "ref": field("crm", "public", "customer", "id"), "data_type": "integer"},
+            passage("rows:crm.csv", 3, 3, "id"),
+        ),
+        imported(
+            {"kind": "description", "subject": email(), "text": "Where the\ncustomer gets mail."},
+            passage("rows:crm.csv", 2, 2, "email"),
+        ),
+        extracted({"kind": "name", "subject": email(), "name": "E-Mail"}, passage("app/models.py", 3, 4, "E-Mail")),
+        extracted(
+            {"kind": "description", "subject": customer(), "text": "One row per buyer."},
+            passage("app/models.py", 10, 10, "buyer"),
+        ),
+        extracted(
+            {"kind": "description", "subject": email(), "text": "Read from the rendering."},
+            passage("dataset:crm/public/customer", 2, 2, "email"),
+        ),
+    ]
+
+
+@pytest.fixture
+def customers() -> sqlite3.Connection:
+    connection = sqlite3.connect(":memory:")
+    build_index(connection, customer_claims(), [])
+    return connection
+
+
+def test_declared_keys_are_the_things_with_a_live_declaration(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: a system, a table and two fields declared by a catalog and a script.
+    Act: read the declared keys.
+    Assert: each declared thing is there.
+    """
+    assert declared_keys(customers) == {
+        "system:crm",
+        "dataset:crm/public/customer",
+        "field:crm/public/customer/email",
+        "field:crm/public/customer/id",
+    }
+
+
+def test_thing_stays_declared_while_another_declaration_lives() -> None:
+    """
+    Arrange: a system declared by two reports, and a verdict that rejects the report stored first.
+    Act: read the declared keys.
+    Assert: the system is still declared.
+    """
+    first = claim({"kind": "system", "ref": system("crm")})
+    second = Claim.record(
+        parse({"kind": "system", "ref": system("crm")}),
+        Report(kind="report", origin="owner", content="crm is ours"),
+        Script(kind="script", name="test"),
+        recorded(),
+    )
+    verdict = Rejected(
+        outcome="rejected",
+        claim=first.id,
+        producer=Agent(kind="agent", name="verifier", model="top"),
+        recorded=recorded(),
+        reason="The test did not say it.",
+    )
+    connection = sqlite3.connect(":memory:")
+
+    build_index(connection, [first, second], [verdict])
+
+    assert declared_keys(connection) == {"system:crm"}
+
+
+def test_claims_about_a_thing_render_one_line_each(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: a field with a declaration, a name and two descriptions.
+    Act: read the claims about the field and render them.
+    Assert: each claim is one line with its state and citation.
+    """
+    lines = [
+        claim_line(found.claim, found.state) for found in claims_about(customers, "field:crm/public/customer/email")
+    ]
+
+    assert len(lines) == 4
+    assert all(line.count("\n") == 0 and " unverified: " in line for line in lines)
+    assert any(line.endswith("| app/models.py@r1#L3-L4") and "'E-Mail'" in line for line in lines)
+
+
+def test_claims_citing_a_window_hold_only_its_lines(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: claims that cite lines 3-4 and line 10 of one document.
+    Act: read the claims that cite lines 1-5.
+    Assert: only the claim on lines 3-4 is found, with its producer kind.
+    """
+    found = claims_citing(customers, Window(document="app/models.py", revision="r1", first_line=1, last_line=5))
+
+    assert [(item.claim.statement.kind, item.claim.producer.kind, item.state) for item in found] == [
+        ("name", "agent", State.unverified)
+    ]
+
+
+def test_review_skips_claims_that_a_script_produced(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: unverified passage claims of an agent and of a catalog script.
+    Act: read the lines that unverified claims cite.
+    Assert: only the agent's citations are listed.
+    """
+    assert {window.document for window in cited_by_unverified(customers)} == {
+        "app/models.py",
+        "dataset:crm/public/customer",
+    }
+
+
+def test_dataset_renders_one_line_per_field_without_its_own_rendering(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: a table with two fields, and a description that cites the rendering of the table.
+    Act: describe the table and render it.
+    Assert: the table and each field have one line, and the description from the rendering is absent.
+    """
+    lines = dataset_lines(describe_dataset(customers, "dataset:crm/public/customer"))
+
+    assert lines == (
+        "dataset:crm/public/customer | One row per buyer.",
+        "field:crm/public/customer/email type varchar named 'E-Mail' | Where the customer gets mail.",
+        "field:crm/public/customer/id type integer",
+    )
+
+
+def test_unknown_dataset_is_refused(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: an index without the named dataset.
+    Act: describe it.
+    Assert: the lookup fails.
+    """
+    with pytest.raises(LookupError):
+        describe_dataset(customers, "dataset:crm/public/orders")
+
+
+def test_dataset_keys_of_a_system(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: a system with one table.
+    Act: read the dataset keys of the system.
+    Assert: the table is the one key.
+    """
+    assert dataset_keys(customers, "system:crm") == ["dataset:crm/public/customer"]
+
+
+def test_claim_counts_hold_every_state(company: sqlite3.Connection) -> None:
+    """
+    Arrange: claims with one upheld and one rejected.
+    Act: count the claims by state.
+    Assert: every state is counted, and the counts add up to all claims.
+    """
+    counts = claim_counts(company)
+
+    assert list(counts) == list(State)
+    assert (counts[State.upheld], counts[State.rejected], counts[State.stale]) == (1, 1, 0)
+    assert sum(counts.values()) == len(company_statements())
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("delete from claim", id="delete"),
+        pytest.param("create table extra (x)", id="create"),
+        pytest.param("attach ':memory:' as extra", id="attach"),
+        pytest.param("pragma user_version = 1", id="pragma"),
+    ],
+)
+def test_read_only_query_refuses_a_write(company: sqlite3.Connection, sql: str) -> None:
+    """
+    Arrange: an index with claims.
+    Act: run a statement that writes.
+    Assert: the database refuses it, and the claims are unchanged.
+    """
+    with pytest.raises(sqlite3.DatabaseError):
+        query_read_only(company, sql, 10)
+
+    assert company.execute("select count(*) from claim").fetchone() == (len(company_statements()),)
+
+
+def test_read_only_query_returns_at_most_the_row_limit(company: sqlite3.Connection) -> None:
+    """
+    Arrange: an index with more claims than the row limit.
+    Act: select the claim states with a limit of two rows.
+    Assert: two rows are rendered after the header, and a last line says that rows were left out.
+    """
+    result = query_read_only(company, "select kind, state from claim order by id", 2)
+
+    assert result.truncated
+    assert len(query_lines(result)) == 4
+    assert query_lines(result)[0] == "kind | state"
+
+
+def test_schema_lists_each_table_with_its_columns(company: sqlite3.Connection) -> None:
+    """
+    Arrange: an index.
+    Act: read and render its tables.
+    Assert: one line per table, with the columns of the derivation table.
+    """
+    lines = schema_lines(index_tables(company))
+
+    assert "derivation: claim, target, source, transformation, direct, process, expression" in lines
+    assert len(lines) == len(set(lines))

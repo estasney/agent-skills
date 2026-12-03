@@ -99,7 +99,7 @@ def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
 def catalog_with_agent(repo_root: Path, tmp_path: Path) -> Path:
     """A copy of the repository catalog whose repo-tree plugin ships one subagent that runs on the top tier."""
     shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
-    (tmp_path / "catalog/agents").mkdir()
+    (tmp_path / "catalog/agents").mkdir(exist_ok=True)
     (tmp_path / "catalog/agents/probe.md.j2").write_text(
         "---\nname: probe\ndescription: Probe subagent.\nmodel: {{ models.top }}\n---\nRuns in {{ harness }}.\n"
     )

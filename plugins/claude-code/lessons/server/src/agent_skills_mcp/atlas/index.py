@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from collections import defaultdict
@@ -8,7 +9,7 @@ from importlib import resources
 from typing import assert_never
 
 from agent_skills_mcp.atlas.claims import Claim, Passage, Reading, Rejected, Report, Upheld
-from agent_skills_mcp.atlas.refs import container_of, key_of, name_of
+from agent_skills_mcp.atlas.refs import Ref, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Access,
     CodebaseDeclaration,
@@ -28,7 +29,11 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     RuleStatus,
     SystemDeclaration,
+    declared_by,
+    mentioned_by,
 )
+
+type SqlValue = int | float | str | bytes | None
 
 
 class State(StrEnum):
@@ -54,6 +59,47 @@ class RuleInForce:
     rule: str
     status: RuleStatus
     decided_by: tuple[Found, ...]
+
+
+@dataclass(frozen=True)
+class Window:
+    """Numbered lines of one document at one revision."""
+
+    document: str
+    revision: str
+    first_line: int
+    last_line: int
+
+
+@dataclass(frozen=True)
+class DescribedField:
+    key: str
+    data_types: tuple[str, ...]
+    names: tuple[str, ...]
+    descriptions: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DescribedDataset:
+    """What the atlas knows of a dataset's fields from every source except the rendering of the dataset itself."""
+
+    key: str
+    names: tuple[str, ...]
+    descriptions: tuple[str, ...]
+    fields: tuple[DescribedField, ...]
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    columns: tuple[str, ...]
+    rows: tuple[tuple[SqlValue, ...], ...]
+    truncated: bool
+
+
+@dataclass(frozen=True)
+class TableColumns:
+    table: str
+    columns: tuple[str, ...]
 
 
 def insert_statement(connection: sqlite3.Connection, claim: Claim) -> None:
@@ -199,23 +245,55 @@ def refresh_state(connection: sqlite3.Connection, claim_id: str) -> None:
     if old not in excluded and new in excluded:
         for table in statement_tables():
             connection.execute(f"delete from {table} where claim = ?", (claim_id,))
+        declared = declared_by(Claim.model_validate_json(record).statement)
+        if declared is not None:
+            restore_declaration(connection, declared, claim_id)
     if old in excluded and new not in excluded:
         insert_statement(connection, Claim.model_validate_json(record))
     connection.execute("update claim set state = ? where id = ?", (new, claim_id))
+
+
+def restore_declaration(connection: sqlite3.Connection, declared: Ref, leaving: str) -> None:
+    """A thing stays declared while another claim that declares it is neither rejected nor stale."""
+    other = connection.execute(
+        """
+        select claim.record
+        from mention join claim on claim.id = mention.claim
+        where mention.key = ? and claim.kind = ? and claim.id != ? and claim.state in ('unverified', 'upheld', 'contested')
+        order by claim.recorded, claim.id
+        limit 1
+        """,
+        (key_of(declared), declared.kind, leaving),
+    ).fetchone()
+    if other is not None:
+        insert_statement(connection, Claim.model_validate_json(other[0]))
+
+
+def subjects_of(claim: Claim) -> list[str]:
+    """The keys of the things a claim is about. A declaration is about the thing it declares, not its container."""
+    declared = declared_by(claim.statement)
+    refs = mentioned_by(claim.statement) if declared is None else (declared,)
+    return list(dict.fromkeys(key_of(ref) for ref in refs))
 
 
 def add_claims(connection: sqlite3.Connection, claims: Iterable[Claim]) -> None:
     """A claim whose id is already stored is skipped, because it is the same statement on the same evidence."""
     for claim in claims:
         match claim.evidence:
-            case Passage(document=document, revision=revision):
-                cited = (document, revision)
+            case Passage(document=document, revision=revision, first_line=first_line, last_line=last_line):
+                cited = (document, revision, first_line, last_line)
             case Report():
-                cited = (None, None)
+                cited = (None, None, None, None)
             case _:
                 assert_never(claim.evidence)
         added = connection.execute(
-            "insert or ignore into claim values (?, ?, '', ?, ?, ?, ?, ?, ?, ?)",
+            """
+            insert or ignore into claim (
+                id, kind, state, producer_kind, producer_name, evidence_kind,
+                document, revision, first_line, last_line, recorded, record
+            )
+            values (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
             (
                 claim.id,
                 claim.statement.kind,
@@ -228,6 +306,7 @@ def add_claims(connection: sqlite3.Connection, claims: Iterable[Claim]) -> None:
             ),
         )
         if added.rowcount:
+            connection.executemany("insert into mention values (?, ?)", [(claim.id, key) for key in subjects_of(claim)])
             refresh_state(connection, claim.id)
 
 
@@ -261,9 +340,22 @@ def add_readings(connection: sqlite3.Connection, readings: Iterable[Reading]) ->
             refresh_state(connection, claim_id)
 
 
-def create_index(connection: sqlite3.Connection) -> None:
+def index_schema() -> tuple[str, int]:
+    """The schema script and its version, a hash of the script. A changed script makes an older index outdated."""
     schema = resources.files("agent_skills_mcp.atlas").joinpath("index_schema.sql").read_text(encoding="utf-8")
+    return schema, int.from_bytes(hashlib.sha256(schema.encode()).digest()[:4]) >> 1
+
+
+def create_index(connection: sqlite3.Connection) -> None:
+    schema, version = index_schema()
     connection.executescript(schema)
+    connection.execute(f"pragma user_version = {version}")
+
+
+def index_is_current(connection: sqlite3.Connection) -> bool:
+    """False for an empty database too, whose version is 0."""
+    (version,) = connection.execute("pragma user_version").fetchone()
+    return version == index_schema()[1]
 
 
 def build_index(
@@ -428,3 +520,171 @@ def find_things(connection: sqlite3.Connection, text: str) -> list[str]:
         {"text": text},
     ).fetchall()
     return [key for (key,) in rows]
+
+
+def declared_keys(connection: sqlite3.Connection) -> frozenset[str]:
+    """The keys of things declared by a claim that is neither rejected nor stale."""
+    return frozenset(key for (key,) in connection.execute("select key from thing"))
+
+
+def claims_about(connection: sqlite3.Connection, key: str) -> list[Found]:
+    """Every claim about one thing, in every state."""
+    rows = connection.execute(
+        """
+        select claim.record, claim.state
+        from mention join claim on claim.id = mention.claim
+        where mention.key = ?
+        order by claim.recorded, claim.id
+        """,
+        (key,),
+    ).fetchall()
+    return read_found(rows)
+
+
+def claims_citing(connection: sqlite3.Connection, window: Window) -> list[Found]:
+    """The claims whose passage cites lines inside the window, in every state."""
+    rows = connection.execute(
+        """
+        select record, state
+        from claim
+        where document = ? and revision = ? and first_line >= ? and last_line <= ?
+        order by first_line, last_line, id
+        """,
+        (window.document, window.revision, window.first_line, window.last_line),
+    ).fetchall()
+    return read_found(rows)
+
+
+def cited_by_unverified(connection: sqlite3.Connection) -> list[Window]:
+    """
+    The lines that unverified claims of agents and people cite as passages. The caller finds the units that
+    hold them. A script's claims are exact, so no model reviews them.
+    """
+    rows = connection.execute(
+        """
+        select distinct document, revision, first_line, last_line
+        from claim
+        where state = 'unverified' and evidence_kind = 'passage' and producer_kind != 'script'
+        order by document, revision, first_line, last_line
+        """
+    ).fetchall()
+    return [
+        Window(document=document, revision=revision, first_line=first_line, last_line=last_line)
+        for document, revision, first_line, last_line in rows
+    ]
+
+
+def dataset_keys(connection: sqlite3.Connection, system_key: str) -> list[str]:
+    rows = connection.execute(
+        "select key from thing where container = ? and kind = 'dataset' order by key", (system_key,)
+    ).fetchall()
+    return [key for (key,) in rows]
+
+
+def describe_dataset(connection: sqlite3.Connection, key: str) -> DescribedDataset:
+    """
+    The dataset's names and descriptions, and each field with its types, names and descriptions, ordered by key.
+
+    Claims that cite the rendering of this dataset are left out. Otherwise each extraction from the rendering
+    would change its text, and so its revision, and the claims of the extraction would become stale.
+    """
+    if connection.execute("select 1 from thing where key = ? and kind = 'dataset'", (key,)).fetchone() is None:
+        raise LookupError(f"{key} is not a declared dataset")
+    declarations = connection.execute(
+        """
+        select thing.key, json_extract(claim.record, '$.statement.data_type')
+        from thing
+        join mention on mention.key = thing.key
+        join claim on claim.id = mention.claim
+        where thing.container = :dataset and thing.kind = 'field' and claim.kind = 'field'
+            and claim.state in ('unverified', 'upheld', 'contested') and claim.document is not :dataset
+        order by thing.key, claim.recorded, claim.id
+        """,
+        {"dataset": key},
+    ).fetchall()
+    data_types: defaultdict[str, list[str]] = defaultdict(list)
+    for field, data_type in declarations:
+        data_types[field].extend(() if data_type is None else (data_type,))
+    labels: defaultdict[tuple[str, str], list[str]] = defaultdict(list)
+    for label, subject, text in connection.execute(
+        """
+        select 'name', name.subject, name.name
+        from name join claim on claim.id = name.claim
+        where claim.document is not :dataset
+            and (name.subject = :dataset or name.subject in (select key from thing where container = :dataset))
+        union all
+        select 'description', description.subject, description.text
+        from description join claim on claim.id = description.claim
+        where claim.document is not :dataset
+            and (description.subject = :dataset or description.subject in (select key from thing where container = :dataset))
+        order by 2, 1, 3
+        """,
+        {"dataset": key},
+    ):
+        labels[(label, subject)].append(text)
+
+    def unique(texts: list[str]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(texts))
+
+    return DescribedDataset(
+        key=key,
+        names=unique(labels[("name", key)]),
+        descriptions=unique(labels[("description", key)]),
+        fields=tuple(
+            DescribedField(
+                key=field,
+                data_types=unique(types),
+                names=unique(labels[("name", field)]),
+                descriptions=unique(labels[("description", field)]),
+            )
+            for field, types in data_types.items()
+        ),
+    )
+
+
+def claim_counts(connection: sqlite3.Connection) -> dict[State, int]:
+    """The number of claims in each state, with every state present."""
+    counted = dict(connection.execute("select state, count(*) from claim group by state").fetchall())
+    return {state: counted.get(state.value, 0) for state in State}
+
+
+def query_read_only(connection: sqlite3.Connection, sql: str, row_limit: int) -> QueryResult:
+    """
+    One SQL statement from an agent. SQLite refuses every action except reading, so a write fails inside the
+    database with `sqlite3.DatabaseError`. Rows after `row_limit` are not read.
+    """
+    reading = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
+
+    def authorize(action: int, *details: str | None) -> int:
+        return sqlite3.SQLITE_OK if action in reading else sqlite3.SQLITE_DENY
+
+    connection.set_authorizer(authorize)
+    try:
+        cursor = connection.execute(sql)
+    finally:
+        connection.set_authorizer(None)
+    try:
+        rows = cursor.fetchmany(row_limit + 1)
+        columns = tuple(column[0] for column in cursor.description or ())
+    finally:
+        # An unfinished statement keeps its read lock, which would block the next sync.
+        cursor.close()
+    return QueryResult(
+        columns=columns, rows=tuple(tuple(row) for row in rows[:row_limit]), truncated=len(rows) > row_limit
+    )
+
+
+def index_tables(connection: sqlite3.Connection) -> list[TableColumns]:
+    """The tables and views of the index with their columns."""
+    tables = connection.execute(
+        "select name from sqlite_schema where type in ('table', 'view') and name not like 'sqlite_%' order by name"
+    ).fetchall()
+    return [
+        TableColumns(
+            table=table,
+            columns=tuple(
+                column for (column,) in connection.execute("select name from pragma_table_info(?)", (table,))
+            ),
+        )
+        for (table,) in tables
+    ]
