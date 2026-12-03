@@ -10,14 +10,12 @@ Claude Code:
 
 ```bash
 claude plugin marketplace add estasney/agent-skills
-claude plugin install handoff@estasney-skills
 ```
 
 GitHub Copilot CLI:
 
 ```bash
 copilot plugin marketplace add estasney/agent-skills
-copilot plugin install handoff@estasney-skills
 ```
 
 ## Plugins
