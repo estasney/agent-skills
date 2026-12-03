@@ -36,9 +36,7 @@ def parse_handoff_name(value: str) -> HandoffName:
 
 
 ProjectDir = Annotated[
-    ProjectName,
-    AfterValidator(parse_project_name),
-    Field(description="Absolute path of the project's working directory."),
+    ProjectName, AfterValidator(parse_project_name), Field(description="Absolute path of the project's working directory.")
 ]
 
 HandoffSlug = Annotated[
