@@ -50,6 +50,7 @@ from agent_skills_mcp.atlas.statements import (
     RowScope,
     StandardMetricStatement,
     SystemOfRecordStatement,
+    SystemStatement,
     Transformation,
     UpstreamRelationStatement,
     ValueDomainStatement,
@@ -131,7 +132,8 @@ class LineageGraph:
                 case ResolutionStatement() as resolution:
                     resolutions[resolution.resolves].append(Cited(resolution, claim.id))
                 case (
-                    ProcessStatement()
+                    SystemStatement()
+                    | ProcessStatement()
                     | FeedStatement()
                     | EntityStatement()
                     | AttributeStatement()
