@@ -2,7 +2,18 @@
 
 from collections.abc import Iterable
 
-from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, MetaData, Table, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Column,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    MetaData,
+    Table,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription, TableDescription
@@ -36,8 +47,8 @@ class Base(DeclarativeBase):
     )
 
 
-class Derived(Base):
-    """Index table. Rebuild empties."""
+class Readable(Base):
+    """Table atlas_query reads."""
 
     __abstract__ = True
 
@@ -46,10 +57,28 @@ def claim_key() -> Mapped[str]:
     return mapped_column(Text, ForeignKey("claim.id"), comment="The claim that states the row.")
 
 
-class Claim(Derived):
+class Project(Readable):
+    __tablename__ = "project"
+    __table_args__ = ({"sqlite_strict": True},)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    origin: Mapped[str] = mapped_column(Text, unique=True, comment="Normalized origin URL, or path.")
+
+
+class Document(Readable):
+    __tablename__ = "document"
+    __table_args__ = ({"sqlite_strict": True},)
+
+    document: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[str] = mapped_column(Text, primary_key=True)
+    text: Mapped[str] = mapped_column(Text, comment="Empty when gone.")
+
+
+class Claim(Readable):
     __tablename__ = "claim"
     __table_args__ = (
         Index("claim_document", "document", "revision"),
+        ForeignKeyConstraint(["document", "revision"], ["document.document", "document.revision"]),
         {
             "sqlite_strict": True,
             "comment": "Every claim and its state. Keys look like 'field:crm/public/customer/email'. Times are UTC ISO 8601.",
@@ -57,6 +86,7 @@ class Claim(Derived):
     )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"))
     kind: Mapped[str] = mapped_column(Text, comment="Statement kind.")
     # Null only inside the adding transaction.
     state: Mapped[str | None] = mapped_column(
@@ -79,7 +109,7 @@ class Claim(Derived):
     record: Mapped[str] = mapped_column(Text, comment="The claim as JSON.")
 
 
-class Mention(Derived):
+class Mention(Readable):
     __tablename__ = "mention"
     __table_args__ = (
         Index("mention_key", "key"),
@@ -94,10 +124,11 @@ class Mention(Derived):
     key: Mapped[str] = mapped_column(Text)
 
 
-class Reading(Derived):
+class Reading(Readable):
     __tablename__ = "reading"
     __table_args__ = (
         Index("reading_document", "document", "recorded"),
+        ForeignKeyConstraint(["document", "revision"], ["document.document", "document.revision"]),
         {
             "sqlite_strict": True,
             "comment": "A revision of a document seen at a time. The latest reading sets the revision claims must cite.",
@@ -105,27 +136,26 @@ class Reading(Derived):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders readings with equal times.")
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"))
     document: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
     recorded: Mapped[str] = mapped_column(Text)
 
 
-class Kept(Derived):
+class Kept(Readable):
     __tablename__ = "kept"
     __table_args__ = ({"sqlite_strict": True},)
 
     reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
-    # No foreign key: a kept claim may be missing from the files.
-    claim: Mapped[str] = mapped_column(Text, primary_key=True)
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
 
 
-class Verdict(Derived):
+class Verdict(Readable):
     __tablename__ = "verdict"
     __table_args__ = ({"sqlite_strict": True, "comment": "A judgment on a claim."},)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders verdicts with equal times.")
-    # No foreign key: a person may judge an unloaded claim.
-    claim: Mapped[str] = mapped_column(Text, comment="The judged claim.")
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"))
     outcome: Mapped[str] = mapped_column(Text, comment="'upheld' or 'rejected'.")
     producer_kind: Mapped[str] = mapped_column(Text)
     producer_name: Mapped[str] = mapped_column(Text)
@@ -133,7 +163,7 @@ class Verdict(Derived):
     record: Mapped[str] = mapped_column(Text, comment="The whole verdict as JSON.")
 
 
-class Thing(Derived):
+class Thing(Readable):
     __tablename__ = "thing"
     __table_args__ = (
         Index("thing_container", "container"),
@@ -150,7 +180,7 @@ class Thing(Derived):
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), comment="The declaration in force.")
 
 
-class Name(Derived):
+class Name(Readable):
     __tablename__ = "name"
     __table_args__ = (
         {"sqlite_strict": True, "comment": "A name a claim gives the subject, besides its key's last name."},
@@ -162,7 +192,7 @@ class Name(Derived):
     name: Mapped[str] = mapped_column(Text)
 
 
-class Description(Derived):
+class Description(Readable):
     __tablename__ = "description"
     __table_args__ = ({"sqlite_strict": True, "comment": "A description of the subject."},)
 
@@ -172,7 +202,7 @@ class Description(Derived):
     text: Mapped[str] = mapped_column(Text)
 
 
-class Derivation(Derived):
+class Derivation(Readable):
     __tablename__ = "derivation"
     __table_args__ = (
         Index("derivation_target", "target"),
@@ -196,7 +226,7 @@ class Derivation(Derived):
     expression: Mapped[str | None] = mapped_column(Text, comment="Source text that computes the target.")
 
 
-class Access(Derived):
+class Access(Readable):
     __tablename__ = "access"
     __table_args__ = (
         Index("access_asset", "asset"),
@@ -210,7 +240,7 @@ class Access(Derived):
     mode: Mapped[str] = mapped_column(Text, comment="'read' or 'write'.")
 
 
-class Meaning(Derived):
+class Meaning(Readable):
     __tablename__ = "meaning"
     __table_args__ = (
         Index("meaning_concept", "concept"),
@@ -225,7 +255,7 @@ class Meaning(Derived):
     restriction: Mapped[str | None] = mapped_column(Text, comment="For narrower: the condition that selects the part.")
 
 
-class ConceptRelation(Derived):
+class ConceptRelation(Readable):
     __tablename__ = "concept_relation"
     __table_args__ = ({"sqlite_strict": True, "comment": "A relation between two concepts."},)
 
@@ -236,7 +266,7 @@ class ConceptRelation(Derived):
     other: Mapped[str] = mapped_column(Text)
 
 
-class Relationship(Derived):
+class Relationship(Readable):
     __tablename__ = "relationship"
     __table_args__ = (
         {
@@ -252,7 +282,7 @@ class Relationship(Derived):
     cardinality: Mapped[str] = mapped_column(Text, comment="Left records to right records.")
 
 
-class RelationshipField(Derived):
+class RelationshipField(Readable):
     __tablename__ = "relationship_field"
     __table_args__ = ({"sqlite_strict": True, "comment": "One pair of matching fields of a relationship."},)
 
@@ -263,7 +293,7 @@ class RelationshipField(Derived):
     right_field: Mapped[str] = mapped_column(Text)
 
 
-class RuleScope(Derived):
+class RuleScope(Readable):
     __tablename__ = "rule_scope"
     __table_args__ = (
         Index("rule_scope_scope", "scope"),
@@ -283,7 +313,7 @@ class RuleScope(Derived):
     )
 
 
-class Formula(Derived):
+class Formula(Readable):
     __tablename__ = "formula"
     __table_args__ = (
         {
@@ -298,7 +328,7 @@ class Formula(Derived):
     expression: Mapped[str] = mapped_column(Text)
 
 
-class FormulaInput(Derived):
+class FormulaInput(Readable):
     __tablename__ = "formula_input"
     __table_args__ = ({"sqlite_strict": True, "comment": "A field that a formula reads."},)
 
@@ -307,7 +337,7 @@ class FormulaInput(Derived):
     field: Mapped[str] = mapped_column(Text)
 
 
-class Gap(Derived):
+class Gap(Readable):
     __tablename__ = "gap"
     __table_args__ = (
         {
@@ -323,26 +353,11 @@ class Gap(Derived):
     cause: Mapped[str] = mapped_column(Text, comment="Why the statement is missing.")
 
 
-class SourceFile(Derived):
-    __tablename__ = "source_file"
-    __table_args__ = (
-        {
-            "sqlite_strict": True,
-            "comment": "How far the index has loaded each JSON Lines file.",
-        },
-    )
-
-    path: Mapped[str] = mapped_column(Text, primary_key=True, comment="Relative to the atlas directory.")
-    loaded_bytes: Mapped[int] = mapped_column(Integer)
-    loaded_lines: Mapped[int] = mapped_column(Integer)
-    tail_start: Mapped[int] = mapped_column(Integer, comment="Offset of the last loaded line.")
-    tail_hash: Mapped[str] = mapped_column(Text, comment="Hash of the last loaded line, to notice a rewritten file.")
-
-
 class Task(Base):
     __tablename__ = "task"
     __table_args__ = (
         UniqueConstraint("document", "revision", "first_line", "last_line", "kind"),
+        ForeignKeyConstraint(["document", "revision"], ["document.document", "document.revision"]),
         Index("task_by_kind_state", "kind", "state"),
         {"comment": "A unit of source: waiting, held by an agent, or ended."},
     )
@@ -353,9 +368,6 @@ class Task(Base):
     revision: Mapped[str] = mapped_column(Text)
     first_line: Mapped[int] = mapped_column(Integer)
     last_line: Mapped[int] = mapped_column(Integer)
-    lines: Mapped[list[str]] = mapped_column(
-        JSON, comment="The unit's text at planning time, so worker and verifier read the same lines."
-    )
     about: Mapped[str] = mapped_column(Text, comment="Key of the thing the unit's document is about.")
     state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done, failed or superseded.")
     lease: Mapped[int | None] = mapped_column(Integer, comment="The latest lease. Older leases cannot submit.")
@@ -395,10 +407,10 @@ class SourceMatch(Base):
     document: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
-def derived_tables() -> list[Table]:
+def readable_tables() -> list[Table]:
     """FK order."""
-    derived = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Derived)}
-    return [table for table in Base.metadata.sorted_tables if table in derived]
+    readable = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Readable)}
+    return [table for table in Base.metadata.sorted_tables if table in readable]
 
 
 def describe_tables(tables: Iterable[Table]) -> list[TableDescription]:

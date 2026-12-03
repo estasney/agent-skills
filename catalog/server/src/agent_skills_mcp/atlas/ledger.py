@@ -25,7 +25,7 @@ from sqlalchemy.orm import aliased
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
 from agent_skills_mcp.atlas.claims import Agent
-from agent_skills_mcp.atlas.units import SourceUnit
+from agent_skills_mcp.atlas.units import SourceUnit, numbered_lines
 from agent_skills_mcp.settings import AtlasSettings
 
 TaskId = NewType("TaskId", int)
@@ -38,7 +38,8 @@ type TaskSelect = Select[
     str,
     str,
     int,
-    list[str],
+    int,
+    str,
     str,
     str,
     int | None,
@@ -188,7 +189,8 @@ class TaskRow(BaseModel):
     document: str
     revision: str
     first_line: int
-    lines: tuple[str, ...]
+    last_line: int
+    text: str
     about: str
     state: TaskState
     lease: int | None
@@ -200,10 +202,15 @@ class TaskRow(BaseModel):
     to_judge: tuple[ParsedClaimId, ...] | None
 
 
+def unit_of(document: str, revision: str, first_line: int, last_line: int, text: str) -> SourceUnit:
+    lines = tuple(numbered_lines(text)[first_line - 1 : last_line])
+    return SourceUnit(document=document, revision=revision, first_line=first_line, lines=lines)
+
+
 def stored_task(row: TaskRow) -> Task:
     """Raise on corrupt row."""
     task_id = TaskId(row.id)
-    unit = SourceUnit(document=row.document, revision=row.revision, first_line=row.first_line, lines=row.lines)
+    unit = unit_of(row.document, row.revision, row.first_line, row.last_line, row.text)
     match row.state:
         case TaskState.pending:
             return PendingTask(task_id, row.kind, unit)
@@ -298,7 +305,6 @@ def insert_extract(planned: PlannedUnit) -> Insert:
             revision=unit.revision,
             first_line=unit.first_line,
             last_line=unit.last_line,
-            lines=list(unit.lines),
             about=planned.about,
             state=TaskState.pending,
         )
@@ -321,10 +327,11 @@ def extract_task_holding(cited: CitedLines) -> Select[int]:
     )
 
 
-def extract_units_of(document: str, revision: str) -> Select[str, str, int, list[str]]:
+def extract_units_of(document: str, revision: str) -> Select[str, str, int, int, str]:
     """Extract units by line."""
     return (
-        select(orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.lines)
+        select(orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.last_line, orm.Document.text)
+        .join(orm.Document, (orm.Document.document == orm.Task.document) & (orm.Document.revision == orm.Task.revision))
         .where(orm.Task.kind == TaskKind.extract, orm.Task.document == document, orm.Task.revision == revision)
         .order_by(orm.Task.first_line)
     )
@@ -338,11 +345,10 @@ def insert_review_of(extract_task: int) -> Insert:
         orm.Task.revision,
         orm.Task.first_line,
         orm.Task.last_line,
-        orm.Task.lines,
         orm.Task.about,
         literal(TaskState.pending, orm.Task.state.type),
     ).where(orm.Task.id == extract_task)
-    columns = ["kind", "document", "revision", "first_line", "last_line", "lines", "about", "state"]
+    columns = ["kind", "document", "revision", "first_line", "last_line", "about", "state"]
     return reopened_if_superseded(insert(orm.Task).from_select(columns, unit_of_extract))
 
 
@@ -406,7 +412,8 @@ def task_rows() -> TaskSelect:
         orm.Task.document,
         orm.Task.revision,
         orm.Task.first_line,
-        orm.Task.lines,
+        orm.Task.last_line,
+        orm.Document.text,
         orm.Task.about,
         orm.Task.state,
         orm.Task.lease,
@@ -416,7 +423,7 @@ def task_rows() -> TaskSelect:
         orm.Task.attempts,
         orm.Task.problems,
         orm.Task.to_judge,
-    )
+    ).join(orm.Document, (orm.Document.document == orm.Task.document) & (orm.Document.revision == orm.Task.revision))
 
 
 def task_and_latest_lease(lease: LeaseId) -> Select[int, int | None]:
@@ -482,10 +489,7 @@ class LedgerTransaction:
 
     def extract_units(self, document: str, revision: str) -> tuple[SourceUnit, ...]:
         """Extract units of one revision."""
-        return tuple(
-            SourceUnit(document=document, revision=revision, first_line=first_line, lines=tuple(lines))
-            for document, revision, first_line, lines in self.connection.execute(extract_units_of(document, revision))
-        )
+        return tuple(unit_of(*row) for row in self.connection.execute(extract_units_of(document, revision)))
 
     def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
         """Never review own extract."""

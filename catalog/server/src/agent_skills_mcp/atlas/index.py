@@ -1,4 +1,4 @@
-"""Derived index of an atlas. Runs in the caller's transaction."""
+"""Atlas reads and writes. Runs in the caller's transaction."""
 
 import re
 from collections import defaultdict
@@ -25,7 +25,13 @@ from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDes
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
-from agent_skills_mcp.atlas.queries.writes import build_claim_insert, statement_deletes, statement_inserts, utc_text
+from agent_skills_mcp.atlas.queries.writes import (
+    build_claim_insert,
+    build_document_insert,
+    statement_deletes,
+    statement_inserts,
+    utc_text,
+)
 from agent_skills_mcp.atlas.refs import Ref, key_of
 from agent_skills_mcp.atlas.statements import (
     AccessMode,
@@ -182,9 +188,14 @@ def subjects_of(claim: Claim) -> list[str]:
     return list(dict.fromkeys(key_of(ref) for ref in refs))
 
 
-def add_claims(connection: Connection, claims: Iterable[Claim]) -> None:
+def add_documents(connection: Connection, texts: Mapping[str, str]) -> None:
+    for document, content in texts.items():
+        connection.execute(build_document_insert(document, content))
+
+
+def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> None:
     for claim in claims:
-        if connection.execute(build_claim_insert(claim)).rowcount:
+        if connection.execute(build_claim_insert(project, claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
             refresh_state(connection, claim.id)
 
@@ -201,17 +212,21 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
                 record=verdict.model_dump_json(),
             )
         )
-        if connection.scalar(select(orm.Claim.id).where(orm.Claim.id == verdict.claim)) is not None:
-            refresh_state(connection, verdict.claim)
+        refresh_state(connection, verdict.claim)
 
 
-def add_readings(connection: Connection, readings: Iterable[Reading]) -> None:
+def add_readings(connection: Connection, project: str, readings: Iterable[Reading]) -> None:
     """Recompute states of read documents."""
     documents: set[str] = set()
     for reading in readings:
         reading_id = connection.execute(
             insert(orm.Reading)
-            .values(document=reading.document, revision=reading.revision, recorded=utc_text(reading.recorded))
+            .values(
+                project=project,
+                document=reading.document,
+                revision=reading.revision,
+                recorded=utc_text(reading.recorded),
+            )
             .returning(orm.Reading.id)
         ).scalar_one()
         if reading.kept:
@@ -222,16 +237,17 @@ def add_readings(connection: Connection, readings: Iterable[Reading]) -> None:
             refresh_state(connection, claim_id)
 
 
-def build_index(
+def add_records(
     connection: Connection,
-    claims: Iterable[Claim],
-    verdicts: Iterable[Upheld | Rejected],
+    project: str,
+    claims: Iterable[Claim] = (),
+    verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
 ) -> None:
     """Claims first."""
-    add_claims(connection, claims)
+    add_claims(connection, project, claims)
     add_verdicts(connection, verdicts)
-    add_readings(connection, readings)
+    add_readings(connection, project, readings)
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
@@ -466,6 +482,17 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
     for contained, data_type in rows:
         data_types[contained].extend(() if data_type is None else (data_type,))
     return [Contained(key=contained, data_types=tuple(dict.fromkeys(types))) for contained, types in data_types.items()]
+
+
+def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:
+    """Codebases another project declared."""
+    return frozenset(
+        connection.scalars(
+            select(orm.Thing.key)
+            .join(orm.Claim, orm.Claim.id == orm.Thing.claim)
+            .where(orm.Thing.kind == "codebase", orm.Claim.project != project)
+        )
+    )
 
 
 def declared_keys(connection: Connection) -> frozenset[str]:
@@ -726,4 +753,4 @@ def query_read_only(
 
 def index_tables() -> list[TableDescription]:
     """Agent-readable tables."""
-    return orm.describe_tables([*orm.derived_tables(), orm.rule_in_scope])
+    return orm.describe_tables([*orm.readable_tables(), orm.rule_in_scope])

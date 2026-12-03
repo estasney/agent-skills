@@ -1,6 +1,5 @@
 """Atlas I/O."""
 
-import shutil
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,7 +9,6 @@ from typing import assert_never
 from pydantic import AwareDatetime
 from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.base import WriterName, parse_bare_name
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.catalog import (
     Imported,
@@ -38,15 +36,17 @@ from agent_skills_mcp.atlas.claims import (
     reading_of,
 )
 from agent_skills_mcp.atlas.db import AtlasDatabase
-from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations
-from agent_skills_mcp.atlas.files import AtlasFiles
+from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations, declared_codebases
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
+    add_documents,
+    add_records,
     claim_counts,
     claims_about,
     claims_citing,
     claims_of_document,
     claims_with_ids,
+    codebases_of_others,
     dataset_keys,
     declared_keys,
     describe_dataset,
@@ -101,7 +101,6 @@ from agent_skills_mcp.atlas.submission import (
     dataset_flows,
     rule_comparison_datasets,
 )
-from agent_skills_mcp.atlas.sync import sync_index
 from agent_skills_mcp.atlas.units import SourceUnit, Window, document_revision, split_into_units
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -213,16 +212,6 @@ def readings_of(
     ]
 
 
-def readings_with_tasks(
-    index: Connection, tasks: LedgerTransaction, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
-) -> list[Reading]:
-    """Supersede old tasks."""
-    readings = readings_of(index, changed, producer, recorded)
-    for reading in readings:
-        tasks.supersede(reading.document, reading.revision)
-    return readings
-
-
 def claims_of_unit(index: Connection, tasks: LedgerTransaction, unit: SourceUnit) -> list[Found]:
     """Unit claims, kept ones included."""
     kept = kept_claims(index, unit.document)
@@ -301,50 +290,59 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
         return None
 
 
-@contextmanager
-def synced_index(database: AtlasDatabase, atlas_dir: Path) -> Generator[Connection]:
-    """Synced writer transaction."""
-    with database.writer.begin() as connection:
-        sync_index(connection, atlas_dir)
-        yield connection
-
-
 class AtlasService:
-    """Build operations on one atlas directory."""
+    """Build operations of one project."""
 
-    def __init__(self, atlas_dir: Path, database: AtlasDatabase, settings: AtlasSettings) -> None:
-        self.atlas_dir = atlas_dir
+    def __init__(self, database: AtlasDatabase, settings: AtlasSettings, project: str) -> None:
         self.database = database
         self.settings = settings
-        self.files = AtlasFiles(atlas_dir)
+        self.project = project
         self.ledger = Ledger(settings)
 
-    def append_and_load(
+    @contextmanager
+    def writing(self) -> Generator[Connection]:
+        with self.database.writer.begin() as connection:
+            yield connection
+
+    def add(
         self,
         index: Connection,
-        writer: WriterName,
         claims: Sequence[Claim] = (),
         verdicts: Sequence[Upheld | Rejected] = (),
         readings: Sequence[Reading] = (),
     ) -> None:
-        # Write files before the task change and commit. A crash leaves records for the next sync and a reclaimable
-        # task.
-        if claims:
-            self.files.claims.append(writer, claims)
-        if verdicts:
-            self.files.verdicts.append(writer, verdicts)
-        if readings:
-            self.files.readings.append(writer, readings)
-        sync_index(index, self.atlas_dir)
+        add_records(index, self.project, claims, verdicts, readings)
+
+    def read(
+        self,
+        index: Connection,
+        tasks: LedgerTransaction,
+        current: Mapping[str, str],
+        seen: Mapping[str, str],
+        producer: Script,
+        now: AwareDatetime,
+    ) -> list[Reading]:
+        """Store texts, read changed documents, supersede their old tasks."""
+        changed = changed_documents(current, seen)
+        add_documents(index, {**current, **changed})
+        readings = readings_of(index, changed, producer, now)
+        for reading in readings:
+            tasks.supersede(reading.document, reading.revision)
+        self.add(index, readings=readings)
+        return readings
 
     def declare(
         self, statements: Sequence[ControlledStatement], report: Report, producer: Agent, now: AwareDatetime
     ) -> Accepted | Refused:
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
+            taken = codebases_of_others(index, self.project)
+            claimed = [key for key in declared_codebases(statements) if key in taken]
+            if claimed:
+                return Refused(tuple(f"{key} belongs to another project" for key in claimed))
             result = accept_declarations(statements, report, declared_keys(index), producer, now)
             match result:
                 case Accepted(claims=claims):
-                    self.append_and_load(index, WriterName(parse_bare_name(producer.name)), claims=claims)
+                    self.add(index, claims=claims)
                 case Refused():
                     pass
                 case _:
@@ -364,7 +362,7 @@ class AtlasService:
             document=f"catalog/{system.system}/rows.jsonl", revision=document_revision(content), system=system
         )
         script = Script(kind="script", name="catalog-import")
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             match parse_catalog(content, rows, declared_keys(index), script, now):
                 case Refused() as refused:
@@ -373,20 +371,11 @@ class AtlasService:
                     pass
                 case _ as unreachable:
                     assert_never(unreachable)
-            rows_path = self.atlas_dir / rows.document
-            rows_path.parent.mkdir(parents=True, exist_ok=True)
-            rows_path.write_text(content, encoding="utf-8")
-            folder = self.atlas_dir / definitions_folder(system)
-            if folder.exists():
-                shutil.rmtree(folder)
             current = {rows.document: content}
             planned: list[PlannedUnit] = []
             for definition in imported.definitions:
                 document = definition_document(system, definition.subject)
                 text = f"{definition.text}\n"
-                path = self.atlas_dir / document
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
                 current[document] = text
                 about = key_of(definition.subject)
                 planned.extend(
@@ -396,12 +385,10 @@ class AtlasService:
             rows_seen = latest_revision(index, rows.document)
             if rows_seen is not None:
                 seen[rows.document] = rows_seen
-            readings = readings_with_tasks(index, tasks, changed_documents(current, seen), script, now)
-            writer = WriterName(parse_bare_name(f"catalog-{system.system}"))
-            self.append_and_load(index, writer, readings=readings)
+            readings = self.read(index, tasks, current, seen, script, now)
             # After the readings, so kept rows hold their statement.
             new_claims = not_held(imported.claims, claims_of_document(index, rows.document), content)
-            self.append_and_load(index, writer, claims=new_claims)
+            self.add(index, claims=new_claims)
             new_tasks = tasks.plan_extracts(planned)
         return CatalogImported(
             claims=len(new_claims),
@@ -431,16 +418,17 @@ class AtlasService:
                     texts[document] = text
                     found[pattern].append(document)
         script = Script(kind="script", name="add-sources")
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             if home_key not in declared_keys(index):
                 return Refused((f"{home_key} is not declared",))
+            if home_key in codebases_of_others(index, self.project):
+                return Refused((f"{home_key} belongs to another project",))
             covered = tasks.earlier_matches(home_key, found) | texts.keys()
             seen = {
                 seen.document: seen.revision for seen in documents_below(index, home_key) if seen.document in covered
             }
-            readings = readings_with_tasks(index, tasks, changed_documents(texts, seen), script, now)
-            self.append_and_load(index, WriterName(parse_bare_name(script.name)), readings=readings)
+            readings = self.read(index, tasks, texts, seen, script, now)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, home_key)
                 for document, text in texts.items()
@@ -451,7 +439,7 @@ class AtlasService:
     def add_datasets(self, system: SystemRef, now: AwareDatetime) -> DatasetsAdded | Refused:
         """Render datasets."""
         script = Script(kind="script", name="add-datasets")
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             system_key = key_of(system)
             if system_key not in declared_keys(index):
@@ -461,8 +449,7 @@ class AtlasService:
                 for key in dataset_keys(index, system_key)
             }
             seen = {seen.document: seen.revision for seen in documents_below(index, f"dataset:{system.system}")}
-            readings = readings_with_tasks(index, tasks, changed_documents(texts, seen), script, now)
-            self.append_and_load(index, WriterName(parse_bare_name(script.name)), readings=readings)
+            readings = self.read(index, tasks, texts, seen, script, now)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, key)
                 for key, text in texts.items()
@@ -471,7 +458,7 @@ class AtlasService:
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings), new_tasks=new_tasks)
 
     def plan_reviews(self) -> ReviewsPlanned:
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             read: dict[str, str | None] = {}
             latest_units: dict[str, tuple[SourceUnit, ...]] = {}
@@ -502,13 +489,13 @@ class AtlasService:
             return ReviewsPlanned(planned.new_tasks, planned.unknown_units + unplaced)
 
     def progress(self) -> AtlasProgress:
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             return AtlasProgress(tasks=tasks.progress(), claims=claim_counts(index))
 
     def claim_task(self, kind: TaskKind, worker: Agent, now: AwareDatetime) -> Assignment | None:
         """Claim a task with its known things."""
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             claimed = tasks.claim_next(kind, worker, now)
             if claimed is None:
@@ -544,7 +531,7 @@ class AtlasService:
         self, lease: LeaseId, findings: Sequence[Finding], now: AwareDatetime
     ) -> Extracted | Reviewed | Refusal | WrongTask | EndedLease:
         """Extract ends. Review compares."""
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
@@ -565,11 +552,10 @@ class AtlasService:
                     pass
                 case _:
                     assert_never(result)
-            writer = WriterName(parse_bare_name(task.worker.name))
             match task.kind:
                 case TaskKind.extract:
                     new_claims = not_held(result.claims, claims_of_document(index, task.unit.document), task.unit.text)
-                    self.append_and_load(index, writer, claims=new_claims)
+                    self.add(index, claims=new_claims)
                     tasks.complete(task)
                     return Extracted(claims=len(new_claims))
                 case TaskKind.review:
@@ -581,7 +567,7 @@ class AtlasService:
                         task.worker,
                         now,
                     )
-                    self.append_and_load(index, writer, claims=comparison.new_claims, verdicts=comparison.upheld)
+                    self.add(index, claims=comparison.new_claims, verdicts=comparison.upheld)
                     if comparison.to_judge:
                         tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now)
                     else:
@@ -593,7 +579,7 @@ class AtlasService:
     def submit_judgments(
         self, lease: LeaseId, judgments: Sequence[Judgment], now: AwareDatetime
     ) -> JudgmentsRecorded | Refusal | WrongTask | EndedLease:
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
                 case JudgingTask() as task:
@@ -620,7 +606,7 @@ class AtlasService:
                 case Refused(problems=problems):
                     return self.refusal(tasks, task, problems)
                 case Judged(verdicts=verdicts):
-                    self.append_and_load(index, WriterName(parse_bare_name(task.worker.name)), verdicts=verdicts)
+                    self.add(index, verdicts=verdicts)
                     tasks.complete(task)
                     return JudgmentsRecorded(verdicts=len(verdicts))
                 case _:
@@ -628,11 +614,11 @@ class AtlasService:
 
     def record_verdicts(self, judgments: Sequence[Judgment], person: Person, now: AwareDatetime) -> Judged | Refused:
         """A person's verdicts."""
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             result = record_verdicts(judgments, held_claim_ids(index, named_claims(judgments)), person, now)
             match result:
                 case Judged(verdicts=verdicts):
-                    self.append_and_load(index, WriterName(parse_bare_name(person.name)), verdicts=verdicts)
+                    self.add(index, verdicts=verdicts)
                 case Refused():
                     pass
                 case _:
@@ -643,7 +629,7 @@ class AtlasService:
         self, lease: LeaseId, problems: tuple[str, ...], parsed: Mapping[int, Finding]
     ) -> Refusal | WrongTask | EndedLease:
         """Refused. Costs attempt."""
-        with synced_index(self.database, self.atlas_dir) as index:
+        with self.writing() as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
