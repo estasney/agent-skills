@@ -1,14 +1,14 @@
 import json
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from importlib import resources
 from typing import assert_never
 
-from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld
-from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
+from agent_skills_mcp.atlas.claims import Claim, Passage, Reading, Rejected, Report, Upheld
+from agent_skills_mcp.atlas.refs import container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Access,
     CodebaseDeclaration,
@@ -38,6 +38,7 @@ class State(StrEnum):
     upheld = "upheld"
     rejected = "rejected"
     contested = "contested"
+    stale = "stale"
 
 
 @dataclass(frozen=True)
@@ -53,25 +54,6 @@ class RuleInForce:
     rule: str
     status: RuleStatus
     decided_by: tuple[Found, ...]
-
-
-def states_of(claims: Iterable[Claim], verdicts: Iterable[Upheld | Rejected]) -> dict[str, State]:
-    outcomes: defaultdict[str, set[str]] = defaultdict(set)
-    for verdict in verdicts:
-        outcomes[verdict.claim].add(verdict.outcome)
-
-    def state_of(claim: Claim) -> State:
-        match sorted(outcomes[claim.id]):
-            case []:
-                return State.unverified
-            case ["upheld"]:
-                return State.upheld
-            case ["rejected"]:
-                return State.rejected
-            case _:
-                return State.contested
-
-    return {claim.id: state_of(claim) for claim in claims}
 
 
 def insert_statement(connection: sqlite3.Connection, claim: Claim) -> None:
@@ -150,27 +132,10 @@ def insert_statement(connection: sqlite3.Connection, claim: Claim) -> None:
                     for position, (left, right) in enumerate(zip(statement.left, statement.right, strict=True))
                 ],
             )
-        case RuleScope(scope=SystemRef() as system, having_field=str() as field_name):
-            connection.execute(
-                """
-                insert into rule_scope
-                select distinct :claim, :rule, dataset.key, :status
-                from thing as dataset
-                join thing as field on field.container = dataset.key and field.kind = 'field'
-                where dataset.container = :system and lower(field.name) = lower(:field_name)
-                """,
-                {
-                    "claim": claim.id,
-                    "rule": key_of(statement.rule),
-                    "status": statement.status,
-                    "system": key_of(system),
-                    "field_name": field_name,
-                },
-            )
         case RuleScope():
             connection.execute(
-                "insert into rule_scope values (?, ?, ?, ?)",
-                (claim.id, key_of(statement.rule), key_of(statement.scope), statement.status),
+                "insert into rule_scope values (?, ?, ?, ?, ?)",
+                (claim.id, key_of(statement.rule), key_of(statement.scope), statement.status, statement.having_field),
             )
         case Formula():
             connection.execute(
@@ -188,31 +153,88 @@ def insert_statement(connection: sqlite3.Connection, claim: Claim) -> None:
             assert_never(statement)
 
 
-def build_index(connection: sqlite3.Connection, claims: Sequence[Claim], verdicts: Sequence[Upheld | Rejected]) -> None:
-    """Fill an empty database from the records of an atlas."""
-    schema = resources.files("agent_skills_mcp.atlas").joinpath("index_schema.sql").read_text(encoding="utf-8")
-    connection.executescript(schema)
-    states = states_of(claims, verdicts)
-    distinct = list({claim.id: claim for claim in claims}.values())
-    connection.executemany(
-        "insert into claim values (?, ?, ?, ?, ?, ?, ?, ?)",
-        [
+def statement_tables() -> tuple[str, ...]:
+    return (
+        "thing",
+        "name",
+        "description",
+        "derivation",
+        "access",
+        "meaning",
+        "concept_relation",
+        "relationship",
+        "relationship_field",
+        "rule_scope",
+        "formula",
+        "formula_input",
+        "gap",
+    )
+
+
+def refresh_state(connection: sqlite3.Connection, claim_id: str) -> None:
+    """Work out the state of one claim again, and move its statement into or out of the statement tables."""
+    (record, old, document, revision) = connection.execute(
+        "select record, state, document, revision from claim where id = ?", (claim_id,)
+    ).fetchone()
+    last_read = connection.execute(
+        "select revision from reading where document = ? order by recorded desc, rowid desc limit 1", (document,)
+    ).fetchone()
+    outcomes = sorted(
+        outcome
+        for (outcome,) in connection.execute("select distinct outcome from verdict where claim = ?", (claim_id,))
+    )
+    if last_read is not None and last_read[0] != revision:
+        new = State.stale
+    else:
+        match outcomes:
+            case []:
+                new = State.unverified
+            case ["upheld"]:
+                new = State.upheld
+            case ["rejected"]:
+                new = State.rejected
+            case _:
+                new = State.contested
+    excluded = {State.rejected, State.stale, ""}
+    if old not in excluded and new in excluded:
+        for table in statement_tables():
+            connection.execute(f"delete from {table} where claim = ?", (claim_id,))
+    if old in excluded and new not in excluded:
+        insert_statement(connection, Claim.model_validate_json(record))
+    connection.execute("update claim set state = ? where id = ?", (new, claim_id))
+
+
+def add_claims(connection: sqlite3.Connection, claims: Iterable[Claim]) -> None:
+    """A claim whose id is already stored is skipped, because it is the same statement on the same evidence."""
+    for claim in claims:
+        match claim.evidence:
+            case Passage(document=document, revision=revision):
+                cited = (document, revision)
+            case Report():
+                cited = (None, None)
+            case _:
+                assert_never(claim.evidence)
+        added = connection.execute(
+            "insert or ignore into claim values (?, ?, '', ?, ?, ?, ?, ?, ?, ?)",
             (
                 claim.id,
                 claim.statement.kind,
-                states[claim.id],
                 claim.producer.kind,
                 claim.producer.name,
                 claim.evidence.kind,
+                *cited,
                 claim.recorded.isoformat(),
                 claim.model_dump_json(),
-            )
-            for claim in distinct
-        ],
-    )
-    connection.executemany(
-        "insert into verdict values (?, ?, ?, ?, ?, ?)",
-        [
+            ),
+        )
+        if added.rowcount:
+            refresh_state(connection, claim.id)
+
+
+def add_verdicts(connection: sqlite3.Connection, verdicts: Iterable[Upheld | Rejected]) -> None:
+    for verdict in verdicts:
+        connection.execute(
+            "insert into verdict values (?, ?, ?, ?, ?, ?)",
             (
                 verdict.claim,
                 verdict.outcome,
@@ -220,22 +242,41 @@ def build_index(connection: sqlite3.Connection, claims: Sequence[Claim], verdict
                 verdict.producer.name,
                 verdict.recorded.isoformat(),
                 verdict.model_dump_json(),
-            )
-            for verdict in verdicts
-        ],
-    )
-    accepted = [claim for claim in distinct if states[claim.id] is not State.rejected]
+            ),
+        )
+        if connection.execute("select 1 from claim where id = ?", (verdict.claim,)).fetchone() is not None:
+            refresh_state(connection, verdict.claim)
 
-    def is_scope_by_field_name(claim: Claim) -> bool:
-        match claim.statement:
-            case RuleScope(having_field=str()):
-                return True
-            case _:
-                return False
 
-    # A scope by field name reads the declared fields, so it is stored after every other statement.
-    for claim in sorted(accepted, key=is_scope_by_field_name):
-        insert_statement(connection, claim)
+def add_readings(connection: sqlite3.Connection, readings: Iterable[Reading]) -> None:
+    documents: set[str] = set()
+    for reading in readings:
+        connection.execute(
+            "insert into reading values (?, ?, ?, ?, ?)",
+            (reading.document, reading.revision, reading.first_line, reading.last_line, reading.recorded.isoformat()),
+        )
+        documents.add(reading.document)
+    for document in sorted(documents):
+        for (claim_id,) in connection.execute("select id from claim where document = ?", (document,)).fetchall():
+            refresh_state(connection, claim_id)
+
+
+def create_index(connection: sqlite3.Connection) -> None:
+    schema = resources.files("agent_skills_mcp.atlas").joinpath("index_schema.sql").read_text(encoding="utf-8")
+    connection.executescript(schema)
+
+
+def build_index(
+    connection: sqlite3.Connection,
+    claims: Iterable[Claim],
+    verdicts: Iterable[Upheld | Rejected],
+    readings: Iterable[Reading] = (),
+) -> None:
+    """Fill an empty database from the records of an atlas."""
+    create_index(connection)
+    add_claims(connection, claims)
+    add_verdicts(connection, verdicts)
+    add_readings(connection, readings)
     connection.commit()
 
 
@@ -325,10 +366,10 @@ def rules_in_force(connection: sqlite3.Connection, key: str) -> list[RuleInForce
     scopes: defaultdict[str, defaultdict[str, list[Found]]] = defaultdict(lambda: defaultdict(list))
     for rule, scope, record, state in connection.execute(
         """
-        select rule_scope.rule, rule_scope.scope, claim.record, claim.state
-        from rule_scope
-        join claim on claim.id = rule_scope.claim
-        where rule_scope.scope in (select value from json_each(?))
+        select rule_in_scope.rule, rule_in_scope.scope, claim.record, claim.state
+        from rule_in_scope
+        join claim on claim.id = rule_in_scope.claim
+        where rule_in_scope.scope in (select value from json_each(?))
         order by claim.recorded, claim.id
         """,
         (json.dumps(sorted(reached)),),

@@ -1,7 +1,8 @@
 -- The index of one atlas. It is derived from the claim and verdict files and can be rebuilt at any time.
 -- A thing is known by its key, such as 'field:crm/public/customer/email'.
 
--- Every claim, with what its verdicts add up to: unverified, upheld, rejected or contested.
+-- Every claim, with its state: unverified, upheld, rejected, contested or stale.
+-- A claim is stale when it cites a revision of a document that is not the revision read last.
 create table claim (
     id text primary key,
     kind text not null,
@@ -9,9 +10,23 @@ create table claim (
     producer_kind text not null,
     producer_name text not null,
     evidence_kind text not null,
+    document text,
+    revision text,
     recorded text not null,
     record text not null
 ) strict;
+
+create index claim_document on claim (document);
+
+create table reading (
+    document text not null,
+    revision text not null,
+    first_line integer not null,
+    last_line integer not null,
+    recorded text not null
+) strict;
+
+create index reading_document on reading (document, recorded);
 
 create table verdict (
     claim text not null references claim (id),
@@ -22,7 +37,7 @@ create table verdict (
     record text not null
 ) strict;
 
--- The tables below hold the statements of the claims that are not rejected.
+-- The tables below hold the statements of the claims that are neither rejected nor stale.
 
 create table thing (
     key text primary key,
@@ -100,15 +115,26 @@ create table relationship_field (
     right_field text not null
 ) strict;
 
--- A scope on a system that names a field is stored once for each dataset of the system that has the field.
 create table rule_scope (
     claim text not null references claim (id),
     rule text not null,
     scope text not null,
-    status text not null
+    status text not null,
+    having_field text
 ) strict;
 
 create index rule_scope_scope on rule_scope (scope);
+
+-- Each scope on the thing it applies to. A scope on a system that names a field applies to each dataset
+-- of the system that has a field of that name.
+create view rule_in_scope (claim, rule, scope, status) as
+select claim, rule, scope, status from rule_scope where having_field is null
+union
+select rule_scope.claim, rule_scope.rule, dataset.key, rule_scope.status
+from rule_scope
+join thing as dataset on dataset.container = rule_scope.scope and dataset.kind = 'dataset'
+join thing as field on field.container = dataset.key and field.kind = 'field'
+where lower(field.name) = lower(rule_scope.having_field);
 
 create table formula (
     claim text not null references claim (id),

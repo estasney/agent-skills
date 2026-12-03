@@ -5,7 +5,7 @@ from pathlib import Path
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.base import WriterName
-from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
+from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld, Verdict
 
 
 def append_records(path: Path, records: Iterable[BaseModel]) -> None:
@@ -35,6 +35,12 @@ class RecordFolder[R: BaseModel]:
     def append(self, writer: WriterName, records: Iterable[R]) -> None:
         append_records(self.directory / f"{writer}.jsonl", records)
 
+    def replace(self, writer: WriterName, records: Iterable[R]) -> None:
+        """For a writer that states everything again on each run, such as a catalog import."""
+        path = self.directory / f"{writer}.jsonl"
+        path.unlink(missing_ok=True)
+        append_records(path, records)
+
     def read_all(self) -> list[R]:
         return [
             record for path in sorted(self.directory.glob("*.jsonl")) for record in read_records(path, self.adapter)
@@ -47,3 +53,4 @@ class AtlasFiles:
     def __init__(self, root: Path) -> None:
         self.claims = RecordFolder(root / "claims", TypeAdapter(Claim))
         self.verdicts = RecordFolder(root / "verdicts", TypeAdapter[Upheld | Rejected](Verdict))
+        self.readings = RecordFolder(root / "readings", TypeAdapter(Reading))

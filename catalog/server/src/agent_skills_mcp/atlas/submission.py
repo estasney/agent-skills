@@ -75,11 +75,16 @@ class Extraction(AtlasRecord):
 
 @dataclass(frozen=True)
 class SourceUnit:
-    """The text that one agent was given. The ledger supplies it, so an agent cannot cite another document."""
+    """The lines that one agent was given. The ledger supplies them, so an agent cannot cite another document."""
 
     document: str
     revision: str
+    first_line: int
     lines: tuple[str, ...]
+
+    @property
+    def last_line(self) -> int:
+        return self.first_line + len(self.lines) - 1
 
 
 @dataclass(frozen=True)
@@ -95,24 +100,25 @@ class Refused:
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
-    if finding.last_line > len(unit.lines):
-        return f"lines {finding.first_line}-{finding.last_line} are outside the unit, which has {len(unit.lines)} lines"
-    cited = " ".join(" ".join(unit.lines[finding.first_line - 1 : finding.last_line]).split())
-    if " ".join(finding.quote.split()) not in cited:
+    if finding.first_line < unit.first_line or finding.last_line > unit.last_line:
+        return (
+            f"lines {finding.first_line}-{finding.last_line} are outside the unit, "
+            f"which holds lines {unit.first_line}-{unit.last_line}"
+        )
+    cited = unit.lines[finding.first_line - unit.first_line : finding.last_line - unit.first_line + 1]
+    if " ".join(finding.quote.split()) not in " ".join(" ".join(cited).split()):
         return f"the quote is not in lines {finding.first_line}-{finding.last_line}: {finding.quote!r}"
     return None
 
 
-def parse_extraction(
-    returned: str, unit: SourceUnit, declared: AbstractSet[str], producer: Agent, recorded: AwareDatetime
+def validation_problems(error: ValidationError) -> tuple[str, ...]:
+    return tuple(f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}" for problem in error.errors())
+
+
+def accept_extraction(
+    extraction: Extraction, unit: SourceUnit, declared: AbstractSet[str], producer: Agent, recorded: AwareDatetime
 ) -> Accepted | Refused:
-    """`declared` holds the key of each thing that the atlas has declared."""
-    try:
-        extraction = Extraction.model_validate_json(returned)
-    except ValidationError as error:
-        return Refused(
-            tuple(f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}" for problem in error.errors())
-        )
+    """`declared` holds the key of each declared thing that the extraction mentions."""
     citation_problems = [
         f"findings.{position}: {problem}"
         for position, finding in enumerate(extraction.findings)
@@ -141,3 +147,14 @@ def parse_extraction(
             for finding in extraction.findings
         )
     )
+
+
+def parse_extraction(
+    returned: str, unit: SourceUnit, declared: AbstractSet[str], producer: Agent, recorded: AwareDatetime
+) -> Accepted | Refused:
+    """For a return that arrives as text."""
+    try:
+        extraction = Extraction.model_validate_json(returned)
+    except ValidationError as error:
+        return Refused(validation_problems(error))
+    return accept_extraction(extraction, unit, declared, producer, recorded)

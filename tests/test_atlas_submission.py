@@ -13,6 +13,7 @@ def load_script() -> SourceUnit:
     return SourceUnit(
         document="dw/jobs/load_customers.sql",
         revision="3f2c1d9",
+        first_line=1,
         lines=(
             "insert into sales.customers (customer_key, region)",
             "select customer_id,",
@@ -142,7 +143,7 @@ def test_quote_may_differ_from_the_lines_in_spacing_only() -> None:
         ),
         pytest.param(
             json.dumps({"findings": [{**region_finding(), "first_line": 9, "last_line": 12}]}),
-            "findings.0: lines 9-12 are outside the unit, which has 5 lines",
+            "findings.0: lines 9-12 are outside the unit, which holds lines 1-5",
             id="lines outside the unit",
         ),
         pytest.param(

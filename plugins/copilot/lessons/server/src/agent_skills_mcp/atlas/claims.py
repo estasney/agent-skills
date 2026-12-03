@@ -122,3 +122,17 @@ class Rejected(AtlasRecord):
 
 
 type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
+
+
+class Reading(AtlasRecord):
+    """
+    A producer read lines of a document at one revision. A reading is stored even when it finds nothing,
+    so the atlas knows which revision of a document its claims must cite.
+    """
+
+    document: Text
+    revision: Text
+    first_line: PositiveInt
+    last_line: PositiveInt
+    producer: Producer
+    recorded: AwareDatetime
