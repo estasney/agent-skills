@@ -60,7 +60,15 @@ class Variables(Strict):
         description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path"
     )
     tool_prefix: str = Field(
-        description="Prefix of a plugin's MCP tool names in tool permissions. `{plugin}` becomes the plugin name"
+        description="Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. "
+        "`{plugin}` becomes the plugin name"
+    )
+    subagent: str = Field(
+        description="How a skill names one of its plugin's subagents. "
+        "`{plugin}` becomes the plugin name, and `{name}` the subagent name"
+    )
+    subagent_tool: str = Field(
+        description="How a skill names the tool that starts a subagent, after `Start a subagent with`"
     )
     agent_name: str = Field(description="Name the skills use for the agent")
     arguments: str = Field(description="Text that stands for the user's skill arguments")

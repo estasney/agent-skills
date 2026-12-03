@@ -97,7 +97,7 @@ def test_vexicon_setting_off_mounts_nothing(data_dir: Path) -> None:
     Act: list the server's tools.
     Assert: only the server's own tools are listed.
     """
-    names = tool_names(data_dir, "vexicon[mcp]==0.0.0", frozenset(ToolGroup))
+    names = tool_names(data_dir, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
 
@@ -108,7 +108,7 @@ def test_vexicon_that_cannot_start_leaves_other_tools(tmp_path: Path) -> None:
     Act: list the server's tools.
     Assert: the server's own tools are still listed, and the vexicon data directory exists.
     """
-    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset(ToolGroup))
+    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
     assert (tmp_path / "vexicon").is_dir()

@@ -4,6 +4,7 @@ plugins_dir: plugins/claude-code
 manifest: .claude-plugin/plugin.json
 marketplace: .claude-plugin/marketplace.json
 plugins:
+  - data-atlas
   - handoff
   - jb-db-parser
   - lessons
@@ -22,6 +23,8 @@ variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir_note: ''
   tool_prefix: 'mcp__plugin_{plugin}_agent-skills__'
+  subagent: '{plugin}:{name}'
+  subagent_tool: 'the Agent tool'
   agent_name: 'Claude'
   arguments: '`$ARGUMENTS`'
   reconnect: 'reconnects it with `/mcp`'

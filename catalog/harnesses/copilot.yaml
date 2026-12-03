@@ -4,6 +4,7 @@ plugins_dir: plugins/copilot
 manifest: .github/plugin/plugin.json
 marketplace: .github/plugin/marketplace.json
 plugins:
+  - data-atlas
   - handoff
   - jb-db-parser
   - lessons
@@ -23,7 +24,9 @@ agents:
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'
-  tool_prefix: ''
+  tool_prefix: 'agent-skills/'
+  subagent: '{name}'
+  subagent_tool: 'the task tool'
   agent_name: 'Copilot'
   arguments: 'The text the user wrote with the request, if any.'
   reconnect: 'restarts the session'
