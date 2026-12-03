@@ -4,20 +4,20 @@ Skills for coding agents, written once and built for each harness.
 
 ## Install
 
-The `agent-skills` marketplace lists one plugin per feature. Add the marketplace once, then install the plugins you want.
+The `estasney-skills` marketplace lists one plugin per feature. Add the marketplace once, then install the plugins you want.
 
 Claude Code:
 
 ```bash
 claude plugin marketplace add estasney/agent-skills
-claude plugin install handoff@agent-skills
+claude plugin install handoff@estasney-skills
 ```
 
 GitHub Copilot CLI:
 
 ```bash
 copilot plugin marketplace add estasney/agent-skills
-copilot plugin install handoff@agent-skills
+copilot plugin install handoff@estasney-skills
 ```
 
 ## Plugins
