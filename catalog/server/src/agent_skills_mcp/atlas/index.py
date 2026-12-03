@@ -3,14 +3,14 @@ The derived index of an atlas: the claim states, and the queries that tools and 
 function runs on a connection that the caller owns, inside the caller's transaction.
 
 The functions come in four blocks: the claim states and the writes, the rules in force, the lookups, and SQL
-from an agent. The types of all four come first.
+from an agent. The types that only this module returns come first. The claim states are in `claims`, what a
+dataset rendering shows is in `datasets`, and the values of SQL from an agent are in `agent_sql`.
 """
 
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum, nonmember
 
 from sqlalchemy import (
     ColumnElement,
@@ -28,7 +28,9 @@ from sqlalchemy import (
 )
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld
+from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDescription
+from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
+from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
 from agent_skills_mcp.atlas.queries.writes import claim_insert, statement_deletes, statement_inserts, utc_text
 from agent_skills_mcp.atlas.refs import Ref, key_of
@@ -41,35 +43,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
 )
 from agent_skills_mcp.atlas.submission import RuleExpression
-
-type SqlValue = int | float | str | bytes | None
-type SqlParameter = str | int | float | bool | None
-
-
-class State(StrEnum):
-    """What the verdicts on a claim add up to."""
-
-    unverified = "unverified"
-    upheld = "upheld"
-    rejected = "rejected"
-    contested = "contested"
-    stale = "stale"
-
-    in_force_values = nonmember(frozenset({unverified, upheld, contested}))
-    """
-    The values of the states in force, for SQL. A claim in force holds its statement in the statement tables. A
-    rejected or stale claim does not.
-    """
-
-    @property
-    def in_force(self) -> bool:
-        return self in State.in_force_values
-
-
-@dataclass(frozen=True)
-class Found:
-    claim: Claim
-    state: State
+from agent_skills_mcp.atlas.units import Window
 
 
 @dataclass(frozen=True)
@@ -100,29 +74,6 @@ class RuleGraph:
 
 
 @dataclass(frozen=True)
-class RuleInScope:
-    """
-    A rule in force for a thing. `expression` is None if no declaration in force gives the rule one. `own` is as in
-    `RuleInForce`.
-    """
-
-    rule: str
-    status: RuleStatus
-    expression: str | None
-    own: bool
-
-
-@dataclass(frozen=True)
-class Window:
-    """Numbered lines of one document at one revision."""
-
-    document: str
-    revision: str
-    first_line: int
-    last_line: int
-
-
-@dataclass(frozen=True)
 class SeenDocument:
     """A document that the atlas saw, with the revision of its latest reading."""
 
@@ -134,36 +85,6 @@ class SeenDocument:
 class Contained:
     key: str
     data_types: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class DescribedField:
-    key: str
-    data_types: tuple[str, ...]
-    names: tuple[str, ...]
-    descriptions: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class DatasetSource:
-    """A derivation of a whole dataset: a source that supplies its rows or decides which rows it holds."""
-
-    source: str
-    transformation: Transformation
-    expression: str | None
-
-
-@dataclass(frozen=True)
-class DescribedDataset:
-    """What the atlas knows of a dataset and its fields from every source except the rendering of the dataset itself."""
-
-    key: str
-    names: tuple[str, ...]
-    descriptions: tuple[str, ...]
-    writers: tuple[str, ...]
-    sources: tuple[DatasetSource, ...]
-    rules: tuple[RuleInScope, ...]
-    fields: tuple[DescribedField, ...]
 
 
 @dataclass(frozen=True)
@@ -185,13 +106,6 @@ class NamedInText:
     things: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
-
-
-@dataclass(frozen=True)
-class QueryResult:
-    columns: tuple[str, ...]
-    rows: tuple[tuple[SqlValue, ...], ...]
-    truncated: bool
 
 
 def latest_reading(document: str) -> Select[int, str]:
@@ -897,6 +811,6 @@ def query_read_only(
     )
 
 
-def index_tables() -> list[orm.TableDescription]:
+def index_tables() -> list[TableDescription]:
     """The tables and the view that SQL from an agent reads, with the comments of the tables and columns."""
     return orm.describe_tables([*orm.derived_tables(), orm.rule_in_scope])

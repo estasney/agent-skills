@@ -10,6 +10,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
+    Found,
     Method,
     Passage,
     Reading,
@@ -17,18 +18,16 @@ from agent_skills_mcp.atlas.claims import (
     Rejected,
     Report,
     Script,
+    State,
     Upheld,
 )
+from agent_skills_mcp.atlas.datasets import RuleInScope
 from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases, time_bound
 from agent_skills_mcp.atlas.index import (
-    Found,
     NamedDataset,
     RuleGraph,
     RuleInForce,
-    RuleInScope,
     SeenDocument,
-    State,
-    Window,
     build_index,
     claim_counts,
     claims_about,
@@ -55,6 +54,7 @@ from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_lines, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
+from agent_skills_mcp.atlas.units import Window
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, rule_scope, system
 
 

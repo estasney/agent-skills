@@ -18,7 +18,7 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from agent_skills_mcp.atlas.base import SLUG_PATTERN, AtlasRecord, Names, ParsedSlug, Text, parse_slug
+from agent_skills_mcp.atlas.base import BARE_NAME_PATTERN, AtlasRecord, Names, ParsedBareName, Text, parse_bare_name
 
 
 class KeyedRef(AtlasRecord):
@@ -89,7 +89,7 @@ def key_pattern(*ref_types: type[KeyedRef]) -> str:
 
     def alternative(least: int, kinds: list[str]) -> str:
         start = kinds[0] if len(kinds) == 1 else f"({'|'.join(kinds)})"
-        return f"{start}:{SLUG_PATTERN}{names(least)}"
+        return f"{start}:{BARE_NAME_PATTERN}{names(least)}"
 
     alternatives = [alternative(least, kinds) for least, kinds in kinds_by_names.items()]
     return f"^{alternatives[0]}$" if len(alternatives) == 1 else f"^({'|'.join(alternatives)})$"
@@ -117,7 +117,7 @@ class SystemRef(KeyedRef):
     key_form = "system:<system>"
 
     kind: Literal["system"]
-    system: ParsedSlug = Field(description="The bare name of a declared system, without 'system:'.")
+    system: ParsedBareName = Field(description="The bare name of a declared system, without 'system:'.")
 
 
 class CodebaseRef(KeyedRef):
@@ -128,7 +128,7 @@ class CodebaseRef(KeyedRef):
     key_form = "codebase:<codebase>"
 
     kind: Literal["codebase"]
-    codebase: ParsedSlug = Field(description="The bare name of a declared codebase, without 'codebase:'.")
+    codebase: ParsedBareName = Field(description="The bare name of a declared codebase, without 'codebase:'.")
 
 
 class DatasetRef(KeyedRef):
@@ -139,7 +139,7 @@ class DatasetRef(KeyedRef):
     key_form = "dataset:<system>/<name>/..."
 
     kind: Literal["dataset"]
-    system: ParsedSlug = Field(description="The bare name of the declared system that holds it, without 'system:'.")
+    system: ParsedBareName = Field(description="The bare name of the declared system that holds it, without 'system:'.")
     path: Names = Field(description="The names that lead to the dataset inside its system, as the system spells them.")
 
     @property
@@ -155,7 +155,7 @@ class FieldRef(KeyedRef):
     key_form = "field:<system>/<dataset names>/<field>"
 
     kind: Literal["field"]
-    system: ParsedSlug = Field(description="The bare name of the declared system that holds it, without 'system:'.")
+    system: ParsedBareName = Field(description="The bare name of the declared system that holds it, without 'system:'.")
     path: Names = Field(description="The path of the field's dataset.")
     field: Text
 
@@ -172,7 +172,7 @@ class ConceptRef(KeyedRef):
     key_form = "concept:<concept>"
 
     kind: Literal["concept"]
-    concept: ParsedSlug = Field(description="The bare name of a declared concept, without 'concept:'.")
+    concept: ParsedBareName = Field(description="The bare name of a declared concept, without 'concept:'.")
 
 
 class RuleRef(KeyedRef):
@@ -183,7 +183,7 @@ class RuleRef(KeyedRef):
     key_form = "rule:<rule>"
 
     kind: Literal["rule"]
-    rule: ParsedSlug = Field(description="The bare name of the rule, without 'rule:'.")
+    rule: ParsedBareName = Field(description="The bare name of the rule, without 'rule:'.")
 
 
 type HomeRef = Annotated[
@@ -294,30 +294,30 @@ def parse_key(key: str) -> AnyRef:
 
     match key.split(":", 1)[0]:
         case "system":
-            return SystemRef(kind="system", system=parse_slug(body(SystemRef)))
+            return SystemRef(kind="system", system=parse_bare_name(body(SystemRef)))
         case "codebase":
-            return CodebaseRef(kind="codebase", codebase=parse_slug(body(CodebaseRef)))
+            return CodebaseRef(kind="codebase", codebase=parse_bare_name(body(CodebaseRef)))
         case "dataset":
             system, *path = names(body(DatasetRef))
-            return DatasetRef(kind="dataset", system=parse_slug(system), path=tuple(path))
+            return DatasetRef(kind="dataset", system=parse_bare_name(system), path=tuple(path))
         case "field":
             system, *path, field = names(body(FieldRef))
-            return FieldRef(kind="field", system=parse_slug(system), path=tuple(path), field=field)
+            return FieldRef(kind="field", system=parse_bare_name(system), path=tuple(path), field=field)
         case "process":
             home_key, path = body(ProcessRef).split("/", 1)
             home_kind, home_name = home_key.split(":")
             match home_kind:
                 case "system":
-                    home = SystemRef(kind="system", system=parse_slug(home_name))
+                    home = SystemRef(kind="system", system=parse_bare_name(home_name))
                 case "codebase":
-                    home = CodebaseRef(kind="codebase", codebase=parse_slug(home_name))
+                    home = CodebaseRef(kind="codebase", codebase=parse_bare_name(home_name))
                 case _:
                     raise ValueError(f"must be {ProcessRef.key_form}")
             return ProcessRef(kind="process", home=home, path=names(path))
         case "concept":
-            return ConceptRef(kind="concept", concept=parse_slug(body(ConceptRef)))
+            return ConceptRef(kind="concept", concept=parse_bare_name(body(ConceptRef)))
         case "rule":
-            return RuleRef(kind="rule", rule=parse_slug(body(RuleRef)))
+            return RuleRef(kind="rule", rule=parse_bare_name(body(RuleRef)))
         case _:
             raise ValueError(
                 "must be a key that starts with system:, codebase:, dataset:, field:, process:, concept: or rule:"

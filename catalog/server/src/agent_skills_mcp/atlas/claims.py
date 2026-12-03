@@ -1,13 +1,15 @@
 import hashlib
 import json
-from collections.abc import Iterable
-from enum import StrEnum
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
 from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
-from agent_skills_mcp.atlas.statements import AnyStatement, Statement
+from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key
+from agent_skills_mcp.atlas.units import SourceUnit, document_revision
 
 type Evidence = Annotated[Passage | Report, Field(discriminator="kind")]
 type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
@@ -34,6 +36,26 @@ class Reason(StrEnum):
     not_stated = "not_stated"
     wrong_thing = "wrong_thing"
     wrong_detail = "wrong_detail"
+
+
+class State(StrEnum):
+    """What the verdicts on a claim add up to."""
+
+    unverified = "unverified"
+    upheld = "upheld"
+    rejected = "rejected"
+    contested = "contested"
+    stale = "stale"
+
+    in_force_values = nonmember(frozenset({unverified, upheld, contested}))
+    """
+    The values of the states in force, for SQL. A claim in force holds its statement in the statement tables. A
+    rejected or stale claim does not.
+    """
+
+    @property
+    def in_force(self) -> bool:
+        return self in State.in_force_values
 
 
 class Passage(AtlasRecord):
@@ -152,6 +174,14 @@ class Reading(AtlasRecord):
     )
 
 
+@dataclass(frozen=True)
+class Found:
+    """A claim as the index holds it, with its state."""
+
+    claim: Claim
+    state: State
+
+
 def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:
     """Fields left at their default are not hashed, so a new optional field keeps every existing id."""
     hashed = {
@@ -186,3 +216,67 @@ def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
             case _:
                 assert_never(claim.evidence)
     return tuple(quoted)
+
+
+def cited_revision(claim: Claim) -> str | None:
+    match claim.evidence:
+        case Passage(revision=revision):
+            return revision
+        case Report():
+            return None
+        case _:
+            assert_never(claim.evidence)
+
+
+def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None:
+    """
+    The unit that a kept claim belongs to: the first of `units`, the units of the latest revision in the order of
+    their lines, whose text holds the claim's quote. A claim belongs to one unit only, so it gets one review.
+    """
+    return next((unit for unit in units if claims_quoted_in(unit.text, [claim])), None)
+
+
+def changed_documents(current: Mapping[str, str], seen: Mapping[str, str]) -> dict[str, str]:
+    """
+    `current` holds the text of each document that a plan or an import finds now. `seen` holds the revision of
+    the latest reading of each document that the plan or import covers. Returns the text of each document whose
+    revision is new. A covered document that is not found now is gone, and its text is empty.
+    """
+    texts = {**current, **{document: "" for document in seen if document not in current}}
+    return {document: text for document, text in texts.items() if seen.get(document) != document_revision(text)}
+
+
+def reading_of(
+    document: str, text: str, document_claims: Iterable[Found], producer: Script, recorded: AwareDatetime
+) -> Reading:
+    """
+    A reading of the document at the revision of `text`. It keeps each claim of the document that cites another
+    revision, is not rejected, and whose quote occurs in the text. A stale claim is among them, so a claim comes
+    back when its quote comes back. A kept claim keeps its id, its verdicts and its state. Empty text, for a
+    document that is gone, keeps no claim.
+
+    One statement stays in force once: a claim is not kept if a claim that cites the new revision and is not
+    rejected states the same statement, and of kept claims with one statement only the first is kept, a claim in
+    force before a stale one, then the earliest.
+    """
+    revision = document_revision(text)
+    not_rejected = [found for found in document_claims if found.state is not State.rejected]
+    held = {comparison_key(found.claim.statement) for found in not_rejected if cited_revision(found.claim) == revision}
+    candidates = sorted(
+        (found for found in not_rejected if cited_revision(found.claim) != revision),
+        key=lambda found: (found.state is State.stale, found.claim.recorded, found.claim.id),
+    )
+    quoted = set(claims_quoted_in(text, (found.claim for found in candidates)))
+    kept: list[ClaimId] = []
+    for found in candidates:
+        statement = comparison_key(found.claim.statement)
+        if found.claim.id in quoted and statement not in held:
+            kept.append(found.claim.id)
+            held.add(statement)
+    return Reading(document=document, revision=revision, producer=producer, recorded=recorded, kept=tuple(kept))
+
+
+def gone_count(readings: Iterable[Reading]) -> int:
+    """The readings of documents that are gone, which have the revision of the empty text."""
+    gone = document_revision("")
+    return sum(reading.revision == gone for reading in readings)

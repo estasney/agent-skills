@@ -6,22 +6,22 @@ from pydantic import AfterValidator, ConfigDict, Field, StringConstraints
 from agent_skills_mcp.models.base import Model
 
 # Also part of the key patterns that a tool's schema shows, so it must be valid in JSON Schema too.
-SLUG_PATTERN = "[a-z0-9]+(-[a-z0-9]+)*"
+BARE_NAME_PATTERN = "[a-z0-9]+(-[a-z0-9]+)*"
 
-Slug = NewType("Slug", str)
+BareName = NewType("BareName", str)
 ClaimId = NewType("ClaimId", str)
 WriterName = NewType("WriterName", str)
 
 
-def parse_slug(value: str) -> Slug:
-    if re.fullmatch(SLUG_PATTERN, value) is None:
+def parse_bare_name(value: str) -> BareName:
+    if re.fullmatch(BARE_NAME_PATTERN, value) is None:
         raise ValueError("must be a bare name of lowercase words joined by '-', without a prefix such as 'system:'")
-    return Slug(value)
+    return BareName(value)
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Names = Annotated[tuple[Text, ...], Field(min_length=1)]
-ParsedSlug = Annotated[Slug, AfterValidator(parse_slug)]
+ParsedBareName = Annotated[BareName, AfterValidator(parse_bare_name)]
 ParsedClaimId = Annotated[ClaimId, StringConstraints(pattern=r"^c-[0-9a-f]{16}$")]
 
 

@@ -18,12 +18,13 @@ from agent_skills_mcp.atlas.claims import (
     Rejected,
     Report,
     Script,
+    State,
     Upheld,
     claims_quoted_in,
 )
 from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.files import AtlasFiles
-from agent_skills_mcp.atlas.index import State, claim_counts
+from agent_skills_mcp.atlas.index import claim_counts
 from agent_skills_mcp.atlas.sync import index_is_behind, sync_index
 from agent_skills_mcp.atlas.units import document_revision, numbered_lines
 from tests.atlas_payloads import parse, system

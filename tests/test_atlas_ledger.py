@@ -25,8 +25,8 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     TaskState,
 )
-from agent_skills_mcp.atlas.submission import SourceUnit
-from agent_skills_mcp.atlas.units import split_into_units
+from agent_skills_mcp.atlas.units import SourceUnit, split_into_units
+from agent_skills_mcp.settings import AtlasSettings
 
 
 def start() -> datetime:
@@ -42,7 +42,7 @@ def verifier() -> Agent:
 
 
 def ledger() -> Ledger:
-    return Ledger(lease=timedelta(minutes=10), max_attempts=3)
+    return Ledger(AtlasSettings(lease=timedelta(minutes=10), max_attempts=3))
 
 
 @pytest.fixture

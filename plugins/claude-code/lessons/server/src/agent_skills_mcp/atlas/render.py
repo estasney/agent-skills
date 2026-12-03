@@ -3,9 +3,9 @@
 from collections.abc import Sequence
 from typing import assert_never
 
+from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlValue, TableDescription
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
-from agent_skills_mcp.atlas.index import DescribedDataset, QueryResult, SqlValue
-from agent_skills_mcp.atlas.orm import TableDescription
+from agent_skills_mcp.atlas.datasets import DescribedDataset
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     Access,

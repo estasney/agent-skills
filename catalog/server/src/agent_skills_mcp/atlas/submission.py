@@ -12,9 +12,10 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Annotated, Self, assert_never
 
-from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_validator
+from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
+from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
 from agent_skills_mcp.atlas.refs import (
     CodebaseRef,
@@ -47,6 +48,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
     undeclared,
 )
+from agent_skills_mcp.atlas.units import SourceUnit
 
 # An extracting agent cannot declare a system, a codebase or a concept. The user names the systems and
 # codebases, and a controlled step declares concepts, so that one idea does not get several keys.
@@ -89,20 +91,6 @@ class Extraction(AtlasRecord):
 
 
 @dataclass(frozen=True)
-class SourceUnit:
-    """The lines that one agent was given. The ledger supplies them, so an agent cannot cite another document."""
-
-    document: str
-    revision: str
-    first_line: int
-    lines: tuple[str, ...]
-
-    @property
-    def last_line(self) -> int:
-        return self.first_line + len(self.lines) - 1
-
-
-@dataclass(frozen=True)
 class RuleExpression:
     """A rule of the atlas with the expression of its declaration, or None if no declaration in force gives one."""
 
@@ -136,18 +124,6 @@ class Grounding:
     """The rule scopes that the atlas holds on the targets of `dataset_flows`."""
 
 
-@dataclass(frozen=True)
-class Accepted:
-    claims: tuple[Claim, ...]
-
-
-@dataclass(frozen=True)
-class Refused:
-    """Nothing from the return entered the atlas. The agent corrects each problem and returns again."""
-
-    problems: tuple[str, ...]
-
-
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
     if finding.first_line < unit.first_line or finding.last_line > unit.last_line:
         return (
@@ -158,16 +134,6 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
     if not quote_occurs(finding.quote, "\n".join(cited)):
         return f"the quote is not in lines {finding.first_line}-{finding.last_line}: {finding.quote!r}"
     return None
-
-
-def validation_problems(error: ValidationError) -> tuple[str, ...]:
-    """One line per error: where it is, then what is wrong. An error of the whole input has no location."""
-    return tuple(
-        f"{location}: {problem['msg']}"
-        if (location := ".".join(str(part) for part in problem["loc"]))
-        else problem["msg"]
-        for problem in error.errors()
-    )
 
 
 def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[str]:

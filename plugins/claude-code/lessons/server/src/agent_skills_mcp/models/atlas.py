@@ -4,6 +4,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, Field
 
+from agent_skills_mcp.atlas.agent_sql import SqlParameter
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.ledger import LeaseId
 from agent_skills_mcp.models.base import parse_slug
@@ -23,7 +24,6 @@ def parse_pattern(pattern: str) -> str:
     return pattern
 
 
-SqlParameter = str | int | float | bool | None
 AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]
 AtlasDir = Annotated[
     AbsolutePath,

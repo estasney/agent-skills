@@ -31,10 +31,12 @@ from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from typing import Annotated, Literal, Self, assert_never
+from urllib.parse import quote
 
-from pydantic import AwareDatetime, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from agent_skills_mcp.atlas.base import AtlasRecord, Names, ParsedSlug, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, Names, ParsedBareName, Text
+from agent_skills_mcp.atlas.boundary import Refused, validation_problems
 from agent_skills_mcp.atlas.claims import Claim, Passage, Script
 from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, ProcessRef, Ref, SystemRef, key_of
 from agent_skills_mcp.atlas.statements import (
@@ -48,7 +50,6 @@ from agent_skills_mcp.atlas.statements import (
     declared_by,
     undeclared,
 )
-from agent_skills_mcp.atlas.submission import Refused, validation_problems
 from agent_skills_mcp.atlas.units import numbered_lines
 
 type AnyCatalogRow = DatasetRow | FieldRow | ForeignKeyRow | RoutineRow
@@ -57,7 +58,7 @@ type CatalogRow = Annotated[AnyCatalogRow, Field(discriminator="kind")]
 
 class DatasetRow(AtlasRecord):
     kind: Literal["dataset"]
-    system: ParsedSlug
+    system: ParsedBareName
     path: Names
     description: Text | None = None
     definition: Text | None = Field(default=None, description="The SQL that defines a view.")
@@ -69,7 +70,7 @@ class DatasetRow(AtlasRecord):
 
 class FieldRow(AtlasRecord):
     kind: Literal["field"]
-    system: ParsedSlug
+    system: ParsedBareName
     path: Names
     field: Text
     data_type: Text | None = None
@@ -82,7 +83,7 @@ class FieldRow(AtlasRecord):
 
 class ForeignKeyRow(AtlasRecord):
     kind: Literal["foreign_key"]
-    system: ParsedSlug
+    system: ParsedBareName
     path: Names
     fields: Names
     target_path: Names
@@ -97,7 +98,7 @@ class ForeignKeyRow(AtlasRecord):
 
 class RoutineRow(AtlasRecord):
     kind: Literal["routine"]
-    system: ParsedSlug
+    system: ParsedBareName
     path: Names
     description: Text | None = None
     definition: Text | None = None
@@ -105,6 +106,12 @@ class RoutineRow(AtlasRecord):
     @property
     def ref(self) -> ProcessRef:
         return ProcessRef(kind="process", home=SystemRef(kind="system", system=self.system), path=self.path)
+
+
+class RowSystem(BaseModel):
+    """The member of a catalog row that names its system. The full parse of the row happens in the catalog import."""
+
+    system: ParsedBareName
 
 
 @dataclass(frozen=True)
@@ -145,6 +152,35 @@ class Definition:
 class Imported:
     claims: tuple[Claim, ...]
     definitions: tuple[Definition, ...]
+
+
+def system_of_rows(content: str) -> SystemRef | Refused:
+    """The system that the first row names. The import refuses a later row that names another one."""
+    for line, text in enumerate(numbered_lines(content), start=1):
+        if not text.strip():
+            continue
+        try:
+            row = RowSystem.model_validate_json(text)
+        except ValidationError as error:
+            return Refused(tuple(f"line {line}: {problem}" for problem in validation_problems(error)))
+        return SystemRef(kind="system", system=row.system)
+    return Refused(("the file holds no rows",))
+
+
+def path_segment(name: str) -> str:
+    """A name as one path segment: percent-encoded, and never `.`, `..` or a hidden file."""
+    encoded = quote(name, safe=" ")
+    return f"%2E{encoded[1:]}" if encoded.startswith(".") else encoded
+
+
+def definitions_folder(system: SystemRef) -> str:
+    return f"catalog/{system.system}/definitions"
+
+
+def definition_document(system: SystemRef, subject: DatasetRef | ProcessRef) -> str:
+    """The catalog names a routine inside its system, so the path of a definition leaves the home out."""
+    names = "/".join(path_segment(name) for name in subject.path)
+    return f"{definitions_folder(system)}/{subject.kind}/{names}.sql"
 
 
 def identifying_members(row: AnyCatalogRow) -> tuple[str, ...]:

@@ -11,10 +11,11 @@ from pydantic import AfterValidator, Field, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
 from agent_skills_mcp.atlas.base import Text
-from agent_skills_mcp.atlas.claims import Agent, Person, Report
+from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
+from agent_skills_mcp.atlas.claims import Agent, Person, Report, State
 from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.declaration import ControlledStatement
-from agent_skills_mcp.atlas.index import NamedDataset, State
+from agent_skills_mcp.atlas.index import NamedDataset
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -43,7 +44,7 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
-from agent_skills_mcp.atlas.submission import Accepted, Finding, Refused, validation_problems
+from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetAtlasDatabasesDep,
     GetServerSettingsDep,
@@ -58,7 +59,7 @@ from agent_skills_mcp.models.atlas import (
     ModelName,
     SubmittedTaskId,
 )
-from agent_skills_mcp.models.base import parse_slug as make_slug
+from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
@@ -543,7 +544,9 @@ def atlas_record_verdicts(
     atlas_dir: AtlasDir,
     judgments: Annotated[list[Judgment], Field(min_length=1, description="One judgment for each decided claim.")],
     person: Annotated[
-        Slug, AfterValidator(make_slug), Field(description="The bare name of the person who decided, such as jane-doe.")
+        Slug,
+        AfterValidator(parse_slug),
+        Field(description="The bare name of the person who decided, such as jane-doe."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
     databases: AtlasDatabases = GetAtlasDatabasesDep,

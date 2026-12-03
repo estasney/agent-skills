@@ -1,6 +1,42 @@
-import hashlib
+"""Units: numbered lines of one document at one revision, and how a document is cut into them."""
 
-from agent_skills_mcp.atlas.submission import SourceUnit
+import hashlib
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Window:
+    """Numbered lines of one document at one revision."""
+
+    document: str
+    revision: str
+    first_line: int
+    last_line: int
+
+
+@dataclass(frozen=True)
+class SourceUnit:
+    """The lines that one agent was given. The ledger supplies them, so an agent cannot cite another document."""
+
+    document: str
+    revision: str
+    first_line: int
+    lines: tuple[str, ...]
+
+    @property
+    def last_line(self) -> int:
+        return self.first_line + len(self.lines) - 1
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+    @property
+    def window(self) -> Window:
+        """The lines of the unit without their text."""
+        return Window(
+            document=self.document, revision=self.revision, first_line=self.first_line, last_line=self.last_line
+        )
 
 
 def document_revision(text: str) -> str:

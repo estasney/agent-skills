@@ -19,11 +19,9 @@ from pydantic import Field
 from sqlalchemy import Connection
 from sqlalchemy.exc import DBAPIError
 
-from agent_skills_mcp.atlas.claims import Claim, Passage, Report
+from agent_skills_mcp.atlas.claims import Claim, Found, Passage, Report, State
 from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases, time_bound
 from agent_skills_mcp.atlas.index import (
-    Found,
-    State,
     claim_counts,
     claims_about,
     contents_of,
@@ -52,23 +50,17 @@ from agent_skills_mcp.atlas.statements import (
     Access,
     AccessMode,
     AnyStatement,
-    CodebaseDeclaration,
-    ConceptDeclaration,
     ConceptRelation,
-    DatasetDeclaration,
+    Declaration,
     Derivation,
     Description,
-    FieldDeclaration,
     Formula,
     Gap,
     Meaning,
     Missing,
     Name,
-    ProcessDeclaration,
     Relationship,
-    RuleDeclaration,
     RuleScope,
-    SystemDeclaration,
     declared_by,
 )
 from agent_skills_mcp.atlas.sync import load_new_records
@@ -123,13 +115,7 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             fact = f"{key_of(statement.target)} <- {key_of(statement.source)} ({statement.transformation.value})"
             return fact, f"{process}{bracketed(statement.expression)}".strip()
         case (
-            SystemDeclaration()
-            | CodebaseDeclaration()
-            | DatasetDeclaration()
-            | FieldDeclaration()
-            | ProcessDeclaration()
-            | ConceptDeclaration()
-            | RuleDeclaration()
+            Declaration()
             | Name()
             | Description()
             | Access()
@@ -232,7 +218,7 @@ def answer(index: Connection, lines: Sequence[Line]) -> ToolResult:
 
 def live_claims_about(index: Connection, key: str) -> list[Found]:
     """The claims about a thing that are neither rejected nor stale."""
-    return [found for found in claims_about(index, key) if found.state not in {State.rejected, State.stale}]
+    return [found for found in claims_about(index, key) if found.state.in_force]
 
 
 def declared_ref(index: Connection, key: str) -> Ref | None:
@@ -330,13 +316,7 @@ def stops_trace(statement: AnyStatement) -> bool:
             return True
         case (
             Gap()
-            | SystemDeclaration()
-            | CodebaseDeclaration()
-            | DatasetDeclaration()
-            | FieldDeclaration()
-            | ProcessDeclaration()
-            | ConceptDeclaration()
-            | RuleDeclaration()
+            | Declaration()
             | Name()
             | Description()
             | Derivation()
@@ -361,13 +341,7 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
                 if access_mode is mode and key_of(asset) in assets:
                     processes.append(process)
             case (
-                SystemDeclaration()
-                | CodebaseDeclaration()
-                | DatasetDeclaration()
-                | FieldDeclaration()
-                | ProcessDeclaration()
-                | ConceptDeclaration()
-                | RuleDeclaration()
+                Declaration()
                 | Name()
                 | Description()
                 | Derivation()
@@ -648,7 +622,7 @@ def atlas_query(
 ) -> ToolResult:
     """
     Run one select statement on the atlas index, with each value in parameters. Returns a header line and one line
-    per row, at most 50 rows, with values separated by ' | '. A statement that runs too long is stopped.
+    per row, with values separated by ' | '. A statement that runs too long is stopped.
     """
     match synced_atlas(atlas_dir, databases):
         case ToolResult() as refusal:

@@ -214,21 +214,23 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 
 ### 10.3 Settings
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `unit_lines` | 150 | The most lines in one unit. |
-| `lease` | 30 minutes | How long a worker holds a task. |
-| `max_attempts` | 3 | Refusals after which a task fails. |
-| `listed_keys` | 40 | The most keys in a claim-task result. |
-| `listed_problems` | 20 | The most problems in a refusal. |
-| `listed_matches` | 50 | The most keys in an `atlas_find` result. |
-| `listed_facts` | 60 | The most lines of facts in an `atlas_about` or `atlas_rules` result. |
-| `listed_contents` | 200 | The most contained things in an `atlas_about` result. |
-| `listed_steps` | 40 | The most derivation lines in a trace. |
-| `listed_gaps` | 20 | The most gap lines in a trace. |
-| `query_rows` | 50 | The most rows of one SQL statement from an agent. |
-| `query_line_width` | 300 | The most characters of one row of an agent's SQL result before the row is cut. |
-| `query_time` | 10 seconds | The longest run of one SQL statement from an agent. |
+The defaults are in `AtlasSettings` in `settings.py`.
+
+| Setting | Meaning |
+|---|---|
+| `unit_lines` | The most lines in one unit. |
+| `lease` | How long a worker holds a task. |
+| `max_attempts` | Refusals after which a task fails. |
+| `listed_keys` | The most keys in a claim-task result. |
+| `listed_problems` | The most problems in a refusal. |
+| `listed_matches` | The most keys in an `atlas_find` result. |
+| `listed_facts` | The most lines of facts in an `atlas_about` or `atlas_rules` result. |
+| `listed_contents` | The most contained things in an `atlas_about` result. |
+| `listed_steps` | The most derivation lines in a trace. |
+| `listed_gaps` | The most gap lines in a trace. |
+| `query_rows` | The most rows of one SQL statement from an agent. |
+| `query_line_width` | The most characters of one row of an agent's SQL result before the row is cut. |
+| `query_time` | The longest run of one SQL statement from an agent. |
 
 ## 11. Boundaries
 Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. A finding that does not parse does not stop the checks of the other findings, so all problems come back in one pass.
@@ -376,20 +378,23 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 
 | Concept | Module in `catalog/server/src/agent_skills_mcp/` |
 |---|---|
-| Slugs, claim ids | `atlas/base.py` |
+| Bare names, claim ids | `atlas/base.py` |
 | Things, references, keys | `atlas/refs.py` |
 | Statements, comparison key | `atlas/statements.py` |
-| Claims, evidence, producers, verdicts, readings, the quote check of kept claims | `atlas/claims.py` |
+| Claims, evidence, producers, verdicts, claim states, readings, the quote check of kept claims, the reading of a changed document | `atlas/claims.py` |
 | Record files | `atlas/files.py` |
-| Units, revisions, line splitter | `atlas/units.py` |
+| Units, windows, revisions, line splitter | `atlas/units.py` |
+| Accepted or refused: the result of a boundary | `atlas/boundary.py` |
 | Extraction boundary, rule check | `atlas/submission.py` |
 | Review and judgments, a person's verdicts | `atlas/review.py` |
 | Controlled declarations | `atlas/declaration.py` |
-| Catalog import | `atlas/catalog.py` |
+| Catalog import, file names of catalog documents | `atlas/catalog.py` |
 | Engines, pragmas, the authorizer, the time bound, migration at open | `atlas/db.py` |
 | Tables and the view | `atlas/orm.py`, `atlas/migrations/` |
 | Statement builders | `atlas/queries/` |
-| States, lookups, rule propagation | `atlas/index.py` |
+| State changes, lookups, rule propagation, SQL from an agent | `atlas/index.py` |
+| What the index knows of one dataset | `atlas/datasets.py` |
+| Values of SQL from an agent, table descriptions | `atlas/agent_sql.py` |
 | Sync and rebuild | `atlas/sync.py` |
 | Tasks and leases | `atlas/ledger.py` |
 | Text lines of results and renderings | `atlas/render.py` |

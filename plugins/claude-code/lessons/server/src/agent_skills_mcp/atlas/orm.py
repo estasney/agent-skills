@@ -4,10 +4,11 @@ task ledger. Alembic owns the schema: a change here needs a migration in `migrat
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 
 from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, MetaData, Table, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from agent_skills_mcp.atlas.agent_sql import ColumnDescription, TableDescription
 
 views = MetaData()
 """Views that a migration creates. Alembic does not compare them, because they are not in `Base.metadata`."""
@@ -24,19 +25,6 @@ rule_in_scope = Table(
         "dataset of the system that has a field of that name."
     ),
 )
-
-
-@dataclass(frozen=True)
-class ColumnDescription:
-    name: str
-    comment: str | None
-
-
-@dataclass(frozen=True)
-class TableDescription:
-    name: str
-    comment: str | None
-    columns: tuple[ColumnDescription, ...]
 
 
 class Base(DeclarativeBase):

@@ -7,22 +7,24 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from agent_skills_mcp.atlas.base import Slug, WriterName
+from agent_skills_mcp.atlas.base import BareName, WriterName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
+    Found,
     Method,
     Passage,
     Reason,
     Rejected,
     Report,
     Script,
+    State,
     Upheld,
     Verdict,
 )
 from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.files import AtlasFiles
-from agent_skills_mcp.atlas.index import Found, State, claims_about
+from agent_skills_mcp.atlas.index import claims_about
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CodebaseRef,
@@ -297,12 +299,12 @@ def test_key_and_container_follow_from_a_reference() -> None:
     Act: take the key and the container of each.
     Assert: the separator inside a name is encoded, a field is in its dataset, and a process is in its home.
     """
-    column = FieldRef(kind="field", system=Slug("crm"), path=("exports/daily",), field="email")
-    home = SystemRef(kind="system", system=Slug("dw"))
+    column = FieldRef(kind="field", system=BareName("crm"), path=("exports/daily",), field="email")
+    home = SystemRef(kind="system", system=BareName("dw"))
     job = ProcessRef(kind="process", home=home, path=("jobs", "load_customers"))
 
     assert key_of(column) == "field:crm/exports%2Fdaily/email"
-    assert container_of(column) == DatasetRef(kind="dataset", system=Slug("crm"), path=("exports/daily",))
+    assert container_of(column) == DatasetRef(kind="dataset", system=BareName("crm"), path=("exports/daily",))
     assert key_of(job) == "process:system:dw/jobs/load_customers"
     assert container_of(job) == home
     assert container_of(home) is None
@@ -577,32 +579,32 @@ def ref_of(key: object) -> AnyRef:
 @pytest.mark.parametrize(
     "ref",
     [
-        pytest.param(SystemRef(kind="system", system=Slug("crm")), id="system"),
-        pytest.param(CodebaseRef(kind="codebase", codebase=Slug("billing-etl")), id="codebase"),
-        pytest.param(DatasetRef(kind="dataset", system=Slug("crm"), path=("public", "customer")), id="dataset"),
+        pytest.param(SystemRef(kind="system", system=BareName("crm")), id="system"),
+        pytest.param(CodebaseRef(kind="codebase", codebase=BareName("billing-etl")), id="codebase"),
+        pytest.param(DatasetRef(kind="dataset", system=BareName("crm"), path=("public", "customer")), id="dataset"),
         pytest.param(
-            DatasetRef(kind="dataset", system=Slug("files"), path=("exports/daily", "100% sample", "a%2Fb")),
+            DatasetRef(kind="dataset", system=BareName("files"), path=("exports/daily", "100% sample", "a%2Fb")),
             id="dataset whose names hold the separator, the escape sign and an escape",
         ),
         pytest.param(
-            FieldRef(kind="field", system=Slug("crm"), path=("public", "customer"), field="e-mail address"),
+            FieldRef(kind="field", system=BareName("crm"), path=("public", "customer"), field="e-mail address"),
             id="field",
         ),
-        pytest.param(FieldRef(kind="field", system=Slug("crm"), path=("a/b",), field="x%y"), id="escaped field"),
+        pytest.param(FieldRef(kind="field", system=BareName("crm"), path=("a/b",), field="x%y"), id="escaped field"),
         pytest.param(
-            ProcessRef(kind="process", home=SystemRef(kind="system", system=Slug("dw")), path=("jobs", "load")),
+            ProcessRef(kind="process", home=SystemRef(kind="system", system=BareName("dw")), path=("jobs", "load")),
             id="process in a system",
         ),
         pytest.param(
             ProcessRef(
                 kind="process",
-                home=CodebaseRef(kind="codebase", codebase=Slug("billing")),
+                home=CodebaseRef(kind="codebase", codebase=BareName("billing")),
                 path=("reports/revenue.py", "Report.monthly"),
             ),
             id="process in code",
         ),
-        pytest.param(ConceptRef(kind="concept", concept=Slug("customer")), id="concept"),
-        pytest.param(RuleRef(kind="rule", rule=Slug("exclude-deleted-records")), id="rule"),
+        pytest.param(ConceptRef(kind="concept", concept=BareName("customer")), id="concept"),
+        pytest.param(RuleRef(kind="rule", rule=BareName("exclude-deleted-records")), id="rule"),
     ],
 )
 def test_key_reads_back_as_its_reference(ref: AnyRef) -> None:
@@ -622,8 +624,8 @@ def test_key_reads_back_as_its_reference(ref: AnyRef) -> None:
 def random_refs(rng: random.Random) -> list[AnyRef]:
     """One reference of each type, with names that hold the separator, the escape sign and inner spaces."""
 
-    def slug() -> Slug:
-        return Slug("-".join(rng.choice(["a", "b9", "crm", "0"]) for _ in range(rng.randint(1, 3))))
+    def slug() -> BareName:
+        return BareName("-".join(rng.choice(["a", "b9", "crm", "0"]) for _ in range(rng.randint(1, 3))))
 
     def name() -> str:
         edge = "ab9/%25F:.-"

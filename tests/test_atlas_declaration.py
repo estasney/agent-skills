@@ -3,9 +3,9 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Person, Report
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations
-from agent_skills_mcp.atlas.submission import Accepted, Refused
 from tests.atlas_payloads import Payload, concept, dataset, field, system
 
 

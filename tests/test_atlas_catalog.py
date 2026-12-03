@@ -3,10 +3,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from agent_skills_mcp.atlas.boundary import Refused
 from agent_skills_mcp.atlas.catalog import Imported, RowsFile, parse_catalog
 from agent_skills_mcp.atlas.claims import Passage, Script
 from agent_skills_mcp.atlas.refs import SystemRef, key_of
-from agent_skills_mcp.atlas.submission import Refused
 from tests.atlas_payloads import Payload, dataset, field, parse, system
 
 

@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Person, Reason, Rejected, Upheld
-from agent_skills_mcp.atlas.index import Found, State
+from agent_skills_mcp.atlas.boundary import Accepted, Refused
+from agent_skills_mcp.atlas.claims import Agent, Claim, Found, Method, Passage, Person, Reason, Rejected, State, Upheld
 from agent_skills_mcp.atlas.review import (
     Comparison,
     Judged,
@@ -15,7 +15,6 @@ from agent_skills_mcp.atlas.review import (
     new_claim_line,
     record_verdicts,
 )
-from agent_skills_mcp.atlas.submission import Accepted, Refused
 from tests.atlas_payloads import Payload, field, parse
 
 

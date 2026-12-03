@@ -13,6 +13,7 @@ from sqlalchemy.exc import DatabaseError, DBAPIError, IntegrityError, Operationa
 from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.agent_sql import ColumnDescription
 from agent_skills_mcp.atlas.db import AtlasDatabases, time_bound
 
 
@@ -428,7 +429,7 @@ def test_describe_tables_gives_comments() -> None:
     assert described.comment is not None
     assert described.comment.startswith("Each scope of a rule")
     assert [column.name for column in described.columns] == ["claim", "rule", "scope", "status"]
-    assert described.columns[3] == orm.ColumnDescription(name="status", comment="'required' or 'holds'.")
+    assert described.columns[3] == ColumnDescription(name="status", comment="'required' or 'holds'.")
 
 
 def test_writer_connections_check_foreign_keys_and_wait_for_the_lock(tmp_path: Path) -> None:

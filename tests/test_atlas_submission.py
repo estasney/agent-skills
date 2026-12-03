@@ -3,18 +3,11 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Passage
 from agent_skills_mcp.atlas.statements import RuleScope
-from agent_skills_mcp.atlas.submission import (
-    Accepted,
-    Extraction,
-    Grounding,
-    Refused,
-    RuleExpression,
-    SourceUnit,
-    accept_extraction,
-    validation_problems,
-)
+from agent_skills_mcp.atlas.submission import Extraction, Grounding, RuleExpression, accept_extraction
+from agent_skills_mcp.atlas.units import SourceUnit
 from tests.atlas_payloads import Payload, concept, dataset, field, process, rule_scope, system
 
 

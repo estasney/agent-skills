@@ -13,6 +13,7 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, Field
 
+from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report
 from agent_skills_mcp.atlas.statements import (
     CodebaseDeclaration,
@@ -28,7 +29,6 @@ from agent_skills_mcp.atlas.statements import (
     SystemDeclaration,
     undeclared,
 )
-from agent_skills_mcp.atlas.submission import Accepted, Refused
 
 type ControlledStatement = Annotated[
     SystemDeclaration

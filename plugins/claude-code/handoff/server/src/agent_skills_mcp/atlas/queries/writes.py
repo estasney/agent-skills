@@ -11,22 +11,16 @@ from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.refs import container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Access,
-    CodebaseDeclaration,
-    ConceptDeclaration,
     ConceptRelation,
-    DatasetDeclaration,
+    Declaration,
     Derivation,
     Description,
-    FieldDeclaration,
     Formula,
     Gap,
     Meaning,
     Name,
-    ProcessDeclaration,
     Relationship,
-    RuleDeclaration,
     RuleScope,
-    SystemDeclaration,
 )
 
 
@@ -70,15 +64,7 @@ def statement_inserts(claim: Claim) -> list[Insert]:
     """The rows of the claim's statement in the statement tables. A thing that is declared already keeps its row."""
     statement = claim.statement
     match statement:
-        case (
-            SystemDeclaration()
-            | CodebaseDeclaration()
-            | DatasetDeclaration()
-            | FieldDeclaration()
-            | ProcessDeclaration()
-            | ConceptDeclaration()
-            | RuleDeclaration()
-        ):
+        case Declaration():
             container = container_of(statement.ref)
             return [
                 sqlite_insert(orm.Thing)

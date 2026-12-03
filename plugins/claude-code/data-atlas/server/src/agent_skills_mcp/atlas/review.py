@@ -16,22 +16,23 @@ from pydantic import AwareDatetime, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId
+from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
+    Found,
     Method,
     Passage,
     Person,
     Reason,
     Rejected,
     Report,
+    State,
     Upheld,
     claims_quoted_in,
 )
-from agent_skills_mcp.atlas.index import Found, State
 from agent_skills_mcp.atlas.render import cite, describe
 from agent_skills_mcp.atlas.statements import comparison_key
-from agent_skills_mcp.atlas.submission import Accepted, Refused
 
 type Judgment = Annotated[UpheldJudgment | RejectedJudgment, Field(discriminator="outcome")]
 

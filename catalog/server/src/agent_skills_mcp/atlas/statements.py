@@ -46,7 +46,7 @@ class SourceCopy:
 OptionalText = Text | SkipJsonSchema[None]
 OptionalCopy = Annotated[OptionalText, SourceCopy()]
 type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
-type Declaration = (
+type AnyStatement = (
     SystemDeclaration
     | CodebaseDeclaration
     | DatasetDeclaration
@@ -54,9 +54,6 @@ type Declaration = (
     | ProcessDeclaration
     | ConceptDeclaration
     | RuleDeclaration
-)
-type AnyStatement = (
-    Declaration
     | Name
     | Description
     | Derivation
@@ -159,17 +156,24 @@ class Cause(StrEnum):
     not_parsed = "not_parsed"
 
 
-class SystemDeclaration(AtlasRecord):
+class Declaration(AtlasRecord):
+    """
+    A statement that declares the thing of its `ref`. It adds no field, so that a match names the seven
+    declaration classes as one class pattern.
+    """
+
+
+class SystemDeclaration(Declaration):
     kind: Literal["system"]
     ref: SystemRef
 
 
-class CodebaseDeclaration(AtlasRecord):
+class CodebaseDeclaration(Declaration):
     kind: Literal["codebase"]
     ref: CodebaseRef
 
 
-class DatasetDeclaration(AtlasRecord):
+class DatasetDeclaration(Declaration):
     """The source defines or uses this dataset."""
 
     kind: Literal["dataset"]
@@ -178,7 +182,7 @@ class DatasetDeclaration(AtlasRecord):
     )
 
 
-class FieldDeclaration(AtlasRecord):
+class FieldDeclaration(Declaration):
     """The source defines or uses this field."""
 
     kind: Literal["field"]
@@ -186,7 +190,7 @@ class FieldDeclaration(AtlasRecord):
     data_type: OptionalCopy = Field(default=None, description="The type as the system reports it.")
 
 
-class ProcessDeclaration(AtlasRecord):
+class ProcessDeclaration(Declaration):
     """The source defines or runs this process."""
 
     kind: Literal["process"]
@@ -199,13 +203,13 @@ class ProcessDeclaration(AtlasRecord):
     )
 
 
-class ConceptDeclaration(AtlasRecord):
+class ConceptDeclaration(Declaration):
     kind: Literal["concept"]
     ref: ConceptRef
     definition: Text
 
 
-class RuleDeclaration(AtlasRecord):
+class RuleDeclaration(Declaration):
     """The source states a condition that data must meet or that a reader must apply."""
 
     kind: Literal["rule"]
@@ -356,15 +360,7 @@ class Gap(AtlasRecord):
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
     """The things that must be declared before the atlas accepts the statement. A declaration needs its container."""
     match statement:
-        case (
-            SystemDeclaration()
-            | CodebaseDeclaration()
-            | DatasetDeclaration()
-            | FieldDeclaration()
-            | ProcessDeclaration()
-            | ConceptDeclaration()
-            | RuleDeclaration()
-        ):
+        case Declaration():
             container = container_of(statement.ref)
             return () if container is None else (container,)
         case Name() | Description():
@@ -392,15 +388,7 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
 
 def declared_by(statement: AnyStatement) -> Ref | None:
     match statement:
-        case (
-            SystemDeclaration()
-            | CodebaseDeclaration()
-            | DatasetDeclaration()
-            | FieldDeclaration()
-            | ProcessDeclaration()
-            | ConceptDeclaration()
-            | RuleDeclaration()
-        ):
+        case Declaration():
             return statement.ref
         case (
             Name()

@@ -35,7 +35,8 @@ from sqlalchemy.orm import aliased
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
 from agent_skills_mcp.atlas.claims import Agent
-from agent_skills_mcp.atlas.submission import SourceUnit
+from agent_skills_mcp.atlas.units import SourceUnit
+from agent_skills_mcp.settings import AtlasSettings
 
 TaskId = NewType("TaskId", int)
 LeaseId = NewType("LeaseId", int)
@@ -480,10 +481,9 @@ class LedgerTransaction:
     `ValueError` if the task changed since then.
     """
 
-    def __init__(self, connection: Connection, lease: timedelta, max_attempts: int) -> None:
+    def __init__(self, connection: Connection, settings: AtlasSettings) -> None:
         self.connection = connection
-        self.lease = lease
-        self.max_attempts = max_attempts
+        self.settings = settings
 
     def plan_extracts(self, planned: Iterable[PlannedUnit]) -> int:
         """
@@ -520,7 +520,7 @@ class LedgerTransaction:
         starts its review again, since the new verifier must read the source before it sees a claim. A worker
         never gets the review of a unit that the same agent on the same model extracted.
         """
-        found = self.connection.execute(claimable_task(kind, worker, now - self.lease)).scalar_one_or_none()
+        found = self.connection.execute(claimable_task(kind, worker, now - self.settings.lease)).scalar_one_or_none()
         if found is None:
             return None
         task_id = TaskId(found)
@@ -558,7 +558,7 @@ class LedgerTransaction:
     ) -> ClaimedTask | JudgingTask | FailedTask:
         """Records a refused submission. The refusal that uses the last attempt fails the task."""
         attempts = task.attempts + 1
-        state = TaskState.failed if attempts >= self.max_attempts else held_state(task)
+        state = TaskState.failed if attempts >= self.settings.max_attempts else held_state(task)
         self.change(task, unchanged(task).values(state=state, attempts=attempts, problems=list(problems)))
         match self.task(task.id):
             case ClaimedTask() | JudgingTask() | FailedTask() as refused:
@@ -639,13 +639,9 @@ class LedgerTransaction:
 
 @dataclass(frozen=True)
 class Ledger:
-    """
-    `lease` is how long a worker holds a task before another worker can claim it. `max_attempts` is the count of
-    refused submissions after which a task fails.
-    """
+    """`settings.lease` and `settings.max_attempts` decide when a task can be claimed again and when it fails."""
 
-    lease: timedelta
-    max_attempts: int
+    settings: AtlasSettings
 
     def transaction(self, connection: Connection) -> LedgerTransaction:
         """
@@ -654,4 +650,4 @@ class Ledger:
         belong inside the same transaction, so that writers of one atlas run one after another and a failed write
         leaves the task as it was.
         """
-        return LedgerTransaction(connection, self.lease, self.max_attempts)
+        return LedgerTransaction(connection, self.settings)
