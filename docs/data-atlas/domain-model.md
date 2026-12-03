@@ -55,6 +55,7 @@ The domain model decides whether the atlas can answer the use cases. Every use c
 4. A verdict is a separate record: verified, rejected, disputed or superseded. It names its producer and method.
 5. A claim's state is computed from its verdicts and its source fingerprints: unverified, verified, rejected, disputed, superseded or stale. A superseded claim keeps its validity dates.
 6. Each subagent writes its own claim and verdict files.
+7. No claim or verdict carries a numeric confidence score. A model's score does not measure anything, so the evidence class and the verification state stand in its place.
 
 ## 7. Use cases as queries
 1. Columns the owned services need: column references, plus direct and indirect inputs reached through lineage.
