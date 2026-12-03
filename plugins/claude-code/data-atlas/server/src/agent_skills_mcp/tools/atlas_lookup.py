@@ -628,8 +628,8 @@ def atlas_query(
     sql: Annotated[
         str,
         Field(
-            description="One select statement in SQLite on the tables that atlas_schema lists. Name each value, "
-            "such as a key, a state or a name pattern, as :name, as in `where key = :key`."
+            description="One select statement in SQLite on the tables that atlas_schema lists, with no quoted text. "
+            "Name each value, such as a key, a state or a name pattern, as :name, as in `where key = :key`."
         ),
     ],
     parameters: QueryParameters,
@@ -637,7 +637,7 @@ def atlas_query(
     databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """
-    Run one select statement on the atlas index, with its values in parameters. Returns a header line and one line
+    Run one select statement on the atlas index, with each value in parameters. Returns a header line and one line
     per row, at most 50 rows, with values separated by ' | '. A statement that runs too long is stopped.
     """
     match synced_atlas(atlas_dir, databases):
@@ -662,7 +662,7 @@ def atlas_query(
     except DBAPIError as error:
         return ToolResult(
             content=f"The index refused the SQL: {str(error.orig).rstrip('.')}. Call atlas_schema for the tables and columns, "
-            "and send one select statement.",
+            "and send one select statement. A double-quoted word is a name: put each value in parameters.",
             is_error=True,
         )
     width = 300

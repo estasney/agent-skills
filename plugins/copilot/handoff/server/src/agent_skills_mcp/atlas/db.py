@@ -3,9 +3,9 @@ The database of an atlas directory: `.work/atlas.sqlite`, with the derived index
 ledger. Several server processes can open it at the same time.
 """
 
-# Not for SQL: the authorizer, the progress handler and the length limit belong to the driver's connection, and
-# SQLAlchemy has no construct for them. This module takes the driver connection from SQLAlchemy and needs the
-# driver's constants.
+# Not for SQL: the authorizer, the progress handler, the length limit and the reading of double-quoted words belong
+# to the driver's connection, and SQLAlchemy has no construct for them. This module takes the driver connection
+# from SQLAlchemy and needs the driver's constants.
 import errno
 import re
 import sqlite3
@@ -175,6 +175,10 @@ def reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
     The time bound stops a statement only between two of its steps, and one call of a function such as `replace`
     on a long text is one step. So no string or blob may be longer than ten million bytes, far more than any value
     or row of the index, and a function call cannot build a value of gigabytes.
+
+    SQLite reads a double-quoted word that names no column as a string. The reader turns that off, so a statement
+    can carry text only through a bound parameter: a double-quoted word is a name, and SQL from an agent holds no
+    single quote (`query_read_only`). DDL is refused anyway, so its setting stays.
     """
     engine = create_engine(read_only_url(path), poolclass=NullPool, connect_args={"isolation_level": None})
 
@@ -182,6 +186,8 @@ def reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
         driver = driver_connection_of(dbapi_connection)
         driver.set_authorizer(read_authorizer(unreadable))
         driver.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 10_000_000)
+        double_quoted_strings = False
+        driver.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, double_quoted_strings)
 
     event.listen(engine, "connect", set_reader_limits)
     event.listen(engine, "begin", begin_deferred)

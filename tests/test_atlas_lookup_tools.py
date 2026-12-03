@@ -618,24 +618,42 @@ def test_sql_that_the_index_refuses_says_what_to_do(
         call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": parameters})
 
 
-def test_query_without_a_value_for_a_name_says_how_to_pass_it(call_tool: ToolCaller, atlas: Path) -> None:
+@pytest.mark.parametrize(
+    ("sql", "parameters", "problems"),
+    [
+        pytest.param(
+            "select kind from thing where key = 'dataset:dw/sales/customers'",
+            {},
+            ["The statement holds a single quote. It holds no quoted text, not even in a comment."],
+            id="key literal",
+        ),
+        pytest.param(
+            "select key from thing where kind = :kind",
+            {"key": "dataset:dw/x"},
+            [
+                "The statement names :kind, and parameters holds no value for it.",
+                "parameters holds 'key', which the statement does not name as :key. Remove it, or name it.",
+            ],
+            id="name without a value and an unused value",
+        ),
+    ],
+)
+def test_query_with_a_value_outside_parameters_says_how_to_pass_it(
+    call_tool: ToolCaller, atlas: Path, sql: str, parameters: dict[str, str], problems: list[str]
+) -> None:
     """
     Arrange: an atlas.
-    Act: query it with a key pattern whose colon follows a percent sign, and with a parameter that the statement
-    does not name.
-    Assert: the error names the placeholder and the unused parameter, and shows a key passed as a parameter.
+    Act: query it with a key as a quoted literal, or with a name without a value and a value the statement does not
+    name.
+    Assert: the error names each problem and shows a key passed as a parameter.
     """
-    sql = "select key from thing where key like '%:dw/%'"
-
     with pytest.raises(ToolError) as raised:
-        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": {"key": "dataset:dw/x"}})
+        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": parameters})
 
     assert str(raised.value).splitlines() == [
-        "The statement names :dw, and parameters holds no value for it.",
-        "parameters holds 'key', which the statement does not name as :key. Remove it, or name it.",
+        *problems,
         "Put each value in parameters and name it in the statement as :name, as in "
-        '`select kind from thing where key = :key` with parameters {"key": "dataset:shop/crm/customer"}. '
-        "A colon inside a quoted literal also starts a name, so such a literal goes into parameters too.",
+        '`select kind from thing where key = :key` with parameters {"key": "dataset:shop/crm/customer"}.',
     ]
 
 

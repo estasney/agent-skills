@@ -755,20 +755,62 @@ def test_read_only_query_reads_a_parameter_as_plain_data(
 def test_read_only_query_names_every_name_without_a_value_and_every_unused_value(company: Connection) -> None:
     """
     Arrange: an index with claims.
-    Act: send a statement with a key literal whose colon follows a quote, and a name without a value, with one
-    parameter that the statement does not name.
-    Assert: one error names both names of the statement and the unused parameter, and says how to pass a value.
+    Act: send a statement with two names without a value, with one parameter that the statement does not name.
+    Assert: one error names both names of the statement and the unused parameter, and shows how to pass a value.
     """
-    sql = "select key from mention where key like ':crm/%' and claim = :claim"
+    sql = "select key from mention where key = :key and claim = :claim"
 
     with pytest.raises(ValueError, match="Put each value in parameters") as raised:
         query_read_only(company, sql, {"kind": "dataset"}, 10)
 
-    assert str(raised.value).splitlines()[:3] == [
+    assert str(raised.value).splitlines() == [
         "The statement names :claim, and parameters holds no value for it.",
-        "The statement names :crm, and parameters holds no value for it.",
+        "The statement names :key, and parameters holds no value for it.",
         "parameters holds 'kind', which the statement does not name as :kind. Remove it, or name it.",
+        "Put each value in parameters and name it in the statement as :name, as in "
+        '`select kind from thing where key = :key` with parameters {"key": "dataset:shop/crm/customer"}.',
     ]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("select kind from mention where key = 'dataset:dw/sales/customers'", id="key literal"),
+        pytest.param("select count(*) from claim where state = 'upheld'", id="literal without a colon"),
+        pytest.param("select x'41'", id="blob literal"),
+        pytest.param("select count(*) from claim -- the claims' count", id="apostrophe in a comment"),
+    ],
+)
+def test_read_only_query_refuses_quoted_text(company: Connection, sql: str) -> None:
+    """
+    Arrange: an index with claims.
+    Act: send a statement that holds a single quote: a text literal with or without a colon, a blob literal, or a
+    comment with an apostrophe.
+    Assert: the statement is refused with the help that names parameters.
+    """
+    with pytest.raises(ValueError, match="single quote") as raised:
+        query_read_only(company, sql, {}, 10)
+
+    assert str(raised.value).splitlines() == [
+        "The statement holds a single quote. It holds no quoted text, not even in a comment.",
+        "Put each value in parameters and name it in the statement as :name, as in "
+        '`select kind from thing where key = :key` with parameters {"key": "dataset:shop/crm/customer"}.',
+    ]
+
+
+def test_read_only_query_reads_a_double_quoted_word_only_as_a_name(company: Connection) -> None:
+    """
+    Arrange: an index with claims.
+    Act: select a double-quoted word that names no column, then a real column quoted in each of SQLite's three ways.
+    Assert: the database refuses the unknown name instead of reading it as text, and the quoted columns are read.
+    """
+    with pytest.raises(DatabaseError, match="no such column"):
+        query_read_only(company, 'select count(*) from claim where state = "upheld"', {}, 10)
+    quoted = query_read_only(company, 'select "state", `state`, [state] from claim order by id limit 1', {}, 10)
+
+    assert quoted.columns == ("state", "state", "state")
+    assert len(set(quoted.rows[0])) == 1
+    assert quoted.rows[0][0] in set(State)
 
 
 def test_read_only_query_returns_at_most_the_row_limit(company: Connection) -> None:

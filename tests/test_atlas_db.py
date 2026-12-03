@@ -135,7 +135,10 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "sql",
     [
-        pytest.param("insert into reading (document, revision, recorded) values ('a', 'r1', 'now')", id="insert"),
+        pytest.param(
+            "insert into reading (document, revision, recorded) select document, revision, recorded from reading",
+            id="insert",
+        ),
         pytest.param("pragma query_only = off", id="pragma"),
         pytest.param("select count(*) from task", id="count of a ledger table"),
         pytest.param("select kind from task", id="column of a ledger table"),
