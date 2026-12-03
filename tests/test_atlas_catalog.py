@@ -259,3 +259,46 @@ def test_system_that_the_atlas_does_not_declare_refuses_the_file() -> None:
     )
 
     assert problems_of(run(content, first_of_december(), rows_of("erp", "r1"))) == ("system:erp is not declared",)
+
+
+def test_line_separator_inside_a_comment_does_not_end_the_row() -> None:
+    """
+    Arrange: a rows file whose first row holds U+2028 in its comment, which `str.splitlines` treats as a line end,
+    and whose second row declares a column.
+    Act: import it.
+    Assert: the comment keeps the character, and the column cites line 2.
+    """
+    content = rows_file(
+        json.dumps(
+            {"kind": "dataset", "system": "shop", "path": ["crm", "store"], "description": "One\u2028store."},
+            ensure_ascii=False,
+        ),
+        {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "region"},
+    )
+
+    claims = imported(run(content, first_of_december())).claims
+
+    column = parse({"kind": "field", "ref": field("shop", "crm", "store", "region")})
+    comment = parse({"kind": "description", "subject": dataset("shop", "crm", "store"), "text": "One\u2028store."})
+    assert [
+        claim.evidence.first_line for claim in claims if claim.statement == column and claim.evidence.kind == "passage"
+    ] == [2]
+    assert comment in [claim.statement for claim in claims]
+
+
+def test_form_feed_inside_a_row_refuses_only_that_line() -> None:
+    """
+    Arrange: a rows file whose first row holds a form feed, which `str.splitlines` treats as a line end and JSON
+    does not allow, and whose second row is valid.
+    Act: import it.
+    Assert: the file is refused with problems on line 1 only, so the line numbers stay those of the file.
+    """
+    content = rows_file(
+        '{"kind": "dataset", "system": "shop",\f"path": ["crm", "store"]}',
+        {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "region"},
+    )
+
+    problems = problems_of(run(content, first_of_december()))
+
+    assert problems
+    assert all(problem.startswith("line 1: ") for problem in problems), problems

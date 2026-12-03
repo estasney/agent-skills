@@ -3,9 +3,23 @@ from datetime import UTC, datetime
 
 import pytest
 
-from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Reading,
+    Reason,
+    Rejected,
+    Report,
+    Script,
+    Upheld,
+)
 from agent_skills_mcp.atlas.index import (
     Found,
+    NamedDataset,
+    RuleInScope,
+    SeenDocument,
     State,
     Window,
     build_index,
@@ -17,16 +31,22 @@ from agent_skills_mcp.atlas.index import (
     dataset_keys,
     declared_keys,
     describe_dataset,
+    documents_below,
     downstream_of,
     find_things,
     index_tables,
+    latest_revision,
+    processes_and_rules_declared_in,
     query_read_only,
+    required_rules,
     rules_in_force,
+    things_named_in,
     upstream_of,
 )
 from agent_skills_mcp.atlas.refs import key_of
-from agent_skills_mcp.atlas.render import claim_line, dataset_lines, query_lines, schema_lines
+from agent_skills_mcp.atlas.render import claim_line, dataset_lines, query_lines, render_claims, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
+from agent_skills_mcp.atlas.submission import RequiredRule
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
@@ -191,14 +211,14 @@ def company() -> sqlite3.Connection:
             claim=claim(rejected_input()).id,
             producer=verifier,
             recorded=recorded(),
-            reason="The job does not read the second upstream system.",
+            reason=Reason.wrong_thing,
         ),
         Upheld(
             outcome="upheld",
             claim=claim(loaded_table_is_written()).id,
             producer=verifier,
             recorded=recorded(),
-            method="Read the job.",
+            method=Method.stated,
         ),
     ]
     connection = sqlite3.connect(":memory:")
@@ -495,7 +515,7 @@ def test_thing_stays_declared_while_another_declaration_lives() -> None:
         claim=first.id,
         producer=Agent(kind="agent", name="verifier", model="top"),
         recorded=recorded(),
-        reason="The test did not say it.",
+        reason=Reason.not_stated,
     )
     connection = sqlite3.connect(":memory:")
 
@@ -650,3 +670,248 @@ def test_contents_of_a_dataset_are_its_fields_with_types(customers: sqlite3.Conn
     assert [(item.key, item.data_types) for item in contents_of(customers, "system:crm")] == [
         ("dataset:crm/public/customer", ())
     ]
+
+
+def test_gap_of_a_process_is_stored_and_rendered() -> None:
+    """
+    Arrange: a job whose reads the source builds at run time, stated as a gap of the job.
+    Act: index it, select the gap, and render the claims about the job.
+    Assert: the gap is stored on the job and is one of its claim lines.
+    """
+    gap = claim({"kind": "gap", "subject": load_job(), "missing": "access", "cause": "decided_at_run_time"})
+    connection = sqlite3.connect(":memory:")
+    build_index(connection, [*(claim(payload) for payload in company_statements()), gap], [])
+
+    stored = connection.execute("select subject, missing from gap where claim = ?", (gap.id,)).fetchall()
+    lines = [
+        claim_line(found.claim, found.state)
+        for found in claims_about(connection, "process:system:dw/jobs/load_customers")
+    ]
+
+    assert stored == [("process:system:dw/jobs/load_customers", "access")]
+    assert (
+        f"{gap.id} unverified: process:system:dw/jobs/load_customers has no known access (decided_at_run_time)"
+        " | reported by test"
+    ) in lines
+
+
+def test_dataset_rendering_shows_its_writers_sources_and_rules(company: sqlite3.Connection) -> None:
+    """
+    Arrange: a loaded table that a job writes, filtered from an upstream table on which a rule is required.
+    Act: describe the loaded table and render it.
+    Assert: the lines name the job, the filter with its expression, the rule that holds, and then the fields.
+    """
+    lines = dataset_lines(describe_dataset(company, "dataset:dw/sales/customers"))
+
+    assert lines == (
+        "dataset:dw/sales/customers",
+        "written by process:system:dw/jobs/load_customers",
+        "derived from field:crm/public/customer/deleted_at (filter) [deleted_at is null]",
+        "rule rule:exclude-deleted-records holds [deleted_at is null]",
+        "field:dw/sales/customers/customer_key",
+        "field:dw/sales/customers/region",
+        "field:dw/sales/customers/total",
+    )
+
+
+def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: a rule scope on a table that an agent read from the rendering of the table itself.
+    Act: describe the table.
+    Assert: the rule is absent, so the extraction does not change the text it cites.
+    """
+    rule_claims = [
+        claim({"kind": "rule", "ref": rule("active-only"), "description": "Only active rows.", "expression": "active"}),
+        extracted(
+            {"kind": "rule_scope", "rule": rule("active-only"), "scope": customer(), "status": "required"},
+            passage("dataset:crm/public/customer", 1, 1, "customer"),
+        ),
+    ]
+    connection = sqlite3.connect(":memory:")
+    build_index(connection, [*customer_claims(), *rule_claims], [])
+
+    assert describe_dataset(connection, "dataset:crm/public/customer").rules == ()
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        pytest.param(
+            "dataset:crm/public/customer",
+            [RequiredRule(rule="rule:exclude-deleted-records", expression="deleted_at is null")],
+            id="a dataset of the system that has the named field",
+        ),
+        pytest.param("dataset:dw/sales/customers", [], id="a dataset whose load applies the rule"),
+    ],
+)
+def test_required_rules_of_a_dataset_carry_their_expression(
+    company: sqlite3.Connection, key: str, expected: list[RequiredRule]
+) -> None:
+    """
+    Arrange: a rule required on a source system, which holds on a table whose load applies it.
+    Act: read the required rules of a dataset.
+    Assert: the rule with its expression on the source, and nothing on the loaded table.
+    """
+    assert required_rules(company, key) == expected
+
+
+def test_text_names_datasets_with_their_fields_and_rules(company: sqlite3.Connection) -> None:
+    """
+    Arrange: an atlas with tables, fields, systems and a job.
+    Act: look up the things that a query text names.
+    Assert: the table, system and concept it names are listed, the table with its named fields and its rule, and
+    a field whose table the text does not name is absent.
+    """
+    text = "-- runs in crm\nselect customer_id, Deleted_At, region from public.customer where code = 1"
+
+    named = things_named_in(company, text, 20)
+
+    assert named.things == ("concept:customer", "system:crm")
+    assert named.datasets == (
+        NamedDataset(
+            key="dataset:crm/public/customer",
+            fields=("field:crm/public/customer/customer_id", "field:crm/public/customer/deleted_at"),
+            rules=(
+                RuleInScope(
+                    rule="rule:exclude-deleted-records", status=RuleStatus.required, expression="deleted_at is null"
+                ),
+            ),
+        ),
+    )
+    assert named.left_out == 0
+
+
+def test_text_names_only_whole_words() -> None:
+    """
+    Arrange: a table named orders and a system named erp.
+    Act: look up a text that holds both names only inside longer words.
+    Assert: nothing is named.
+    """
+    connection = sqlite3.connect(":memory:")
+    build_index(
+        connection,
+        [claim({"kind": "system", "ref": system("erp")}), claim({"kind": "dataset", "ref": dataset("erp", "orders")})],
+        [],
+    )
+
+    named = things_named_in(connection, "select * from preorders join erp_main", 20)
+
+    assert (named.things, named.datasets) == ((), ())
+
+
+def test_names_in_text_are_bounded(company: sqlite3.Connection) -> None:
+    """
+    Arrange: an atlas with three systems, a concept and a table named customer.
+    Act: look up a text that names the systems, the concept and the table, with a limit of two keys.
+    Assert: two keys are listed, and the other three are counted as left out.
+    """
+    named = things_named_in(company, "crm erp dw customer", 2)
+
+    assert (named.things, named.datasets, named.left_out) == (("concept:customer", "system:crm"), (), 3)
+
+
+def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared() -> None:
+    """
+    Arrange: claims on lines of one file that declare a job, a rule and a table, and a rejected declaration.
+    Act: read the processes and rules declared inside the window of the unit.
+    Assert: the job and the rule are listed, and the table and the rejected process are not.
+    """
+    job = process({"kind": "codebase", "codebase": "billing"}, "jobs.py", "load")
+    other = process({"kind": "codebase", "codebase": "billing"}, "jobs.py", "unload")
+    declarations = [
+        claim({"kind": "codebase", "ref": {"kind": "codebase", "codebase": "billing"}}),
+        claim({"kind": "system", "ref": system("crm")}),
+        extracted({"kind": "process", "ref": job}, passage("codebase:billing/jobs.py", 3, 3, "def load")),
+        extracted(
+            {"kind": "rule", "ref": rule("active-only"), "description": "Only active rows."},
+            passage("codebase:billing/jobs.py", 4, 4, "active"),
+        ),
+        extracted({"kind": "dataset", "ref": customer()}, passage("codebase:billing/jobs.py", 5, 5, "customer")),
+        extracted({"kind": "process", "ref": other}, passage("codebase:billing/jobs.py", 6, 6, "def unload")),
+    ]
+    rejection = Rejected(
+        outcome="rejected",
+        claim=declarations[-1].id,
+        producer=Agent(kind="agent", name="verifier", model="top"),
+        recorded=recorded(),
+        reason=Reason.not_stated,
+    )
+    connection = sqlite3.connect(":memory:")
+    build_index(connection, declarations, [rejection])
+
+    keys = processes_and_rules_declared_in(connection, Window("codebase:billing/jobs.py", "r1", 1, 10))
+
+    assert keys == ["process:codebase:billing/jobs.py/load", "rule:active-only"]
+
+
+def reading(document: str, revision: str, hour: int) -> Reading:
+    return Reading(
+        document=document,
+        revision=revision,
+        producer=Script(kind="script", name="add-sources"),
+        recorded=datetime(2026, 12, 1, hour, tzinfo=UTC),
+    )
+
+
+def test_documents_below_a_home_carry_their_latest_revision() -> None:
+    """
+    Arrange: readings of two files of a codebase, one of them read twice, and of a file of a codebase whose name
+    starts with the same letters.
+    Act: read the documents below the codebase, and the latest revision of the file read twice.
+    Assert: both files of the codebase with their latest revisions, and not the file of the other codebase.
+    """
+    connection = sqlite3.connect(":memory:")
+    build_index(
+        connection,
+        [],
+        [],
+        [
+            reading("codebase:billing/b.py", "r2", 10),
+            reading("codebase:billing/b.py", "r1", 9),
+            reading("codebase:billing/a.py", "r1", 9),
+            reading("codebase:billing-old/c.py", "r1", 9),
+        ],
+    )
+
+    assert documents_below(connection, "codebase:billing") == [
+        SeenDocument(document="codebase:billing/a.py", revision="r1"),
+        SeenDocument(document="codebase:billing/b.py", revision="r2"),
+    ]
+    assert latest_revision(connection, "codebase:billing/b.py") == "r2"
+    assert latest_revision(connection, "codebase:billing/none.py") is None
+
+
+def test_claims_render_the_revision_of_a_document_once(customers: sqlite3.Connection) -> None:
+    """
+    Arrange: claims about a field that cite two documents at one revision each, and a report.
+    Act: render the claims about the field.
+    Assert: the claim lines cite documents and lines only, and one line per document names its revision.
+    """
+    rendered = render_claims(claims_about(customers, "field:crm/public/customer/email"))
+
+    assert all("@" not in line for line in rendered.lines)
+    assert any(line.endswith("| app/models.py#L3-L4") for line in rendered.lines)
+    assert rendered.revisions == (
+        "revision app/models.py@r1",
+        "revision dataset:crm/public/customer@r1",
+        "revision rows:crm.csv@r1",
+    )
+
+
+def test_claims_that_cite_two_revisions_of_a_document_keep_the_revision_on_each_line() -> None:
+    """
+    Arrange: two claims that cite two revisions of one document.
+    Act: render them.
+    Assert: each line keeps its revision, and no revision line is added.
+    """
+    old = Passage(kind="passage", document="a.py", revision="r1", first_line=1, last_line=1, quote="crm")
+    new = old.model_copy(update={"revision": "r2"})
+    found = [
+        Found(claim=extracted({"kind": "system", "ref": system("crm")}, evidence), state=state)
+        for evidence, state in ((old, State.stale), (new, State.unverified))
+    ]
+
+    rendered = render_claims(found)
+
+    assert [line.rsplit("| ", 1)[-1] for line in rendered.lines] == ["a.py@r1#L1-L1", "a.py@r2#L1-L1"]
+    assert rendered.revisions == ()

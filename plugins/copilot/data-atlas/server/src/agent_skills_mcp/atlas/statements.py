@@ -5,6 +5,7 @@ A field is free text only where it copies its source: a name, an expression, a d
 needs a judgment is a reference to a declared thing or a member of a closed list.
 """
 
+import json
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from enum import Enum, StrEnum
@@ -40,17 +41,23 @@ class CodebaseDeclaration(AtlasRecord):
 
 
 class DatasetDeclaration(AtlasRecord):
+    """The source defines or uses this dataset."""
+
     kind: Literal["dataset"]
     ref: DatasetRef
 
 
 class FieldDeclaration(AtlasRecord):
+    """The source defines or uses this field."""
+
     kind: Literal["field"]
     ref: FieldRef
     data_type: Text | None = Field(default=None, description="The type as the system reports it.")
 
 
 class ProcessDeclaration(AtlasRecord):
+    """The source defines or runs this process."""
+
     kind: Literal["process"]
     ref: ProcessRef
 
@@ -62,9 +69,11 @@ class ConceptDeclaration(AtlasRecord):
 
 
 class RuleDeclaration(AtlasRecord):
+    """The source states a condition that data must meet or that a reader must apply."""
+
     kind: Literal["rule"]
     ref: RuleRef
-    description: Text = Field(description="The business reason for the rule, in plain words.")
+    description: Text = Field(description="What the source says the rule is and why, copied from it.")
     expression: Text | None = Field(default=None, description="The condition as a query would write it.")
 
 
@@ -77,24 +86,25 @@ class Name(AtlasRecord):
 
 
 class Description(AtlasRecord):
+    """What the source says the subject is."""
+
     kind: Literal["description"]
     subject: Ref
-    text: Text
+    text: Text = Field(description="Copied from the source.")
 
 
+# Not a StrEnum, because a member named `join` would replace `str.join`.
+# The members are the OpenLineage transformation subtypes.
 class Transformation(Enum):
     """
-    How an input takes part in an output. These are the OpenLineage transformation subtypes.
-
-    This is not a StrEnum, because a member named `join` would replace `str.join`.
+    How the source takes part in the target. identity: the target is the source unchanged, a rename included.
+    transformation: computed from the source row by row. aggregation: computed from many rows of the source.
+    The others: the source only decides which rows or which value.
     """
 
     identity = "identity"
-    """The output is the input, unchanged. A rename is an identity."""
     transformation = "transformation"
-    """The output is computed from the input, row by row."""
     aggregation = "aggregation"
-    """The output is computed from many rows of the input."""
     join = "join"
     group_by = "group_by"
     filter = "filter"
@@ -116,7 +126,7 @@ class Derivation(AtlasRecord):
     source: DataRef
     transformation: Transformation
     process: ProcessRef | None = Field(default=None, description="The process that does it.")
-    expression: Text | None = Field(default=None, description="The source text that computes the target.")
+    expression: Text | None = Field(default=None, description="The text of the unit that computes the target.")
 
     @model_validator(mode="after")
     def check_distinct(self) -> Self:
@@ -139,14 +149,16 @@ class Access(AtlasRecord):
     mode: AccessMode
 
 
+# The members are the SKOS mapping relations.
 class Match(StrEnum):
-    """How what the asset stores relates to the concept. These are the SKOS mapping relations."""
+    """
+    How what the asset stores relates to the concept. exact: the same. narrower: part of what the concept
+    covers, such as a filtered copy. broader: more than the concept covers. related: linked, but none of these.
+    """
 
     exact = "exact"
     narrower = "narrower"
-    """The asset stores part of what the concept covers."""
     broader = "broader"
-    """The asset stores more than the concept covers."""
     related = "related"
 
 
@@ -173,12 +185,19 @@ class Meaning(AtlasRecord):
 
 
 class ConceptRelationKind(StrEnum):
+    """
+    narrower_than: each instance of the subject is an instance of the other. attribute_of: the subject is a
+    property of the other. related_to: linked, but none of these.
+    """
+
     narrower_than = "narrower_than"
     attribute_of = "attribute_of"
     related_to = "related_to"
 
 
 class ConceptRelation(AtlasRecord):
+    """How one concept relates to another."""
+
     kind: Literal["concept_relation"]
     subject: ConceptRef
     relation: ConceptRelationKind
@@ -216,10 +235,13 @@ class Relationship(AtlasRecord):
 
 
 class RuleStatus(StrEnum):
+    """
+    required: a reader of the scope must apply the rule. holds: the data in the scope already meets the rule,
+    for example because the process that loads it applied the rule. A requirement from upstream ends there.
+    """
+
     required = "required"
-    """A reader of the scope must apply the rule."""
     holds = "holds"
-    """The data in the scope already satisfies the rule. A requirement from upstream ends here."""
 
 
 class RuleScope(AtlasRecord):
@@ -252,33 +274,36 @@ class Formula(AtlasRecord):
 
     kind: Literal["formula"]
     concept: ConceptRef
-    expression: Text
-    inputs: tuple[FieldRef, ...] = Field(min_length=1)
+    expression: Text = Field(description="The computation as the source writes it.")
+    inputs: tuple[FieldRef, ...] = Field(min_length=1, description="The fields that the expression reads.")
 
 
 class Missing(StrEnum):
+    """What the source does not show about the subject."""
+
     derivation = "derivation"
     access = "access"
     meaning = "meaning"
 
 
 class Cause(StrEnum):
+    """
+    Why the source does not show it. source_unavailable: the code or definition that would show it is not
+    available. decided_at_run_time: the source builds it while it runs. not_parsed: the source could not be parsed.
+    """
+
     source_unavailable = "source_unavailable"
-    """The code or definition that would show it is not among the sources."""
     decided_at_run_time = "decided_at_run_time"
-    """The source builds it while it runs, so the text does not show it."""
     not_parsed = "not_parsed"
-    """The reader could not parse the source."""
 
 
 class Gap(AtlasRecord):
-    """Something that the atlas knows it does not know."""
+    """The subject has a derivation, an access or a meaning that the unit does not show. Quote where it stops."""
 
     kind: Literal["gap"]
-    subject: DataRef
+    subject: Annotated[DatasetRef | FieldRef | ProcessRef, Field(discriminator="kind")]
     missing: Missing
     cause: Cause
-    detail: Text | None = None
 
 
 type Declaration = (
@@ -377,3 +402,28 @@ def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -
     batch = list(statements)
     known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
     return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
+
+
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
+
+
+def comparison_key(statement: AnyStatement) -> str:
+    """
+    The statement as text in which each run of whitespace is one space. Two statements that differ only in the
+    whitespace of their text, such as an expression copied with other line breaks, have the same key.
+    """
+
+    def collapsed(value: Json) -> Json:
+        match value:
+            case str():
+                return " ".join(value.split())
+            case dict():
+                return {key: collapsed(item) for key, item in value.items()}
+            case list():
+                return [collapsed(item) for item in value]
+            case bool() | int() | float() | None:
+                return value
+            case _:
+                assert_never(value)
+
+    return json.dumps(collapsed(statement.model_dump(mode="json", exclude_defaults=True)), sort_keys=True)

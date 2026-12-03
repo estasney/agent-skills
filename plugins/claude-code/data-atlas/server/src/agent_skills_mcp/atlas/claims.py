@@ -1,5 +1,6 @@
 import hashlib
 import json
+from enum import StrEnum
 from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, Field, PositiveInt, model_validator
@@ -98,12 +99,34 @@ class Claim(AtlasRecord):
         return self
 
 
+class Method(StrEnum):
+    """How the producer of a verdict found the claim correct."""
+
+    reproduced = "reproduced"
+    """The verifier stated the same statement before it saw the claim."""
+    stated = "stated"
+    """The cited lines state the claim."""
+    implied = "implied"
+    """The cited lines state the claim only together with other lines of the unit."""
+
+
+class Reason(StrEnum):
+    """
+    not_stated: the unit does not say it. wrong_thing: the unit says it about another thing than the claim names.
+    wrong_detail: the things are right, but a direction, transformation, mode or value differs.
+    """
+
+    not_stated = "not_stated"
+    wrong_thing = "wrong_thing"
+    wrong_detail = "wrong_detail"
+
+
 class Upheld(AtlasRecord):
     outcome: Literal["upheld"]
     claim: ParsedClaimId
     producer: Producer
     recorded: AwareDatetime
-    method: Text = Field(description="How the producer checked the claim.")
+    method: Method
 
 
 class Rejected(AtlasRecord):
@@ -111,7 +134,7 @@ class Rejected(AtlasRecord):
     claim: ParsedClaimId
     producer: Producer
     recorded: AwareDatetime
-    reason: Text
+    reason: Reason
     replacement: ParsedClaimId | None = Field(default=None, description="The claim that states the fact correctly.")
 
     @model_validator(mode="after")
@@ -126,13 +149,11 @@ type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
 
 class Reading(AtlasRecord):
     """
-    A producer read lines of a document at one revision. A reading is stored even when it finds nothing,
-    so the atlas knows which revision of a document its claims must cite.
+    The atlas saw a document at one revision. The script that plans or imports the document writes it. A claim
+    that cites another revision than the one of the document's latest reading is stale.
     """
 
     document: Text
     revision: Text
-    first_line: PositiveInt
-    last_line: PositiveInt
-    producer: Producer
+    producer: Script
     recorded: AwareDatetime

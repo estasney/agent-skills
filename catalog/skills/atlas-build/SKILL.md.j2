@@ -3,7 +3,7 @@ name: atlas-build
 description: Build or refresh a data atlas - a git repository of cited claims about data systems, datasets, fields, processes, lineage, rules and meanings, collected from catalog metadata and source code by extractor and verifier subagents. Use when asked to build, extend, refresh or verify an atlas, or to collect lineage, column origins or filter rules across systems and codebases.
 {% if harness == "claude-code" %}
 argument-hint: "[atlas directory]"
-allowed-tools: {{ tool_prefix }}atlas_progress, {{ tool_prefix }}atlas_declare, {{ tool_prefix }}atlas_import_catalog, {{ tool_prefix }}atlas_add_sources, {{ tool_prefix }}atlas_add_datasets, {{ tool_prefix }}atlas_plan_reviews, {{ tool_prefix }}atlas_find, {{ tool_prefix }}atlas_about, {{ tool_prefix }}atlas_query, {{ tool_prefix }}atlas_schema
+allowed-tools: {{ tool_prefix }}atlas_progress, {{ tool_prefix }}atlas_declare, {{ tool_prefix }}atlas_import_catalog, {{ tool_prefix }}atlas_add_sources, {{ tool_prefix }}atlas_add_datasets, {{ tool_prefix }}atlas_plan_reviews, {{ tool_prefix }}atlas_record_verdicts, {{ tool_prefix }}atlas_find, {{ tool_prefix }}atlas_about, {{ tool_prefix }}atlas_query, {{ tool_prefix }}atlas_schema
 {% endif %}
 ---
 
@@ -29,18 +29,23 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 2. Call `atlas_progress` to see what the atlas holds.
 3. Declare the systems and codebases. A system is a deployed data store or application. A codebase is a repository or service that the organization writes. Propose the list, ask the user to confirm it, and call `atlas_declare`. Set `origin` to who stated them, `content` to their words, `agent` to {{ agent_name }} and `model` to your model name.
 4. Import catalog metadata. One rows file holds the catalog of one declared system. Ask the user to export each system into its own rows file, or to approve the export command. Call `atlas_import_catalog` once for each rows file. The tool keeps the rows file and the definitions of views and routines under `catalog/` in the atlas directory, and plans extract tasks for the definitions. If it refuses the file, fix the named lines or ask the user to fix the export.
-5. Add sources. For each declared system or codebase with files, call `atlas_add_sources` with its key, its root directory and the patterns of files that hold logic about data: SQL, transformation code, job definitions, data access code, schema definitions. Leave out tests, generated files and vendored code unless the user asks for them.
-6. Extract. Start extractor subagents with task kind `extract` (see Subagents). When they finish, call `atlas_progress`. Repeat until no extract task is pending or claimed.
-7. Review. Call `atlas_plan_reviews`. Start verifier subagents with task kind `review` in the same way, until no review task is pending, claimed or judging.
-8. Give fields a meaning.
+5. Add sources. For each declared system or codebase with files, call `atlas_add_sources` with its key, its root directory and the patterns of files that hold logic about data: SQL, transformation code, job definitions, data access code, schema definitions, and notes such as glossaries and data dictionaries. Leave out tests, generated files and vendored code unless the user asks for them.
+6. Declare the concepts that the glossaries and notes define, so that an extractor can state a meaning or a formula from them. Read those notes, propose each concept with its definition as the note writes it, ask the user to confirm, and declare the confirmed concepts with `atlas_declare`, with the user's words as `content`.
+7. Extract. Start extractor subagents with task kind `extract` (see Subagents). When they finish, call `atlas_progress`. Repeat until no extract task is pending or claimed.
+8. Review. Call `atlas_plan_reviews`. Start verifier subagents with task kind `review` in the same way, until no review task is pending, claimed or judging.
+9. Give fields a meaning.
    1. List the datasets and field names with `atlas_find`, `atlas_about`, `atlas_schema` and `atlas_query`. `atlas_about` on a system lists its datasets, and on a dataset its fields.
-   2. Propose a short list of concepts, each with a definition. Ask the user to confirm, correct or extend it. Declare the confirmed concepts with `atlas_declare`, with the user's words as `content`. Declare a concept relation when the user states one.
+   2. Propose a short list of concepts for the field names that no declared concept covers, each with a definition. Ask the user to confirm, correct or extend it. Declare the confirmed concepts with `atlas_declare`, with the user's words as `content`. Declare a concept relation when the user states one.
    3. Call `atlas_add_datasets` for each system.
-   4. Repeat steps 6 and 7.
-9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Do not list claims. To see contested claims, the user can ask a question with the atlas-lookup skill.
-10. Commit. In the atlas directory, add each of `catalog/`, `claims/`, `verdicts/` and `readings/` that exists, and commit with a message that names the systems and codebases of this run. `.work/` holds local state and ignores itself.
+   4. Repeat steps 7 and 8.
+10. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Do not list claims. To see contested claims, the user can ask a question with the atlas-lookup skill. The user can also decide them (see Decisions of the user).
+11. Commit. In the atlas directory, add each of `catalog/`, `claims/`, `verdicts/` and `readings/` that exists, and commit with a message that names the systems and codebases of this run. `.work/` holds local state and ignores itself.
 
-To refresh an atlas, run step 2, step 4 for each system whose catalog changed, then steps 5 to 10. A changed export makes the claims of the earlier export stale. A changed file gets new units. A unit that did not change gets no second task.
+To refresh an atlas, run step 2, step 4 for each system whose catalog changed, then steps 5 to 11. A changed export makes the claims of the earlier export stale. A changed file gets new units. A unit that did not change gets no second task.
+
+## Decisions of the user
+
+When the user decides a contested claim, or confirms or rejects a claim, call `atlas_record_verdicts` with one judgment for each claim and `person` set to the user's name. To list the contested claims, select them from the claim table with `atlas_query`.
 
 ## Subagents
 

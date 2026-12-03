@@ -3,6 +3,11 @@ import hashlib
 from agent_skills_mcp.atlas.submission import SourceUnit
 
 
+def document_revision(text: str) -> str:
+    """The revision of a document is a hash of its text. A document that is gone has the revision of the empty text."""
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
 def numbered_lines(text: str) -> list[str]:
     """Splits only at line feeds, as git and grep count lines, and drops the carriage return of a CRLF ending."""
     lines = text.split("\n")
@@ -32,7 +37,7 @@ def split_into_units(document: str, text: str, max_lines: int) -> tuple[SourceUn
     """
     if max_lines < 1:
         raise ValueError(f"max_lines must be at least 1, not {max_lines}")
-    revision = hashlib.sha256(text.encode()).hexdigest()[:16]
+    revision = document_revision(text)
     lines = numbered_lines(text)
     units: list[SourceUnit] = []
     start = 0

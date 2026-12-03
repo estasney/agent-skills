@@ -9,21 +9,21 @@ class SystemRef(AtlasRecord):
     """A deployed data store or application that holds data."""
 
     kind: Literal["system"]
-    system: ParsedSlug
+    system: ParsedSlug = Field(description="The bare name of a declared system, without 'system:'.")
 
 
 class CodebaseRef(AtlasRecord):
     """A repository or service that the organization writes and supports."""
 
     kind: Literal["codebase"]
-    codebase: ParsedSlug
+    codebase: ParsedSlug = Field(description="The bare name of a declared codebase, without 'codebase:'.")
 
 
 class DatasetRef(AtlasRecord):
     """A collection of records that share fields: a table, a view, a file, a topic."""
 
     kind: Literal["dataset"]
-    system: ParsedSlug
+    system: ParsedSlug = Field(description="The bare name of the declared system that holds it, without 'system:'.")
     path: Names = Field(description="The names that lead to the dataset inside its system, as the system spells them.")
 
     @property
@@ -35,8 +35,8 @@ class FieldRef(AtlasRecord):
     """One named value in the records of a dataset."""
 
     kind: Literal["field"]
-    system: ParsedSlug
-    path: Names
+    system: ParsedSlug = Field(description="The bare name of the declared system that holds it, without 'system:'.")
+    path: Names = Field(description="The path of the field's dataset.")
     field: Text
 
     @property
@@ -52,21 +52,27 @@ class ProcessRef(AtlasRecord):
 
     kind: Literal["process"]
     home: HomeRef
-    path: Names = Field(description="The names that lead to the process inside its home.")
+    path: Names = Field(
+        description=(
+            "Stored in a database: its qualified name there, split at the dots, with the system as home. "
+            "In code: the file's path relative to the codebase, then the qualified name of the function or class "
+            "as one name, with the codebase as home. A file that runs as a whole: its path alone."
+        )
+    )
 
 
 class ConceptRef(AtlasRecord):
     """A business idea, apart from where it is stored."""
 
     kind: Literal["concept"]
-    concept: ParsedSlug
+    concept: ParsedSlug = Field(description="The bare name of a declared concept, without 'concept:'.")
 
 
 class RuleRef(AtlasRecord):
     """A condition on data."""
 
     kind: Literal["rule"]
-    rule: ParsedSlug
+    rule: ParsedSlug = Field(description="The bare name of the rule, without 'rule:'.")
 
 
 type DataRef = Annotated[DatasetRef | FieldRef, Field(discriminator="kind")]

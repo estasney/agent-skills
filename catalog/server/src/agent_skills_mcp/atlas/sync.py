@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from agent_skills_mcp.atlas.files import AtlasFiles, RecordFolder, parse_lines, work_directory
 from agent_skills_mcp.atlas.index import add_claims, add_readings, add_verdicts, create_index, index_is_current
+from agent_skills_mcp.atlas.units import numbered_lines
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,7 @@ class Mark:
 class Appended:
     """The complete lines after a mark. A last line without its newline is still being written and waits."""
 
-    lines: tuple[bytes, ...]
+    lines: tuple[str, ...]
     first_number: int
     mark: Mark
 
@@ -52,19 +53,19 @@ def mark_holds(mark: Mark, from_tail: bytes) -> bool:
 def appended_after(mark: Mark, unread: bytes) -> Appended:
     """`unread` is the file from `mark.loaded_bytes` on."""
     complete = unread[: unread.rfind(b"\n") + 1]
-    lines = tuple(complete.split(b"\n")[:-1])
-    if not lines:
+    if not complete:
         return Appended(lines=(), first_number=mark.loaded_lines + 1, mark=mark)
-    tail = lines[-1] + b"\n"
-    end = mark.loaded_bytes + len(complete)
+    # A line feed byte is never part of a longer UTF-8 sequence, so the complete lines decode on their own.
+    lines = tuple(numbered_lines(complete.decode("utf-8")))
+    tail_start = complete.rfind(b"\n", 0, len(complete) - 1) + 1
     return Appended(
         lines=lines,
         first_number=mark.loaded_lines + 1,
         mark=Mark(
-            loaded_bytes=end,
+            loaded_bytes=mark.loaded_bytes + len(complete),
             loaded_lines=mark.loaded_lines + len(lines),
-            tail_start=end - len(tail),
-            tail_hash=hashlib.sha256(tail).hexdigest(),
+            tail_start=mark.loaded_bytes + tail_start,
+            tail_hash=hashlib.sha256(complete[tail_start:]).hexdigest(),
         ),
     )
 

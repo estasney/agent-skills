@@ -2,19 +2,24 @@
 The boundary between an extracting agent and the atlas.
 
 The agent's return is text. It becomes claims only if every part of it parses, cites lines of the unit that
-the agent was given, and mentions only declared things. One problem refuses the whole return.
+the agent was given, mentions only declared things, and says how each rule required on a source reaches what is
+derived from it. One problem refuses the whole return, and every problem of the return is listed at once.
 """
 
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import Annotated, Self
+from typing import Annotated, Self, assert_never
 
 from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage
+from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, key_of
 from agent_skills_mcp.atlas.statements import (
     Access,
+    AnyStatement,
     ConceptRelation,
     DatasetDeclaration,
     Derivation,
@@ -28,6 +33,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    declared_by,
     undeclared,
 )
 
@@ -68,7 +74,7 @@ class Finding(AtlasRecord):
 
 
 class Extraction(AtlasRecord):
-    """What an extracting agent returns for one unit of source. Its JSON schema is the required form of the return."""
+    """What one unit of source shows."""
 
     findings: tuple[Finding, ...]
 
@@ -85,6 +91,33 @@ class SourceUnit:
     @property
     def last_line(self) -> int:
         return self.first_line + len(self.lines) - 1
+
+
+@dataclass(frozen=True)
+class RequiredRule:
+    rule: str
+    """The key of the rule."""
+    expression: str | None
+
+
+@dataclass(frozen=True)
+class DatasetFlow:
+    """Data of the target dataset comes from the source dataset. A field stands for its dataset."""
+
+    source: DatasetRef
+    target: DatasetRef
+
+
+@dataclass(frozen=True)
+class Grounding:
+    """What the atlas holds that an extraction must agree with."""
+
+    declared: AbstractSet[str]
+    """The key of each declared thing."""
+    required_rules: Mapping[str, Sequence[RequiredRule]]
+    """The rules required on each source of `dataset_flows`, by the key of the source."""
+    held_scopes: Sequence[RuleScope]
+    """The rule scopes that the atlas holds on the targets of `dataset_flows`."""
 
 
 @dataclass(frozen=True)
@@ -121,20 +154,98 @@ def validation_problems(error: ValidationError) -> tuple[str, ...]:
     )
 
 
+def undeclared_problems(findings: Sequence[Finding], declared: AbstractSet[str]) -> list[str]:
+    """
+    A thing that one finding declares counts as declared for every finding. For a thing that is not declared,
+    the line suggests a few declared things of the same kind with the same last name.
+    """
+    known = declared | {key_of(ref) for finding in findings if (ref := declared_by(finding.statement)) is not None}
+    mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
+    for position, finding in enumerate(findings):
+        for key in undeclared([finding.statement], known):
+            mentioned_in[key].append(position)
+
+    def suggestion(key: str) -> str:
+        kind = key.split(":", 1)[0]
+        last_name = key.rsplit("/", 1)[-1]
+        similar = sorted(
+            other for other in declared if other.split(":", 1)[0] == kind and other.rsplit("/", 1)[-1] == last_name
+        )
+        return f"; declared with that name: {', '.join(similar[:3])}" if similar else ""
+
+    return [
+        f"{', '.join(f'findings.{position}' for position in found)}: {key} is not declared{suggestion(key)}"
+        for key, found in mentioned_in.items()
+    ]
+
+
+def dataset_of(ref: DatasetRef | FieldRef) -> DatasetRef:
+    match ref:
+        case DatasetRef():
+            return ref
+        case FieldRef():
+            return ref.container
+        case _:
+            assert_never(ref)
+
+
+def dataset_flows(statements: Iterable[AnyStatement]) -> tuple[DatasetFlow, ...]:
+    """The datasets that the derivations among the statements connect, each pair once, in order."""
+    flows = (
+        DatasetFlow(source=dataset_of(statement.source), target=dataset_of(statement.target))
+        for statement in statements
+        if isinstance(statement, Derivation)
+    )
+    return tuple(dict.fromkeys(flow for flow in flows if flow.source != flow.target))
+
+
+def rule_problems(findings: Sequence[Finding], grounding: Grounding) -> list[str]:
+    """
+    A rule required on a source must have a scope on each dataset derived from it, so a reader of the target
+    learns whether the process applied the rule. A scope of any status, in the atlas or in the findings, answers.
+    """
+    statements = [finding.statement for finding in findings]
+    scoped = {
+        (key_of(scope.rule), key_of(scope.scope))
+        for scope in (
+            *grounding.held_scopes,
+            *(statement for statement in statements if isinstance(statement, RuleScope)),
+        )
+    }
+    first_positions: dict[DatasetFlow, int] = {}
+    for position, statement in enumerate(statements):
+        for flow in dataset_flows([statement]):
+            first_positions.setdefault(flow, position)
+    problems: list[str] = []
+    for flow, position in first_positions.items():
+        source, target = key_of(flow.source), key_of(flow.target)
+        for required in grounding.required_rules.get(source, ()):
+            if (required.rule, target) in scoped:
+                continue
+            expression = "" if required.expression is None else f" [{required.expression}]"
+            problems.append(
+                f"findings.{position}: {required.rule}{expression} is required on {source}, and {target} derives "
+                f"from it: add a rule_scope of this rule on {target}, with status holds if the process applies "
+                "the rule and required if it does not"
+            )
+    return problems
+
+
 def accept_extraction(
-    extraction: Extraction, unit: SourceUnit, declared: AbstractSet[str], producer: Agent, recorded: AwareDatetime
+    extraction: Extraction, unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Accepted | Refused:
-    """`declared` holds the key of each declared thing that the extraction mentions."""
-    citation_problems = [
-        f"findings.{position}: {problem}"
-        for position, finding in enumerate(extraction.findings)
-        if (problem := citation_problem(finding, unit)) is not None
+    findings = extraction.findings
+    problems = [
+        *(
+            f"findings.{position}: {problem}"
+            for position, finding in enumerate(findings)
+            if (problem := citation_problem(finding, unit)) is not None
+        ),
+        *undeclared_problems(findings, grounding.declared),
+        *rule_problems(findings, grounding),
     ]
-    undeclared_things = [
-        f"{key} is not declared" for key in undeclared((finding.statement for finding in extraction.findings), declared)
-    ]
-    if citation_problems or undeclared_things:
-        return Refused((*citation_problems, *undeclared_things))
+    if problems:
+        return Refused(tuple(problems))
     return Accepted(
         tuple(
             Claim.record(
@@ -156,11 +267,11 @@ def accept_extraction(
 
 
 def parse_extraction(
-    returned: str, unit: SourceUnit, declared: AbstractSet[str], producer: Agent, recorded: AwareDatetime
+    returned: str, unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Accepted | Refused:
     """For a return that arrives as text."""
     try:
         extraction = Extraction.model_validate_json(returned)
     except ValidationError as error:
         return Refused(validation_problems(error))
-    return accept_extraction(extraction, unit, declared, producer, recorded)
+    return accept_extraction(extraction, unit, grounding, producer, recorded)

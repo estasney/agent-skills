@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
@@ -11,21 +11,23 @@ from pydantic import AfterValidator, Field, PlainValidator, TypeAdapter, WithJso
 from pydantic import ValidationError as PydanticValidationError
 
 from agent_skills_mcp.atlas.base import Text, parse_slug
-from agent_skills_mcp.atlas.claims import Agent, Report
+from agent_skills_mcp.atlas.claims import Agent, Person, Report
 from agent_skills_mcp.atlas.declaration import ControlledStatement
-from agent_skills_mcp.atlas.index import State
+from agent_skills_mcp.atlas.index import NamedDataset, State
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
+    EndedLease,
     FailedTask,
     JudgingTask,
+    LeaseId,
     PendingTask,
     ReviewsPlanned,
-    TaskId,
     TaskKind,
 )
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef
-from agent_skills_mcp.atlas.review import Judgment, judging_line
+from agent_skills_mcp.atlas.render import bracketed
+from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasProgress,
@@ -76,14 +78,19 @@ def parse_system_key(value: object) -> SystemRef:
 AbsolutePath = Annotated[Path, AfterValidator(parse_atlas_dir)]
 AgentName = Annotated[Slug, AfterValidator(make_slug), Field(description="Your agent name, such as atlas-extractor.")]
 ModelName = Annotated[Text, Field(description="The model you run on, such as haiku.")]
-SubmittedTaskId = Annotated[TaskId, Field(description="The task id that atlas_claim_task printed.")]
+SubmittedTaskId = Annotated[LeaseId, Field(description="The task id that your atlas_claim_task call printed.")]
 
 
-def refused(problems: tuple[str, ...]) -> ToolResult:
-    return ToolResult(content="Refused:\n" + "\n".join(f"- {problem}" for problem in problems), is_error=True)
+def problem_lines(problems: Sequence[str], limit: int) -> list[str]:
+    more = [f"- ({len(problems) - limit} more problems)"] if len(problems) > limit else []
+    return [*(f"- {problem}" for problem in problems[:limit]), *more]
 
 
-def refusal_result(outcome: Refusal | WrongTask) -> ToolResult:
+def refused(problems: Sequence[str], limit: int) -> ToolResult:
+    return ToolResult(content="\n".join(("Refused:", *problem_lines(problems, limit))), is_error=True)
+
+
+def refusal_result(outcome: Refusal | WrongTask | EndedLease, limit: int) -> ToolResult:
     match outcome:
         case Refusal(problems=problems, attempts_left=0):
             head = "Refused, and the task failed. Go to the next task."
@@ -91,51 +98,88 @@ def refusal_result(outcome: Refusal | WrongTask) -> ToolResult:
             head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
         case WrongTask():
             return ToolResult(content=wrong_task_text(outcome), is_error=True)
+        case EndedLease(lease=lease):
+            return ToolResult(
+                content=f"Task {lease} is no longer yours: its lease ended and another worker claimed it. "
+                "Claim the next task.",
+                is_error=True,
+            )
         case _:
             assert_never(outcome)
-    return ToolResult(content="\n".join((head, *(f"- {problem}" for problem in problems))), is_error=True)
+    return ToolResult(content="\n".join((head, *problem_lines(problems, limit))), is_error=True)
 
 
 def wrong_task_text(wrong: WrongTask) -> str:
     match wrong.task:
         case None:
-            return f"No task {wrong.task_id}."
+            return f"No task {wrong.lease}."
         case PendingTask():
-            return f"Task {wrong.task_id} is not claimed. Call atlas_claim_task."
+            return f"Task {wrong.lease} is not claimed. Call atlas_claim_task."
         case ClaimedTask():
-            return f"Task {wrong.task_id} waits for findings, not judgments."
+            return f"Task {wrong.lease} waits for findings, not judgments."
         case JudgingTask():
-            return f"Task {wrong.task_id} waits for judgments of its listed claims."
+            return f"Task {wrong.lease} waits for judgments of its listed claims."
         case DoneTask():
-            return f"Task {wrong.task_id} is done."
+            return f"Task {wrong.lease} is done."
         case FailedTask():
-            return f"Task {wrong.task_id} failed."
+            return f"Task {wrong.lease} failed."
         case _:
             assert_never(wrong.task)
 
 
+def dataset_line(dataset: NamedDataset) -> str:
+    """A field is shown by its name only: its key is the dataset's path with the name added."""
+    prefix = f"field:{dataset.key.removeprefix('dataset:')}/"
+    names = ", ".join(field.removeprefix(prefix) for field in dataset.fields)
+    return f"{dataset.key} fields {names}" if names else dataset.key
+
+
 def assignment_text(assignment: Assignment) -> str:
-    unit = assignment.task.unit
-    numbered = (f"{number}: {line}" for number, line in enumerate(unit.lines, start=unit.first_line))
-    declared = (f"declared: {' '.join(assignment.declared)}",) if assignment.declared else ()
-    return "\n".join((f"task {assignment.task.id}: {unit.document}", *numbered, *declared))
+    task = assignment.task
+    unit = task.unit
+    about = "" if task.about == unit.document else f" about {task.about}"
+    return "\n".join(
+        (
+            f"task {task.lease}: {unit.document}{about}",
+            *(f"{number}: {line}" for number, line in enumerate(unit.lines, start=unit.first_line)),
+            *((f"declared: {' '.join(assignment.declared)}",) if assignment.declared else ()),
+            *(
+                line
+                for dataset in assignment.datasets
+                for line in (
+                    dataset_line(dataset),
+                    *(f"  {rule.rule} {rule.status}{bracketed(rule.expression)}" for rule in dataset.rules),
+                )
+            ),
+            *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
+        )
+    )
 
 
-def progress_text(progress: AtlasProgress) -> str:
+def progress_text(progress: AtlasProgress, limit: int) -> str:
     by_kind = {
         kind: ", ".join(f"{count.state} {count.count}" for count in progress.tasks.counts if count.kind is kind)
         for kind in TaskKind
     }
     claims = ", ".join(f"{state} {progress.claims[state]}" for state in State)
-    failed = (
-        f"failed task {task.id} {task.kind} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}: "
-        + "; ".join(task.problems)
-        for task in progress.tasks.failed
+    failed = progress.tasks.failed
+    failed_lines = (
+        f"failed {task.kind} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}: "
+        + "; ".join(task.problems[:1])
+        + (f" (and {len(task.problems) - 1} more problems)" if len(task.problems) > 1 else "")
+        for task in failed[:limit]
     )
-    return "\n".join((*(f"{kind}: {text or 'none'}" for kind, text in by_kind.items()), f"claims: {claims}", *failed))
+    more = (f"({len(failed) - limit} more failed tasks)",) if len(failed) > limit else ()
+    return "\n".join(
+        (
+            *(f"{kind}: {text or 'none'}" for kind, text in by_kind.items()),
+            f"claims: {claims}",
+            *failed_lines,
+            *more,
+        )
+    )
 
 
-@plain_tool
 def atlas_declare(
     atlas_dir: AtlasDir,
     statements: Annotated[
@@ -162,7 +206,7 @@ def atlas_declare(
         case Accepted(claims=claims):
             return ToolResult(content=f"Recorded {len(claims)} claims.")
         case Refused(problems=problems):
-            return refused(problems)
+            return refused(problems, settings.atlas.listed_problems)
         case _:
             assert_never(result)
 
@@ -178,22 +222,25 @@ def atlas_import_catalog(
     `kind` is `dataset` (system, path, optional description and definition, the SQL of a view), `field` (system,
     path of its dataset, field, optional data_type and description), `foreign_key` (system, path, fields,
     target_path, target_fields, columns in key order) or `routine` (system, path, optional description and
-    definition, its source). `system` is the system's slug, `path` lists the names from the system down to the
+    definition, its source). `system` is the system's bare name, `path` lists the names from the system down to the
     dataset or routine, such as database, schema and table, and an empty text must be null.
-    Returns the counts of new claims, definitions and planned extract tasks, or the bad lines.
+    A new import of the system makes the claims of the earlier one stale where they differ.
+    Returns the counts of new claims, definitions, definitions gone since the last import and planned extract
+    tasks, or the bad lines.
     """
     try:
-        content = rows_file.read_text(encoding="utf-8")
+        content = rows_file.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
         return ToolResult(content=f"Could not read {rows_file}: {error}", is_error=True)
     result = AtlasService(atlas_dir, settings.atlas).import_catalog(content, datetime.now(UTC))
     match result:
-        case CatalogImported(claims=claims, definitions=definitions, new_tasks=new_tasks):
+        case CatalogImported(claims=claims, definitions=definitions, gone=gone, new_tasks=new_tasks):
             return ToolResult(
-                content=f"Imported {claims} new claims and {definitions} definitions. Planned {new_tasks} extract tasks."
+                content=f"Imported {claims} new claims and {definitions} definitions. {gone} definitions are gone. "
+                f"Planned {new_tasks} extract tasks."
             )
         case Refused(problems=problems):
-            return refused(problems)
+            return refused(problems, settings.atlas.listed_problems)
         case _:
             assert_never(result)
 
@@ -216,20 +263,23 @@ def atlas_add_sources(
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """
-    Plan extract tasks for the text files below the root that match a pattern. Returns the counts of files, of
-    skipped files that are not text, and of new tasks.
+    Plan extract tasks for the text files below the root that match a pattern. Call it again after files change:
+    the claims on a changed file become stale, and so do the claims on a file that an earlier call found with one
+    of the same patterns and that is gone. Returns the counts of files, of skipped files that are not text, of
+    gone files, and of new tasks.
     """
     try:
-        result = AtlasService(atlas_dir, settings.atlas).add_sources(home, root, patterns)
+        result = AtlasService(atlas_dir, settings.atlas).add_sources(home, root, patterns, datetime.now(UTC))
     except OSError as error:
         return ToolResult(content=f"Could not read the sources: {error}", is_error=True)
     match result:
-        case SourcesAdded(files=files, not_text=not_text, new_tasks=new_tasks):
+        case SourcesAdded(files=files, not_text=not_text, gone=gone, new_tasks=new_tasks):
             return ToolResult(
-                content=f"Read {files} files and skipped {not_text} that are not text. Planned {new_tasks} extract tasks."
+                content=f"Read {files} files and skipped {not_text} that are not text. {gone} files are gone. "
+                f"Planned {new_tasks} extract tasks."
             )
         case Refused(problems=problems):
-            return refused(problems)
+            return refused(problems, settings.atlas.listed_problems)
         case _:
             assert_never(result)
 
@@ -245,15 +295,19 @@ def atlas_add_datasets(
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """
-    Plan one extract task for each dataset of the system, on a rendering of the dataset and its fields as the atlas
-    knows them. Returns the counts of datasets and new tasks.
+    Plan one extract task for each dataset of the system, on a rendering of what the atlas knows of the dataset:
+    its names and descriptions, the processes that write it, its sources, the rules in force and its fields.
+    The claims on an earlier rendering that differs become stale. Returns the counts of datasets, of datasets
+    gone since the last call, and of new tasks.
     """
-    result = AtlasService(atlas_dir, settings.atlas).add_datasets(system)
+    result = AtlasService(atlas_dir, settings.atlas).add_datasets(system, datetime.now(UTC))
     match result:
-        case DatasetsAdded(datasets=datasets, new_tasks=new_tasks):
-            return ToolResult(content=f"Rendered {datasets} datasets. Planned {new_tasks} extract tasks.")
+        case DatasetsAdded(datasets=datasets, gone=gone, new_tasks=new_tasks):
+            return ToolResult(
+                content=f"Rendered {datasets} datasets. {gone} datasets are gone. Planned {new_tasks} extract tasks."
+            )
         case Refused(problems=problems):
-            return refused(problems)
+            return refused(problems, settings.atlas.listed_problems)
         case _:
             assert_never(result)
 
@@ -261,8 +315,8 @@ def atlas_add_datasets(
 @plain_tool
 def atlas_plan_reviews(atlas_dir: AtlasDir, settings: ServerSettings = GetServerSettingsDep) -> ToolResult:
     """
-    Plan a review task for each unit whose lines unverified claims of agents or people cite. Returns the count of
-    new tasks.
+    Plan a review task for each unit whose lines unverified claims of agents or people cite. A unit is reviewed
+    once, so the claims that its verifier adds stay unverified. Returns the count of new tasks.
     """
     planned: ReviewsPlanned = AtlasService(atlas_dir, settings.atlas).plan_reviews()
     unknown = f" {planned.unknown_units} cited passages have no unit in the ledger." if planned.unknown_units else ""
@@ -271,8 +325,10 @@ def atlas_plan_reviews(atlas_dir: AtlasDir, settings: ServerSettings = GetServer
 
 @plain_tool
 def atlas_progress(atlas_dir: AtlasDir, settings: ServerSettings = GetServerSettingsDep) -> ToolResult:
-    """Return the task counts by kind and state, each failed task with its last problems, and claim counts by state."""
-    return ToolResult(content=progress_text(AtlasService(atlas_dir, settings.atlas).progress()))
+    """Return the task counts by kind and state, the failed tasks with their last problems, and claim counts by state."""
+    return ToolResult(
+        content=progress_text(AtlasService(atlas_dir, settings.atlas).progress(), settings.atlas.listed_problems)
+    )
 
 
 @plain_tool
@@ -284,8 +340,10 @@ def atlas_claim_task(
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """
-    Claim the next task of the kind. Returns the task id, the document, the unit as numbered lines, and the keys of
-    the declared systems, codebases and concepts, or says that no task remains.
+    Claim the next task of the kind. You never get the review of a unit that you extracted. Returns the task id,
+    the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
+    mention: a line of keys, then each dataset that the unit names with the names of its fields there and the rules
+    in force for it. Or says that no task remains.
     """
     assignment = AtlasService(atlas_dir, settings.atlas).claim_task(
         kind, Agent(kind="agent", name=agent, model=model), datetime.now(UTC)
@@ -298,7 +356,7 @@ def atlas_claim_task(
 class SubmissionTool(FunctionTool):
     """
     A submission whose arguments do not parse never reaches the function. This tool still answers with one short
-    line per problem, and the refusal costs an attempt on the task when the task id parses.
+    line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
     """
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
@@ -317,13 +375,14 @@ class SubmissionTool(FunctionTool):
 def refuse_arguments(
     arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings
 ) -> ToolResult:
+    limit = settings.atlas.listed_problems
     try:
         atlas_dir = TypeAdapter(AtlasDir).validate_python(arguments.get("atlas_dir"))
-        task_id = TypeAdapter(TaskId).validate_python(arguments.get("task_id"))
+        lease = TypeAdapter(LeaseId).validate_python(arguments.get("task_id"))
     except PydanticValidationError:
-        # The problems already name the bad atlas_dir or task_id, so no task can take the attempt.
-        return refused(problems)
-    return refusal_result(AtlasService(atlas_dir, settings.atlas).refuse(task_id, problems))
+        # The problems already name the bad atlas_dir or task_id, or the tool takes no task.
+        return refused(problems, limit)
+    return refusal_result(AtlasService(atlas_dir, settings.atlas).refuse(lease, problems), limit)
 
 
 def atlas_submit_findings(
@@ -336,8 +395,9 @@ def atlas_submit_findings(
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """
-    Submit findings for a claimed task. Returns the count of accepted claims, or the problems to correct; for a
-    review task, the claims that the findings did not reproduce, which then need judgments.
+    Submit findings for a claimed task. Returns the count of accepted claims, or the problems to correct. For a
+    review task, the claims that the findings did not reproduce, which then need judgments, and your new claims
+    with their ids. Refused if your lease ended and another worker claimed the task.
     """
     outcome = AtlasService(atlas_dir, settings.atlas).submit_findings(task_id, findings, datetime.now(UTC))
     match outcome:
@@ -347,10 +407,18 @@ def atlas_submit_findings(
             head = f"Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
             if not comparison.to_judge:
                 return ToolResult(content=f"{head} Task done.")
-            lines = (judging_line(claim) for claim in comparison.to_judge)
-            return ToolResult(content="\n".join((f"{head} Judge each claim below:", *lines)))
-        case Refusal() | WrongTask():
-            return refusal_result(outcome)
+            new = (
+                ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
+                if comparison.new_claims
+                else ()
+            )
+            return ToolResult(
+                content="\n".join(
+                    (f"{head} Judge each claim below:", *(judging_line(claim) for claim in comparison.to_judge), *new)
+                )
+            )
+        case Refusal() | WrongTask() | EndedLease():
+            return refusal_result(outcome, settings.atlas.listed_problems)
         case _:
             assert_never(outcome)
 
@@ -363,19 +431,46 @@ def atlas_submit_judgments(
     ],
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
-    """Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems."""
+    """
+    Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems.
+    Refused if your lease ended and another worker claimed the task.
+    """
     outcome = AtlasService(atlas_dir, settings.atlas).submit_judgments(task_id, judgments, datetime.now(UTC))
     match outcome:
         case JudgmentsRecorded(verdicts=verdicts):
             return ToolResult(content=f"Recorded {verdicts} verdicts. Task done.")
-        case Refusal() | WrongTask():
-            return refusal_result(outcome)
+        case Refusal() | WrongTask() | EndedLease():
+            return refusal_result(outcome, settings.atlas.listed_problems)
         case _:
             assert_never(outcome)
 
 
+def atlas_record_verdicts(
+    atlas_dir: AtlasDir,
+    judgments: Annotated[list[Judgment], Field(min_length=1, description="One judgment for each decided claim.")],
+    person: Annotated[
+        Slug, AfterValidator(make_slug), Field(description="The bare name of the person who decided, such as jane-doe.")
+    ],
+    settings: ServerSettings = GetServerSettingsDep,
+) -> ToolResult:
+    """
+    Record a person's decisions on claims of the atlas, such as contested ones. Any claim id is accepted, and a
+    replacement may be any claim of the atlas. Returns the count of verdicts, or the problems.
+    """
+    result = AtlasService(atlas_dir, settings.atlas).record_verdicts(
+        judgments, Person(kind="person", name=person), datetime.now(UTC)
+    )
+    match result:
+        case Judged(verdicts=verdicts):
+            return ToolResult(content=f"Recorded {len(verdicts)} verdicts.")
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case _:
+            assert_never(result)
+
+
 ATLAS_BUILD_TOOLS: list[Tool] = [
-    atlas_declare,
+    SubmissionTool.from_function(atlas_declare),
     atlas_import_catalog,
     atlas_add_sources,
     atlas_add_datasets,
@@ -384,4 +479,5 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_claim_task,
     SubmissionTool.from_function(atlas_submit_findings),
     SubmissionTool.from_function(atlas_submit_judgments),
+    SubmissionTool.from_function(atlas_record_verdicts),
 ]

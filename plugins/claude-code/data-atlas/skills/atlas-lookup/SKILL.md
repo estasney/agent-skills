@@ -23,7 +23,7 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
    2. A claim from an extractor: use it, and say that it is unverified.
    3. A claim reported by a person: use it, and name who reported it.
 3. contested: verifiers disagree on the claim. Show the claim with its citation and say that it is contested.
-4. stale: it cites a revision of its document that is no longer the latest. Say so.
+4. stale: the source changed after the claim was made. Say so.
 5. rejected: never use it.
 
 ## Steps

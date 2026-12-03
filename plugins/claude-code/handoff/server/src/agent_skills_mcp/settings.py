@@ -32,7 +32,10 @@ class ToolGroup(StrEnum):
 
 
 class AtlasSettings(Model):
-    """How the build tools of a data atlas cut sources into tasks and how long a worker may hold one."""
+    """
+    How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, and how long
+    the lists in their results may be.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -41,6 +44,10 @@ class AtlasSettings(Model):
         default=timedelta(minutes=30), description="How long a worker holds a task before another can claim it."
     )
     max_attempts: PositiveInt = Field(default=3, description="Refused submissions after which a task fails.")
+    listed_keys: PositiveInt = Field(
+        default=40, description="The most keys of declared things that the result of a task claim lists."
+    )
+    listed_problems: PositiveInt = Field(default=20, description="The most problems that a refusal lists.")
 
 
 class ServerSettings(BaseSettings):

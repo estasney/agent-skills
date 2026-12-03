@@ -1,15 +1,18 @@
 import json
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from mcp.types import TextContent
 from pydantic import TypeAdapter
 
 from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
+from agent_skills_mcp.atlas.units import numbered_lines
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run
 
@@ -61,7 +64,12 @@ def refusal(call_tool: ToolCaller, name: str, arguments: Mapping[str, object]) -
 
 
 def jsonl(path: Path) -> list[str]:
-    return path.read_text(encoding="utf-8").splitlines()
+    return numbered_lines(path.read_text(encoding="utf-8"))
+
+
+def task_id_of(claimed: str) -> int:
+    """The id in the first line of a claim-task result, which starts with `task <id>:`."""
+    return int(claimed.removeprefix("task ").split(":", 1)[0])
 
 
 def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -112,41 +120,46 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     )
     planned = call_tool("atlas_plan_reviews", base)
     review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+    review_id = task_id_of(review)
     to_judge = call_tool(
-        "atlas_submit_findings", {**base, "task_id": 3, "findings": [finding(identity(), 1, "select id")]}
+        "atlas_submit_findings", {**base, "task_id": review_id, "findings": [finding(identity(), 1, "select id")]}
     )
-    filter_id = to_judge.splitlines()[1].split(":")[0]
+    filter_id = numbered_lines(to_judge)[1].split(":")[0]
     judged = call_tool(
         "atlas_submit_judgments",
-        {**base, "task_id": 3, "judgments": [{"outcome": "upheld", "claim": filter_id, "method": "stated"}]},
+        {**base, "task_id": review_id, "judgments": [{"outcome": "upheld", "claim": filter_id, "method": "stated"}]},
     )
     progress = call_tool("atlas_progress", base)
 
     assert declared == "Recorded 2 claims."
-    assert imported == "Imported 5 new claims and 1 definitions. Planned 1 extract tasks."
-    assert added == "Read 1 files and skipped 0 that are not text. Planned 1 extract tasks."
+    assert imported == "Imported 5 new claims and 1 definitions. 0 definitions are gone. Planned 1 extract tasks."
+    assert added == "Read 1 files and skipped 0 that are not text. 0 files are gone. Planned 1 extract tasks."
     assert extract == (
-        "task 1: catalog/shop/definitions/dataset/crm/active_customer.sql\n"
+        "task 1: catalog/shop/definitions/dataset/crm/active_customer.sql about dataset:shop/crm/active_customer\n"
         "1: select id\n"
         "2: from crm.customer\n"
         "3: where deleted_at is null\n"
-        "declared: codebase:etl system:shop"
+        "declared: codebase:etl system:shop\n"
+        "dataset:shop/crm/customer fields deleted_at, id"
     )
-    assert unparsed.splitlines() == [
+    assert numbered_lines(unparsed) == [
         "Refused. Correct each problem and submit again. Attempts left: 2.",
         "- findings.0.statement.derivation.transformation: Input should be 'identity', 'transformation', "
         "'aggregation', 'join', 'group_by', 'filter', 'sort', 'window' or 'conditional'",
     ]
     assert accepted == "Accepted 2 claims. Task done."
     assert planned == "Planned 1 review tasks."
-    assert review.startswith("task 3: catalog/shop/definitions/dataset/crm/active_customer.sql\n1: select id\n")
-    assert to_judge.splitlines() == [
+    assert review.startswith(
+        f"task {review_id}: catalog/shop/definitions/dataset/crm/active_customer.sql about "
+        "dataset:shop/crm/active_customer\n1: select id\n"
+    )
+    assert numbered_lines(to_judge) == [
         "Upheld 1 claims and added 0. Judge each claim below:",
         f"{filter_id}: dataset:shop/crm/active_customer <- field:shop/crm/customer/deleted_at (filter) | "
         "L3-L3 'deleted_at is null'",
     ]
     assert judged == "Recorded 1 verdicts. Task done."
-    assert progress.splitlines() == [
+    assert numbered_lines(progress) == [
         "extract: done 1, pending 1",
         "review: done 1",
         "claims: unverified 7, upheld 2, rejected 0, contested 0, stale 0",
@@ -163,7 +176,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         ("upheld", extracted[0].id),
         ("upheld", filter_id),
     ]
-    assert not (atlas / "claims/atlas-verifier.jsonl").read_text(encoding="utf-8")
+    assert not (atlas / "claims/atlas-verifier.jsonl").exists()
 
 
 def test_unparsed_submission_without_a_task_lists_its_problems(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -176,7 +189,7 @@ def test_unparsed_submission_without_a_task_lists_its_problems(tmp_path: Path, c
         call_tool, "atlas_submit_findings", {"atlas_dir": str(tmp_path), "task_id": "first", "findings": "none"}
     )
 
-    assert text.splitlines() == [
+    assert numbered_lines(text) == [
         "Refused:",
         "- task_id: Input should be a valid integer, unable to parse string as an integer",
         "- findings: Input should be a valid list",
@@ -230,3 +243,132 @@ def test_submission_schemas_reach_the_agent(data_dir: Path) -> None:
     assert '"first_line"' in findings
     assert '"source_unavailable"' in findings
     assert '"wrong_detail"' in json.dumps(listed["atlas_submit_judgments"])
+
+
+def declared_and_imported(atlas: Path, rows: Path, call_tool: ToolCaller) -> None:
+    rows.write_text(shop_rows(), encoding="utf-8")
+    call_tool(
+        "atlas_declare",
+        {
+            "atlas_dir": str(atlas),
+            "statements": [{"kind": "system", "ref": system("shop")}],
+            "origin": "the user",
+            "content": "shop is our web shop database.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+    call_tool("atlas_import_catalog", {"atlas_dir": str(atlas), "rows_file": str(rows)})
+
+
+def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an extraction of the view's SQL with the filter only, and a claimed review.
+    Act: the verifier states the identity alone, then a person upholds the filter claim.
+    Assert: the review result lists the filter claim to judge and the verifier's new claim with its id, and the
+    person's verdict is recorded.
+    """
+    atlas = tmp_path / "atlas"
+    base = {"atlas_dir": str(atlas)}
+    declared_and_imported(atlas, tmp_path / "shop.jsonl", call_tool)
+    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    call_tool(
+        "atlas_submit_findings",
+        {**base, "task_id": task_id_of(extract), "findings": [finding(soft_delete_filter(), 3, "deleted_at is null")]},
+    )
+    call_tool("atlas_plan_reviews", base)
+    review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+
+    reviewed = numbered_lines(
+        call_tool(
+            "atlas_submit_findings",
+            {**base, "task_id": task_id_of(review), "findings": [finding(identity(), 1, "select id")]},
+        )
+    )
+    filter_id = reviewed[1].split(":")[0]
+    decided = call_tool(
+        "atlas_record_verdicts",
+        {**base, "judgments": [{"outcome": "upheld", "claim": filter_id, "method": "stated"}], "person": "jane-doe"},
+    )
+
+    assert reviewed[0] == "Upheld 0 claims and added 1. Judge each claim below:"
+    assert reviewed[2] == "Your new claims:"
+    assert reviewed[3].endswith(": field:shop/crm/active_customer/id <- field:shop/crm/customer/id (identity)")
+    assert len(reviewed) == 4
+    assert decided == "Recorded 1 verdicts."
+    assert len(jsonl(atlas / "verdicts/jane-doe.jsonl")) == 1
+
+
+def test_submission_under_an_ended_lease_is_refused(tmp_path: Path, data_dir: Path) -> None:
+    """
+    Arrange: a server whose lease ends at once, and a task that worker A claimed and then worker B claimed.
+    Act: A submits findings.
+    Assert: the answer says that the task is no longer A's.
+    """
+    atlas = tmp_path / "atlas"
+    settings = ServerSettings(
+        data_dir=data_dir,
+        vexicon_requirement="vexicon[mcp]==0.0.0",
+        atlas=AtlasSettings(lease=timedelta(0)),
+    )
+
+    async def calls() -> str:
+        async with Client(build_server(settings)) as client:
+
+            async def text(name: str, arguments: dict[str, object]) -> str:
+                result = await client.call_tool(name, arguments, raise_on_error=False)
+                match result.content[0]:
+                    case TextContent(text=content):
+                        return content
+                    case other:
+                        raise TypeError(f"expected text content, got {type(other).__name__}")
+
+            base: dict[str, object] = {"atlas_dir": str(atlas)}
+            rows = tmp_path / "shop.jsonl"
+            rows.write_text(shop_rows(), encoding="utf-8")
+            await text(
+                "atlas_declare",
+                {
+                    **base,
+                    "statements": [{"kind": "system", "ref": system("shop")}],
+                    "origin": "the user",
+                    "content": "shop is our web shop database.",
+                    "agent": "claude",
+                    "model": "opus",
+                },
+            )
+            await text("atlas_import_catalog", {**base, "rows_file": str(rows)})
+            first = await text("atlas_claim_task", {**base, "kind": "extract", "agent": "worker-a", "model": "haiku"})
+            await text("atlas_claim_task", {**base, "kind": "extract", "agent": "worker-b", "model": "haiku"})
+            return await text("atlas_submit_findings", {**base, "task_id": task_id_of(first), "findings": []})
+
+    answer = run(calls())
+
+    assert answer == "Task 1 is no longer yours: its lease ended and another worker claimed it. Claim the next task."
+
+
+def test_problem_list_is_bounded(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an empty atlas directory.
+    Act: declare names of 25 systems that the atlas does not declare.
+    Assert: the refusal lists 20 problems and counts the 5 it leaves out.
+    """
+    statements = [{"kind": "name", "subject": system(f"s{number:02}"), "name": f"S{number}"} for number in range(25)]
+
+    text = refusal(
+        call_tool,
+        "atlas_declare",
+        {
+            "atlas_dir": str(tmp_path),
+            "statements": statements,
+            "origin": "the user",
+            "content": "These are our systems.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+
+    lines = numbered_lines(text)
+    assert lines[0] == "Refused:"
+    assert len(lines) == 22
+    assert lines[-1] == "- (5 more problems)"

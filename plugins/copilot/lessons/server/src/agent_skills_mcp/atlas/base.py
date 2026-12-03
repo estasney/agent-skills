@@ -16,7 +16,7 @@ class AtlasRecord(Model):
 
 def parse_slug(value: str) -> Slug:
     if re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", value) is None:
-        raise ValueError("must be lowercase words joined by '-'")
+        raise ValueError("must be a bare name of lowercase words joined by '-', without a prefix such as 'system:'")
     return Slug(value)
 
 

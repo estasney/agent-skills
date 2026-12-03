@@ -5,8 +5,11 @@ An agent that reads these results pays for each token, so a result has one line 
 result that is longer than its bound is cut with a line that says how to ask a narrower question.
 """
 
+import re
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -15,6 +18,7 @@ from typing import Annotated, assert_never
 from fastmcp.tools import Tool, ToolResult
 from pydantic import Field
 
+from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.index import (
     Found,
     State,
@@ -23,6 +27,7 @@ from agent_skills_mcp.atlas.index import (
     contents_of,
     downstream_of,
     find_things,
+    index_schema,
     index_tables,
     query_read_only,
     rules_in_force,
@@ -39,9 +44,32 @@ from agent_skills_mcp.atlas.refs import (
     SystemRef,
     key_of,
 )
-from agent_skills_mcp.atlas.render import claim_line, labelled, query_lines, schema_lines
-from agent_skills_mcp.atlas.statements import Derivation, Gap, Missing, declared_by
+from agent_skills_mcp.atlas.render import bracketed, cite, describe, labelled, query_lines, schema_lines
+from agent_skills_mcp.atlas.statements import (
+    Access,
+    AccessMode,
+    AnyStatement,
+    CodebaseDeclaration,
+    ConceptDeclaration,
+    ConceptRelation,
+    DatasetDeclaration,
+    Derivation,
+    Description,
+    FieldDeclaration,
+    Formula,
+    Gap,
+    Meaning,
+    Missing,
+    Name,
+    ProcessDeclaration,
+    Relationship,
+    RuleDeclaration,
+    RuleScope,
+    SystemDeclaration,
+    declared_by,
+)
 from agent_skills_mcp.atlas.sync import synced_index
+from agent_skills_mcp.atlas.units import numbered_lines
 from agent_skills_mcp.models.atlas import AtlasDir
 from agent_skills_mcp.text_tools import plain_tool
 
@@ -70,12 +98,120 @@ class Step:
     hop: int
     found: Found
     reaches: Ref
+    by: ProcessRef | None
 
 
-def bounded(lines: Sequence[str], limit: int, narrow: str) -> list[str]:
+@dataclass(frozen=True)
+class Stated:
+    """One claim of a fact. `detail` is what this claim adds to the fact, such as the process of a derivation."""
+
+    found: Found
+    detail: str
+
+
+@dataclass(frozen=True)
+class Line:
+    """One line of a result: a fact with the claims that state it, or plain text if `stated` is empty."""
+
+    text: str
+    stated: tuple[Stated, ...]
+
+
+def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
+    """
+    Claims that differ only in the process or the expression of a derivation state one fact. The two parts are
+    printed once per claim, after the fact.
+    """
+    match statement:
+        case Derivation():
+            process = "" if statement.process is None else f"by {key_of(statement.process)}"
+            fact = f"{key_of(statement.target)} <- {key_of(statement.source)} ({statement.transformation.value})"
+            return fact, f"{process}{bracketed(statement.expression)}".strip()
+        case (
+            SystemDeclaration()
+            | CodebaseDeclaration()
+            | DatasetDeclaration()
+            | FieldDeclaration()
+            | ProcessDeclaration()
+            | ConceptDeclaration()
+            | RuleDeclaration()
+            | Name()
+            | Description()
+            | Access()
+            | Meaning()
+            | ConceptRelation()
+            | Relationship()
+            | RuleScope()
+            | Formula()
+            | Gap()
+        ):
+            return describe(statement), ""
+        case _:
+            assert_never(statement)
+
+
+def facts(found: Iterable[tuple[str, Found]]) -> list[Line]:
+    """One line per prefix and fact, in the order of the first claim of each, with every claim that states it."""
+    grouped: dict[str, list[Stated]] = {}
+    for prefix, item in found:
+        fact, detail = fact_and_detail(item.claim.statement)
+        grouped.setdefault(f"{prefix}{fact}", []).append(Stated(found=item, detail=detail))
+    return [Line(text=text, stated=tuple(stated)) for text, stated in grouped.items()]
+
+
+def plain(texts: Iterable[str]) -> list[Line]:
+    return [Line(text=text, stated=()) for text in texts]
+
+
+def bounded(lines: Sequence[Line], limit: int, narrow: str) -> list[Line]:
     if len(lines) <= limit:
         return list(lines)
-    return [*lines[:limit], f"({len(lines) - limit} more lines cut. {narrow})"]
+    return [*lines[:limit], Line(text=f"({len(lines) - limit} more lines cut. {narrow})", stated=())]
+
+
+def rendered(lines: Sequence[Line]) -> str:
+    """
+    Each fact, then its claims as `id state, detail, citation`, separated by semicolons. The first citation of a
+    document gives its revision and later ones leave it out, unless the result cites the document at two
+    revisions.
+    """
+    revisions: defaultdict[str, set[str]] = defaultdict(set)
+    for line in lines:
+        for stated in line.stated:
+            match stated.found.claim.evidence:
+                case Passage(document=document, revision=revision):
+                    revisions[document].add(revision)
+                case Report():
+                    pass
+                case _:
+                    assert_never(stated.found.claim.evidence)
+    shown: set[str] = set()
+
+    def citation(claim: Claim) -> str:
+        match claim.evidence:
+            case Passage() as passage if passage.document in shown and len(revisions[passage.document]) == 1:
+                return f"{passage.document}#L{passage.first_line}-L{passage.last_line}"
+            case Passage() as passage:
+                shown.add(passage.document)
+                return cite(claim)
+            case Report():
+                return cite(claim)
+            case _:
+                assert_never(claim.evidence)
+
+    def claims(stated: tuple[Stated, ...]) -> str:
+        return "; ".join(
+            ", ".join(
+                [
+                    f"{item.found.claim.id} {item.found.state}",
+                    *([item.detail] if item.detail else []),
+                    citation(item.found.claim),
+                ]
+            )
+            for item in stated
+        )
+
+    return "\n".join(line.text if not line.stated else f"{line.text} | {claims(line.stated)}" for line in lines)
 
 
 def live_claims_about(index: sqlite3.Connection, key: str) -> list[Found]:
@@ -155,7 +291,7 @@ def trace(start: Ref, derivations: list[tuple[Found, Derivation]], direction: Di
         frontier_next: list[Ref] = []
         for found, derivation in remaining:
             if any(continues(derivation, reached) for reached in frontier):
-                step = Step(hop=hop, found=found, reaches=far_end(derivation))
+                step = Step(hop=hop, found=found, reaches=far_end(derivation), by=derivation.process)
                 steps.append(step)
                 frontier_next.append(step.reaches)
             else:
@@ -166,15 +302,91 @@ def trace(start: Ref, derivations: list[tuple[Found, Derivation]], direction: Di
     return steps
 
 
-def gaps_on(index: sqlite3.Connection, refs: list[Ref]) -> list[Found]:
-    """The gaps in force that say a derivation of a thing, or of the dataset of a field, is not known."""
-    keys = dict.fromkeys(key for ref in refs for key in sorted(with_container(ref)))
-    return [
-        found
-        for key in keys
-        for found in live_claims_about(index, key)
-        if isinstance(found.claim.statement, Gap) and found.claim.statement.missing is Missing.derivation
-    ]
+def stops_trace(statement: AnyStatement) -> bool:
+    """
+    A gap that says where a trace stops: the derivation of a dataset or field is not known, or a process reads
+    or writes data that the source does not show.
+    """
+    match statement:
+        case Gap(subject=ProcessRef(), missing=Missing.derivation | Missing.access):
+            return True
+        case Gap(subject=DatasetRef() | FieldRef(), missing=Missing.derivation):
+            return True
+        case (
+            Gap()
+            | SystemDeclaration()
+            | CodebaseDeclaration()
+            | DatasetDeclaration()
+            | FieldDeclaration()
+            | ProcessDeclaration()
+            | ConceptDeclaration()
+            | RuleDeclaration()
+            | Name()
+            | Description()
+            | Derivation()
+            | Access()
+            | Meaning()
+            | ConceptRelation()
+            | Relationship()
+            | RuleScope()
+            | Formula()
+        ):
+            return False
+        case _:
+            assert_never(statement)
+
+
+def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode: AccessMode) -> list[ProcessRef]:
+    """The processes that the claims say read or write, as `mode` says, one of the assets."""
+    processes: list[ProcessRef] = []
+    for item in found:
+        match item.claim.statement:
+            case Access(process=process, asset=asset, mode=access_mode):
+                if access_mode is mode and key_of(asset) in assets:
+                    processes.append(process)
+            case (
+                SystemDeclaration()
+                | CodebaseDeclaration()
+                | DatasetDeclaration()
+                | FieldDeclaration()
+                | ProcessDeclaration()
+                | ConceptDeclaration()
+                | RuleDeclaration()
+                | Name()
+                | Description()
+                | Derivation()
+                | Meaning()
+                | ConceptRelation()
+                | Relationship()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                pass
+            case _:
+                assert_never(item.claim.statement)
+    return processes
+
+
+def trace_gaps(index: sqlite3.Connection, steps: list[Step], reached: list[Ref], direction: Direction) -> list[Found]:
+    """
+    The gaps in force where the trace stops: on each thing it reached or the dataset of such a field, on each
+    process of its steps, and on each process that writes what it reached (upstream) or reads it (downstream).
+    """
+    match direction:
+        case Direction.upstream:
+            mode = AccessMode.write
+        case Direction.downstream:
+            mode = AccessMode.read
+        case _:
+            assert_never(direction)
+    assets = {key for ref in reached for key in with_container(ref)}
+    accessing = processes_with_access(
+        (found for key in sorted(assets) for found in live_claims_about(index, key)), assets, mode
+    )
+    processes = [*(step.by for step in steps if step.by is not None), *accessing]
+    keys = dict.fromkeys([*(key for ref in reached for key in sorted(with_container(ref))), *map(key_of, processes)])
+    return [found for key in keys for found in live_claims_about(index, key) if stops_trace(found.claim.statement)]
 
 
 def trace_lines(index: sqlite3.Connection, key: str, direction: Direction) -> ToolResult:
@@ -190,12 +402,12 @@ def trace_lines(index: sqlite3.Connection, key: str, direction: Direction) -> To
             assert_never(direction)
     steps = trace(start, as_derivations(found), direction)
     reached = [start, *(step.reaches for step in steps)]
-    step_lines = [f"step {step.hop}: {claim_line(step.found.claim, step.found.state)}" for step in steps]
-    gap_lines = [f"gap: {claim_line(gap.claim, gap.state)}" for gap in gaps_on(index, reached)]
+    step_lines = facts((f"step {step.hop}: ", step.found) for step in steps)
+    gap_lines = facts(("gap: ", gap) for gap in trace_gaps(index, steps, reached, direction))
     if not step_lines and not gap_lines:
         return ToolResult(content=f"The atlas holds no {direction} derivation and no gap for {key}.")
     return ToolResult(
-        content="\n".join(
+        content=rendered(
             [
                 *bounded(
                     step_lines,
@@ -206,6 +418,21 @@ def trace_lines(index: sqlite3.Connection, key: str, direction: Direction) -> To
             ]
         )
     )
+
+
+def table_notes(script: str) -> dict[str, str]:
+    """The comment right above each `create table` or `create view` of the index schema script, by table name."""
+    notes: dict[str, str] = {}
+    comment: list[str] = []
+    for line in numbered_lines(script):
+        if line.startswith("--"):
+            comment.append(line.removeprefix("--").strip())
+            continue
+        created = re.match(r"create (?:table|view) (\w+)", line)
+        if created is not None and comment:
+            notes[created[1]] = " ".join(comment)
+        comment = []
+    return notes
 
 
 def look_up(atlas_dir: Path, read: Callable[[sqlite3.Connection], ToolResult]) -> ToolResult:
@@ -235,7 +462,7 @@ def atlas_find(
         keys = find_things(index, text)
         if not keys:
             return ToolResult(content=f"No thing has a name that holds {text!r}. Try a shorter part or another name.")
-        return ToolResult(content="\n".join(bounded(keys, 50, "Give a longer part of the name.")))
+        return ToolResult(content=rendered(bounded(plain(keys), 50, "Give a longer part of the name.")))
 
     return look_up(atlas_dir, read)
 
@@ -244,29 +471,33 @@ def atlas_find(
 def atlas_about(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     """
     List every claim about the thing with this key: declaration, names, descriptions, meanings, accesses,
-    derivations, rule scopes and gaps. Returns one line per claim, `claim state: statement | citation`, then one
-    line per contained thing, such as each field of a dataset with its data type or each dataset of a system.
+    derivations, rule scopes and gaps. Returns one line per fact, `fact | claim state, citation`, with the claims
+    that state the same fact separated by semicolons, then `contains:` and one line per contained thing, such as
+    each field of a dataset with its data type or each dataset and process of a system. A document's revision is given at its first citation only.
     """
 
     def read(index: sqlite3.Connection) -> ToolResult:
         found = claims_about(index, key)
         if not found:
             return unknown_key(key)
-        claim_lines = [claim_line(item.claim, item.state) for item in found]
+        contained = [labelled(thing.key, thing.data_types, (), ()) for thing in contents_of(index, key)]
         contained_lines = [
-            f"contains {labelled(contained.key, contained.data_types, (), ())}" for contained in contents_of(index, key)
+            *plain(["contains:"] if contained else []),
+            *bounded(
+                plain(f"  {text}" for text in contained),
+                200,
+                f"Select from the thing table with atlas_query where container = '{key}' and a filter on name.",
+            ),
         ]
         return ToolResult(
-            content="\n".join(
+            content=rendered(
                 [
                     *bounded(
-                        claim_lines, 60, "Select from the claim and mention tables with atlas_query to filter by kind."
+                        facts(("", item) for item in found),
+                        60,
+                        "Select from the claim and mention tables with atlas_query to filter by kind.",
                     ),
-                    *bounded(
-                        contained_lines,
-                        200,
-                        f"Select from the thing table with atlas_query where container = '{key}' and a filter on name.",
-                    ),
+                    *contained_lines,
                 ]
             )
         )
@@ -278,8 +509,10 @@ def atlas_about(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
 def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     """
     Trace where the data of a dataset or field key comes from; a field also follows the derivations of its dataset.
-    Returns one line per derivation, `step N: claim state: target <- source (transformation) | citation`, nearest
-    step first, then each gap where the trace stops. identity is an unchanged copy or a rename, transformation and
+    Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
+    [expression], citation`, nearest step first, with the claims that state it separated by semicolons, then each gap
+    where the trace stops, on a thing it reached or on a process that does a step or writes what it reached.
+    A document's revision is given at its first citation only. identity is an unchanged copy or a rename, transformation and
     aggregation compute the value, and the other transformations only decide which rows or values pass.
     """
     return look_up(atlas_dir, lambda index: trace_lines(index, key, Direction.upstream))
@@ -289,8 +522,10 @@ def atlas_upstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
 def atlas_downstream(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     """
     Trace what is derived from a dataset or field key; a dataset includes its fields.
-    Returns one line per derivation, `step N: claim state: target <- source (transformation) | citation`, nearest
-    step first, then each gap on what it reaches. identity is an unchanged copy or a rename, transformation and
+    Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
+    [expression], citation`, nearest step first, with the claims that state it separated by semicolons, then each gap
+    on a thing it reaches or on a process that does a step or reads what it reaches. A document's revision is given
+    at its first citation only. identity is an unchanged copy or a rename, transformation and
     aggregation compute the value, and the other transformations only decide which rows or values pass.
     """
     return look_up(atlas_dir, lambda index: trace_lines(index, key, Direction.downstream))
@@ -301,27 +536,30 @@ def atlas_rules(atlas_dir: AtlasDir, key: ThingKey) -> ToolResult:
     """
     List the rules in force for the thing with this key, from its own scopes, its containers and the things its data
     comes from. Returns per rule a line with its status (required: a query must apply it; holds: the data already
-    satisfies it), then the claim that declares its expression, then the claims of the nearest scopes that decide.
+    satisfies it), then the declaration with its expression, then the nearest scopes that decide, each as
+    `fact | claim state, citation`. A document's revision is given at its first citation only.
     """
 
     def read(index: sqlite3.Connection) -> ToolResult:
         if declared_ref(index, key) is None:
             return unknown_key(key)
-        lines: list[str] = []
+        lines: list[Line] = []
         for in_force in rules_in_force(index, key):
-            declarations = [
-                found
+            declarations = facts(
+                ("  ", found)
                 for found in live_claims_about(index, in_force.rule)
                 if declared_by(found.claim.statement) is not None
-            ]
-            lines.append(f"{in_force.rule} {in_force.status}")
-            lines.extend(f"  {claim_line(found.claim, found.state)}" for found in declarations)
-            if not declarations:
-                lines.append("  no declaration in force")
-            lines.extend(f"  decided by {claim_line(found.claim, found.state)}" for found in in_force.decided_by)
+            )
+            lines.extend(
+                [
+                    *plain([f"{in_force.rule} {in_force.status}"]),
+                    *(declarations or plain(["  no declaration in force"])),
+                    *facts(("  decided by ", found) for found in in_force.decided_by),
+                ]
+            )
         if not lines:
             return ToolResult(content=f"No rule reaches {key}.")
-        return ToolResult(content="\n".join(bounded(lines, 60, "Ask for a field or a dataset instead of a system.")))
+        return ToolResult(content=rendered(bounded(lines, 60, "Ask for a field or a dataset instead of a system.")))
 
     return look_up(atlas_dir, read)
 
@@ -359,14 +597,24 @@ def atlas_query(
 
 @plain_tool
 def atlas_schema(atlas_dir: AtlasDir) -> ToolResult:
-    """List the tables of the atlas index with their columns, for atlas_query. Returns one line per table."""
+    """
+    List the tables of the atlas index with their columns, for atlas_query. Returns one line per table, followed by
+    an indented line that explains its columns where the schema does.
+    """
 
     def read(index: sqlite3.Connection) -> ToolResult:
+        notes = table_notes(index_schema()[0])
+        tables = index_tables(index)
+        lines: list[str] = []
+        for table, line in zip(tables, schema_lines(tables), strict=True):
+            lines.append(line)
+            if table.table in notes:
+                lines.append(f"  {notes[table.table]}")
         note = (
             "Tables other than claim, mention, reading, verdict and source_file hold only claims that are neither "
             "rejected nor stale. Join claim on claim.id = <table>.claim for the state and the citation."
         )
-        return ToolResult(content="\n".join([*schema_lines(index_tables(index)), note]))
+        return ToolResult(content="\n".join([*lines, note]))
 
     return look_up(atlas_dir, read)
 

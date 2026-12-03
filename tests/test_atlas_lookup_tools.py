@@ -7,7 +7,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from agent_skills_mcp.atlas.base import WriterName
-from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Reason, Rejected, Report, Script, Upheld
 from agent_skills_mcp.atlas.files import AtlasFiles
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
@@ -27,10 +27,15 @@ def reported(payload: Payload) -> Claim:
     )
 
 
+def revision() -> str:
+    """A revision as the atlas computes one: the start of a hash of the document's text."""
+    return "3f2a9c41d07be5a8"
+
+
 def read_in_code(payload: Payload, document: str, line: int, quote: str) -> Claim:
     return Claim.record(
         parse(payload),
-        Passage(kind="passage", document=document, revision="r1", first_line=line, last_line=line, quote=quote),
+        Passage(kind="passage", document=document, revision=revision(), first_line=line, last_line=line, quote=quote),
         Agent(kind="agent", name="reader", model="small"),
         recorded(),
     )
@@ -46,6 +51,15 @@ def load_job() -> Payload:
 
 def mart_job() -> Payload:
     return process(system("bi"), "jobs", "build_mart")
+
+
+def mart_job_named_by_its_file() -> Payload:
+    """The mart job under a second key, as a second extracting agent named it."""
+    return process(system("bi"), "build_mart")
+
+
+def scoring_job() -> Payload:
+    return process(system("dw"), "jobs", "score_customers")
 
 
 def declarations() -> list[Claim]:
@@ -75,6 +89,8 @@ def declarations() -> list[Claim]:
         *(reported({"kind": "field", "ref": ref, "data_type": "text"}) for ref in fields),
         reported({"kind": "process", "ref": load_job()}),
         reported({"kind": "process", "ref": mart_job()}),
+        reported({"kind": "process", "ref": mart_job_named_by_its_file()}),
+        reported({"kind": "process", "ref": scoring_job()}),
         reported({"kind": "concept", "ref": concept("customer"), "definition": "A party that buys from the company."}),
         reported(
             {
@@ -203,13 +219,36 @@ def company_claims() -> list[Claim]:
                 process=mart_job(),
             )
         ),
-        reported(
-            derivation(
-                field("bi", "marts", "customer_regions", "region_code"),
-                field("dw", "sales", "customers", "region"),
-                "identity",
-                process=mart_job(),
+        *(
+            read_in_code(
+                derivation(
+                    field("bi", "marts", "customer_regions", "region_code"),
+                    field("dw", "sales", "customers", "region"),
+                    "identity",
+                    process=job,
+                ),
+                "bi:jobs/build_mart.sql",
+                4,
+                "region as region_code",
             )
+            for job in (mart_job(), mart_job_named_by_its_file())
+        ),
+        read_in_code(
+            {
+                "kind": "access",
+                "process": scoring_job(),
+                "asset": field("dw", "sales", "customers", "lifetime_value"),
+                "mode": "write",
+            },
+            "dw:jobs/score_customers.py",
+            20,
+            "update sales.customers set lifetime_value = %s",
+        ),
+        read_in_code(
+            {"kind": "gap", "subject": scoring_job(), "missing": "derivation", "cause": "decided_at_run_time"},
+            "dw:jobs/score_customers.py",
+            18,
+            "query = build_query(config)",
         ),
         reported(
             derivation(
@@ -260,14 +299,14 @@ def atlas(tmp_path: Path) -> Path:
                 claim=rejected_input().id,
                 producer=verifier(),
                 recorded=recorded(),
-                reason="The job does not read the second upstream system.",
+                reason=Reason.wrong_thing,
             ),
             Upheld(
                 outcome="upheld",
                 claim=load_writes_customers().id,
                 producer=verifier(),
                 recorded=recorded(),
-                method="Read the job.",
+                method=Method.stated,
             ),
         ],
     )
@@ -279,12 +318,18 @@ def lines_with(text: str, part: str) -> list[str]:
 
 
 def steps(text: str) -> list[tuple[str, str]]:
-    """Each line `step N: claim state: statement | citation` as the step and the statement."""
+    """Each line `step N: fact | claims` as the step and the fact."""
     parsed: list[tuple[str, str]] = []
     for line in text.splitlines():
-        step, _, rest = line.split(": ", 2)
-        parsed.append((step, rest.rsplit(" | ", 1)[0]))
+        step, _, rest = line.partition(": ")
+        if step.startswith("step "):
+            parsed.append((step, rest.split(" | ", 1)[0]))
     return parsed
+
+
+def claims_of(line: str) -> list[str]:
+    """The claims of a line `fact | claim; claim`."""
+    return line.split(" | ", 1)[1].split("; ")
 
 
 def test_derived_column_is_traced_across_two_steps_and_two_systems(call_tool: ToolCaller, atlas: Path) -> None:
@@ -298,22 +343,28 @@ def test_derived_column_is_traced_across_two_steps_and_two_systems(call_tool: To
     text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/region_code"})
 
     assert sorted(steps(text)) == [
-        (
-            "step 1",
-            "field:bi/marts/customer_regions/region_code <- field:dw/sales/customers/region (identity) "
-            "by process:system:bi/jobs/build_mart",
-        ),
-        (
-            "step 2",
-            "dataset:dw/sales/customers <- field:crm/public/customer/deleted_at (filter) "
-            "by process:system:dw/jobs/load_customers [deleted_at is null]",
-        ),
-        (
-            "step 2",
-            "field:dw/sales/customers/region <- field:crm/public/customer/postal_code (transformation) "
-            "by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)]",
-        ),
+        ("step 1", "field:bi/marts/customer_regions/region_code <- field:dw/sales/customers/region (identity)"),
+        ("step 2", "dataset:dw/sales/customers <- field:crm/public/customer/deleted_at (filter)"),
+        ("step 2", "field:dw/sales/customers/region <- field:crm/public/customer/postal_code (transformation)"),
     ]
+
+
+def test_rename_stated_under_two_process_keys_is_one_line_with_one_revision(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a reporting column copied under a new name, stated by two claims on the same lines that name the job
+    by two different keys.
+    Act: trace the reporting column upstream.
+    Assert: the rename is one line with both claims, each with its process, and the revision of the cited document
+    is given at its first citation only.
+    """
+    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/region_code"})
+
+    (rename,) = lines_with(text, "<- field:dw/sales/customers/region (identity)")
+    assert [claim.split(", ", 1)[1] for claim in claims_of(rename)] == [
+        f"by process:system:bi/jobs/build_mart, bi:jobs/build_mart.sql@{revision()}#L4-L4",
+        "by process:system:bi/build_mart, bi:jobs/build_mart.sql#L4-L4",
+    ]
+    assert text.count(f"dw:jobs/load_customers.sql@{revision()}") == 1
 
 
 def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
@@ -322,15 +373,18 @@ def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
     """
     Arrange: a warehouse column computed from part of an upstream column, and a rejected claim of a second input.
     Act: trace the column upstream.
-    Assert: the input line shows the transformation, the expression, its state and the cited lines, and the
-    rejected input is absent.
+    Assert: the input line shows the transformation, the expression, its state and the cited lines, the revision of
+    the cited document is given once, and the rejected input is absent.
     """
     text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:dw/sales/customers/region"})
 
-    (computed,) = lines_with(text, "<- field:crm/public/customer/postal_code")
-    assert "(transformation) by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)]" in computed
-    assert " unverified: " in computed
-    assert computed.endswith("| dw:jobs/load_customers.sql@r1#L12-L12")
+    (computed,) = lines_with(text, "<- field:crm/public/customer/postal_code (transformation) | ")
+    (claim,) = claims_of(computed)
+    assert claim.split(" ", 1)[1] == (
+        "unverified, by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)], "
+        "dw:jobs/load_customers.sql#L12-L12"
+    )
+    assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
     assert "erp" not in text
 
 
@@ -342,10 +396,10 @@ def test_process_that_populates_a_table_is_among_the_claims_about_it(call_tool: 
     """
     text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
 
-    assert lines_with(text, "writes dataset:dw/sales/customers") == [
-        f"{load_writes_customers().id} upheld: process:system:dw/jobs/load_customers writes "
-        "dataset:dw/sales/customers | dw:jobs/load_customers.sql@r1#L1-L1"
-    ]
+    (writes,) = lines_with(text, "writes dataset:dw/sales/customers")
+    assert writes.startswith("process:system:dw/jobs/load_customers writes dataset:dw/sales/customers | ")
+    assert claims_of(writes) == [f"{load_writes_customers().id} upheld, dw:jobs/load_customers.sql#L1-L1"]
+    assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
 
 
 def test_renamed_copies_are_found_downstream_step_by_step(call_tool: ToolCaller, atlas: Path) -> None:
@@ -359,17 +413,9 @@ def test_renamed_copies_are_found_downstream_step_by_step(call_tool: ToolCaller,
     text = call_tool("atlas_downstream", {"atlas_dir": str(atlas), "key": "field:crm/public/customer/id"})
 
     assert sorted(steps(text)) == [
-        (
-            "step 1",
-            "field:dw/sales/customers/customer_key <- field:crm/public/customer/id (identity) "
-            "by process:system:dw/jobs/load_customers",
-        ),
+        ("step 1", "field:dw/sales/customers/customer_key <- field:crm/public/customer/id (identity)"),
         ("step 1", "field:dw/staging/customer_raw/id <- field:crm/public/customer/id (identity)"),
-        (
-            "step 2",
-            "field:bi/marts/customer_regions/customer_key <- field:dw/sales/customers/customer_key (identity) "
-            "by process:system:bi/jobs/build_mart",
-        ),
+        ("step 2", "field:bi/marts/customer_regions/customer_key <- field:dw/sales/customers/customer_key (identity)"),
     ]
 
 
@@ -383,9 +429,12 @@ def test_columns_with_one_meaning_under_different_names_are_found_by_the_concept
     """
     text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "concept:customer"})
 
-    assert [line.split(": ", 1)[1] for line in lines_with(text, " stores concept:customer")] == [
-        "field:crm/public/customer/id stores concept:customer (exact) | reported by the data team",
-        "field:erp/main/clients/client_no stores concept:customer (exact) | reported by the data team",
+    assert [
+        (line.split(" | ", 1)[0], [claim.split(", ", 1)[1] for claim in claims_of(line)])
+        for line in lines_with(text, " stores concept:customer")
+    ] == [
+        ("field:crm/public/customer/id stores concept:customer (exact)", ["reported by the data team"]),
+        ("field:erp/main/clients/client_no stores concept:customer (exact)", ["reported by the data team"]),
     ]
 
 
@@ -424,10 +473,10 @@ def test_soft_delete_rule_reaches_downstream_tables(
 
     lines = text.splitlines()
     assert lines[0] == f"rule:exclude-deleted-records {status}"
-    assert lines[1].endswith("[deleted_at is null] | reported by the data team")
+    assert lines[1].split(" | ")[0].endswith("[deleted_at is null]")
+    assert [claim.split(", ", 1)[1] for claim in claims_of(lines[1])] == ["reported by the data team"]
     assert len(lines) == 3
-    assert lines[2].startswith("  decided by c-")
-    assert decided_by in lines[2]
+    assert lines[2].startswith(f"  decided by rule:exclude-deleted-records {decided_by} | c-")
 
 
 def test_trace_that_stops_at_a_gap_shows_the_gap(call_tool: ToolCaller, atlas: Path) -> None:
@@ -445,6 +494,36 @@ def test_trace_that_stops_at_a_gap_shows_the_gap(call_tool: ToolCaller, atlas: P
         "field:dw/sales/customers/lifetime_value has no known derivation (decided_at_run_time)"
         in lines_with(text, "gap: ")[0]
     )
+
+
+def test_trace_that_ends_at_a_process_with_a_gap_shows_the_gap(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a reporting column computed from a warehouse column that a job writes, and a gap on the job that says
+    its query is built at run time.
+    Act: trace the reporting column upstream.
+    Assert: the gap on the job is listed with its cited line.
+    """
+    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/value_band"})
+
+    (gap,) = lines_with(text, "gap: process:")
+    assert gap.startswith(
+        "gap: process:system:dw/jobs/score_customers has no known derivation (decided_at_run_time) | "
+    )
+    assert gap.endswith(f"dw:jobs/score_customers.py@{revision()}#L18-L18")
+
+
+def test_about_a_process_shows_its_gap(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a job whose query is built at run time, with a gap and a write access.
+    Act: ask about the job.
+    Assert: one line states the gap, and one line the access.
+    """
+    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "process:system:dw/jobs/score_customers"})
+
+    assert [line.split(" | ")[0] for line in text.splitlines() if line.startswith("process:")] == [
+        "process:system:dw/jobs/score_customers writes field:dw/sales/customers/lifetime_value",
+        "process:system:dw/jobs/score_customers has no known derivation (decided_at_run_time)",
+    ]
 
 
 def test_find_gives_one_key_per_line(call_tool: ToolCaller, atlas: Path) -> None:
@@ -508,7 +587,7 @@ def test_sql_that_the_index_refuses_says_what_to_do(call_tool: ToolCaller, atlas
 
 def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller, atlas: Path) -> None:
     """
-    Arrange: two jobs that each write a table.
+    Arrange: three jobs that each write a table or a column.
     Act: select the writers with the state of each claim.
     Assert: a header line, then one line per writer.
     """
@@ -524,6 +603,7 @@ def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller,
         "process | asset | state",
         "process:system:bi/jobs/build_mart | dataset:bi/marts/customer_regions | unverified",
         "process:system:dw/jobs/load_customers | dataset:dw/sales/customers | upheld",
+        "process:system:dw/jobs/score_customers | field:dw/sales/customers/lifetime_value | unverified",
     ]
 
 
@@ -546,11 +626,13 @@ def test_schema_lists_the_tables_and_columns(call_tool: ToolCaller, atlas: Path)
     """
     Arrange: an atlas.
     Act: read the schema.
-    Assert: the derivation table is listed with its columns.
+    Assert: the derivation table is listed with its columns, and the next line explains them.
     """
     text = call_tool("atlas_schema", {"atlas_dir": str(atlas)})
 
-    assert "derivation: claim, target, source, transformation, direct, process, expression" in text.splitlines()
+    lines = text.splitlines()
+    position = lines.index("derivation: claim, target, source, transformation, direct, process, expression")
+    assert lines[position + 1].startswith("  The target gets data from the source. direct is 1 where")
 
 
 def chain(length: int) -> list[Claim]:
@@ -596,18 +678,19 @@ def test_find_matches_a_description(call_tool: ToolCaller, atlas: Path) -> None:
         pytest.param(
             "dataset:crm/public/customer",
             [
-                "contains field:crm/public/customer/deleted_at type text",
-                "contains field:crm/public/customer/id type text",
-                "contains field:crm/public/customer/postal_code type text",
+                "  field:crm/public/customer/deleted_at type text",
+                "  field:crm/public/customer/id type text",
+                "  field:crm/public/customer/postal_code type text",
             ],
             id="the fields of a dataset with their types",
         ),
         pytest.param(
             "system:dw",
             [
-                "contains dataset:dw/sales/customers",
-                "contains dataset:dw/staging/customer_raw",
-                "contains process:system:dw/jobs/load_customers",
+                "  dataset:dw/sales/customers",
+                "  dataset:dw/staging/customer_raw",
+                "  process:system:dw/jobs/load_customers",
+                "  process:system:dw/jobs/score_customers",
             ],
             id="the datasets and processes of a system",
         ),
@@ -615,14 +698,14 @@ def test_find_matches_a_description(call_tool: ToolCaller, atlas: Path) -> None:
 )
 def test_about_lists_what_a_thing_contains(call_tool: ToolCaller, atlas: Path, key: str, contained: list[str]) -> None:
     """
-    Arrange: a system with two tables and a job, and a table with three typed columns.
+    Arrange: a system with two tables and two jobs, and a table with three typed columns.
     Act: ask about the thing.
-    Assert: after its claims, one line per contained thing, with the data type of each field.
+    Assert: after its claims, a `contains:` line and one line per contained thing, with the data type of each field.
     """
     text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": key})
 
-    assert lines_with(text, "contains ") == contained
-    assert text.splitlines()[-len(contained) :] == contained
+    lines = text.splitlines()
+    assert lines[-len(contained) - 1 :] == ["contains:", *contained]
 
 
 def test_long_contents_are_cut_and_say_how_to_narrow(call_tool: ToolCaller, tmp_path: Path) -> None:
@@ -635,5 +718,36 @@ def test_long_contents_are_cut_and_say_how_to_narrow(call_tool: ToolCaller, tmp_
 
     lines = call_tool("atlas_about", {"atlas_dir": str(tmp_path), "key": "dataset:dw/work/chain"}).splitlines()
 
-    assert len([line for line in lines if line.startswith("contains ")]) == 200
+    assert len([line for line in lines if line.startswith("  field:")]) == 200
     assert lines[-1].startswith("(5 more lines cut. Select from the thing table with atlas_query where container")
+
+
+def test_document_cited_at_two_revisions_keeps_the_revision_on_each_citation(
+    call_tool: ToolCaller, tmp_path: Path
+) -> None:
+    """
+    Arrange: a table and two descriptions of it from two revisions of one document, with no reading of either.
+    Act: ask about the table.
+    Assert: each description cites the document with its own revision.
+    """
+    table = dataset("dw", "sales", "customers")
+    descriptions = [
+        Claim.record(
+            parse({"kind": "description", "subject": table, "text": text}),
+            Passage(kind="passage", document="dw:README.md", revision=cited, first_line=1, last_line=1, quote=text),
+            Agent(kind="agent", name="reader", model="small"),
+            recorded(),
+        )
+        for cited, text in (("0000000000000001", "All customers."), ("0000000000000002", "Active customers."))
+    ]
+    AtlasFiles(tmp_path).claims.append(
+        WriterName("test"),
+        [reported({"kind": "system", "ref": system("dw")}), reported({"kind": "dataset", "ref": table}), *descriptions],
+    )
+
+    text = call_tool("atlas_about", {"atlas_dir": str(tmp_path), "key": "dataset:dw/sales/customers"})
+
+    assert [line.rsplit(", ", 1)[1] for line in lines_with(text, "customers.")] == [
+        "dw:README.md@0000000000000001#L1-L1",
+        "dw:README.md@0000000000000002#L1-L1",
+    ]

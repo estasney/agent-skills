@@ -31,3 +31,7 @@ def rule(name: str) -> Payload:
 
 def parse(payload: Payload) -> AnyStatement:
     return TypeAdapter[AnyStatement](Statement).validate_python(payload)
+
+
+def rule_scope(name: str, scope: Payload, status: str) -> Payload:
+    return {"kind": "rule_scope", "rule": rule(name), "scope": scope, "status": status}

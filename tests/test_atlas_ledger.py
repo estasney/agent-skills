@@ -1,4 +1,6 @@
+import sqlite3
 import threading
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -9,10 +11,12 @@ from agent_skills_mcp.atlas.claims import Agent, Passage
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
+    EndedLease,
     FailedTask,
     JudgingTask,
     Ledger,
     PendingTask,
+    PlannedUnit,
     ReviewsPlanned,
     TaskCount,
     TaskId,
@@ -53,12 +57,16 @@ def load_script() -> str:
 
 
 def script_units() -> tuple[SourceUnit, ...]:
-    return split_into_units("dw/jobs/load_customers.sql", load_script(), max_lines=7)
+    return split_into_units("codebase:dw/jobs/load_customers.sql", load_script(), max_lines=7)
+
+
+def planned(units: tuple[SourceUnit, ...]) -> list[PlannedUnit]:
+    return [PlannedUnit(unit, "codebase:dw") for unit in units]
 
 
 def claimed_extract(ledger: Ledger) -> ClaimedTask:
     with ledger.transaction() as tasks:
-        tasks.plan_extracts(script_units())
+        tasks.plan_extracts(planned(script_units()))
         claimed = tasks.claim_next(TaskKind.extract, extractor(), start())
     if claimed is None:
         pytest.fail("no extract task to claim")
@@ -122,7 +130,7 @@ def test_revision_follows_content() -> None:
     changed = load_script().replace("deleted_at", "removed_at")
 
     revisions = {
-        split_into_units("dw/jobs/load_customers.sql", text, max_lines=7)[0].revision
+        split_into_units("codebase:dw/jobs/load_customers.sql", text, max_lines=7)[0].revision
         for text in (load_script(), changed)
     }
 
@@ -138,9 +146,9 @@ def test_planning_is_idempotent(tmp_path: Path) -> None:
     ledger = open_ledger(tmp_path)
 
     with ledger.transaction() as tasks:
-        first = tasks.plan_extracts(script_units())
+        first = tasks.plan_extracts(planned(script_units()))
     with ledger.transaction() as tasks:
-        second = tasks.plan_extracts(script_units())
+        second = tasks.plan_extracts(planned(script_units()))
         progress = tasks.progress()
 
     assert (first, second) == (2, 0)
@@ -152,13 +160,13 @@ def test_claim_gives_stored_unit(tmp_path: Path) -> None:
     """
     Arrange: planned units.
     Act: claim an extract task.
-    Assert: the task holds the first unit and the worker.
+    Assert: the task holds the first unit, what its document is about, and the worker.
     """
     ledger = open_ledger(tmp_path)
 
     claimed = claimed_extract(ledger)
 
-    assert claimed.unit == script_units()[0]
+    assert (claimed.unit, claimed.about) == (script_units()[0], "codebase:dw")
     assert (claimed.worker, claimed.leased, claimed.attempts) == (extractor(), start(), 0)
 
 
@@ -166,11 +174,11 @@ def test_lease_expiry(tmp_path: Path) -> None:
     """
     Arrange: a ledger with one task, claimed by one worker.
     Act: claim again before and after the lease ends.
-    Assert: the task is claimable again only after the lease ends.
+    Assert: the task is claimable again only after the lease ends, under a new lease.
     """
     ledger = open_ledger(tmp_path)
     with ledger.transaction() as tasks:
-        tasks.plan_extracts(script_units()[:1])
+        tasks.plan_extracts(planned(script_units()[:1]))
         first = tasks.claim_next(TaskKind.extract, extractor(), start())
 
     with ledger.transaction() as tasks:
@@ -181,6 +189,7 @@ def test_lease_expiry(tmp_path: Path) -> None:
     assert early is None
     assert late is not None
     assert (late.id, late.worker) == (first.id, verifier())
+    assert late.lease != first.lease
 
 
 def test_attempt_limit(tmp_path: Path) -> None:
@@ -316,7 +325,7 @@ def test_two_connections_claim_different_tasks(tmp_path: Path) -> None:
     Assert: exactly one worker gets the task.
     """
     with open_ledger(tmp_path).transaction() as tasks:
-        tasks.plan_extracts(script_units()[:1])
+        tasks.plan_extracts(planned(script_units()[:1]))
     barrier = threading.Barrier(2)
     results: list[ClaimedTask | None] = []
     lock = threading.Lock()
@@ -351,3 +360,86 @@ def test_unclaimed_task_reads_as_pending(tmp_path: Path) -> None:
         pending = tasks.task(TaskId(claimed.id + 1))
 
     assert pending == PendingTask(TaskId(claimed.id + 1), TaskKind.extract, script_units()[1])
+
+
+def test_ended_lease_is_reported(tmp_path: Path) -> None:
+    """
+    Arrange: a task that a second worker claimed after the lease of the first worker ended.
+    Act: read the task under each lease.
+    Assert: the first lease reads as ended, and the second reads as the task that the second worker holds.
+    """
+    ledger = open_ledger(tmp_path)
+    first = claimed_extract(ledger)
+    with ledger.transaction() as tasks:
+        second = tasks.claim_next(TaskKind.extract, verifier(), start() + timedelta(hours=1))
+        ended = tasks.task_of_lease(first.lease)
+        if second is None:
+            pytest.fail("the task was not claimed again")
+        current = tasks.task_of_lease(second.lease)
+
+    assert ended == EndedLease(first.lease, first.id)
+    assert current == second
+
+
+def test_extractor_does_not_get_the_review_of_its_unit(tmp_path: Path) -> None:
+    """
+    Arrange: a unit that the extractor extracted, planned for review.
+    Act: claim the review as the extractor, then as the same agent on another model.
+    Assert: the extractor gets no task, and the same name on another model gets the review.
+    """
+    ledger = open_ledger(tmp_path)
+    extract = claimed_extract(ledger)
+    other_model = Agent(kind="agent", name=extractor().name, model="top")
+    with ledger.transaction() as tasks:
+        tasks.complete(extract)
+        tasks.plan_reviews(
+            [
+                Passage(
+                    kind="passage",
+                    document=extract.unit.document,
+                    revision=extract.unit.revision,
+                    first_line=1,
+                    last_line=1,
+                    quote="insert into sales.customers",
+                )
+            ]
+        )
+        refused = tasks.claim_next(TaskKind.review, extractor(), start())
+        review = tasks.claim_next(TaskKind.review, other_model, start())
+
+    assert refused is None
+    assert review is not None
+    assert (review.kind, review.unit, review.worker) == (TaskKind.review, extract.unit, other_model)
+
+
+def test_earlier_matches_follow_the_pattern(tmp_path: Path) -> None:
+    """
+    Arrange: a ledger that recorded one document found by *.sql and one found by *.md.
+    Act: ask for the earlier matches of *.sql, then of a pattern that no call used.
+    Assert: only the document of *.sql is returned, and the unknown pattern returns none.
+    """
+    ledger = open_ledger(tmp_path)
+    with ledger.transaction() as tasks:
+        tasks.earlier_matches("codebase:dw", {"*.sql": ["codebase:dw/load.sql"], "*.md": ["codebase:dw/notes.md"]})
+
+    with ledger.transaction() as tasks:
+        by_sql = tasks.earlier_matches("codebase:dw", {"*.sql": []})
+        by_other = tasks.earlier_matches("codebase:dw", {"**/*": []})
+
+    assert by_sql == {"codebase:dw/load.sql"}
+    assert by_other == frozenset()
+
+
+def test_ledger_of_another_schema_is_refused(tmp_path: Path) -> None:
+    """
+    Arrange: a ledger file that an older version wrote, with a task table and no schema version.
+    Act: open a transaction on it.
+    Assert: the ledger refuses it and asks for a new one.
+    """
+    (tmp_path / ".work").mkdir()
+    with closing(sqlite3.connect(tmp_path / ".work/ledger.sqlite")) as old:
+        old.execute("create table task (id integer primary key)")
+        old.commit()
+
+    with pytest.raises(ValueError, match="schema version 0, not 2: delete it"), open_ledger(tmp_path).transaction():
+        pass

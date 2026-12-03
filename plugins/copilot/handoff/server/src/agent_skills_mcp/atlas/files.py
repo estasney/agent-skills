@@ -1,20 +1,43 @@
+import os
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.base import WriterName
 from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld, Verdict
+from agent_skills_mcp.atlas.units import numbered_lines
+
+
+def cut_partial_line(file: BinaryIO) -> None:
+    """
+    A writer that stopped in the middle of a line left bytes after the last line feed. They are cut off, so that
+    the next record starts on its own line. The file is read backwards in blocks, so a long file is not read whole.
+    """
+    end = file.seek(0, os.SEEK_END)
+    kept = end
+    while kept > 0:
+        start = max(0, kept - 4096)
+        file.seek(start)
+        newline = file.read(kept - start).rfind(b"\n")
+        if newline >= 0:
+            kept = start + newline + 1
+            break
+        kept = start
+    if kept < end:
+        file.truncate(kept)
 
 
 def append_records(path: Path, records: Iterable[BaseModel]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as file:
-        file.writelines(record.model_dump_json(exclude_defaults=True) + "\n" for record in records)
+    with path.open("a+b") as file:
+        cut_partial_line(file)
+        file.writelines((record.model_dump_json(exclude_defaults=True) + "\n").encode() for record in records)
 
 
-def parse_lines[R](path: Path, lines: Iterable[str | bytes], first_number: int, adapter: TypeAdapter[R]) -> list[R]:
+def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter: TypeAdapter[R]) -> list[R]:
     """`first_number` is the line number of the first line in the file, for the error message."""
     records: list[R] = []
     for number, line in enumerate(lines, start=first_number):
@@ -26,8 +49,8 @@ def parse_lines[R](path: Path, lines: Iterable[str | bytes], first_number: int, 
 
 
 def read_records[R](path: Path, adapter: TypeAdapter[R]) -> list[R]:
-    with path.open(encoding="utf-8") as file:
-        return parse_lines(path, file, 1, adapter)
+    # Decoded from bytes, because a file opened as text would also end lines at a carriage return.
+    return parse_lines(path, numbered_lines(path.read_bytes().decode("utf-8")), 1, adapter)
 
 
 def work_directory(root: Path) -> Path:

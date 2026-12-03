@@ -3,23 +3,22 @@ The boundary between a verifier and the atlas.
 
 The verifier extracts the unit again before it sees any claim. A script compares that extraction with the
 claims of the unit by statement. Only the claims that the verifier did not reproduce go back to it, and it
-judges each of them.
+judges each of them. A person judges any claim through the same judgment types.
 """
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Annotated, Literal, assert_never
 
 from pydantic import AwareDatetime, Field
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId
-from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Report, Upheld
+from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Person, Reason, Rejected, Report, Upheld
 from agent_skills_mcp.atlas.index import Found, State
 from agent_skills_mcp.atlas.render import cite, describe
-from agent_skills_mcp.atlas.statements import AnyStatement
+from agent_skills_mcp.atlas.statements import comparison_key
 from agent_skills_mcp.atlas.submission import Accepted, Refused
 
 
@@ -28,7 +27,7 @@ class Comparison:
     upheld: tuple[Upheld, ...]
     """Verdicts on the unverified claims whose statement the verifier reproduced."""
     new_claims: tuple[Claim, ...]
-    """The verifier's claims whose statement no claim of the unit states."""
+    """The verifier's claims whose statement no claim of the unit states. A rejection can name one as replacement."""
     to_judge: tuple[Claim, ...]
     """The unverified claims whose statement the verifier did not reproduce."""
 
@@ -40,68 +39,55 @@ def compare_extractions(
     `existing` holds the claims that cite the unit, with their states. Only unverified claims receive a verdict.
     A claim that is already upheld, rejected or contested keeps its verdicts, and its statement is not new.
     A stale claim cites an older revision, so the verifier's claim of the same statement is new.
+    Statements that differ only in whitespace are the same statement.
     """
     unverified: list[Claim] = []
-    known: set[AnyStatement] = set()
+    known: set[str] = set()
     for found in existing:
         match found.state:
             case State.unverified:
                 unverified.append(found.claim)
-                known.add(found.claim.statement)
+                known.add(comparison_key(found.claim.statement))
             case State.upheld | State.rejected | State.contested:
-                known.add(found.claim.statement)
+                known.add(comparison_key(found.claim.statement))
             case State.stale:
                 pass
             case _:
                 assert_never(found.state)
-    reproduced_statements = [claim.statement for claim in reproduced.claims]
+    reproduced_statements = {comparison_key(claim.statement) for claim in reproduced.claims}
     return Comparison(
         upheld=tuple(
-            Upheld(outcome="upheld", claim=claim.id, producer=producer, recorded=recorded, method="reproduced")
+            Upheld(outcome="upheld", claim=claim.id, producer=producer, recorded=recorded, method=Method.reproduced)
             for claim in unverified
-            if claim.statement in reproduced_statements
+            if comparison_key(claim.statement) in reproduced_statements
         ),
-        new_claims=tuple(claim for claim in reproduced.claims if claim.statement not in known),
-        to_judge=tuple(claim for claim in unverified if claim.statement not in reproduced_statements),
+        new_claims=tuple(claim for claim in reproduced.claims if comparison_key(claim.statement) not in known),
+        to_judge=tuple(claim for claim in unverified if comparison_key(claim.statement) not in reproduced_statements),
     )
+
+
+def new_claim_line(claim: Claim) -> str:
+    """One of the verifier's own new claims. The verifier wrote its lines and quote, so only the id is added."""
+    return f"{claim.id}: {describe(claim.statement)}"
 
 
 def judging_line(claim: Claim) -> str:
     """The verifier already holds the unit, so a passage is shown by its lines and quote only."""
     match claim.evidence:
         case Passage() as passage:
-            return (
-                f"{claim.id}: {describe(claim.statement)} | "
-                f"L{passage.first_line}-L{passage.last_line} {passage.quote!r}"
-            )
+            return f"{new_claim_line(claim)} | L{passage.first_line}-L{passage.last_line} {passage.quote!r}"
         case Report():
-            return f"{claim.id}: {describe(claim.statement)} | {cite(claim)}"
+            return f"{new_claim_line(claim)} | {cite(claim)}"
         case _:
             assert_never(claim.evidence)
 
 
-class Method(StrEnum):
-    stated = "stated"
-    """The cited lines state the claim."""
-    implied = "implied"
-    """The cited lines state the claim only together with other lines of the unit."""
-
-
-class Reason(StrEnum):
-    not_stated = "not_stated"
-    """The unit does not say it."""
-    wrong_thing = "wrong_thing"
-    """The unit says it about another thing than the claim names."""
-    wrong_detail = "wrong_detail"
-    """The unit names the same things, but a detail differs: a direction, a transformation, a mode or a value."""
-
-
 class UpheldJudgment(AtlasRecord):
-    """The unit shows that the claim is correct."""
+    """The source shows that the claim is correct."""
 
     outcome: Literal["upheld"]
-    claim: ParsedClaimId = Field(description="The id of a listed claim, such as c-0123456789abcdef.")
-    method: Method = Field(
+    claim: ParsedClaimId = Field(description="The id of the claim, such as c-0123456789abcdef.")
+    method: Literal[Method.stated, Method.implied] = Field(
         description=(
             "stated: the cited lines state the claim. "
             "implied: the cited lines state it only together with other lines of the unit."
@@ -110,33 +96,18 @@ class UpheldJudgment(AtlasRecord):
 
 
 class RejectedJudgment(AtlasRecord):
-    """The unit does not show the claim."""
+    """The source does not show the claim."""
 
     outcome: Literal["rejected"]
-    claim: ParsedClaimId = Field(description="The id of a listed claim, such as c-0123456789abcdef.")
-    reason: Reason = Field(
-        description=(
-            "not_stated: the unit does not say it. "
-            "wrong_thing: the unit says it about another thing than the claim names. "
-            "wrong_detail: the things are right, but a direction, transformation, mode or value differs."
-        )
-    )
+    claim: ParsedClaimId = Field(description="The id of the claim, such as c-0123456789abcdef.")
+    reason: Reason
     replacement: ParsedClaimId | None = Field(
         default=None,
-        description=(
-            "The id of a claim of this unit that states the fact correctly, often one from your own extraction. "
-            "Leave it out if there is none."
-        ),
+        description="The id of a claim that states the fact correctly, such as one of your new claims, or none.",
     )
 
 
-type Judgment = Annotated[
-    UpheldJudgment | RejectedJudgment,
-    Field(
-        description="Your judgment of one listed claim, after you read its lines in the unit.",
-        discriminator="outcome",
-    ),
-]
+type Judgment = Annotated[UpheldJudgment | RejectedJudgment, Field(discriminator="outcome")]
 
 
 @dataclass(frozen=True)
@@ -144,21 +115,27 @@ class Judged:
     verdicts: tuple[Upheld | Rejected, ...]
 
 
-def replacement_problem(judgment: Judgment, unit_claims: AbstractSet[str]) -> str | None:
+def replacement_problem(judgment: Judgment, candidates: AbstractSet[str], candidates_are: str) -> str | None:
+    """`candidates_are` names the claims that may replace, for the problem line."""
     match judgment:
         case UpheldJudgment() | RejectedJudgment(replacement=None):
             return None
         case RejectedJudgment(replacement=replacement) if replacement == judgment.claim:
             return f"{judgment.claim} cannot replace itself"
-        case RejectedJudgment(replacement=replacement) if replacement not in unit_claims:
-            return f"replacement {replacement} is not a claim of this unit"
+        case RejectedJudgment(replacement=replacement) if replacement not in candidates:
+            return f"replacement {replacement} is not {candidates_are}"
         case RejectedJudgment():
             return None
         case _:
             assert_never(judgment)
 
 
-def verdict_of(judgment: Judgment, producer: Agent, recorded: AwareDatetime) -> Upheld | Rejected:
+def repeated_judgments(judgments: Sequence[Judgment]) -> list[str]:
+    counts = Counter(judgment.claim for judgment in judgments)
+    return [f"{claim_id} has {count} judgments, it needs one" for claim_id, count in counts.items() if count > 1]
+
+
+def verdict_of(judgment: Judgment, producer: Agent | Person, recorded: AwareDatetime) -> Upheld | Rejected:
     match judgment:
         case UpheldJudgment():
             return Upheld(
@@ -166,7 +143,7 @@ def verdict_of(judgment: Judgment, producer: Agent, recorded: AwareDatetime) -> 
                 claim=judgment.claim,
                 producer=producer,
                 recorded=recorded,
-                method=judgment.method.value,
+                method=judgment.method,
             )
         case RejectedJudgment():
             return Rejected(
@@ -174,7 +151,7 @@ def verdict_of(judgment: Judgment, producer: Agent, recorded: AwareDatetime) -> 
                 claim=judgment.claim,
                 producer=producer,
                 recorded=recorded,
-                reason=judgment.reason.value,
+                reason=judgment.reason,
                 replacement=judgment.replacement,
             )
         case _:
@@ -190,7 +167,7 @@ def accept_judgments(
 ) -> Judged | Refused:
     """`unit_claims` holds the id of each claim that cites the unit, the verifier's new claims included."""
     listed = [claim.id for claim in to_judge]
-    counts = Counter(judgment.claim for judgment in judgments)
+    judged = {judgment.claim for judgment in judgments}
     problems = [
         *(
             f"judgments.{position}: {judgment.claim} is not a listed claim"
@@ -200,10 +177,34 @@ def accept_judgments(
         *(
             f"judgments.{position}: {problem}"
             for position, judgment in enumerate(judgments)
-            if (problem := replacement_problem(judgment, unit_claims)) is not None
+            if (problem := replacement_problem(judgment, unit_claims, "a claim of this unit")) is not None
         ),
-        *(f"{claim_id} has {counts[claim_id]} judgments, it needs one" for claim_id in listed if counts[claim_id] > 1),
-        *(f"{claim_id} has no judgment" for claim_id in listed if counts[claim_id] == 0),
+        *repeated_judgments(judgments),
+        *(f"{claim_id} has no judgment" for claim_id in listed if claim_id not in judged),
+    ]
+    if problems:
+        return Refused(tuple(problems))
+    return Judged(tuple(verdict_of(judgment, producer, recorded) for judgment in judgments))
+
+
+def record_verdicts(
+    judgments: Sequence[Judgment], existing: AbstractSet[str], producer: Person, recorded: AwareDatetime
+) -> Judged | Refused:
+    """
+    A person's decisions on any claims, such as contested ones. `existing` holds the id of each claim in the atlas.
+    """
+    problems = [
+        *(
+            f"judgments.{position}: {judgment.claim} is not a claim of the atlas"
+            for position, judgment in enumerate(judgments)
+            if judgment.claim not in existing
+        ),
+        *(
+            f"judgments.{position}: {problem}"
+            for position, judgment in enumerate(judgments)
+            if (problem := replacement_problem(judgment, existing, "a claim of the atlas")) is not None
+        ),
+        *repeated_judgments(judgments),
     ]
     if problems:
         return Refused(tuple(problems))

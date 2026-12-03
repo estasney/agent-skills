@@ -3,10 +3,11 @@ The catalog import: the metadata that a database reports about itself becomes cl
 
 Rows file
 ---------
-JSON Lines: one JSON object per line. Blank lines are skipped, and line numbers count every line of the file.
+JSON Lines: one JSON object per line. Only a line feed ends a line, as for every document of the atlas. Blank lines
+are skipped, and line numbers count every line of the file.
 One file holds the catalog of one system, which the atlas already declares. Each row names that `system` by its
-slug. `kind` selects the row type. `path` is the list of names that lead from the system to a dataset or routine, as the catalog spells them, at any
-depth: for example database, schema and table.
+bare name, without 'system:'. `kind` selects the row type. `path` is the list of names that lead from the system
+to a dataset or routine, as the catalog spells them, at any depth: for example database, schema and table.
 
 - `dataset`: a table or a view. `system`, `path`. Optional: `description` (the comment), `definition` (the SQL that
   defines a view).
@@ -48,6 +49,7 @@ from agent_skills_mcp.atlas.statements import (
     undeclared,
 )
 from agent_skills_mcp.atlas.submission import Refused
+from agent_skills_mcp.atlas.units import numbered_lines
 
 
 class DatasetRow(AtlasRecord):
@@ -288,7 +290,7 @@ def parse_catalog(
     adapter = TypeAdapter[AnyCatalogRow](CatalogRow)
     rows: list[NumberedRow] = []
     problems: list[str] = []
-    for line, text in enumerate(content.splitlines(), start=1):
+    for line, text in enumerate(numbered_lines(content), start=1):
         if not text.strip():
             continue
         try:

@@ -5,10 +5,21 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.base import Slug, WriterName
-from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Reason,
+    Rejected,
+    Report,
+    Script,
+    Upheld,
+    Verdict,
+)
 from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, ProcessRef, SystemRef, container_of, key_of
-from agent_skills_mcp.atlas.statements import AnyStatement, Statement, undeclared
+from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key, undeclared
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
@@ -79,6 +90,15 @@ def claim_of(payload: Payload) -> Claim:
                 "cause": "decided_at_run_time",
             },
             id="a trace stops where the source does not show the inputs",
+        ),
+        pytest.param(
+            {
+                "kind": "gap",
+                "subject": process(system("dw"), "jobs", "load_customers"),
+                "missing": "access",
+                "cause": "decided_at_run_time",
+            },
+            id="a process builds the names of the tables it reads while it runs",
         ),
         pytest.param(
             {
@@ -193,6 +213,22 @@ def test_use_case_fact_fits_the_domain_model(payload: Payload) -> None:
             },
             "target and source must differ",
             id="a column derived from itself",
+        ),
+        pytest.param(
+            {
+                "kind": "gap",
+                "subject": field("dw", "sales", "customers", "total"),
+                "missing": "derivation",
+                "cause": "decided_at_run_time",
+                "detail": "built from a parameter",
+            },
+            "detail",
+            id="free text beside a gap",
+        ),
+        pytest.param(
+            {"kind": "name", "subject": system("system:crm"), "name": "CRM"},
+            "without a prefix such as 'system:'",
+            id="a key where the bare name of a system is required",
         ),
     ],
 )
@@ -340,7 +376,7 @@ def test_rejection_cannot_name_the_rejected_claim_as_its_replacement() -> None:
             claim=claim.id,
             producer=Agent(kind="agent", name="verifier", model="top"),
             recorded=recorded(),
-            reason="The cited lines do not mention the system.",
+            reason=Reason.not_stated,
             replacement=claim.id,
         )
 
@@ -364,7 +400,7 @@ def test_records_of_several_writers_are_read_back_together(tmp_path: Path) -> No
         claim=by_script.id,
         producer=Agent(kind="agent", name="verifier", model="top"),
         recorded=recorded(),
-        method="Read the cited lines.",
+        method=Method.stated,
     )
 
     files.claims.append(WriterName("task-1"), [by_script])
@@ -389,3 +425,52 @@ def test_unreadable_record_is_reported_with_its_file_and_line(tmp_path: Path) ->
 
     with pytest.raises(ValueError, match=r"task-1\.jsonl:2"):
         files.claims.read_all()
+
+
+def test_statements_that_differ_only_in_whitespace_compare_as_one() -> None:
+    """
+    Arrange: a derivation whose expression spans two lines, the same derivation on one line, and one whose
+    expression differs in a character.
+    Act: take the comparison key of each.
+    Assert: the first two share a key and the third has another.
+    """
+
+    def with_expression(expression: str) -> AnyStatement:
+        return parse(
+            {
+                "kind": "derivation",
+                "target": field("dw", "sales", "customers", "region"),
+                "source": field("crm", "public", "customer", "postal_code"),
+                "transformation": "transformation",
+                "expression": expression,
+            }
+        )
+
+    two_lines = with_expression("substr(postal_code,\n       1, 2)")
+
+    assert comparison_key(two_lines) == comparison_key(with_expression("substr(postal_code, 1, 2)"))
+    assert comparison_key(two_lines) != comparison_key(with_expression("substr(postal_code, 1, 3)"))
+
+
+@pytest.mark.parametrize(
+    ("verdict", "problem"),
+    [
+        pytest.param({"outcome": "upheld", "method": "Read the cited lines."}, "method", id="free text as a method"),
+        pytest.param({"outcome": "rejected", "reason": "It looks wrong."}, "reason", id="free text as a reason"),
+    ],
+)
+def test_verdict_takes_its_method_or_reason_from_a_closed_list(verdict: Payload, problem: str) -> None:
+    """
+    Arrange: a verdict whose method or reason is free text.
+    Act: validate it.
+    Assert: validation fails at that field.
+    """
+    payload = {
+        **verdict,
+        "claim": claim_of({"kind": "system", "ref": system("crm")}).id,
+        "producer": {"kind": "agent", "name": "verifier", "model": "top"},
+        "recorded": recorded().isoformat(),
+    }
+
+    with pytest.raises(ValidationError, match=problem):
+        TypeAdapter[Upheld | Rejected](Verdict).validate_python(payload)

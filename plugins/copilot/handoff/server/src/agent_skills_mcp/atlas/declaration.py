@@ -3,7 +3,8 @@ The boundary for statements that the orchestrating agent or a person submits dir
 
 Their evidence is a report, which a verifier cannot open again. So this boundary accepts only what a person
 decides or names: things, names, descriptions, how concepts relate, and where rules apply. A statement about
-how data flows or what data holds needs a passage, and goes through an extraction.
+how data flows, what data holds or how a concept is computed (a derivation, an access, a meaning, a formula)
+needs a passage, and goes through an extraction, also when its source is a note or a glossary.
 """
 
 from collections.abc import Sequence

@@ -4,10 +4,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_skills_mcp.atlas.base import WriterName
-from agent_skills_mcp.atlas.claims import Agent, Claim, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Reading, Report, Script, Upheld
 from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.index import State, claim_counts
 from agent_skills_mcp.atlas.sync import synced_index
+from agent_skills_mcp.atlas.units import document_revision
 from tests.atlas_payloads import parse, system
 
 
@@ -30,7 +31,7 @@ def upheld(claim: Claim) -> Upheld:
         claim=claim.id,
         producer=Agent(kind="agent", name="verifier", model="top"),
         recorded=recorded(),
-        method="Asked the owner.",
+        method=Method.stated,
     )
 
 
@@ -184,3 +185,132 @@ def test_work_directory_is_ignored_by_git(tmp_path: Path) -> None:
 
     assert (tmp_path / ".work" / "index.sqlite").is_file()
     assert (tmp_path / ".work" / ".gitignore").read_text() == "*\n"
+
+
+def test_append_after_a_partial_last_line_cuts_it_off(tmp_path: Path) -> None:
+    """
+    Arrange: a claim file whose writer stopped in the middle of its second line.
+    Act: append a third claim, then sync and read the file.
+    Assert: the file holds the first and third claims on complete lines, and the index loads both.
+    """
+    files = AtlasFiles(tmp_path)
+    files.claims.append(WriterName("a"), [declaration("crm")])
+    path = tmp_path / "claims" / "a.jsonl"
+    with path.open("ab") as file:
+        file.write(declaration("erp").model_dump_json(exclude_defaults=True).encode()[:20])
+
+    files.claims.append(WriterName("a"), [declaration("dw")])
+
+    assert [claim.statement for claim in files.claims.read_all()] == [
+        declaration("crm").statement,
+        declaration("dw").statement,
+    ]
+    assert counts(tmp_path)[State.unverified] == 2
+
+
+def read_at(revision: str, hour: int) -> Reading:
+    return Reading(
+        document="codebase:billing/load.py",
+        revision=revision,
+        producer=Script(kind="script", name="add-sources"),
+        recorded=datetime(2026, 12, 1, hour, tzinfo=UTC),
+    )
+
+
+def cited(name: str, revision: str) -> Claim:
+    return Claim.record(
+        parse({"kind": "dataset", "ref": {"kind": "dataset", "system": "crm", "path": ["public", name]}}),
+        Passage(
+            kind="passage",
+            document="codebase:billing/load.py",
+            revision=revision,
+            first_line=1,
+            last_line=1,
+            quote=name,
+        ),
+        Agent(kind="agent", name="reader", model="small"),
+        recorded(),
+    )
+
+
+def states(atlas: Path) -> dict[str, State]:
+    """The state of each dataset declaration, by the last name of the dataset."""
+    with synced_index(atlas) as connection:
+        rows = connection.execute(
+            "select mention.key, claim.state from claim join mention on mention.claim = claim.id"
+            " where claim.kind = 'dataset'"
+        ).fetchall()
+    return {key.rsplit("/", 1)[-1]: State(state) for key, state in rows}
+
+
+def declared(atlas: Path) -> list[str]:
+    with synced_index(atlas) as connection:
+        return [key for (key,) in connection.execute("select key from thing order by key")]
+
+
+def file_with_claims_of_one_revision(atlas: Path) -> AtlasFiles:
+    """A file that was planned at revision r1, with an upheld claim and an unverified claim on it, synced."""
+    files = AtlasFiles(atlas)
+    files.claims.append(WriterName("decl"), [declaration("crm")])
+    customer = cited("customer", "r1")
+    files.claims.append(WriterName("reader"), [customer, cited("orders", "r1")])
+    files.verdicts.append(WriterName("verifier"), [upheld(customer)])
+    files.readings.append(WriterName("add-sources"), [read_at("r1", 9)])
+    states(atlas)
+    return files
+
+
+def test_newer_revision_makes_the_old_claims_stale_before_a_new_claim_exists(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision, with an upheld and an unverified claim, and an index synced with them.
+    Act: plan the changed file, which records a reading of its new revision, and sync.
+    Assert: both claims are stale, and the datasets they declared are no longer declared.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+
+    files.readings.append(WriterName("add-sources"), [read_at("r2", 10)])
+
+    assert states(tmp_path) == {"customer": State.stale, "orders": State.stale}
+    assert declared(tmp_path) == ["system:crm"]
+
+
+def test_file_that_is_gone_makes_its_claims_stale(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision, with claims on it, and an index synced with them.
+    Act: plan again after the file was deleted, which records a reading at the revision of the empty text.
+    Assert: the claims are stale.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+
+    files.readings.append(WriterName("add-sources"), [read_at(document_revision(""), 10)])
+
+    assert states(tmp_path) == {"customer": State.stale, "orders": State.stale}
+
+
+def test_unchanged_document_keeps_the_state_of_its_claims(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision, with an upheld and an unverified claim, and an index synced with them.
+    Act: record a later reading of the same revision, and sync.
+    Assert: the claims keep their states, and the datasets stay declared.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+
+    files.readings.append(WriterName("add-sources"), [read_at("r1", 10)])
+
+    assert states(tmp_path) == {"customer": State.upheld, "orders": State.unverified}
+    assert declared(tmp_path) == ["dataset:crm/public/customer", "dataset:crm/public/orders", "system:crm"]
+
+
+def test_claims_of_a_new_revision_are_live_while_the_old_ones_are_stale(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision with claims on it, then planned again at a new revision.
+    Act: append a claim that cites the new revision, and sync.
+    Assert: the new claim is unverified, and the claims of the old revision stay stale.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+    files.readings.append(WriterName("add-sources"), [read_at("r2", 10)])
+    states(tmp_path)
+
+    files.claims.append(WriterName("reader"), [cited("invoices", "r2")])
+
+    assert states(tmp_path) == {"customer": State.stale, "orders": State.stale, "invoices": State.unverified}

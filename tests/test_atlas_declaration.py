@@ -81,18 +81,43 @@ def test_thing_without_its_container_is_refused() -> None:
     assert result == Refused(("dataset:crm/public/customer is not declared: add its declaration to the statements",))
 
 
-def test_statement_that_needs_a_passage_is_not_a_controlled_statement() -> None:
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param(
+            {
+                "kind": "derivation",
+                "target": field("dw", "sales", "customers", "region"),
+                "source": field("crm", "public", "customer", "postal_code"),
+                "transformation": "transformation",
+            },
+            id="a derivation",
+        ),
+        pytest.param(
+            {
+                "kind": "meaning",
+                "asset": field("crm", "public", "customer", "customer_id"),
+                "concept": concept("customer"),
+                "match": "exact",
+            },
+            id="a meaning",
+        ),
+        pytest.param(
+            {
+                "kind": "formula",
+                "concept": concept("revenue"),
+                "expression": "sum(amount)",
+                "inputs": [field("dw", "sales", "orders", "amount")],
+            },
+            id="a formula",
+        ),
+    ],
+)
+def test_statement_that_needs_a_passage_is_not_a_controlled_statement(statement: Payload) -> None:
     """
-    Arrange: a derivation, which needs lines of a source as evidence.
+    Arrange: a statement about how data flows, what data holds or how a concept is computed.
     Act: parse it as a controlled statement.
-    Assert: parsing fails, so a report cannot carry lineage.
+    Assert: parsing fails, so a report cannot carry it and a verifier can always open its source.
     """
-    derivation: Payload = {
-        "kind": "derivation",
-        "target": field("dw", "sales", "customers", "region"),
-        "source": field("crm", "public", "customer", "postal_code"),
-        "transformation": "transformation",
-    }
-
-    with pytest.raises(ValidationError, match="Input tag 'derivation' found using 'kind' does not match"):
-        statements([derivation])
+    with pytest.raises(ValidationError, match="does not match any of the expected tags"):
+        statements([statement])

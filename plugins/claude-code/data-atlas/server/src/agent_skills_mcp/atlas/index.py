@@ -1,9 +1,11 @@
 import hashlib
 import json
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from importlib import resources
 from typing import assert_never
@@ -29,9 +31,11 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     RuleStatus,
     SystemDeclaration,
+    Transformation,
     declared_by,
     mentioned_by,
 )
+from agent_skills_mcp.atlas.submission import RequiredRule
 
 type SqlValue = int | float | str | bytes | None
 
@@ -80,13 +84,63 @@ class DescribedField:
 
 
 @dataclass(frozen=True)
+class RuleInScope:
+    """A rule in force for a thing. `expression` is None if no declaration in force gives the rule one."""
+
+    rule: str
+    status: RuleStatus
+    expression: str | None
+
+
+@dataclass(frozen=True)
+class DatasetSource:
+    """A derivation of a whole dataset: a source that supplies its rows or decides which rows it holds."""
+
+    source: str
+    transformation: Transformation
+    expression: str | None
+
+
+@dataclass(frozen=True)
 class DescribedDataset:
-    """What the atlas knows of a dataset's fields from every source except the rendering of the dataset itself."""
+    """What the atlas knows of a dataset and its fields from every source except the rendering of the dataset itself."""
 
     key: str
     names: tuple[str, ...]
     descriptions: tuple[str, ...]
+    writers: tuple[str, ...]
+    sources: tuple[DatasetSource, ...]
+    rules: tuple[RuleInScope, ...]
     fields: tuple[DescribedField, ...]
+
+
+@dataclass(frozen=True)
+class SeenDocument:
+    """A document that the atlas saw, with the revision of its latest reading."""
+
+    document: str
+    revision: str
+
+
+@dataclass(frozen=True)
+class NamedDataset:
+    """A dataset named in a text, with its fields named there and the rules in force for it."""
+
+    key: str
+    fields: tuple[str, ...]
+    rules: tuple[RuleInScope, ...]
+
+
+@dataclass(frozen=True)
+class NamedInText:
+    """
+    The declared things that a text names. `things` holds the systems, codebases, concepts, rules and processes.
+    `left_out` counts the keys that the limit cut.
+    """
+
+    things: tuple[str, ...]
+    datasets: tuple[NamedDataset, ...]
+    left_out: int
 
 
 @dataclass(frozen=True)
@@ -198,11 +252,24 @@ def insert_statement(connection: sqlite3.Connection, claim: Claim) -> None:
             )
         case Gap():
             connection.execute(
-                "insert into gap values (?, ?, ?, ?, ?)",
-                (claim.id, key_of(statement.subject), statement.missing, statement.cause, statement.detail),
+                "insert into gap values (?, ?, ?, ?)",
+                (claim.id, key_of(statement.subject), statement.missing, statement.cause),
             )
         case _:
             assert_never(statement)
+
+
+def utc_text(moment: datetime) -> str:
+    """Times in one zone and with every digit compare as text in the order of time, so the index sorts them."""
+    return moment.astimezone(UTC).isoformat(timespec="microseconds")
+
+
+def latest_revision(connection: sqlite3.Connection, document: str) -> str | None:
+    """The revision of the document's latest reading. None for a document that the atlas never saw."""
+    row = connection.execute(
+        "select revision from reading where document = ? order by recorded desc, rowid desc limit 1", (document,)
+    ).fetchone()
+    return None if row is None else row[0]
 
 
 def statement_tables() -> tuple[str, ...]:
@@ -228,14 +295,22 @@ def refresh_state(connection: sqlite3.Connection, claim_id: str) -> None:
     (record, old, document, revision) = connection.execute(
         "select record, state, document, revision from claim where id = ?", (claim_id,)
     ).fetchone()
-    last_read = connection.execute(
-        "select revision from reading where document = ? order by recorded desc, rowid desc limit 1", (document,)
+    read_revision = None if document is None else latest_revision(connection, document)
+    # A person's latest verdict decides, so that a person resolves a contested claim.
+    decided = connection.execute(
+        "select outcome from verdict where claim = ? and producer_kind = 'person'"
+        " order by recorded desc, rowid desc limit 1",
+        (claim_id,),
     ).fetchone()
-    outcomes = sorted(
-        outcome
-        for (outcome,) in connection.execute("select distinct outcome from verdict where claim = ?", (claim_id,))
+    outcomes = (
+        [decided[0]]
+        if decided is not None
+        else sorted(
+            outcome
+            for (outcome,) in connection.execute("select distinct outcome from verdict where claim = ?", (claim_id,))
+        )
     )
-    if last_read is not None and last_read[0] != revision:
+    if read_revision is not None and read_revision != revision:
         new = State.stale
     else:
         match outcomes:
@@ -307,7 +382,7 @@ def add_claims(connection: sqlite3.Connection, claims: Iterable[Claim]) -> None:
                 claim.producer.name,
                 claim.evidence.kind,
                 *cited,
-                claim.recorded.isoformat(),
+                utc_text(claim.recorded),
                 claim.model_dump_json(),
             ),
         )
@@ -325,7 +400,7 @@ def add_verdicts(connection: sqlite3.Connection, verdicts: Iterable[Upheld | Rej
                 verdict.outcome,
                 verdict.producer.kind,
                 verdict.producer.name,
-                verdict.recorded.isoformat(),
+                utc_text(verdict.recorded),
                 verdict.model_dump_json(),
             ),
         )
@@ -334,11 +409,11 @@ def add_verdicts(connection: sqlite3.Connection, verdicts: Iterable[Upheld | Rej
 
 
 def add_readings(connection: sqlite3.Connection, readings: Iterable[Reading]) -> None:
+    """Each claim of a document that was read again gets its state again, so old claims go stale at once."""
     documents: set[str] = set()
     for reading in readings:
         connection.execute(
-            "insert into reading values (?, ?, ?, ?, ?)",
-            (reading.document, reading.revision, reading.first_line, reading.last_line, reading.recorded.isoformat()),
+            "insert into reading values (?, ?, ?)", (reading.document, reading.revision, utc_text(reading.recorded))
         )
         documents.add(reading.document)
     for document in sorted(documents):
@@ -430,30 +505,37 @@ def downstream_of(connection: sqlite3.Connection, keys: Iterable[str]) -> list[F
     return read_found(rows)
 
 
-def rules_in_force(connection: sqlite3.Connection, key: str) -> list[RuleInForce]:
+def rules_in_force(connection: sqlite3.Connection, key: str, ignored_document: str | None = None) -> list[RuleInForce]:
     """
     The rules that reach a thing from itself, its containers and everything its data comes from.
 
     A scope on a thing or on one of its containers decides for that thing, and the nearest one wins. Only where
     none exists do the sources of the thing and of its containers decide. A rule is required if it is required
     on any path, because one input that arrives unfiltered is enough.
+
+    Derivations and scopes whose claims cite `ignored_document` do not count.
     """
     steps = connection.execute(
         """
-        with recursive reached (key) as (
+        with recursive counted (target, source) as (
+            select derivation.target, derivation.source
+            from derivation join claim on claim.id = derivation.claim
+            where :ignored is null or claim.document is not :ignored
+        ),
+        reached (key) as (
             select :key
             union
             select thing.container from reached join thing on thing.key = reached.key where thing.container is not null
             union
-            select derivation.source from reached join derivation on derivation.target = reached.key
+            select counted.source from reached join counted on counted.target = reached.key
         )
         select 'container', reached.key, thing.container
         from reached join thing on thing.key = reached.key where thing.container is not null
         union
-        select 'source', reached.key, derivation.source
-        from reached join derivation on derivation.target = reached.key
+        select 'source', reached.key, counted.source
+        from reached join counted on counted.target = reached.key
         """,
-        {"key": key},
+        {"key": key, "ignored": ignored_document},
     ).fetchall()
     containers = {inner: outer for step, inner, outer in steps if step == "container"}
     sources: defaultdict[str, list[str]] = defaultdict(list)
@@ -467,10 +549,11 @@ def rules_in_force(connection: sqlite3.Connection, key: str) -> list[RuleInForce
         select rule_in_scope.rule, rule_in_scope.scope, claim.record, claim.state
         from rule_in_scope
         join claim on claim.id = rule_in_scope.claim
-        where rule_in_scope.scope in (select value from json_each(?))
+        where rule_in_scope.scope in (select value from json_each(:reached))
+            and (:ignored is null or claim.document is not :ignored)
         order by claim.recorded, claim.id
         """,
-        (json.dumps(sorted(reached)),),
+        {"reached": json.dumps(sorted(reached)), "ignored": ignored_document},
     ):
         scopes[rule][scope].append(Found(claim=Claim.model_validate_json(record), state=State(state)))
 
@@ -512,6 +595,117 @@ def rules_in_force(connection: sqlite3.Connection, key: str) -> list[RuleInForce
             )
         )
     return in_force
+
+
+def rules_in_scope(connection: sqlite3.Connection, key: str, ignored_document: str | None = None) -> list[RuleInScope]:
+    """The rules in force for a thing, as `rules_in_force` finds them, each with the expression of its declaration."""
+    in_force = rules_in_force(connection, key, ignored_document)
+    expressions = dict(
+        connection.execute(
+            """
+            select thing.key, json_extract(claim.record, '$.statement.expression')
+            from thing join claim on claim.id = thing.claim
+            where thing.key in (select value from json_each(?))
+            """,
+            (json.dumps([rule.rule for rule in in_force]),),
+        ).fetchall()
+    )
+    return [RuleInScope(rule=rule.rule, status=rule.status, expression=expressions.get(rule.rule)) for rule in in_force]
+
+
+def required_rules(connection: sqlite3.Connection, dataset_key: str) -> list[RequiredRule]:
+    """The rules that a reader of the dataset must apply, so that a derivation from it must state what it did."""
+    return [
+        RequiredRule(rule=rule.rule, expression=rule.expression)
+        for rule in rules_in_scope(connection, dataset_key)
+        if rule.status is RuleStatus.required
+    ]
+
+
+def words_of(text: str) -> list[str]:
+    """Letters, digits and underscores, in lower case, as an identifier or a word is spelled."""
+    return re.findall(r"\w+", text.casefold())
+
+
+def things_named_in(connection: sqlite3.Connection, text: str, limit: int) -> NamedInText:
+    """
+    The declared things whose last name, or a name that a claim gives them, occurs in the text as whole words.
+    Letter case is ignored, and any run of other characters separates two words of a name.
+
+    A field is listed only under its dataset, and only if the text names the dataset too. Field names such as
+    `id`, `name` or `status` are the short common words of a catalog, and would otherwise match almost any text.
+
+    The listed keys, fields included, are at most `limit`: first the other things, then each dataset with its
+    fields, each group ordered by key.
+    """
+    text_words = words_of(text)
+    present = set(text_words)
+    padded = f" {' '.join(text_words)} "
+    named: dict[str, tuple[str, str | None]] = {}
+    for key, kind, container, name in connection.execute(
+        """
+        select key, kind, container, name from thing
+        union all
+        select thing.key, thing.kind, thing.container, name.name from name join thing on thing.key = name.subject
+        """
+    ):
+        name_words = words_of(name)
+        if key not in named and name_words and name_words[0] in present and f" {' '.join(name_words)} " in padded:
+            named[key] = (kind, container)
+    fields: defaultdict[str, list[str]] = defaultdict(list)
+    for key, (kind, container) in sorted(named.items()):
+        if kind == "field" and container in named:
+            fields[container].append(key)
+    things = [key for key, (kind, _) in sorted(named.items()) if kind not in {"dataset", "field"}]
+    shown_things = things[:limit]
+    room = limit - len(shown_things)
+    datasets: list[NamedDataset] = []
+    for key in sorted(key for key, (kind, _) in named.items() if kind == "dataset"):
+        if room == 0:
+            break
+        shown_fields = fields[key][: room - 1]
+        room -= 1 + len(shown_fields)
+        datasets.append(NamedDataset(key=key, fields=tuple(shown_fields), rules=tuple(rules_in_scope(connection, key))))
+    total = len(things) + sum(1 + len(fields[key]) for key, (kind, _) in named.items() if kind == "dataset")
+    shown = len(shown_things) + sum(1 + len(dataset.fields) for dataset in datasets)
+    return NamedInText(things=tuple(shown_things), datasets=tuple(datasets), left_out=total - shown)
+
+
+def processes_and_rules_declared_in(connection: sqlite3.Connection, window: Window) -> list[str]:
+    """The keys of the processes and rules that claims citing lines inside the window declare, unless rejected."""
+    rows = connection.execute(
+        """
+        select distinct mention.key
+        from claim join mention on mention.claim = claim.id
+        where claim.document = ? and claim.revision = ? and claim.first_line >= ? and claim.last_line <= ?
+            and claim.kind in ('process', 'rule') and claim.state != 'rejected'
+        order by mention.key
+        """,
+        (window.document, window.revision, window.first_line, window.last_line),
+    ).fetchall()
+    return [key for (key,) in rows]
+
+
+def documents_below(connection: sqlite3.Connection, home_key: str) -> list[SeenDocument]:
+    """
+    The documents of one system or codebase that the atlas saw, ordered by name, each with the revision of its
+    latest reading. The name of such a document is the key of its home, `/`, and the file's path.
+    """
+    rows = connection.execute(
+        """
+        select document, revision
+        from (
+            select document, revision,
+                row_number() over (partition by document order by recorded desc, rowid desc) as newest
+            from reading
+            where substr(document, 1, length(:prefix)) = :prefix
+        )
+        where newest = 1
+        order by document
+        """,
+        {"prefix": f"{home_key}/"},
+    ).fetchall()
+    return [SeenDocument(document=document, revision=revision) for document, revision in rows]
 
 
 def find_things(connection: sqlite3.Connection, text: str) -> list[str]:
@@ -617,7 +811,8 @@ def dataset_keys(connection: sqlite3.Connection, system_key: str) -> list[str]:
 
 def describe_dataset(connection: sqlite3.Connection, key: str) -> DescribedDataset:
     """
-    The dataset's names and descriptions, and each field with its types, names and descriptions, ordered by key.
+    The dataset's names and descriptions, the processes that write it or its fields, the derivations of the whole
+    dataset, the rules in force for it, and each field with its types, names and descriptions, ordered by key.
 
     Claims that cite the rendering of this dataset are left out. Otherwise each extraction from the rendering
     would change its text, and so its revision, and the claims of the extraction would become stale.
@@ -660,10 +855,35 @@ def describe_dataset(connection: sqlite3.Connection, key: str) -> DescribedDatas
     def unique(texts: list[str]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(texts))
 
+    writers = connection.execute(
+        """
+        select distinct access.process
+        from access join claim on claim.id = access.claim
+        where access.mode = 'write' and claim.document is not :dataset
+            and (access.asset = :dataset or access.asset in (select key from thing where container = :dataset))
+        order by 1
+        """,
+        {"dataset": key},
+    ).fetchall()
+    sources = connection.execute(
+        """
+        select distinct derivation.source, derivation.transformation, derivation.expression
+        from derivation join claim on claim.id = derivation.claim
+        where derivation.target = :dataset and claim.document is not :dataset
+        order by 1, 2, 3
+        """,
+        {"dataset": key},
+    ).fetchall()
     return DescribedDataset(
         key=key,
         names=unique(labels[("name", key)]),
         descriptions=unique(labels[("description", key)]),
+        writers=tuple(process for (process,) in writers),
+        sources=tuple(
+            DatasetSource(source=source, transformation=Transformation(transformation), expression=expression)
+            for source, transformation, expression in sources
+        ),
+        rules=tuple(rules_in_scope(connection, key, ignored_document=key)),
         fields=tuple(
             DescribedField(
                 key=field,

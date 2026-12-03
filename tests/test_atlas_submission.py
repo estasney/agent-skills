@@ -5,8 +5,17 @@ import pytest
 from pydantic import TypeAdapter
 
 from agent_skills_mcp.atlas.claims import Agent, Passage
-from agent_skills_mcp.atlas.submission import Accepted, Extraction, Refused, SourceUnit, parse_extraction
-from tests.atlas_payloads import Payload, concept, dataset, field
+from agent_skills_mcp.atlas.statements import RuleScope
+from agent_skills_mcp.atlas.submission import (
+    Accepted,
+    Extraction,
+    Grounding,
+    Refused,
+    RequiredRule,
+    SourceUnit,
+    parse_extraction,
+)
+from tests.atlas_payloads import Payload, concept, dataset, field, process, rule_scope, system
 
 
 def load_script() -> SourceUnit:
@@ -33,7 +42,19 @@ def declared() -> set[str]:
         "field:crm/public/customer/customer_id",
         "field:crm/public/customer/postal_code",
         "concept:customer",
+        "rule:exclude-deleted",
+        "system:dw",
+        "process:system:dw/jobs/load_customers",
     }
+
+
+def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
+    """The atlas requires the rule exclude-deleted on the source table crm/public/customer."""
+    return Grounding(
+        declared=declared(),
+        required_rules={"dataset:crm/public/customer": (RequiredRule("rule:exclude-deleted", "deleted_at is null"),)},
+        held_scopes=held_scopes,
+    )
 
 
 def region_finding() -> Payload:
@@ -51,14 +72,19 @@ def region_finding() -> Payload:
     }
 
 
-def parse(returned: str) -> Accepted | Refused:
+def submit(returned: str, grounding: Grounding | None = None) -> Accepted | Refused:
+    """Without a grounding, the atlas declares the things of `declared` and requires no rule."""
     return parse_extraction(
         returned,
         load_script(),
-        declared(),
+        Grounding(declared=declared(), required_rules={}, held_scopes=()) if grounding is None else grounding,
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
     )
+
+
+def return_of(*findings: Payload) -> str:
+    return json.dumps({"findings": list(findings)})
 
 
 def problems_of(result: Accepted | Refused) -> tuple[str, ...]:
@@ -75,7 +101,7 @@ def test_return_that_fits_becomes_claims_that_cite_the_unit() -> None:
     Act: parse the return.
     Assert: it is accepted as one claim, whose evidence is a passage of the unit at its revision.
     """
-    result = parse(json.dumps({"findings": [region_finding()]}))
+    result = submit(json.dumps({"findings": [region_finding()]}))
 
     match result:
         case Accepted(claims=(claim,)):
@@ -104,7 +130,7 @@ def test_quote_may_differ_from_the_lines_in_spacing_only() -> None:
         "quote": "select customer_id, substr(postal_code, 1, 2)",
     }
 
-    assert problems_of(parse(json.dumps({"findings": [finding]}))) == ()
+    assert problems_of(submit(json.dumps({"findings": [finding]}))) == ()
 
 
 @pytest.mark.parametrize(
@@ -175,7 +201,7 @@ def test_return_with_one_problem_is_refused_whole(returned: str, problem: str) -
     Act: parse the return.
     Assert: it is refused and the problem says what to correct.
     """
-    problems = problems_of(parse(returned))
+    problems = problems_of(submit(returned))
 
     assert any(problem in found for found in problems), problems
 
@@ -188,7 +214,7 @@ def test_good_finding_beside_a_bad_one_does_not_enter_the_atlas() -> None:
     """
     bad = {**region_finding(), "quote": "left(postal_code, 2)"}
 
-    result = parse(json.dumps({"findings": [region_finding(), bad]}))
+    result = submit(json.dumps({"findings": [region_finding(), bad]}))
 
     assert problems_of(result) == ("findings.1: the quote is not in lines 3-3: 'left(postal_code, 2)'",)
 
@@ -204,3 +230,118 @@ def test_form_of_the_return_is_one_json_schema_without_the_controlled_declaratio
     kinds = set(schema["$defs"]["ExtractedStatement"]["discriminator"]["mapping"])
     assert kinds.isdisjoint({"system", "codebase", "concept"})
     assert {"derivation", "access", "meaning", "rule_scope", "gap"} <= kinds
+
+
+def scope_finding(status: str) -> Payload:
+    return {
+        "statement": rule_scope("exclude-deleted", dataset("dw", "sales", "customers"), status),
+        "first_line": 5,
+        "last_line": 5,
+        "quote": "where deleted_at is null",
+    }
+
+
+def table_finding() -> Payload:
+    return {
+        "statement": {
+            "kind": "derivation",
+            "target": dataset("dw", "sales", "customers"),
+            "source": dataset("crm", "public", "customer"),
+            "transformation": "transformation",
+        },
+        "first_line": 1,
+        "last_line": 4,
+        "quote": "insert into sales.customers",
+    }
+
+
+def missing_scope(position: int) -> str:
+    return (
+        f"findings.{position}: rule:exclude-deleted [deleted_at is null] is required on dataset:crm/public/customer, "
+        "and dataset:dw/sales/customers derives from it: add a rule_scope of this rule on dataset:dw/sales/customers, "
+        "with status holds if the process applies the rule and required if it does not"
+    )
+
+
+@pytest.mark.parametrize(
+    "derivation", [pytest.param(region_finding(), id="field level"), pytest.param(table_finding(), id="dataset level")]
+)
+def test_derivation_from_a_source_with_a_required_rule_needs_a_scope_on_the_target(derivation: Payload) -> None:
+    """
+    Arrange: a source table on which a rule is required, and a return that derives the target table or one of its
+    fields from it and states nothing about the rule on the target.
+    Act: parse the return.
+    Assert: it is refused with one line that names the rule, its expression, the source and the target.
+    """
+    assert problems_of(submit(return_of(derivation), soft_delete())) == (missing_scope(0),)
+
+
+@pytest.mark.parametrize("status", ["holds", "required"])
+def test_derivation_with_a_scope_of_the_rule_on_the_target_is_accepted(status: str) -> None:
+    """
+    Arrange: a source table on which a rule is required, and a return that derives a field of the target from it
+    and states whether the rule holds or is still required on the target.
+    Act: parse the return.
+    Assert: it is accepted.
+    """
+    assert problems_of(submit(return_of(region_finding(), scope_finding(status)), soft_delete())) == ()
+
+
+def test_scope_of_the_rule_that_the_atlas_holds_on_the_target_answers_the_rule() -> None:
+    """
+    Arrange: a source table on which a rule is required, an atlas that already holds the rule on the target, and a
+    return that derives a field of the target from the source.
+    Act: parse the return.
+    Assert: it is accepted without a scope of its own.
+    """
+    held = RuleScope.model_validate(rule_scope("exclude-deleted", dataset("dw", "sales", "customers"), "holds"))
+
+    assert problems_of(submit(return_of(region_finding()), soft_delete((held,)))) == ()
+
+
+def test_undeclared_thing_gets_declared_things_of_the_same_name_as_a_suggestion() -> None:
+    """
+    Arrange: a return whose target field names a schema that the atlas does not hold, while the atlas declares a
+    field of the same name in another schema.
+    Act: parse the return.
+    Assert: the problem names the finding and suggests the declared field.
+    """
+    finding = {
+        **region_finding(),
+        "statement": {
+            "kind": "derivation",
+            "target": field("dw", "public", "customers", "region"),
+            "source": field("crm", "public", "customer", "postal_code"),
+            "transformation": "transformation",
+        },
+    }
+
+    assert problems_of(submit(return_of(finding))) == (
+        "findings.0: field:dw/public/customers/region is not declared; "
+        "declared with that name: field:dw/sales/customers/region",
+    )
+
+
+def test_every_problem_of_a_return_comes_back_at_once() -> None:
+    """
+    Arrange: a return with a quote outside its lines, a field that is not declared, and a derivation that leaves a
+    required rule unanswered.
+    Act: parse the return.
+    Assert: all three problems come back, each with the index of its finding.
+    """
+    bad_quote = {**region_finding(), "quote": "left(postal_code, 2)"}
+    undeclared = {
+        **table_finding(),
+        "statement": {
+            "kind": "access",
+            "process": process(system("dw"), "jobs", "load_customers"),
+            "asset": dataset("crm", "public", "client"),
+            "mode": "read",
+        },
+    }
+
+    assert problems_of(submit(return_of(bad_quote, undeclared), soft_delete())) == (
+        "findings.0: the quote is not in lines 3-3: 'left(postal_code, 2)'",
+        "findings.1: dataset:crm/public/client is not declared",
+        missing_scope(0),
+    )
