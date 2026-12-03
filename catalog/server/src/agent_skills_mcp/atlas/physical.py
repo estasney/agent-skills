@@ -71,8 +71,8 @@ type Address = Annotated[
 ]
 
 
-def first_sight_id(address: Address) -> ObjectId:
-    """The id an object gets from the address it had when the atlas first saw it. Later renames keep this id."""
+def id_from_first_address(address: Address) -> ObjectId:
+    """The id an object gets from its address when the atlas first records it. A later rename keeps this id."""
     return "o-" + hashlib.sha256(address.model_dump_json().encode()).hexdigest()[:16]
 
 

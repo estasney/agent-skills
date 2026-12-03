@@ -168,7 +168,7 @@ class RelationLineageStatement(AtlasModel):
 class GapReason(StrEnum):
     dynamic_sql = "dynamic_sql"
     no_source = "no_source"
-    opaque_process = "opaque_process"
+    process_code_unavailable = "process_code_unavailable"
     parse_failure = "parse_failure"
 
 
@@ -210,14 +210,14 @@ class NoticeStatement(AtlasModel):
 
 
 class ResolutionEffect(StrEnum):
-    absorb = "absorb"
-    override = "override"
+    ends = "ends"
+    replaces = "replaces"
 
 
 class ResolutionStatement(AtlasModel):
     """A downstream transformation ends a notice or a query convention for everything downstream of it.
 
-    It absorbs it by applying or undoing the rule, or overrides it by replacing the rule.
+    The effect `ends` means the step applies or undoes the rule. The effect `replaces` means it applies a different rule.
     """
 
     kind: Literal["resolution"] = "resolution"
@@ -297,10 +297,10 @@ class CodePair(AtlasModel):
     target_code: Name
 
 
-class CrosswalkStatement(AtlasModel):
+class ValueMappingStatement(AtlasModel):
     """Codes of one value domain mapped to codes of another."""
 
-    kind: Literal["crosswalk"] = "crosswalk"
+    kind: Literal["value_mapping"] = "value_mapping"
     source_domain: ConceptName
     target_domain: ConceptName
     pairs: tuple[CodePair, ...] = Field(min_length=1)
@@ -348,7 +348,7 @@ class RelationConventionScope(AtlasModel):
     kind: Literal["relation"] = "relation"
     relation: ObjectId
     columns: tuple[ObjectId, ...] = Field(
-        min_length=1, description="Columns the predicate reads. A downstream filter on them absorbs the convention"
+        min_length=1, description="Columns the predicate reads. A downstream filter on them ends the convention"
     )
 
 
@@ -404,12 +404,12 @@ class Freshness(AtlasModel):
 
 
 class RelationDenotationStatement(AtlasModel):
-    """What one row of a relation stands for."""
+    """What one row of a relation represents."""
 
     kind: Literal["relation_denotation"] = "relation_denotation"
     relation: ObjectId
     entity: ConceptName
-    grain: tuple[ConceptName, ...] = Field(min_length=1, description="The entities one row stands for")
+    grain: tuple[ConceptName, ...] = Field(min_length=1, description="The entities one row represents")
     population: ConceptName | None = None
 
 
@@ -451,7 +451,8 @@ class ObjectOwnershipTarget(AtlasModel):
 
 
 class OwnershipStatement(AtlasModel):
-    """Stated once at the highest level it covers. Objects below inherit it unless a lower statement overrides it."""
+    """Stated once at the highest level it covers. It applies to every object that level contains, unless a statement
+    on a contained object replaces it."""
 
     kind: Literal["ownership"] = "ownership"
     target: Annotated[SystemOwnershipTarget | ObjectOwnershipTarget, Field(discriminator="kind")]
@@ -476,7 +477,7 @@ type Statement = Annotated[
     | EntityRelationshipStatement
     | PopulationStatement
     | ValueDomainStatement
-    | CrosswalkStatement
+    | ValueMappingStatement
     | GlossaryStatement
     | MetricStatement
     | StandardMetricStatement

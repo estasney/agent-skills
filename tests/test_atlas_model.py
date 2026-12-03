@@ -18,7 +18,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.evidence import CodeCitation, NoteSource
 from agent_skills_mcp.atlas.files import AtlasFiles
-from agent_skills_mcp.atlas.physical import ColumnAddress, RelationAddress, first_sight_id
+from agent_skills_mcp.atlas.physical import ColumnAddress, RelationAddress, id_from_first_address
 from agent_skills_mcp.atlas.statements import (
     ColumnLineageStatement,
     LineageInput,
@@ -36,8 +36,10 @@ def at() -> datetime:
 def column_ids() -> tuple[str, str]:
     """Ids of a source column and a renamed copy of it in another system."""
     return (
-        first_sight_id(ColumnAddress(system="CRM", schema_name="sales", relation="customer", column="cust_nm")),
-        first_sight_id(ColumnAddress(system="DW", schema_name="core", relation="dim_customer", column="customer_name")),
+        id_from_first_address(ColumnAddress(system="CRM", schema_name="sales", relation="customer", column="cust_nm")),
+        id_from_first_address(
+            ColumnAddress(system="DW", schema_name="core", relation="dim_customer", column="customer_name")
+        ),
     )
 
 
@@ -75,9 +77,9 @@ def test_object_id_depends_on_kind_and_address() -> None:
     relation = RelationAddress(system="CRM", schema_name="sales", relation="customer")
 
     ids = [
-        first_sight_id(relation),
-        first_sight_id(RelationAddress(system="CRM", schema_name="sales", relation="customer")),
-        first_sight_id(ColumnAddress(system="CRM", schema_name="sales", relation="customer", column="id")),
+        id_from_first_address(relation),
+        id_from_first_address(RelationAddress(system="CRM", schema_name="sales", relation="customer")),
+        id_from_first_address(ColumnAddress(system="CRM", schema_name="sales", relation="customer", column="id")),
     ]
 
     assert ids[0] == ids[1]
