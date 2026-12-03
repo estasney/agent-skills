@@ -1,36 +1,40 @@
 {
   "$defs": {
-    "Author": {
+    "ServerUse": {
       "additionalProperties": false,
       "properties": {
-        "name": {
-          "title": "Name",
-          "type": "string"
-        },
-        "email": {
-          "title": "Email",
-          "type": "string"
+        "tool_groups": {
+          "description": "Server tool groups this plugin turns on",
+          "items": {
+            "$ref": "#/$defs/ToolGroup"
+          },
+          "minItems": 1,
+          "title": "Tool Groups",
+          "type": "array"
         }
       },
       "required": [
-        "name",
-        "email"
+        "tool_groups"
       ],
-      "title": "Author",
+      "title": "ServerUse",
       "type": "object"
+    },
+    "ToolGroup": {
+      "description": "Tools that a plugin can turn on. `get_settings` is always on.",
+      "enum": [
+        "handoffs",
+        "vexicon"
+      ],
+      "title": "ToolGroup",
+      "type": "string"
     }
   },
   "additionalProperties": false,
-  "description": "`catalog/plugin.yaml`: identity shared by every harness.",
+  "description": "`catalog/plugins/<name>.yaml`: one plugin in the marketplace.",
   "properties": {
     "name": {
-      "description": "Plugin name in every manifest and marketplace",
+      "description": "Plugin name in its manifest and in every marketplace file",
       "title": "Name",
-      "type": "string"
-    },
-    "marketplace": {
-      "description": "Marketplace name in every marketplace file",
-      "title": "Marketplace",
       "type": "string"
     },
     "version": {
@@ -42,29 +46,33 @@
       "title": "Description",
       "type": "string"
     },
-    "homepage": {
-      "title": "Homepage",
-      "type": "string"
-    },
-    "author": {
-      "$ref": "#/$defs/Author"
-    },
-    "bundles": {
-      "description": "Directories under `catalog/` copied as is into every plugin, such as MCP server environments",
+    "skills": {
+      "description": "Skill directory names under `catalog/skills/`",
       "items": {
         "type": "string"
       },
-      "title": "Bundles",
+      "minItems": 1,
+      "title": "Skills",
       "type": "array"
+    },
+    "server": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ServerUse"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin"
     }
   },
   "required": [
     "name",
-    "marketplace",
     "version",
     "description",
-    "homepage",
-    "author"
+    "skills"
   ],
   "title": "Plugin",
   "type": "object"

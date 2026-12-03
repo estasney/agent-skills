@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../schemas/plugin.schema.json
+name: jb-db-parser
+version: 0.1.0
+description: Load the database metadata a JetBrains IDE has introspected into SQLite and query it.
+skills:
+  - jb-db-parser

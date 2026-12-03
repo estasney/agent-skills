@@ -13,7 +13,8 @@ lint:
 
 # Validate the catalog YAML against the generated JSON schemas.
 validate:
-	uv run check-jsonschema --schemafile catalog/schemas/plugin.schema.json catalog/plugin.yaml
+	uv run check-jsonschema --schemafile catalog/schemas/marketplace.schema.json catalog/marketplace.yaml
+	uv run check-jsonschema --schemafile catalog/schemas/plugin.schema.json catalog/plugins/*.yaml
 	uv run check-jsonschema --schemafile catalog/schemas/harness.schema.json catalog/harnesses/*.yaml
 	uv run check-jsonschema --schemafile catalog/schemas/mcp.schema.json catalog/mcp.yaml
 

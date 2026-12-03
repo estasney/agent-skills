@@ -4,32 +4,34 @@ Skills for coding agents, written once and built for each harness.
 
 ## Install
 
+The `agent-skills` marketplace lists one plugin per feature. Add the marketplace once, then install the plugins you want.
+
 Claude Code:
 
 ```text
 /plugin marketplace add estasney/agent-skills
-/plugin install agent-skills@agent-skills
+/plugin install handoff@agent-skills
 ```
 
 GitHub Copilot CLI:
 
 ```bash
 copilot plugin marketplace add estasney/agent-skills
-copilot plugin install agent-skills@agent-skills
+copilot plugin install handoff@agent-skills
 ```
 
-## Skills
+## Plugins
 
-| Skill | Claude Code | Copilot CLI |
-| --- | --- | --- |
-| handoff | yes | yes |
-| import | yes | yes |
-| jb-db-parser | yes | yes |
-| learn | yes | yes |
-| read-handoff | yes | yes |
-| repo-tree | yes | yes |
+| Plugin | Skills | MCP server | Claude Code | Copilot CLI |
+| --- | --- | --- | --- | --- |
+| handoff | handoff, read-handoff | yes | yes | yes |
+| jb-db-parser | jb-db-parser | no | yes | yes |
+| lessons | import, learn | yes, with vexicon | yes | yes |
+| repo-tree | repo-tree | no | yes | yes |
 
-Handoffs are stored by the plugin's MCP server in one directory that both harnesses share: `$AGENT_SKILLS_DATA_DIR/handoffs`, else the platform's user data directory.
+A plugin with an MCP server bundles its own copy of the shared server, started with only that plugin's tool groups. Every copy reads the same data directory and settings file.
+
+Handoffs are stored by the handoff plugin's MCP server in one directory that both harnesses share: `$AGENT_SKILLS_DATA_DIR/handoffs`, else the platform's user data directory.
 
 ## Build
 
@@ -48,6 +50,6 @@ embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 device: auto  # auto, cpu or cuda
 ```
 
-Both harnesses read the same file. The server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. A session-start hook in each harness installs the server environment with `uv sync`.
+Both harnesses read the same file. The lessons plugin's server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. In each plugin with a server, a session-start hook installs the server environment with `uv sync`.
 
 Both harnesses read the same file. The `get_settings` tool shows its path and the values in use.

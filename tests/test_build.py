@@ -52,7 +52,7 @@ def test_claude_code_skills_keep_skill_dir_variable(built: Path) -> None:
     Act: read the Claude Code repo-tree SKILL.md.
     Assert: it calls its script through ${CLAUDE_SKILL_DIR}.
     """
-    text = (built / "plugins/claude-code/agent-skills/skills/repo-tree/SKILL.md").read_text()
+    text = (built / "plugins/claude-code/repo-tree/skills/repo-tree/SKILL.md").read_text()
 
     assert '"${CLAUDE_SKILL_DIR}/scripts/parse_repo.py"' in text
 
@@ -64,30 +64,61 @@ def test_claude_code_skills_keep_skill_dir_variable(built: Path) -> None:
         (".github/plugin/marketplace.json", ".github/plugin/plugin.json"),
     ],
 )
-def test_marketplace_points_at_built_plugin(built: Path, marketplace: str, manifest: str) -> None:
+def test_marketplace_points_at_built_plugins(built: Path, marketplace: str, manifest: str) -> None:
     """
     Arrange: a fresh build.
     Act: follow each marketplace entry's source.
-    Assert: the source directory holds that harness's manifest with a matching name and version.
+    Assert: every source directory holds that harness's manifest with a matching name and version.
     """
-    entry = json.loads((built / marketplace).read_text())["plugins"][0]
+    entries = json.loads((built / marketplace).read_text())["plugins"]
 
-    plugin = json.loads((built / entry["source"] / manifest).read_text())
+    plugins = [json.loads((built / entry["source"] / manifest).read_text()) for entry in entries]
 
-    assert (plugin["name"], plugin["version"]) == (entry["name"], entry["version"])
+    assert len(entries) > 1
+    assert [(plugin["name"], plugin["version"]) for plugin in plugins] == [
+        (entry["name"], entry["version"]) for entry in entries
+    ]
 
 
 def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
     """
-    Arrange: a copy of the catalog whose Copilot harness names a skill that does not exist.
+    Arrange: a copy of the catalog whose repo-tree plugin names a skill that does not exist.
+    Act: build it.
+    Assert: the build raises FileNotFoundError.
+    """
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    plugin = tmp_path / "catalog/plugins/repo-tree.yaml"
+    plugin.write_text(plugin.read_text().replace("skills:\n", "skills:\n  - no-such-skill\n"))
+
+    with pytest.raises(FileNotFoundError, match="no-such-skill"):
+        build(tmp_path, tmp_path)
+
+
+def test_unknown_plugin_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
+    """
+    Arrange: a copy of the catalog whose Copilot harness names a plugin that does not exist.
     Act: build it.
     Assert: the build raises FileNotFoundError.
     """
     shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
     harness = tmp_path / "catalog/harnesses/copilot.yaml"
-    harness.write_text(harness.read_text().replace("skills:\n", "skills:\n  - no-such-skill\n"))
+    harness.write_text(harness.read_text().replace("plugins:\n", "plugins:\n  - no-such-plugin\n"))
 
-    with pytest.raises(FileNotFoundError, match="no-such-skill"):
+    with pytest.raises(FileNotFoundError, match="no-such-plugin"):
+        build(tmp_path, tmp_path)
+
+
+def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
+    """
+    Arrange: a copy of the catalog whose handoff plugin names a tool group the server does not have.
+    Act: build it.
+    Assert: validation fails and names the field.
+    """
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    plugin = tmp_path / "catalog/plugins/handoff.yaml"
+    plugin.write_text(plugin.read_text().replace("- handoffs", "- no-such-group"))
+
+    with pytest.raises(ValidationError, match="tool_groups"):
         build(tmp_path, tmp_path)
 
 
@@ -113,21 +144,57 @@ def test_harness_file_must_match_schema(repo_root: Path, tmp_path: Path, old: st
 
 
 @pytest.mark.parametrize(
-    ("plugin_dir", "hooks_key"),
-    [("plugins/claude-code/agent-skills", "SessionStart"), ("plugins/copilot/agent-skills", "sessionStart")],
+    ("plugin_dir", "manifest", "hooks_key", "tool_groups"),
+    [
+        ("plugins/claude-code/handoff", ".claude-plugin/plugin.json", "SessionStart", "handoffs"),
+        ("plugins/copilot/lessons", ".github/plugin/plugin.json", "sessionStart", "vexicon"),
+    ],
 )
-def test_each_plugin_gets_its_own_hooks_and_bundles(built: Path, plugin_dir: str, hooks_key: str) -> None:
+def test_server_plugin_bundles_server_hooks_and_its_tool_groups(
+    built: Path, plugin_dir: str, manifest: str, hooks_key: str, tool_groups: str
+) -> None:
     """
     Arrange: a fresh build.
-    Act: read each plugin's hooks file and list its bundles.
-    Assert: the hooks use that harness's event name, and the server environment is present.
+    Act: read a server plugin's hooks file and manifest.
+    Assert: the hooks use that harness's event name, the server is present, and it starts with the plugin's tool groups.
     """
     hooks = json.loads((built / plugin_dir / "hooks/hooks.json").read_text())["hooks"]
-
-    bundles = [(built / plugin_dir / "server" / "uv.lock").is_file()]
+    servers = json.loads((built / plugin_dir / manifest).read_text())["mcpServers"]
 
     assert list(hooks) == [hooks_key]
-    assert all(bundles)
+    assert (built / plugin_dir / "server" / "uv.lock").is_file()
+    assert servers["agent-skills"]["args"][-1] == f"--tool-groups={tool_groups}"
+
+
+@pytest.mark.parametrize(
+    ("plugin_dir", "manifest"),
+    [
+        ("plugins/claude-code/repo-tree", ".claude-plugin/plugin.json"),
+        ("plugins/copilot/jb-db-parser", ".github/plugin/plugin.json"),
+    ],
+)
+def test_plugin_without_server_has_no_server(built: Path, plugin_dir: str, manifest: str) -> None:
+    """
+    Arrange: a fresh build.
+    Act: list a script-only plugin's top-level entries and read its manifest.
+    Assert: it holds skills and a manifest only, with no MCP servers or hooks.
+    """
+    entries = sorted(path.name for path in (built / plugin_dir).iterdir())
+    fields = json.loads((built / plugin_dir / manifest).read_text())
+
+    assert entries == sorted(["skills", manifest.split("/", maxsplit=1)[0]])
+    assert not {"mcpServers", "hooks"} & fields.keys()
+
+
+def test_claude_code_tool_permissions_name_their_plugin(built: Path) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the Claude Code handoff SKILL.md.
+    Assert: its tool permission uses the handoff plugin's MCP tool prefix.
+    """
+    text = (built / "plugins/claude-code/handoff/skills/handoff/SKILL.md").read_text()
+
+    assert "allowed-tools: mcp__plugin_handoff_agent-skills__save_handoff" in text
 
 
 def test_copilot_skills_use_powershell(built: Path) -> None:

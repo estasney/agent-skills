@@ -1,4 +1,4 @@
-from functools import lru_cache
+from enum import StrEnum
 from pathlib import Path
 
 import yaml
@@ -21,6 +21,13 @@ def default_data_dir() -> Path:
     return path
 
 
+class ToolGroup(StrEnum):
+    """Tools that a plugin can turn on. `get_settings` is always on."""
+
+    handoffs = "handoffs"
+    vexicon = "vexicon"
+
+
 class ServerSettings(BaseSettings):
     """Environment variables override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
 
@@ -30,6 +37,7 @@ class ServerSettings(BaseSettings):
 
     data_dir: Path = Field(default_factory=default_data_dir)
     vexicon_requirement: str | None = None
+    tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
 
     @classmethod
     def settings_customise_sources(
@@ -45,11 +53,6 @@ class ServerSettings(BaseSettings):
     @property
     def settings_file(self) -> Path:
         return self.data_dir / "settings.yaml"
-
-
-@lru_cache(maxsize=1)
-def get_server_settings() -> ServerSettings:
-    return ServerSettings()
 
 
 def load_user_settings(path: Path) -> UserSettings:

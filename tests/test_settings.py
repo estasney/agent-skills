@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import ServerSettings, load_user_settings
+from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -82,9 +82,9 @@ def test_get_settings_tool_reports_file_and_values(data_dir: Path, call_tool: To
     assert "  lessons_space: notes" in report.splitlines()
 
 
-def tool_names(data_dir: Path, vexicon_requirement: str) -> list[str]:
+def tool_names(data_dir: Path, vexicon_requirement: str, tool_groups: frozenset[ToolGroup]) -> list[str]:
     async def call() -> list[str]:
-        settings = ServerSettings(data_dir=data_dir, vexicon_requirement=vexicon_requirement)
+        settings = ServerSettings(data_dir=data_dir, vexicon_requirement=vexicon_requirement, tool_groups=tool_groups)
         async with Client(build_server(settings)) as client:
             return sorted(tool.name for tool in await client.list_tools())
 
@@ -97,7 +97,7 @@ def test_vexicon_setting_off_mounts_nothing(data_dir: Path) -> None:
     Act: list the server's tools.
     Assert: only the server's own tools are listed.
     """
-    names = tool_names(data_dir, "vexicon[mcp]==0.0.0")
+    names = tool_names(data_dir, "vexicon[mcp]==0.0.0", frozenset(ToolGroup))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
 
@@ -108,7 +108,31 @@ def test_vexicon_that_cannot_start_leaves_other_tools(tmp_path: Path) -> None:
     Act: list the server's tools.
     Assert: the server's own tools are still listed, and the vexicon data directory exists.
     """
-    names = tool_names(tmp_path, str(tmp_path / "missing"))
+    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset(ToolGroup))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
     assert (tmp_path / "vexicon").is_dir()
+
+
+def test_tool_groups_select_the_tools(tmp_path: Path) -> None:
+    """
+    Arrange: vexicon pinned to a local path that does not exist, and only the vexicon group turned on.
+    Act: list the server's tools.
+    Assert: the handoff tools are absent, get_settings is present, and the vexicon data directory exists.
+    """
+    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.vexicon}))
+
+    assert names == ["get_settings"]
+    assert (tmp_path / "vexicon").is_dir()
+
+
+def test_handoffs_group_alone_does_not_start_vexicon(tmp_path: Path) -> None:
+    """
+    Arrange: a data directory with vexicon on in the settings, and only the handoffs group turned on.
+    Act: list the server's tools.
+    Assert: the handoff tools are listed, and no vexicon data directory is created.
+    """
+    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs}))
+
+    assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
+    assert not (tmp_path / "vexicon").exists()

@@ -4,6 +4,8 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_skills_mcp.settings import ToolGroup
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -14,18 +16,36 @@ class Author(Strict):
     email: str
 
 
-class Plugin(Strict):
-    """`catalog/plugin.yaml`: identity shared by every harness."""
+class Marketplace(Strict):
+    """`catalog/marketplace.yaml`: the marketplace that lists every plugin, and what its plugins share."""
 
-    name: str = Field(description="Plugin name in every manifest and marketplace")
-    marketplace: str = Field(description="Marketplace name in every marketplace file")
-    version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
-    description: str
+    name: str = Field(description="Marketplace name in every marketplace file")
     homepage: str
     author: Author
-    bundles: list[str] = Field(
-        default_factory=list,
-        description="Directories under `catalog/` copied as is into every plugin, such as MCP server environments",
+
+
+class ServerUse(Strict):
+    tool_groups: list[ToolGroup] = Field(min_length=1, description="Server tool groups this plugin turns on")
+
+
+class Plugin(Strict):
+    """`catalog/plugins/<name>.yaml`: one plugin in the marketplace."""
+
+    name: str = Field(description="Plugin name in its manifest and in every marketplace file")
+    version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
+    description: str
+    skills: list[str] = Field(min_length=1, description="Skill directory names under `catalog/skills/`")
+    server: ServerUse | None = Field(
+        default=None,
+        description="Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin",
+    )
+
+
+class ServerHooks(Strict):
+    source: Path = Field(description="Hooks file in this harness's own format, relative to `catalog/`")
+    manifest_field: str | None = Field(
+        default=None,
+        description="Manifest key that points at `hooks/hooks.json`, for a harness that does not find it there itself",
     )
 
 
@@ -34,7 +54,9 @@ class Variables(Strict):
 
     plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
     skill_dir_note: str = Field(description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path")
-    tool_prefix: str = Field(description="Prefix of this plugin's MCP tool names in tool permissions")
+    tool_prefix: str = Field(
+        description="Prefix of a plugin's MCP tool names in tool permissions. `{plugin}` becomes the plugin name"
+    )
     agent_name: str = Field(description="Name the skills use for the agent")
     arguments: str = Field(description="Text that stands for the user's skill arguments")
     shell: str = Field(description="Code fence language for shell commands, such as bash or powershell")
@@ -47,15 +69,17 @@ class Harness(Strict):
     """`catalog/harnesses/<name>.yaml`: what one harness gets and where its files go."""
 
     name: str = Field(description="Value of the `harness` template variable")
-    plugin_dir: Path = Field(description="Plugin output directory, relative to the repository root")
-    manifest: Path = Field(description="Manifest path, relative to `plugin_dir`")
+    plugins_dir: Path = Field(
+        description="Directory that holds one directory per plugin, relative to the repository root. "
+        "The build replaces it."
+    )
+    manifest: Path = Field(description="Manifest path, relative to a plugin's directory")
     marketplace: Path = Field(description="Marketplace file path, relative to the repository root")
-    skills: list[str] = Field(min_length=1, description="Skill directory names under `catalog/skills/`")
-    manifest_fields: dict[str, object] = Field(default_factory=dict, description="Extra fields for this harness's manifest")
-    hooks: Path | None = Field(
+    plugins: list[str] = Field(min_length=1, description="Plugin names under `catalog/plugins/`")
+    manifest_fields: dict[str, object] = Field(default_factory=dict, description="Extra fields for every manifest")
+    server_hooks: ServerHooks | None = Field(
         default=None,
-        description="Hooks file in this harness's own format, relative to `catalog/`. "
-        "The build writes it to `hooks/hooks.json` in the plugin.",
+        description="Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it.",
     )
     variables: Variables
 
@@ -63,20 +87,27 @@ class Harness(Strict):
 class McpServer(Strict):
     type: Literal["stdio"] = "stdio"
     command: str
-    args: list[str] = Field(default_factory=list, description="`{plugin_root}` becomes the harness's `plugin_root` variable")
-    env: dict[str, str] = Field(default_factory=dict)
+    args: list[str] = Field(
+        default_factory=list,
+        description="`{plugin_root}` becomes the harness's `plugin_root` variable. "
+        "`{tool_groups}` becomes the plugin's tool groups, separated by commas.",
+    )
+    env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
 
-    def build_manifest_entry(self, plugin_root: str) -> dict[str, object]:
+    def build_manifest_entry(self, plugin_root: str, tool_groups: list[ToolGroup]) -> dict[str, object]:
+        def expand(text: str) -> str:
+            return text.replace("{plugin_root}", plugin_root).replace("{tool_groups}", ",".join(tool_groups))
+
         return {
             "type": self.type,
             "command": self.command,
-            "args": [arg.replace("{plugin_root}", plugin_root) for arg in self.args],
-            **({"env": {key: value.replace("{plugin_root}", plugin_root) for key, value in self.env.items()}} if self.env else {}),
+            "args": [expand(arg) for arg in self.args],
+            **({"env": {key: expand(value) for key, value in self.env.items()}} if self.env else {}),
         }
 
 
 class McpConfig(Strict):
-    """`catalog/mcp.yaml`: MCP servers that every harness starts."""
+    """`catalog/mcp.yaml`: MCP servers that start in every plugin that bundles the server."""
 
     servers: dict[str, McpServer]
 
@@ -87,6 +118,7 @@ def load_yaml[T: BaseModel](model: type[T], path: Path) -> T:
 
 def schemas() -> dict[str, dict[str, object]]:
     return {
+        "marketplace.schema.json": Marketplace.model_json_schema(),
         "plugin.schema.json": Plugin.model_json_schema(),
         "harness.schema.json": Harness.model_json_schema(),
         "mcp.schema.json": McpConfig.model_json_schema(),

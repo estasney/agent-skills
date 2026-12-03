@@ -14,7 +14,7 @@
           "type": "string"
         },
         "args": {
-          "description": "`{plugin_root}` becomes the harness's `plugin_root` variable",
+          "description": "`{plugin_root}` becomes the harness's `plugin_root` variable. `{tool_groups}` becomes the plugin's tool groups, separated by commas.",
           "items": {
             "type": "string"
           },
@@ -25,6 +25,7 @@
           "additionalProperties": {
             "type": "string"
           },
+          "description": "Takes the same placeholders as `args`",
           "title": "Env",
           "type": "object"
         }
@@ -37,7 +38,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`catalog/mcp.yaml`: MCP servers that every harness starts.",
+  "description": "`catalog/mcp.yaml`: MCP servers that start in every plugin that bundles the server.",
   "properties": {
     "servers": {
       "additionalProperties": {

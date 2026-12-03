@@ -1,0 +1,46 @@
+{
+  "$defs": {
+    "Author": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "email": {
+          "title": "Email",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "email"
+      ],
+      "title": "Author",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "`catalog/marketplace.yaml`: the marketplace that lists every plugin, and what its plugins share.",
+  "properties": {
+    "name": {
+      "description": "Marketplace name in every marketplace file",
+      "title": "Name",
+      "type": "string"
+    },
+    "homepage": {
+      "title": "Homepage",
+      "type": "string"
+    },
+    "author": {
+      "$ref": "#/$defs/Author"
+    }
+  },
+  "required": [
+    "name",
+    "homepage",
+    "author"
+  ],
+  "title": "Marketplace",
+  "type": "object"
+}

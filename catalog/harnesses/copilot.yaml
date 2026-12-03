@@ -1,19 +1,18 @@
 # yaml-language-server: $schema=../schemas/harness.schema.json
 name: copilot
-plugin_dir: plugins/copilot/agent-skills
+plugins_dir: plugins/copilot
 manifest: .github/plugin/plugin.json
 marketplace: .github/plugin/marketplace.json
-skills:
+plugins:
   - handoff
-  - import
   - jb-db-parser
-  - learn
-  - read-handoff
+  - lessons
   - repo-tree
 manifest_fields:
   skills: skills/
-  hooks: hooks/hooks.json
-hooks: hooks/copilot.json
+server_hooks:
+  source: hooks/copilot.json
+  manifest_field: hooks
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'
