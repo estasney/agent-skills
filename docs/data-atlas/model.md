@@ -119,7 +119,11 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 5. A stale claim holds no statement, and neither does a rejected claim whose quote is gone. A new revision can therefore state it again as a new claim.
 
 ## 8. Files of an atlas directory
-The atlas directory is its own git repository.
+The atlas directory is its own git repository. The server picks it from the project, and no person names it:
+
+1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it.
+2. The atlas directory is `<data_dir>/atlases/<project folder>-<hash>`. The hash is the start of the SHA-256 of the URL of the project's `origin` remote, or of the project's path when it has no such remote. So every clone of one repository shares one atlas.
+3. `atlas_locate` returns the directory, and creates it with `git init` when it is missing.
 
 | Path | Content | Committed |
 |---|---|---|
@@ -311,10 +315,11 @@ Each boundary parses its input and checks it before a record is written. One pro
 6. For the rendering of a dataset, derivations and scopes whose claims cite that rendering do not count.
 
 ## 14. Tools
-All tools are in the `atlas` tool group of the shared server. Each tool takes `atlas_dir`, an absolute path.
+All tools are in the `atlas` tool group of the shared server. Each tool other than `atlas_locate` takes `atlas_dir`, the directory that `atlas_locate` returns.
 
 | Tool | Caller | Purpose |
 |---|---|---|
+| `atlas_locate` | build skill, lookup skill | The atlas directory of the project that holds a working directory (section 8). Creates it as a git repository when it is missing. |
 | `atlas_declare` | build skill | Record systems, codebases, concepts and other controlled statements that a person made. |
 | `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, plan extract tasks for them. |
 | `atlas_add_sources` | build skill | Read matching text files below a root, write readings, plan extract tasks. |
@@ -340,7 +345,7 @@ All tools are in the `atlas` tool group of the shared server. Each tool takes `a
 5. The lookup skill tells an agent not to use a stale claim as a fact.
 
 ## 15. Order of a build
-1. Locate or create the atlas directory as a git repository. Call `atlas_progress`.
+1. Call `atlas_locate` with the working directory. Call `atlas_progress`.
 2. Declare the systems and codebases that the user confirms.
 3. Import the catalog of each system.
 4. Add the sources of each system and codebase, notes and glossaries included.

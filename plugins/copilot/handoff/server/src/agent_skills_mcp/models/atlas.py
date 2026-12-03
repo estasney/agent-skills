@@ -27,7 +27,7 @@ def parse_pattern(pattern: str) -> str:
 AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]
 AtlasDir = Annotated[
     AbsolutePath,
-    Field(description="Absolute path of the atlas directory. It is a git repository of its own."),
+    Field(description="The atlas directory that atlas_locate returned."),
 ]
 GlobPattern = Annotated[str, AfterValidator(parse_pattern)]
 AgentName = Annotated[Slug, AfterValidator(parse_slug), Field(description="Your agent name, such as atlas-extractor.")]
