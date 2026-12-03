@@ -5,7 +5,7 @@ from pydantic import AfterValidator, ConfigDict, Field, StringConstraints
 
 from agent_skills_mcp.models.base import Model
 
-# Also part of the key patterns that a tool's schema shows, so it must be valid in JSON Schema too.
+# Also used in tool schema patterns, so it must be valid JSON Schema.
 BARE_NAME_PATTERN = "[a-z0-9]+(-[a-z0-9]+)*"
 
 BareName = NewType("BareName", str)

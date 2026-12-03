@@ -1,14 +1,4 @@
-"""
-Keeps the derived index of an atlas directory up to date with its JSON Lines files.
-
-Each sync loads only the lines appended since the last sync, tracked by one offset row per file. It runs inside
-the caller's transaction, which is an immediate transaction of the writer engine, so processes that sync at the
-same time load each line once.
-
-A full rebuild deletes every derived row and loads all files again. It happens when a file no longer starts with
-the bytes that were loaded, when a loaded file is missing, and when no offset is stored. A migration that changes
-a derived table deletes the offset rows, so the first sync after it rebuilds the index in the new schema.
-"""
+"""Sync index from JSON Lines. Append only. Rebuild on mismatch."""
 
 import hashlib
 from dataclasses import dataclass
@@ -28,7 +18,7 @@ from agent_skills_mcp.atlas.units import numbered_lines
 
 @dataclass(frozen=True)
 class Mark:
-    """How far the index has loaded one file. The last loaded line spans `tail_start` to `loaded_bytes`."""
+    """Load mark of one file."""
 
     loaded_bytes: int
     loaded_lines: int
@@ -42,7 +32,7 @@ class Mark:
 
 @dataclass(frozen=True)
 class Appended:
-    """The complete lines after a mark. A last line without its newline is still being written and waits."""
+    """Complete lines after a mark."""
 
     lines: tuple[str, ...]
     first_number: int
@@ -50,17 +40,17 @@ class Appended:
 
 
 def mark_holds(mark: Mark, from_tail: bytes) -> bool:
-    """`from_tail` is the file from `mark.tail_start` on. The mark holds if the file still has the loaded tail."""
+    """`from_tail`: file from `mark.tail_start`. True if the tail is unchanged."""
     tail = from_tail[: mark.loaded_bytes - mark.tail_start]
     return len(tail) == mark.loaded_bytes - mark.tail_start and hashlib.sha256(tail).hexdigest() == mark.tail_hash
 
 
 def appended_after(mark: Mark, unread: bytes) -> Appended:
-    """`unread` is the file from `mark.loaded_bytes` on."""
+    """`unread`: file from `mark.loaded_bytes`."""
     complete = unread[: unread.rfind(b"\n") + 1]
     if not complete:
         return Appended(lines=(), first_number=mark.loaded_lines + 1, mark=mark)
-    # A line feed byte is never part of a longer UTF-8 sequence, so the complete lines decode on their own.
+    # A line feed byte never occurs inside a UTF-8 sequence.
     lines = tuple(numbered_lines(complete.decode("utf-8")))
     tail_start = complete.rfind(b"\n", 0, len(complete) - 1) + 1
     return Appended(
@@ -82,7 +72,7 @@ def read_from(path: Path, offset: int) -> bytes:
 
 
 def mark_upsert(path: str, mark: Mark) -> Insert:
-    """Stores the mark of the file at `path`, relative to the atlas directory, over an older one."""
+    """Upsert the mark of `path`."""
     statement = sqlite_insert(orm.SourceFile).values(
         path=path,
         loaded_bytes=mark.loaded_bytes,
@@ -125,7 +115,7 @@ def marks_hold(root: Path, marks: dict[str, Mark]) -> bool:
 
 
 def clear_index(connection: Connection) -> None:
-    """Deletes every derived row, the offsets included. A table is emptied before the tables it refers to."""
+    """Delete every derived row, children first."""
     for table in reversed(orm.derived_tables()):
         connection.execute(delete(table))
 
@@ -133,7 +123,7 @@ def clear_index(connection: Connection) -> None:
 def load_folder[R: BaseModel](
     connection: Connection, root: Path, folder: RecordFolder[R], marks: dict[str, Mark]
 ) -> list[R]:
-    """Parse the lines appended to each file of the folder and move the marks past them."""
+    """Load appended lines and move the marks."""
     records: list[R] = []
     for path in folder.paths():
         relative = path.relative_to(root).as_posix()
@@ -146,7 +136,7 @@ def load_folder[R: BaseModel](
 
 
 def sync_index(connection: Connection, root: Path) -> None:
-    """Runs inside the caller's transaction, which must be an immediate transaction of the writer engine."""
+    """Needs an immediate writer transaction."""
     files = AtlasFiles(root)
     marks = stored_marks(connection)
     if not marks or not marks_hold(root, marks):
@@ -161,10 +151,7 @@ def sync_index(connection: Connection, root: Path) -> None:
 
 
 def index_is_behind(connection: Connection, root: Path) -> bool:
-    """
-    True if a record file holds bytes after its mark, a loaded file changed or is gone, or a marked file is missing.
-    It only reads, so it runs on the reader engine and does not wait for a writer.
-    """
+    """A record file is ahead, changed or missing. Read-only."""
     marks = stored_marks(connection)
     files = AtlasFiles(root)
     paths = {
@@ -182,10 +169,7 @@ def index_is_behind(connection: Connection, root: Path) -> bool:
 
 
 def load_new_records(database: AtlasDatabase, root: Path) -> None:
-    """
-    For a lookup: syncs the index in an immediate transaction only if a record file is ahead of it, so that a
-    lookup with nothing to load never waits for the write lock.
-    """
+    """Sync only when behind, so a lookup rarely waits."""
     with database.reader.connect() as connection:
         behind = index_is_behind(connection, root)
     if behind:

@@ -48,10 +48,7 @@ class State(StrEnum):
     stale = "stale"
 
     in_force_values = nonmember(frozenset({unverified, upheld, contested}))
-    """
-    The values of the states in force, for SQL. A claim in force holds its statement in the statement tables. A
-    rejected or stale claim does not.
-    """
+    """State values in force, for SQL."""
 
     @property
     def in_force(self) -> bool:
@@ -156,10 +153,7 @@ class Rejected(AtlasRecord):
 
 
 class Reading(AtlasRecord):
-    """
-    The atlas saw a document at one revision. The script that plans or imports the document writes it. A claim
-    that cites another revision than the one of the document's latest reading is stale, unless the reading keeps it.
-    """
+    """A document seen at one revision. Claims citing another revision go stale unless kept."""
 
     document: Text
     revision: Text
@@ -176,14 +170,14 @@ class Reading(AtlasRecord):
 
 @dataclass(frozen=True)
 class Found:
-    """A claim as the index holds it, with its state."""
+    """A held claim and its state."""
 
     claim: Claim
     state: State
 
 
 def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:
-    """Fields left at their default are not hashed, so a new optional field keeps every existing id."""
+    """Default fields are not hashed, so new optional fields keep ids."""
     hashed = {
         "statement": statement.model_dump(mode="json", exclude_defaults=True),
         "evidence": evidence.model_dump(mode="json", exclude_defaults=True),
@@ -193,18 +187,12 @@ def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:
 
 
 def quote_occurs(quote: str, text: str) -> bool:
-    """
-    Each run of whitespace, line breaks included, counts as one space in the quote and in the text, so a quote
-    still occurs after its lines were indented or wrapped again.
-    """
+    """Whitespace runs count as one space on both sides."""
     return " ".join(quote.split()) in " ".join(text.split())
 
 
 def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
-    """
-    The ids of the claims whose passage quote occurs in the text, as `quote_occurs` decides, the rule of the
-    extraction boundary. A report quotes no text, so a claim with a report is never among them.
-    """
+    """Ids of passage claims quoted in the text."""
     quoted: list[ClaimId] = []
     for claim in claims:
         match claim.evidence:
@@ -229,19 +217,12 @@ def cited_revision(claim: Claim) -> str | None:
 
 
 def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None:
-    """
-    The unit that a kept claim belongs to: the first of `units`, the units of the latest revision in the order of
-    their lines, whose text holds the claim's quote. A claim belongs to one unit only, so it gets one review.
-    """
+    """First unit of the latest revision whose text holds the kept claim's quote."""
     return next((unit for unit in units if claims_quoted_in(unit.text, [claim])), None)
 
 
 def changed_documents(current: Mapping[str, str], seen: Mapping[str, str]) -> dict[str, str]:
-    """
-    `current` holds the text of each document that a plan or an import finds now. `seen` holds the revision of
-    the latest reading of each document that the plan or import covers. Returns the text of each document whose
-    revision is new. A covered document that is not found now is gone, and its text is empty.
-    """
+    """Text of each covered document with a new revision. A missing document has empty text."""
     texts = {**current, **{document: "" for document in seen if document not in current}}
     return {document: text for document, text in texts.items() if seen.get(document) != document_revision(text)}
 
@@ -249,16 +230,7 @@ def changed_documents(current: Mapping[str, str], seen: Mapping[str, str]) -> di
 def reading_of(
     document: str, text: str, document_claims: Iterable[Found], producer: Script, recorded: AwareDatetime
 ) -> Reading:
-    """
-    A reading of the document at the revision of `text`. It keeps each claim of the document that cites another
-    revision, is not rejected, and whose quote occurs in the text. A stale claim is among them, so a claim comes
-    back when its quote comes back. A kept claim keeps its id, its verdicts and its state. Empty text, for a
-    document that is gone, keeps no claim.
-
-    One statement stays in force once: a claim is not kept if a claim that cites the new revision and is not
-    rejected states the same statement, and of kept claims with one statement only the first is kept, a claim in
-    force before a stale one, then the earliest.
-    """
+    """Keep older claims whose quote still in text."""
     revision = document_revision(text)
     not_rejected = [found for found in document_claims if found.state is not State.rejected]
     held = {comparison_key(found.claim.statement) for found in not_rejected if cited_revision(found.claim) == revision}
@@ -277,6 +249,6 @@ def reading_of(
 
 
 def gone_count(readings: Iterable[Reading]) -> int:
-    """The readings of documents that are gone, which have the revision of the empty text."""
+    """Readings of gone documents."""
     gone = document_revision("")
     return sum(reading.revision == gone for reading in readings)

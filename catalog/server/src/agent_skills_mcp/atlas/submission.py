@@ -1,10 +1,4 @@
-"""
-The boundary between an extracting agent and the atlas.
-
-The agent's return is text. It becomes claims only if every part of it parses, cites lines of the unit that
-the agent was given, mentions only declared things, and says how each rule required on a source reaches what is
-derived from it. One problem refuses the whole return, and every problem of the return is listed at once.
-"""
+"""Extraction boundary. One problem refuses the whole return."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -50,8 +44,7 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
-# An extracting agent cannot declare a system, a codebase or a concept. The user names the systems and
-# codebases, and a controlled step declares concepts, so that one idea does not get several keys.
+# Agents cannot declare systems, codebases or concepts.
 type ExtractedStatement = Annotated[
     DatasetDeclaration
     | FieldDeclaration
@@ -92,16 +85,15 @@ class Extraction(AtlasRecord):
 
 @dataclass(frozen=True)
 class RuleExpression:
-    """A rule of the atlas with the expression of its declaration, or None if no declaration in force gives one."""
+    """A rule and its declared expression, or None."""
 
     rule: str
-    """The key of the rule."""
     expression: str | None
 
 
 @dataclass(frozen=True)
 class DatasetFlow:
-    """Data of the target dataset comes from the source dataset. A field stands for its dataset."""
+    """Data flows from the source dataset to the target dataset."""
 
     source: DatasetRef
     target: DatasetRef
@@ -109,19 +101,15 @@ class DatasetFlow:
 
 @dataclass(frozen=True)
 class Grounding:
-    """What the atlas holds that an extraction must agree with."""
+    """Atlas facts an extraction must agree with."""
 
     declared: AbstractSet[str]
-    """The key of each declared thing."""
     required_rules: Mapping[str, Sequence[RuleExpression]]
-    """
-    The rules that a scope on each source of `dataset_flows`, or on one of its containers, requires, by the key of
-    the source.
-    """
+    """Required rules on each source of `dataset_flows`, by source key."""
     rules_in_scope: Mapping[str, Sequence[RuleExpression]]
-    """The rules in force, of either status, on each dataset of `rule_comparison_datasets`, by the key of the dataset."""
+    """Rules in force on each dataset of `rule_comparison_datasets`."""
     held_scopes: Sequence[RuleScope]
-    """The rule scopes that the atlas holds on the targets of `dataset_flows`."""
+    """Held scopes on the targets of `dataset_flows`."""
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
@@ -137,10 +125,7 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
 
 
 def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[str]:
-    """
-    A thing that one finding declares counts as declared for every finding. For a thing that is not declared,
-    the line suggests a few declared things of the same kind with the same last name.
-    """
+    """Undeclared things, with suggestions of the same kind and last name."""
     known = declared | {
         key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
     }
@@ -174,7 +159,7 @@ def dataset_of(ref: DatasetRef | FieldRef) -> DatasetRef:
 
 
 def dataset_flows(statements: Iterable[AnyStatement]) -> tuple[DatasetFlow, ...]:
-    """The datasets that the derivations among the statements connect, each pair once, in order."""
+    """Dataset pairs the derivations connect, in order."""
     flows = (
         DatasetFlow(source=dataset_of(statement.source), target=dataset_of(statement.target))
         for statement in statements
@@ -192,10 +177,7 @@ def rule_scopes(findings: Mapping[int, Finding]) -> list[tuple[int, RuleScope]]:
 
 
 def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
-    """
-    A rule required on a source must have a scope on each dataset derived from it, so a reader of the target
-    learns whether the process applied the rule. A scope of any status, in the atlas or in the findings, answers.
-    """
+    """A rule required on a source needs a scope on each derived dataset."""
     scoped = {
         (key_of(scope.rule), key_of(scope.scope))
         for scope in (*grounding.held_scopes, *(scope for _, scope in rule_scopes(findings)))
@@ -220,7 +202,7 @@ def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list
 
 
 def dataset_named_by(ref: Ref) -> DatasetRef | None:
-    """The dataset itself, or the dataset of a field. Other things name no single dataset."""
+    """The dataset, or a field's dataset."""
     match ref:
         case DatasetRef() | FieldRef():
             return dataset_of(ref)
@@ -231,11 +213,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
 
 
 def rule_comparison_datasets(findings: Sequence[Finding], declared: AbstractSet[str]) -> list[str]:
-    """
-    The keys of the datasets that the findings mention or declare, if they declare a new rule. A new rule is
-    compared with the rules in scope on each of them, wherever the findings scope it, because a rule that holds
-    only on a target is still the same rule on its source.
-    """
+    """Datasets to compare a new rule against."""
     declares_new_rule = any(
         isinstance(statement := finding.statement, RuleDeclaration) and key_of(statement.ref) not in declared
         for finding in findings
@@ -256,10 +234,7 @@ def comparable_expression(expression: str) -> str:
 
 
 def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
-    """
-    A new rule whose expression equals the expression of a rule in scope on a dataset of `rules_in_scope` is the
-    same rule under a second key. Whitespace and letter case do not count. Each existing rule is named once.
-    """
+    """A new rule equal to one in scope, ignoring whitespace and case."""
     in_scope: dict[str, tuple[str, str]] = {}
     for dataset, rules in grounding.rules_in_scope.items():
         for existing in rules:
@@ -284,10 +259,7 @@ def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding
 
 
 def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[str]:
-    """
-    `document` is the unit's document name: the key of its system or codebase, `/`, and the file's relative path.
-    A process that a finding declares in the codebase of that file is named by the parts of the file's path first.
-    """
+    """A declared process in the file's codebase starts with the file's path."""
     problems: list[str] = []
     for position, finding in findings.items():
         if not isinstance(finding.statement, ProcessDeclaration):
@@ -313,10 +285,7 @@ def process_path_problems(findings: Mapping[int, Finding], document: str) -> lis
 
 
 def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding) -> list[str]:
-    """
-    The problems of the findings that parsed, by their position in the submission. A finding that did not parse is
-    left out by its caller, so the problems of the others still come back in the same pass.
-    """
+    """Problems of the parsed findings, by position."""
     return [
         *(
             f"findings.{position}: {problem}"

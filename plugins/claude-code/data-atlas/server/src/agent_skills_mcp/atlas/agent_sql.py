@@ -1,12 +1,8 @@
-"""
-The values of SQL from an agent: the values it binds, the rows it reads, and the tables and columns it may read.
-`index.query_read_only` runs the statement, and `index.index_tables` describes the tables.
-"""
+"""Types of agent SQL: bound values, rows and readable tables."""
 
 from dataclasses import dataclass
 
-# A plain alias and not a `type` statement: Pydantic writes a `type` alias into a tool's input schema as a `$defs`
-# entry, and the plain alias as the union in place.
+# A plain alias, so Pydantic inlines the union in a tool schema instead of a `$defs` entry.
 SqlParameter = str | int | float | bool | None
 type SqlValue = int | float | str | bytes | None
 

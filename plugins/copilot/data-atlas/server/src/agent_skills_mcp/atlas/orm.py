@@ -1,7 +1,4 @@
-"""
-The tables of `.work/atlas.sqlite`: the derived index of an atlas, how far the index has loaded each file, and the
-task ledger. Alembic owns the schema: a change here needs a migration in `migrations/versions/`.
-"""
+"""Tables of `.work/atlas.sqlite`. Alembic owns the schema."""
 
 from collections.abc import Iterable
 
@@ -11,7 +8,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription, TableDescription
 
 views = MetaData()
-"""Views that a migration creates. Alembic does not compare them, because they are not in `Base.metadata`."""
+"""Views a migration creates. Alembic does not compare them."""
 
 rule_in_scope = Table(
     "rule_in_scope",
@@ -40,10 +37,7 @@ class Base(DeclarativeBase):
 
 
 class Derived(Base):
-    """
-    A table of the index. The index is derived from the claim, verdict and reading files, so a rebuild empties
-    every such table, the load offsets in `source_file` included.
-    """
+    """An index table. A rebuild empties it."""
 
     __abstract__ = True
 
@@ -64,8 +58,7 @@ class Claim(Derived):
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     kind: Mapped[str] = mapped_column(Text, comment="Statement kind.")
-    # Null only inside the transaction that adds the claim, until `index.refresh_state` works the state out. A
-    # reader, an agent's SQL included, never sees it.
+    # Null only inside the adding transaction.
     state: Mapped[str | None] = mapped_column(
         Text,
         comment=(
@@ -122,7 +115,7 @@ class Kept(Derived):
     __table_args__ = ({"sqlite_strict": True},)
 
     reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
-    # No foreign key, as for a verdict: the index still loads a reading whose kept claim is missing from the files.
+    # No foreign key: a kept claim may be missing from the files.
     claim: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
@@ -131,7 +124,7 @@ class Verdict(Derived):
     __table_args__ = ({"sqlite_strict": True, "comment": "A judgment on a claim."},)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders verdicts with equal times.")
-    # No foreign key: a person may judge a claim that the index has not loaded.
+    # No foreign key: a person may judge an unloaded claim.
     claim: Mapped[str] = mapped_column(Text, comment="The judged claim.")
     outcome: Mapped[str] = mapped_column(Text, comment="'upheld' or 'rejected'.")
     producer_kind: Mapped[str] = mapped_column(Text)
@@ -403,13 +396,13 @@ class SourceMatch(Base):
 
 
 def derived_tables() -> list[Table]:
-    """The tables of the index in the order of their foreign keys. Delete their rows in the reverse order."""
+    """Index tables in foreign key order."""
     derived = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Derived)}
     return [table for table in Base.metadata.sorted_tables if table in derived]
 
 
 def describe_tables(tables: Iterable[Table]) -> list[TableDescription]:
-    """The tables in the order given, each with its columns in the order of the table."""
+    """Tables with their columns, in order."""
     return [
         TableDescription(
             name=table.name,

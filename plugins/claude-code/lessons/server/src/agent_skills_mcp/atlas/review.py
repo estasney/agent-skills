@@ -1,10 +1,4 @@
-"""
-The boundary between a verifier and the atlas.
-
-The verifier extracts the unit again before it sees any claim. A script compares that extraction with the
-claims of the unit by statement. Only the claims that the verifier did not reproduce go back to it, and it
-judges each of them. A person judges any claim through the same judgment types.
-"""
+"""Verifier boundary. Verifier extracts again, then judges only claims it did not reproduce."""
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -40,11 +34,11 @@ type Judgment = Annotated[UpheldJudgment | RejectedJudgment, Field(discriminator
 @dataclass(frozen=True)
 class Comparison:
     upheld: tuple[Upheld, ...]
-    """Verdicts on the unverified claims whose statement the verifier reproduced."""
+    """Verdicts on reproduced claims."""
     new_claims: tuple[Claim, ...]
-    """The verifier's claims whose statement no claim of the unit states. A rejection can name one as replacement."""
+    """Verifier claims with new statements."""
     to_judge: tuple[Claim, ...]
-    """The unverified claims whose statement the verifier did not reproduce."""
+    """Unverified claims not reproduced."""
 
 
 class UpheldJudgment(AtlasRecord):
@@ -78,12 +72,7 @@ class Judged:
 
 
 def held_statements(document_claims: Iterable[Found], text: str) -> set[str]:
-    """
-    The comparison keys of the statements that claims of one document hold: the claims that are unverified,
-    upheld or contested, and the rejected claims whose quote occurs in `text`, the text that new claims cite. A
-    rejection thus stands while the text that it judged stands. A stale claim holds no statement, and neither does
-    a rejected claim whose text is gone, so a new revision can state it again.
-    """
+    """Comparison keys held by a document's claims. A rejection holds while its quote is in `text`."""
     held: set[str] = set()
     rejected: list[Claim] = []
     for found in document_claims:
@@ -102,11 +91,7 @@ def held_statements(document_claims: Iterable[Found], text: str) -> set[str]:
 
 
 def not_held(claims: Iterable[Claim], document_claims: Sequence[Found], text: str) -> tuple[Claim, ...]:
-    """
-    The claims whose statement no claim of their document holds yet (`held_statements`, with `text` the text
-    that the claims cite), and whose id the atlas does not hold. A claim that a new revision keeps holds its
-    statement, so a second extraction adds no copy of it.
-    """
+    """Claims whose statement and id the atlas does not hold yet."""
     held = held_statements(document_claims, text)
     known_ids = {found.claim.id for found in document_claims}
     return tuple(claim for claim in claims if claim.id not in known_ids and comparison_key(claim.statement) not in held)
@@ -120,16 +105,7 @@ def compare_extractions(
     producer: Agent,
     recorded: AwareDatetime,
 ) -> Comparison:
-    """
-    `unit_claims` holds the claims of the unit, with their states. The verifier's own claims take no part, so a
-    verifier never upholds a claim that it produced. Only unverified claims receive a verdict. A claim that is
-    already upheld, rejected or contested keeps its verdicts, and its statement is not new. A stale claim cites
-    text that is gone, so it takes no part.
-
-    `document_claims` holds every claim of the unit's document. A statement that one of them holds in
-    `unit_text` is not new either, also when the verifier itself claimed it in an earlier lease of the task.
-    Statements that differ only in what `comparison_key` ignores are the same statement.
-    """
+    """Verdicts for unverified claims."""
     unverified: list[Claim] = []
     known = held_statements(document_claims, unit_text)
     for found in unit_claims:
@@ -158,12 +134,12 @@ def compare_extractions(
 
 
 def new_claim_line(claim: Claim) -> str:
-    """One of the verifier's own new claims. The verifier wrote its lines and quote, so only the id is added."""
+    """A new claim of the verifier, with its id."""
     return f"{claim.id}: {describe(claim.statement)}"
 
 
 def judging_line(claim: Claim) -> str:
-    """The verifier already holds the unit, so a passage is shown by its lines and quote only."""
+    """A passage by lines and quote only."""
     match claim.evidence:
         case Passage() as passage:
             return f"{new_claim_line(claim)} | L{passage.first_line}-L{passage.last_line} {passage.quote!r}"
@@ -174,7 +150,7 @@ def judging_line(claim: Claim) -> str:
 
 
 def replacement_problem(judgment: Judgment, candidates: AbstractSet[str], candidates_are: str) -> str | None:
-    """`candidates_are` names the claims that may replace, for the problem line."""
+    """`candidates_are` names possible replacements."""
     match judgment:
         case UpheldJudgment() | RejectedJudgment(replacement=None):
             return None
@@ -223,7 +199,7 @@ def accept_judgments(
     producer: Agent,
     recorded: AwareDatetime,
 ) -> Judged | Refused:
-    """`unit_claims` holds the id of each claim that cites the unit, the verifier's new claims included."""
+    """`unit_claims`: ids of claims citing the unit."""
     listed = [claim.id for claim in to_judge]
     judged = {judgment.claim for judgment in judgments}
     problems = [
@@ -248,9 +224,7 @@ def accept_judgments(
 def record_verdicts(
     judgments: Sequence[Judgment], existing: AbstractSet[str], producer: Person, recorded: AwareDatetime
 ) -> Judged | Refused:
-    """
-    A person's decisions on any claims, such as contested ones. `existing` holds the id of each claim in the atlas.
-    """
+    """A person's verdicts. `existing`: ids in the atlas."""
     problems = [
         *(
             f"judgments.{position}: {judgment.claim} is not a claim of the atlas"

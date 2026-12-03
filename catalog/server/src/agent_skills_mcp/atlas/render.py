@@ -1,4 +1,4 @@
-"""One line of text per statement, so that a lookup spends few tokens."""
+"""One line per statement, for few tokens."""
 
 from collections.abc import Sequence
 from typing import assert_never
@@ -34,7 +34,7 @@ def one_line(text: str) -> str:
 
 
 def describe(statement: AnyStatement) -> str:
-    """Free text such as an expression can span lines, so its whitespace is joined into single spaces."""
+    """Join whitespace into single spaces."""
     match statement:
         case SystemDeclaration() | CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
             text = f"declared {key_of(statement.ref)}"
@@ -103,10 +103,7 @@ def bracketed(expression: str | None) -> str:
 
 
 def dataset_lines(dataset: DescribedDataset) -> tuple[str, ...]:
-    """
-    The dataset on the first line, then one line for each process that writes it, each source of the whole
-    dataset and each rule in force, then one line per field, so that a claim can cite the lines of one thing.
-    """
+    """Dataset line, then writers, sources and rules, then one line per field."""
     return (
         labelled(dataset.key, (), dataset.names, dataset.descriptions),
         *(f"written by {process}" for process in dataset.writers),
@@ -134,7 +131,7 @@ def sql_value(value: SqlValue) -> str:
 
 
 def query_lines(result: QueryResult) -> tuple[str, ...]:
-    """A header line, then one line per row. A last line says when rows were left out."""
+    """Header, rows, and a note when rows were cut."""
     more = (f"(only the first {len(result.rows)} rows)",) if result.truncated else ()
     return (
         " | ".join(result.columns),
@@ -144,7 +141,7 @@ def query_lines(result: QueryResult) -> tuple[str, ...]:
 
 
 def schema_lines(tables: Sequence[TableDescription]) -> tuple[str, ...]:
-    """Per table a line with its columns, then indented lines with the table's comment and each column's comment."""
+    """Table line with columns, then indented comments."""
     return tuple(
         line
         for table in tables

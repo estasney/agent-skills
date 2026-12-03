@@ -1,9 +1,4 @@
-"""
-The domain model. An agent's return must validate against these types, and nothing else enters the atlas.
-
-A field is free text only where it copies its source: a name, an expression, a definition. Each field that
-needs a judgment is a reference to a declared thing or a member of a closed list.
-"""
+"""Domain model. Agent returns must validate against it."""
 
 import json
 from collections.abc import Iterable
@@ -35,12 +30,7 @@ from agent_skills_mcp.atlas.refs import (
 
 @dataclass(frozen=True)
 class SourceCopy:
-    """
-    Marks an optional field that only copies text of the source, and without which the statement is the same
-    statement. Two statements that differ only in such fields state one fact, because two readers copy the same
-    source text in different ways. A condition that an agent writes, such as a rule's expression, is not such a
-    copy: two conditions that differ are two statements.
-    """
+    """An optional field copying source text. It does not change the statement's identity."""
 
 
 OptionalText = Text | SkipJsonSchema[None]
@@ -68,8 +58,7 @@ type AnyStatement = (
 type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 
 
-# Not a StrEnum, because a member named `join` would replace `str.join`.
-# The members are the OpenLineage transformation subtypes.
+# Not a StrEnum: a `join` member would replace `str.join`. OpenLineage transformation subtypes.
 class Transformation(Enum):
     """
     How the source takes part in the target. identity: the target is the source unchanged, a rename included.
@@ -157,10 +146,7 @@ class Cause(StrEnum):
 
 
 class Declaration(AtlasRecord):
-    """
-    A statement that declares the thing of its `ref`. It adds no field, so that a match names the seven
-    declaration classes as one class pattern.
-    """
+    """Declares the thing of `ref`. No fields, so one class pattern matches all seven."""
 
 
 class SystemDeclaration(Declaration):
@@ -358,7 +344,7 @@ class Gap(AtlasRecord):
 
 
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
-    """The things that must be declared before the atlas accepts the statement. A declaration needs its container."""
+    """Things that must be declared first. A declaration needs its container."""
     match statement:
         case Declaration():
             container = container_of(statement.ref)
@@ -408,18 +394,14 @@ def declared_by(statement: AnyStatement) -> Ref | None:
 
 
 def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -> list[str]:
-    """The keys that the statements mention and that neither the atlas nor the statements themselves declare."""
+    """Mentioned keys declared nowhere."""
     batch = list(statements)
     known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
     return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
 
 
 def comparison_key(statement: AnyStatement) -> str:
-    """
-    The statement as text without its optional source copies, in which each run of whitespace is one space. Two
-    statements that differ only in such a copy, or in the whitespace of a required text such as a description,
-    have the same key.
-    """
+    """Statement text without source copies, whitespace collapsed."""
     copies = {
         name
         for name, info in type(statement).model_fields.items()

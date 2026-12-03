@@ -270,6 +270,24 @@ Each boundary parses its input and checks it before a record is written. One pro
 5. The producer is the script `catalog-import`.
 6. A new export with any change is a new revision of the rows file. A claim of the earlier revision whose quote occurs in the new revision is kept (section 7). The other claims of the earlier revision go stale. The import adds a claim only for a statement that no claim of the rows file holds (section 7.1).
 
+#### 11.2.1 Rows file format
+1. One JSON object per line. Only a line feed ends a line. Blank lines are skipped, and line numbers count every line of the file.
+2. One file holds the catalog of one system that the atlas already declares. Each row names that `system` by its bare name, without `system:`.
+3. `path` is the list of names from the system to a dataset or routine, as the catalog spells them, at any depth: for example database, schema and table.
+4. The row kinds and their members:
+
+| `kind` | Thing | Required | Optional |
+|---|---|---|---|
+| `dataset` | A table or a view. | `system`, `path` | `description` (the comment), `definition` (the SQL of a view) |
+| `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `description` (the comment) |
+| `foreign_key` | One constraint. | `system`, `path` and `fields` of the referencing dataset, `target_path` and `target_fields` of the referenced dataset, both lists in key order | |
+| `routine` | A stored procedure or function. | `system`, `path` | `description`, `definition` (its source) |
+
+5. Leave out an optional value or give null. Empty text is refused, so an export query turns an empty comment into null. An unknown member is refused.
+6. A row may mention a dataset that another line of the same file declares.
+7. One bad row refuses the whole file.
+8. The quote of a claim copies the members that identify the row and those that show the statement, never a definition.
+
 ### 11.3 Names that the extraction boundary checks
 1. A process that a finding declares with a codebase as home, on a file of that codebase, has the segments of the file's relative path as the first names of its path. The boundary refuses another path. The problem prints the expected first names.
 2. A file that creates a database routine declares a database process. Its home is the system, and its path is the qualified name, split at the dots.

@@ -1,14 +1,4 @@
-"""
-The task ledger of one atlas: which units of source wait for an agent, which agent holds them, and how they ended.
-
-The ledger keeps the text of each unit, so a worker and its verifier read the same lines even after the file
-changed. Its tables are in the database of the atlas directory, beside the index. They are local state and are
-not committed.
-
-The statement builders below are pure: they return statements and run nothing. `LedgerTransaction` runs them on
-the caller's connection and maps the rows to the stage types. They stay in this module because they need the
-stage types, and the stage types are the ledger's public interface.
-"""
+"""Task ledger. Pure builders. LedgerTransaction runs them."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -40,7 +30,7 @@ from agent_skills_mcp.settings import AtlasSettings
 
 TaskId = NewType("TaskId", int)
 LeaseId = NewType("LeaseId", int)
-"""Identifies one claim of a task by one worker. The worker submits with it, so a later claim of the task ends it."""
+"""One worker's hold on a task. A later claim ends it."""
 
 type TaskSelect = Select[
     int,
@@ -87,10 +77,7 @@ class PendingTask:
 
 @dataclass(frozen=True)
 class ClaimedTask:
-    """
-    A worker holds the task until its lease ends. `about` is the key of the thing that the unit's document is
-    about. `attempts` counts the refused submissions of the task.
-    """
+    """Held until the lease ends. `attempts` counts refused submissions."""
 
     id: TaskId
     kind: TaskKind
@@ -104,7 +91,7 @@ class ClaimedTask:
 
 @dataclass(frozen=True)
 class JudgingTask:
-    """A review task whose verifier must judge the claims it did not reproduce."""
+    """A review task waiting for judgments."""
 
     id: TaskId
     unit: SourceUnit
@@ -124,7 +111,7 @@ class DoneTask:
 
 @dataclass(frozen=True)
 class FailedTask:
-    """The last submission was refused and no attempt remains. `problems` are the reasons of that refusal."""
+    """No attempt left. `problems` from the last refusal."""
 
     id: TaskId
     kind: TaskKind
@@ -134,7 +121,7 @@ class FailedTask:
 
 @dataclass(frozen=True)
 class SupersededTask:
-    """The document was seen at another revision before the task ended, so the task ended without a result."""
+    """The document changed revision before the task ended."""
 
     id: TaskId
     kind: TaskKind
@@ -143,7 +130,7 @@ class SupersededTask:
 
 @dataclass(frozen=True)
 class EndedLease:
-    """Another worker claimed the task after this lease ended, so a submission under this lease is refused."""
+    """A later lease exists. Submissions are refused."""
 
     lease: LeaseId
     task: TaskId
@@ -151,7 +138,7 @@ class EndedLease:
 
 @dataclass(frozen=True)
 class PlannedUnit:
-    """A unit to extract and the key of the thing that its document is about."""
+    """A unit to extract and the key its document is about."""
 
     unit: SourceUnit
     about: str
@@ -159,7 +146,7 @@ class PlannedUnit:
 
 @dataclass(frozen=True)
 class ReviewsPlanned:
-    """`unknown_units` counts passages whose unit is not in this ledger, for example after the ledger was deleted."""
+    """`unknown_units` counts passages with no unit in this ledger."""
 
     new_tasks: int
     unknown_units: int
@@ -179,7 +166,7 @@ class Progress:
 
 
 class CitedLines(Protocol):
-    """Lines of one document at one revision, such as a passage or a window that the index reports."""
+    """Lines of one document at one revision."""
 
     @property
     def document(self) -> str: ...
@@ -192,7 +179,7 @@ class CitedLines(Protocol):
 
 
 class TaskRow(BaseModel):
-    """One row that `task_rows` selects. Its field names are the column names."""
+    """A row of `task_rows`."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -214,7 +201,7 @@ class TaskRow(BaseModel):
 
 
 def stored_task(row: TaskRow) -> Task:
-    """A row whose state lacks a field that the state needs is a corrupt ledger, so it raises."""
+    """Raises on a corrupt row."""
     task_id = TaskId(row.id)
     unit = SourceUnit(document=row.document, revision=row.revision, first_line=row.first_line, lines=row.lines)
     match row.state:
@@ -268,7 +255,7 @@ def stored_lease(row: TaskRow) -> datetime:
 
 
 def microseconds(moment: datetime) -> int:
-    """Whole microseconds since the epoch, so that a stored time compares equal to the time it was made from."""
+    """Whole microseconds since the epoch."""
     if moment.tzinfo is None:
         raise ValueError("the time must carry a time zone")
     return (moment - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
@@ -285,10 +272,7 @@ def held_state(task: ClaimedTask | JudgingTask) -> TaskState:
 
 
 def reopened_if_superseded(statement: Insert) -> Insert:
-    """
-    A unit that already has a task of the kind gets no second one. A superseded task of the unit is pending again,
-    because its document is back at the unit's revision and the unit has no result.
-    """
+    """One task per unit and kind. A superseded task is pending again."""
     return statement.on_conflict_do_update(
         index_elements=[orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.last_line, orm.Task.kind],
         set_={
@@ -322,7 +306,7 @@ def insert_extract(planned: PlannedUnit) -> Insert:
 
 
 def extract_task_holding(cited: CitedLines) -> Select[int]:
-    """The first extract task whose unit holds the cited lines."""
+    """First extract task whose unit holds the lines."""
     return (
         select(orm.Task.id)
         .where(
@@ -338,7 +322,7 @@ def extract_task_holding(cited: CitedLines) -> Select[int]:
 
 
 def extract_units_of(document: str, revision: str) -> Select[str, str, int, list[str]]:
-    """The units of the extract tasks of one revision of a document, in the order of their lines."""
+    """Extract units of one revision, by line."""
     return (
         select(orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.lines)
         .where(orm.Task.kind == TaskKind.extract, orm.Task.document == document, orm.Task.revision == revision)
@@ -347,7 +331,7 @@ def extract_units_of(document: str, revision: str) -> Select[str, str, int, list
 
 
 def insert_review_of(extract_task: int) -> Insert:
-    """A pending review task on the unit of the extract task."""
+    """Pending review task on the extract task's unit."""
     unit_of_extract = select(
         literal(TaskKind.review, orm.Task.kind.type),
         orm.Task.document,
@@ -363,7 +347,7 @@ def insert_review_of(extract_task: int) -> Insert:
 
 
 def extracted_by(worker: Agent) -> ColumnElement[bool]:
-    """True for a task whose unit has an extract task that the worker, by name and model, held last."""
+    """The worker, by name and model, held the unit's extract task last."""
     extract = aliased(orm.Task, name="extract")
     return (
         select(extract.id)
@@ -381,7 +365,7 @@ def extracted_by(worker: Agent) -> ColumnElement[bool]:
 
 
 def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[int]:
-    """The oldest task of the kind that is pending or whose lease started at or before `expired`."""
+    """Oldest pending or expired task of the kind."""
     open_task = or_(
         orm.Task.state == TaskState.pending,
         and_(
@@ -400,7 +384,7 @@ def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[i
 
 
 def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) -> Update:
-    """A judging task that is leased again starts its review again, so its claims to judge are cleared."""
+    """Clears the claims to judge on re-lease."""
     return (
         update(orm.Task)
         .where(orm.Task.id == task_id)
@@ -416,7 +400,6 @@ def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) ->
 
 
 def task_rows() -> TaskSelect:
-    """Every column that `TaskRow` reads."""
     return select(
         orm.Task.id,
         orm.Task.kind,
@@ -437,7 +420,7 @@ def task_rows() -> TaskSelect:
 
 
 def task_and_latest_lease(lease: LeaseId) -> Select[int, int | None]:
-    """The task of the lease and the latest lease of that task."""
+    """The lease's task and its latest lease."""
     return (
         select(orm.Task.id, orm.Task.lease)
         .join_from(orm.Lease, orm.Task, orm.Task.id == orm.Lease.task)
@@ -446,7 +429,7 @@ def task_and_latest_lease(lease: LeaseId) -> Select[int, int | None]:
 
 
 def unchanged(task: ClaimedTask | JudgingTask) -> Update:
-    """Updates the task only if its stage, lease, lease time and attempts are still as the caller read them."""
+    """Optimistic update: matches only an unchanged task."""
     return update(orm.Task).where(
         orm.Task.id == task.id,
         orm.Task.state == held_state(task),
@@ -457,7 +440,7 @@ def unchanged(task: ClaimedTask | JudgingTask) -> Update:
 
 
 def supersede_other_revisions(document: str, revision: str) -> Update:
-    """Ends each unfinished task of the document whose unit has another revision."""
+    """End unfinished tasks of other revisions of the document."""
     return (
         update(orm.Task)
         .where(
@@ -470,15 +453,13 @@ def supersede_other_revisions(document: str, revision: str) -> Update:
 
 
 def insert_match(home: str, pattern: str, document: str) -> Insert:
-    """Inserts nothing if the pattern of the home found the document before."""
+    """Skip known matches."""
     return insert(orm.SourceMatch).values(home=home, pattern=pattern, document=document).on_conflict_do_nothing()
 
 
 class LedgerTransaction:
     """
-    The operations of the ledger on a connection that the caller holds inside one immediate write transaction. The
-    caller commits or rolls back. A stage-changing method takes the task as the caller read it and raises
-    `ValueError` if the task changed since then.
+    Ledger operations in the caller's immediate write transaction. Stage changes raise `ValueError` on a changed task.
     """
 
     def __init__(self, connection: Connection, settings: AtlasSettings) -> None:
@@ -486,17 +467,11 @@ class LedgerTransaction:
         self.settings = settings
 
     def plan_extracts(self, planned: Iterable[PlannedUnit]) -> int:
-        """
-        Returns the count of new and reopened tasks. A unit that already has an extract task gets no second one,
-        and a superseded one is pending again.
-        """
+        """Count of new and reopened tasks."""
         return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
 
     def plan_reviews(self, passages: Iterable[CitedLines]) -> ReviewsPlanned:
-        """
-        Plans one review task on the extract unit that holds each passage. A unit gets one review only, so the
-        claims that its verifier adds stay unverified.
-        """
+        """One review per extract unit holding a passage."""
         new_tasks = 0
         unknown_units = 0
         for passage in passages:
@@ -508,18 +483,14 @@ class LedgerTransaction:
         return ReviewsPlanned(new_tasks, unknown_units)
 
     def extract_units(self, document: str, revision: str) -> tuple[SourceUnit, ...]:
-        """The units that extract tasks cover in one revision of a document."""
+        """Extract units of one revision."""
         return tuple(
             SourceUnit(document=document, revision=revision, first_line=first_line, lines=tuple(lines))
             for document, revision, first_line, lines in self.connection.execute(extract_units_of(document, revision))
         )
 
     def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
-        """
-        The oldest pending task of the kind, or a held task whose lease ended. A judging task that is claimed again
-        starts its review again, since the new verifier must read the source before it sees a claim. A worker
-        never gets the review of a unit that the same agent on the same model extracted.
-        """
+        """Oldest claimable task of the kind, never a review of the worker's own extract."""
         found = self.connection.execute(claimable_task(kind, worker, now - self.settings.lease)).scalar_one_or_none()
         if found is None:
             return None
@@ -537,14 +508,14 @@ class LedgerTransaction:
                 assert_never(unreachable)
 
     def task(self, task_id: TaskId) -> Task:
-        """Raises `KeyError` for an id that the ledger does not hold."""
+        """Raises `KeyError` for an unknown id."""
         row = self.connection.execute(task_rows().where(orm.Task.id == task_id)).one_or_none()
         if row is None:
             raise KeyError(f"no task {task_id}")
         return stored_task(TaskRow.model_validate(row))
 
     def task_of_lease(self, lease: LeaseId) -> Task | EndedLease:
-        """The task as it is now, while the lease is its latest one. Raises `KeyError` for an unknown lease."""
+        """The task while the lease is its latest. Raises `KeyError` for an unknown lease."""
         row = self.connection.execute(task_and_latest_lease(lease)).one_or_none()
         if row is None:
             raise KeyError(f"no lease {lease}")
@@ -556,7 +527,7 @@ class LedgerTransaction:
     def refuse(
         self, task: ClaimedTask | JudgingTask, problems: tuple[str, ...]
     ) -> ClaimedTask | JudgingTask | FailedTask:
-        """Records a refused submission. The refusal that uses the last attempt fails the task."""
+        """Record a refusal. The last attempt fails the task."""
         attempts = task.attempts + 1
         state = TaskState.failed if attempts >= self.settings.max_attempts else held_state(task)
         self.change(task, unchanged(task).values(state=state, attempts=attempts, problems=list(problems)))
@@ -569,7 +540,7 @@ class LedgerTransaction:
                 assert_never(unreachable)
 
     def start_judging(self, task: ClaimedTask, to_judge: tuple[ClaimId, ...], now: datetime) -> JudgingTask:
-        """The lease starts again, because the verifier now has a second piece of work."""
+        """Restarts the lease."""
         if task.kind is not TaskKind.review:
             raise ValueError(f"task {task.id} is an {task.kind} task; only a review task judges claims")
         if not to_judge:
@@ -581,23 +552,15 @@ class LedgerTransaction:
         return JudgingTask(task.id, task.unit, task.lease, task.worker, now, task.attempts, to_judge)
 
     def complete(self, task: ClaimedTask | JudgingTask) -> None:
-        """The task keeps its worker, so that the agent that extracted a unit never reviews it."""
+        """Keeps the worker so it never reviews its own unit."""
         self.change(task, unchanged(task).values(state=TaskState.done, to_judge=None))
 
     def supersede(self, document: str, revision: str) -> int:
-        """
-        The document was seen at `revision`. Each pending, claimed or judging task of another revision of it ends
-        without a result, since its unit no longer shows the document. Returns the count of ended tasks.
-        """
+        """End tasks of other revisions. Returns the count."""
         return self.connection.execute(supersede_other_revisions(document, revision)).rowcount
 
     def earlier_matches(self, home: str, found: Mapping[str, Iterable[str]]) -> frozenset[str]:
-        """
-        `found` holds, for each pattern of an `atlas_add_sources` call, the documents of the home that it finds
-        now. Returns the documents that earlier calls on the home found with one of these patterns, and records
-        the new matches. So a call covers only documents that its own patterns found, and a call with another
-        pattern never counts a document as gone.
-        """
+        """Earlier matches of these patterns on the home. Records the new ones."""
         earlier = frozenset(
             self.connection.scalars(
                 select(orm.SourceMatch.document).where(
@@ -632,22 +595,18 @@ class LedgerTransaction:
         return Progress(counts, tuple(failed))
 
     def change(self, task: ClaimedTask | JudgingTask, statement: Update) -> None:
-        """Runs an update of the task built on `unchanged`, and raises if it matched no row."""
+        """Run an `unchanged` update. Raises on no match."""
         if self.connection.execute(statement).rowcount != 1:
             raise ValueError(f"task {task.id} changed since it was read")
 
 
 @dataclass(frozen=True)
 class Ledger:
-    """`settings.lease` and `settings.max_attempts` decide when a task can be claimed again and when it fails."""
-
     settings: AtlasSettings
 
     def transaction(self, connection: Connection) -> LedgerTransaction:
         """
-        `connection` must be inside a transaction of `AtlasDatabase.writer`, which is immediate: it waits until no
-        other process writes the atlas. Writes to the record files and to the index that go with a task change
-        belong inside the same transaction, so that writers of one atlas run one after another and a failed write
-        leaves the task as it was.
+        `connection` must be in a transaction of `AtlasDatabase.writer`. Record and index writes for a task change go in
+        it.
         """
         return LedgerTransaction(connection, self.settings)

@@ -1,11 +1,4 @@
-"""
-The derived index of an atlas: the claim states, and the queries that tools and the build answer from it. Every
-function runs on a connection that the caller owns, inside the caller's transaction.
-
-The functions come in four blocks: the claim states and the writes, the rules in force, the lookups, and SQL
-from an agent. The types that only this module returns come first. The claim states are in `claims`, what a
-dataset rendering shows is in `datasets`, and the values of SQL from an agent are in `agent_sql`.
-"""
+"""Derived index of an atlas. Runs in the caller's transaction."""
 
 import re
 from collections import defaultdict
@@ -49,8 +42,7 @@ from agent_skills_mcp.atlas.units import Window
 @dataclass(frozen=True)
 class RuleInForce:
     """
-    A rule that reaches a thing, with the nearest scopes that decide its status. `own` is true if those scopes are
-    on the thing or on one of its containers, and false if the rule reaches the thing through its sources.
+    A rule reaching a thing, with its deciding scopes. `own`: a scope is on the thing or a container, not a source.
     """
 
     rule: str
@@ -61,11 +53,7 @@ class RuleInForce:
 
 @dataclass(frozen=True)
 class RuleGraph:
-    """
-    What the walk from the thing `key` reached. `containers` maps each reached thing to its container, and
-    `sources` each reached target to the sources of its derivations. `scopes` holds, for each rule, the claims of
-    its scopes by the thing in scope.
-    """
+    """The walk from `key`: containers, derivation sources, and rule scopes by thing."""
 
     key: str
     containers: Mapping[str, str]
@@ -75,7 +63,7 @@ class RuleGraph:
 
 @dataclass(frozen=True)
 class SeenDocument:
-    """A document that the atlas saw, with the revision of its latest reading."""
+    """A seen document and the revision of its latest reading."""
 
     document: str
     revision: str
@@ -89,7 +77,7 @@ class Contained:
 
 @dataclass(frozen=True)
 class NamedDataset:
-    """A dataset named in a text, with its fields named there and the rules in force for it."""
+    """A dataset named in a text, its named fields and its rules in force."""
 
     key: str
     fields: tuple[str, ...]
@@ -98,10 +86,7 @@ class NamedDataset:
 
 @dataclass(frozen=True)
 class NamedInText:
-    """
-    The declared things that a text names. `things` holds the systems, codebases, concepts, rules and processes.
-    `left_out` counts the keys that the limit cut.
-    """
+    """Declared things a text names. `left_out` counts keys cut by the limit."""
 
     things: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
@@ -109,7 +94,7 @@ class NamedInText:
 
 
 def latest_reading(document: str) -> Select[int, str]:
-    """The id and revision of the document's latest reading."""
+    """Id and revision of the latest reading."""
     return (
         select(orm.Reading.id, orm.Reading.revision)
         .where(orm.Reading.document == document)
@@ -119,10 +104,7 @@ def latest_reading(document: str) -> Select[int, str]:
 
 
 def stale(connection: Connection, claim_id: str, document: str | None, revision: str | None) -> bool:
-    """
-    The latest reading of the cited document has another revision and does not keep the claim. A claim with a
-    report cites no document, so it is never stale.
-    """
+    """Latest reading has another revision and does not keep the claim. Reports are never stale."""
     if document is None:
         return False
     latest = connection.execute(latest_reading(document)).one_or_none()
@@ -133,7 +115,7 @@ def stale(connection: Connection, claim_id: str, document: str | None, revision:
 
 
 def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> None:
-    """A thing stays declared while another claim that declares it is neither rejected nor stale."""
+    """A thing stays declared while another declaring claim is neither rejected nor stale."""
     other = connection.scalar(
         select(orm.Claim.record)
         .select_from(orm.Mention)
@@ -153,16 +135,13 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
-    """
-    Work out the state of one claim again, and move its statement into or out of the statement tables. A rejected
-    claim stays rejected when its document changes, so a decision is never lost to a new revision.
-    """
+    """Recompute one claim's state and move its statement in or out of the statement tables. Rejected stays rejected."""
     record, old, document, revision = connection.execute(
         select(orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision).where(
             orm.Claim.id == claim_id
         )
     ).one()
-    # A person's latest verdict decides, so that a person resolves a contested claim.
+    # A person's latest verdict decides.
     decided = connection.scalar(
         select(orm.Verdict.outcome)
         .where(orm.Verdict.claim == claim_id, orm.Verdict.producer_kind == "person")
@@ -185,7 +164,6 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
             new = State.upheld
         case _:
             new = State.contested
-    # A claim that was just added has no state yet.
     was_in_force = old is not None and State(old).in_force
     if was_in_force and not new.in_force:
         for statement in statement_deletes(claim_id):
@@ -200,14 +178,14 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
 
 
 def subjects_of(claim: Claim) -> list[str]:
-    """The keys of the things a claim is about. A declaration is about the thing it declares, not its container."""
+    """Keys a claim is about. A declaration is about its thing."""
     declared = declared_by(claim.statement)
     refs = mentioned_by(claim.statement) if declared is None else (declared,)
     return list(dict.fromkeys(key_of(ref) for ref in refs))
 
 
 def add_claims(connection: Connection, claims: Iterable[Claim]) -> None:
-    """A claim whose id is already stored is skipped, because it is the same statement on the same evidence."""
+    """Skip stored ids."""
     for claim in claims:
         if connection.execute(build_claim_insert(claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
@@ -231,10 +209,7 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
 
 
 def add_readings(connection: Connection, readings: Iterable[Reading]) -> None:
-    """
-    Each claim of a document that was read again gets its state again, so a claim that the reading does not keep
-    goes stale at once.
-    """
+    """Recompute the states of claims of each read document."""
     documents: set[str] = set()
     for reading in readings:
         reading_id = connection.execute(
@@ -256,14 +231,14 @@ def build_index(
     verdicts: Iterable[Upheld | Rejected],
     readings: Iterable[Reading] = (),
 ) -> None:
-    """Add records of an atlas to the index. Claims come first, so that verdicts and readings find them."""
+    """Load records. Claims first."""
     add_claims(connection, claims)
     add_verdicts(connection, verdicts)
     add_readings(connection, readings)
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
-    """The thing, its container, the container of that, and so on."""
+    """The thing and its containers, nearest first."""
     chain = [thing]
     while chain[-1] in containers:
         chain.append(containers[chain[-1]])
@@ -272,8 +247,7 @@ def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
 
 def nearest_scopes(graph: RuleGraph, by_scope: Mapping[str, Sequence[Found]]) -> list[Found]:
     """
-    The scopes of one rule that decide for `graph.key`. On each path from the thing through its sources, the first
-    thing whose container chain holds a scope decides, and the nearest container in that chain wins.
+    Scopes of one rule that decide for `graph.key`. First scoped thing on each source path, nearest container wins.
     """
     nearest: list[Found] = []
     seen = {graph.key}
@@ -301,14 +275,7 @@ def scope_status(found: Found) -> RuleStatus:
 
 
 def rules_reaching(graph: RuleGraph) -> list[RuleInForce]:
-    """
-    The rules that reach `graph.key` from itself, its containers and everything its data comes from, ordered by
-    rule.
-
-    A scope on a thing or on one of its containers decides for that thing, and the nearest one wins. Only where
-    none exists do the sources of the thing and of its containers decide. A rule is required if it is required
-    on any path, because one input that arrives unfiltered is enough.
-    """
+    """Rules reaching key. Nearest scope wins."""
     own_chain = container_chain(graph.key, graph.containers)
     in_force: list[RuleInForce] = []
     for rule, by_scope in sorted(graph.scopes.items()):
@@ -326,10 +293,7 @@ def rules_reaching(graph: RuleGraph) -> list[RuleInForce]:
 
 
 def rules_in_force(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInForce]:
-    """
-    The rules in force for a thing, as `rules_reaching` works them out from the walk that the index holds.
-    Derivations and scopes whose claims cite `ignored_document` do not count.
-    """
+    """`rules_reaching` on the index walk. Ignores claims citing `ignored_document`."""
     walk = rule_walk(key, ignored_document)
     containers = {inner: outer for inner, outer in connection.execute(walk.containers) if outer is not None}
     sources: defaultdict[str, list[str]] = defaultdict(list)
@@ -349,7 +313,7 @@ def rules_in_force(connection: Connection, key: str, ignored_document: str | Non
 
 
 def rules_in_scope(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInScope]:
-    """The rules in force for a thing, as `rules_in_force` finds them, each with the expression of its declaration."""
+    """Rules in force, each with its declared expression."""
     in_force = rules_in_force(connection, key, ignored_document)
     expressions = dict(
         connection.execute(
@@ -365,11 +329,7 @@ def rules_in_scope(connection: Connection, key: str, ignored_document: str | Non
 
 
 def required_rules(connection: Connection, dataset_key: str) -> list[RuleExpression]:
-    """
-    The rules that a scope on the dataset or on one of its containers requires, so that a derivation from the
-    dataset must state what it did with them. A rule that reaches the dataset only through its sources is left
-    out: the derivation that brought it there already stated it, and it keeps reaching what derives from the dataset.
-    """
+    """Rules required by a scope on the dataset or a container. Rules reaching only through sources are left out."""
     return [
         RuleExpression(rule=rule.rule, expression=rule.expression)
         for rule in rules_in_scope(connection, dataset_key)
@@ -382,41 +342,28 @@ def read_found(rows: Iterable[tuple[str, str | None]]) -> list[Found]:
 
 
 def latest_revision(connection: Connection, document: str) -> str | None:
-    """The revision of the document's latest reading. None for a document that the atlas never saw."""
+    """Revision of the latest reading. None if never seen."""
     row = connection.execute(latest_reading(document)).one_or_none()
     return None if row is None else row.revision
 
 
 def upstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
-    """
-    Every derivation on a path from the things to where their data comes from.
-
-    A field also follows the derivations of its dataset, because what filters or joins a dataset shapes each field.
-    """
+    """Derivations upstream of the things. A field also follows its dataset."""
     return read_found(connection.execute(upstream_select(list(keys))))
 
 
 def downstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
-    """Every derivation on a path from the things to what is derived from them. A dataset includes its fields."""
+    """Derivations downstream of the things. A dataset includes its fields."""
     return read_found(connection.execute(downstream_select(list(keys))))
 
 
 def words_of(text: str) -> list[str]:
-    """Letters, digits and underscores, in lower case, as an identifier or a word is spelled."""
+    """Lower-case identifier words."""
     return re.findall(r"\w+", text.casefold())
 
 
 def things_named_in(connection: Connection, text: str, limit: int) -> NamedInText:
-    """
-    The declared things whose last name, or a name that a claim gives them, occurs in the text as whole words.
-    Letter case is ignored, and any run of other characters separates two words of a name.
-
-    A field is listed only under its dataset, and only if the text names the dataset too. Field names such as
-    `id`, `name` or `status` are the short common words of a catalog, and would otherwise match almost any text.
-
-    The listed keys, fields included, are at most `limit`: first the other things, then each dataset with its
-    fields, each group ordered by key.
-    """
+    """Things named in text. Field need dataset."""
     text_words = words_of(text)
     present = set(text_words)
     padded = f" {' '.join(text_words)} "
@@ -451,7 +398,7 @@ def things_named_in(connection: Connection, text: str, limit: int) -> NamedInTex
 
 
 def processes_and_rules_declared_by(connection: Connection, claim_ids: Iterable[str]) -> list[str]:
-    """The keys of the processes and rules that the claims declare, unless a claim is rejected."""
+    """Processes and rules declared by claims not rejected."""
     return list(
         connection.scalars(
             select(orm.Mention.key)
@@ -469,17 +416,14 @@ def processes_and_rules_declared_by(connection: Connection, claim_ids: Iterable[
 
 
 def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]:
-    """
-    The documents of one system or codebase that the atlas saw, ordered by name, each with the revision of its
-    latest reading. The name of such a document is the key of its home, `/`, and the file's path.
-    """
+    """Seen documents of a home, by name, with latest revisions."""
     prefix = f"{home_key}/"
     newest = (
         func.row_number()
         .over(partition_by=orm.Reading.document, order_by=(orm.Reading.recorded.desc(), orm.Reading.id.desc()))
         .label("newest")
     )
-    # substr and not like: like ignores letter case and reads '%' and '_' in a key as patterns.
+    # substr, not like: like ignores case and reads % and _ as patterns.
     readings = (
         select(orm.Reading.document, orm.Reading.revision, newest)
         .where(func.substr(orm.Reading.document, 1, len(prefix)) == prefix)
@@ -492,11 +436,7 @@ def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]
 
 
 def find_things(connection: Connection, text: str) -> list[str]:
-    """
-    The keys of things whose own name, a name that a claim gives them, or a description of them holds the text.
-    Letter case is ignored, and a space, an underscore and a hyphen count as the same character, since names
-    join their words with any of them.
-    """
+    """Keys whose name, given name or description holds the text. Case, space, `_` and `-` ignored."""
 
     def joined_with_spaces(value: SQLColumnExpression[str] | str) -> ColumnElement[str]:
         return func.replace(func.replace(func.lower(value), "_", " "), "-", " ")
@@ -513,10 +453,7 @@ def find_things(connection: Connection, text: str) -> list[str]:
 
 
 def contents_of(connection: Connection, key: str) -> list[Contained]:
-    """
-    The things that one thing contains, ordered by key: the datasets and processes of a system, the fields of a
-    dataset. Each carries the data types that declarations in force give it.
-    """
+    """Things contained by one thing, by key, with declared data types."""
     rows = connection.execute(
         select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
         .select_from(orm.Thing)
@@ -537,23 +474,23 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
 
 
 def declared_keys(connection: Connection) -> frozenset[str]:
-    """The keys of things declared by a claim that is neither rejected nor stale."""
+    """Keys declared by claims neither rejected nor stale."""
     return frozenset(connection.scalars(select(orm.Thing.key)))
 
 
 def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:
-    """The ids among `claim_ids` of the claims that the index holds, in any state."""
+    """Ids among `claim_ids` held by the index."""
     return frozenset(connection.scalars(select(orm.Claim.id).where(orm.Claim.id.in_(sorted(claim_ids)))))
 
 
 def claims_with_ids(connection: Connection, claim_ids: Iterable[str]) -> dict[str, Found]:
-    """The claims among `claim_ids` that the index holds, in every state, by id."""
+    """Held claims among `claim_ids`, by id."""
     rows = connection.execute(select(orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(sorted(set(claim_ids)))))
     return {found.claim.id: found for found in read_found(rows)}
 
 
 def relationships_of_fields(connection: Connection, dataset_key: str) -> list[Found]:
-    """The relationships, in every state, that pair a field of the dataset with a field of a dataset."""
+    """Relationships pairing a field of the dataset."""
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
         .where(
@@ -570,7 +507,7 @@ def relationships_of_fields(connection: Connection, dataset_key: str) -> list[Fo
 
 
 def claims_about(connection: Connection, key: str) -> list[Found]:
-    """Every claim about one thing, in every state."""
+    """Every claim about one thing."""
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
         .select_from(orm.Mention)
@@ -582,7 +519,7 @@ def claims_about(connection: Connection, key: str) -> list[Found]:
 
 
 def claims_citing(connection: Connection, window: Window) -> list[Found]:
-    """The claims whose passage cites lines inside the window, in every state."""
+    """Claims citing lines inside the window."""
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
         .where(
@@ -597,7 +534,7 @@ def claims_citing(connection: Connection, window: Window) -> list[Found]:
 
 
 def claims_of_document(connection: Connection, document: str) -> list[Found]:
-    """Every claim whose passage cites the document, at any revision and in every state."""
+    """Claims citing the document at any revision."""
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
         .where(orm.Claim.document == document)
@@ -607,7 +544,7 @@ def claims_of_document(connection: Connection, document: str) -> list[Found]:
 
 
 def kept_claims(connection: Connection, document: str) -> list[Found]:
-    """The claims that the latest reading of the document keeps, in every state."""
+    """Claims kept by the latest reading of the document."""
     latest = latest_reading(document).subquery()
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
@@ -620,10 +557,7 @@ def kept_claims(connection: Connection, document: str) -> list[Found]:
 
 
 def unverified_by_models(connection: Connection) -> list[Claim]:
-    """
-    The unverified passage claims of agents and people. The caller finds the units that hold them. A script's
-    claims are exact, so no model reviews them.
-    """
+    """Unverified passage claims of agents and people. Script claims need no review."""
     rows = connection.scalars(
         select(orm.Claim.record)
         .where(
@@ -648,11 +582,8 @@ def dataset_keys(connection: Connection, system_key: str) -> list[str]:
 
 def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
     """
-    The dataset's names and descriptions, the processes that write it or its fields, the derivations of the whole
-    dataset, the rules in force for it, and each field with its types, names and descriptions, ordered by key.
-
-    Claims that cite the rendering of this dataset are left out. Otherwise each extraction from the rendering
-    would change its text, and so its revision, and the claims of the extraction would become stale.
+    Names, descriptions, writers, derivations, rules and fields of a dataset. Claims citing its own rendering are left
+    out, so the rendering stays stable.
     """
     declared = select(orm.Thing.key).where(orm.Thing.key == key, orm.Thing.kind == "dataset")
     if connection.scalar(declared) is None:
@@ -736,10 +667,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
 
 
 def deciding_people(connection: Connection, claim_ids: Iterable[str]) -> dict[str, str]:
-    """
-    The name of the person whose verdict decided the state of each claim, by claim id. A person's latest verdict
-    decides, and only while the claim's state is its outcome: a claim that went stale since is not decided by it.
-    """
+    """Person whose latest verdict decided each claim's current state, by claim id."""
     latest = (
         func.row_number()
         .over(partition_by=orm.Verdict.claim, order_by=(orm.Verdict.recorded.desc(), orm.Verdict.id.desc()))
@@ -759,7 +687,7 @@ def deciding_people(connection: Connection, claim_ids: Iterable[str]) -> dict[st
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:
-    """The number of claims in each state, with every state present."""
+    """Claim count per state, every state present."""
     counted = dict(connection.execute(select(orm.Claim.state, func.count()).group_by(orm.Claim.state)).all())
     return {state: counted.get(state.value, 0) for state in State}
 
@@ -767,20 +695,13 @@ def claim_counts(connection: Connection) -> dict[State, int]:
 def query_read_only(
     connection: Connection, sql: str, parameters: Mapping[str, SqlParameter], row_limit: int
 ) -> QueryResult:
-    """
-    One SQL statement from an agent, on a connection of the reader engine. The statement holds no quoted text: it
-    names each value as `:name`, and `parameters` holds the values, which reach the database only as bound
-    parameters. A single quote, a name without a value, or a value that the statement does not name raises
-    `ValueError` with one line per problem. The reader engine reads a double-quoted word only as a name. The
-    database refuses a statement other than a read of the index with `sqlalchemy.exc.DatabaseError`. Rows after
-    `row_limit` are not read.
-    """
+    """Run agent SQL. Bound params only."""
     help_line = (
         "Put each value in parameters and name it in the statement as :name, as in "
         '`select kind from thing where key = :key` with parameters {"key": "dataset:shop/crm/customer"}.'
     )
     if "'" in sql:
-        # A colon inside quoted text would count as a name, so the names are checked only without quotes.
+        # Check names outside quotes only.
         raise ValueError(
             f"The statement holds a single quote. It holds no quoted text, not even in a comment.\n{help_line}"
         )
@@ -804,7 +725,7 @@ def query_read_only(
         rows = result.fetchmany(row_limit + 1)
         columns = tuple(result.keys())
     finally:
-        # An unread result keeps its statement, and so its read transaction, open.
+        # An unread result holds the read transaction open.
         result.close()
     return QueryResult(
         columns=columns, rows=tuple(tuple(row) for row in rows[:row_limit]), truncated=len(rows) > row_limit
@@ -812,5 +733,5 @@ def query_read_only(
 
 
 def index_tables() -> list[TableDescription]:
-    """The tables and the view that SQL from an agent reads, with the comments of the tables and columns."""
+    """Tables and view readable by agent SQL, with comments."""
     return orm.describe_tables([*orm.derived_tables(), orm.rule_in_scope])

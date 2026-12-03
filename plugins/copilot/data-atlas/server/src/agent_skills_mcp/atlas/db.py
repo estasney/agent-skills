@@ -1,11 +1,6 @@
-"""
-The database of an atlas directory: `.work/atlas.sqlite`, with the derived index, the load offsets and the task
-ledger. Several server processes can open it at the same time.
-"""
+"""The `.work/atlas.sqlite` database. Safe for concurrent processes."""
 
-# Not for SQL: the authorizer, the progress handler, the length limit and the reading of double-quoted words belong
-# to the driver's connection, and SQLAlchemy has no construct for them. This module takes the driver connection
-# from SQLAlchemy and needs the driver's constants.
+# For driver-only settings that SQLAlchemy does not cover.
 import errno
 import re
 import sqlite3
@@ -37,19 +32,14 @@ type Authorizer = Callable[[int, str | None, str | None, str | None, str | None]
 @dataclass(frozen=True)
 class StoredSchema:
     names: frozenset[str]
-    """The tables and views that the database holds."""
+    """Tables and views in the database."""
     at_head: bool
-    """The database stands at the newest migration."""
+    """At the newest migration."""
 
 
 @dataclass(frozen=True)
 class AtlasDatabase:
-    """
-    `writer` serves the code that writes: each of its transactions is an immediate transaction, which serializes
-    writers. `reader` serves reads of the index, the lookups and SQL from an agent: each of its transactions reads
-    one snapshot without a write lock, and the database refuses on it every write and every read outside the
-    index tables and the view.
-    """
+    """`writer`: immediate transactions. `reader`: snapshot reads limited to the index tables and view."""
 
     writer: Engine
     reader: Engine
@@ -57,10 +47,7 @@ class AtlasDatabase:
 
 def create_in_wal_mode(path: Path) -> None:
     """
-    SQLite does not wait for a lock when it switches a database to WAL. Processes that open a new atlas at the same
-    time would fail with `database is locked`. So the file is made in WAL mode under a name of its own, a draft,
-    and then gets its name by a hard link, which fails if another process made the file first. WAL mode stays with
-    the file. A file system without hard links cannot hold an atlas, and the error says so.
+    Create in WAL mode under a draft name, then hard-link into place. SQLite does not wait for the WAL switch lock.
     """
     if path.exists():
         return
@@ -70,17 +57,17 @@ def create_in_wal_mode(path: Path) -> None:
         with engine.connect() as connection:
             connection.execute(text("PRAGMA journal_mode=WAL"))
     except OperationalError:
-        # Another process made the file first and removed this draft as a leftover while SQLite wrote it.
+        # Another process won and removed this draft.
         if not path.exists():
             raise
         return
     try:
         path.hardlink_to(draft)
     except FileExistsError:
-        # Another process made the file first.
+        # Another process won.
         pass
     except FileNotFoundError:
-        # Another process made the file first and removed this draft as a leftover (`remove_leftover_drafts`).
+        # Another process won and removed this draft.
         if not path.exists():
             raise
     except OSError as error:
@@ -99,11 +86,7 @@ def create_in_wal_mode(path: Path) -> None:
 
 
 def remove_leftover_drafts(path: Path) -> None:
-    """
-    Removes the drafts of `create_in_wal_mode` that a crash left beside the database, with their journal files. A
-    draft is needed only until the database file exists: a process whose draft is removed later finds the file
-    and uses it. So once the database file exists, each draft is a leftover. The caller ensures that it exists.
-    """
+    """Remove leftover drafts and journals. The database file must exist."""
     if not path.exists():
         raise FileNotFoundError(f"{path} must exist before its drafts are removed")
     draft = re.compile(rf"{re.escape(path.name)}\.[0-9a-f]{{32}}(-wal|-shm|-journal)?")
@@ -113,14 +96,7 @@ def remove_leftover_drafts(path: Path) -> None:
 
 
 def begin_immediate(connection: Connection) -> None:
-    """
-    SQLite takes the write lock of an immediate transaction at its start, so writers that run at the same time
-    wait for each other instead of failing when a read transaction tries to become a write transaction.
-
-    Foreign keys are off in SQLite until a connection turns them on, and that pragma does nothing inside a
-    transaction. So the pragmas run before the first BEGIN of each driver connection: the driver runs outside a
-    transaction until this BEGIN, and `connection.info` lives as long as the driver connection.
-    """
+    """Immediate BEGIN, after the connection pragmas run once."""
     if "pragmas" not in connection.info:
         connection.execute(text("PRAGMA foreign_keys=ON"))
         connection.execute(text("PRAGMA synchronous=NORMAL"))
@@ -129,18 +105,12 @@ def begin_immediate(connection: Connection) -> None:
 
 
 def begin_deferred(connection: Connection) -> None:
-    """A deferred transaction reads one snapshot of a WAL database and takes no lock that blocks a writer."""
+    """Snapshot read, no writer lock."""
     connection.execute(text("BEGIN"))
 
 
 def writer_engine(path: Path) -> Engine:
-    """
-    Every transaction of this engine is an immediate transaction. Following the SQLAlchemy documentation for
-    SQLite transactions, the driver's own transaction control is off and the `begin` event emits the BEGIN.
-
-    A full rebuild of a large atlas can hold the write lock for minutes, so a writer waits up to five minutes. The
-    driver's `timeout` sets this wait when it opens the file, before any statement runs.
-    """
+    """Immediate transactions. Writers wait up to five minutes."""
     engine = create_engine(
         URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None, "timeout": 300}
     )
@@ -149,7 +119,7 @@ def writer_engine(path: Path) -> Engine:
 
 
 def driver_connection_of(connection: object) -> sqlite3.Connection:
-    """The connection of the SQLite driver, for what only the driver offers."""
+    """The sqlite3 connection under SQLAlchemy."""
     match connection:
         case sqlite3.Connection():
             return connection
@@ -181,10 +151,7 @@ def read_only_url(path: Path) -> URL:
 
 
 def build_reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
-    """
-    A new read-only connection per use. The length limit stops one function call from building a huge value. With
-    double-quoted strings off, a statement carries text only through bound parameters.
-    """
+    """Read-only, one connection per use, length-limited, text only through bound parameters."""
     max_value_bytes = 10_000_000
     engine = create_engine(read_only_url(path), poolclass=NullPool, connect_args={"isolation_level": None})
 
@@ -201,10 +168,7 @@ def build_reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
 
 @contextmanager
 def time_bound(connection: Connection, bound: timedelta) -> Generator[None]:
-    """
-    SQLite calls the progress handler every thousand steps of a statement, and interrupts the statement once the
-    bound has passed. An interrupted statement raises `TimeoutError`.
-    """
+    """Interrupt a statement after the bound. Raises `TimeoutError`."""
     driver = driver_connection_of(connection.connection.driver_connection)
     deadline = monotonic() + bound.total_seconds()
     driver.set_progress_handler(lambda: monotonic() > deadline, 1000)
@@ -227,10 +191,7 @@ def migration_config() -> Config:
 
 
 def stored_schema(path: Path) -> StoredSchema:
-    """
-    Read on a connection of its own in read-only mode, which takes no lock that blocks a writer. A process that
-    opens an atlas at the newest migration therefore does not wait while another process writes.
-    """
+    """Read-only, lock-free schema read."""
     engine = create_engine(read_only_url(path), poolclass=NullPool)
     try:
         with engine.connect() as connection:
@@ -245,10 +206,7 @@ def stored_schema(path: Path) -> StoredSchema:
 
 
 def upgrade(engine: Engine) -> None:
-    """
-    Brings the database to the newest schema inside one immediate transaction, so that processes that open a new
-    atlas at the same time migrate it once.
-    """
+    """Migrate in one immediate transaction."""
     config = migration_config()
     with engine.begin() as connection:
         config.attributes["connection"] = connection
@@ -256,10 +214,7 @@ def upgrade(engine: Engine) -> None:
 
 
 def work_directory(root: Path) -> Path:
-    """
-    The local state of an atlas: derived or private to this machine, so git ignores it. The atlas directory must
-    exist, so that a wrong path does not become a new atlas.
-    """
+    """`.work/` of an existing atlas directory, ignored by git."""
     work = root / ".work"
     work.mkdir(exist_ok=True)
     ignore = work / ".gitignore"
@@ -269,10 +224,7 @@ def work_directory(root: Path) -> Path:
 
 
 class AtlasDatabases:
-    """
-    The databases of the atlas directories that one server process serves. The first `open` of a directory
-    migrates its database. Leaving the `with` block disposes every engine.
-    """
+    """Databases of one server process. The first `open` migrates."""
 
     def __init__(self) -> None:
         self.lock = Lock()
@@ -289,11 +241,7 @@ class AtlasDatabases:
             self.opened.clear()
 
     def open(self, atlas_dir: Path) -> AtlasDatabase:
-        """
-        Creates `.work/` with its ignore file and the database file when they are missing. The atlas directory
-        must exist. Only a database behind the newest migration is migrated, under the write lock. An engine whose
-        migration failed is disposed, and the next `open` migrates again.
-        """
+        """Create `.work/` and the database if missing, then migrate if behind."""
         key = atlas_dir.resolve()
         with self.lock:
             if key not in self.opened:

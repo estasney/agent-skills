@@ -1,7 +1,4 @@
-"""
-Typed references to things. A record stores a reference as an object. An agent writes it as its key, the one
-line of text that `key_of` prints, and each reference type parses that key.
-"""
+"""Typed references to things. Agents write them as keys."""
 
 import re
 from typing import Annotated, ClassVar, Literal, Self, assert_never
@@ -22,17 +19,14 @@ from agent_skills_mcp.atlas.base import BARE_NAME_PATTERN, AtlasRecord, Names, P
 
 
 class KeyedRef(AtlasRecord):
-    """
-    A reference type that also validates from its key. A tool's input schema shows it as that key: a string
-    with a pattern. The pattern admits a name with whitespace at its start or end, which the parse refuses.
-    """
+    """A reference that also parses from its key. The schema shows the key pattern."""
 
     key_kinds: ClassVar[str]
-    """The start of the key, before the bare name: a regular expression without groups that capture names."""
+    """Key start before the bare name, without capturing groups."""
     key_names: ClassVar[int]
-    """The least count of names that follow the bare name in the key."""
+    """Minimum names after the bare name."""
     key_form: ClassVar[str]
-    """The key as a reader writes it. It is the schema description and the error."""
+    """Key form. Schema description and error text."""
 
     @model_validator(mode="wrap")
     @classmethod
@@ -58,24 +52,20 @@ class KeyedRef(AtlasRecord):
 
 
 def escaped_name(name: str) -> str:
-    """A name as a key writes it: '%' as %25 and '/' as %2F, so that '/' only separates names."""
+    """Escape '%' and '/' in a name."""
     return name.replace("%", "%25").replace("/", "%2F")
 
 
 def unescaped_name(text: str) -> str:
-    """The name that `escaped_name` wrote as this text."""
+    """Reverse `escaped_name`."""
     return re.sub("%25|%2F", lambda escape: "%" if escape.group() == "%25" else "/", text)
 
 
 def key_pattern(*ref_types: type[KeyedRef]) -> str:
-    """
-    One regular expression for the keys of the reference types, valid in Python and in JSON Schema. Types whose
-    keys hold as many names share one alternative, which keeps the pattern of a union short.
-    """
+    """Key pattern valid in Python and JSON Schema."""
     kinds_by_names: dict[int, list[str]] = {}
     for ref_type in ref_types:
         kinds_by_names.setdefault(ref_type.key_names, []).append(ref_type.key_kinds)
-    # A name as `escaped_name` writes it.
     name = "([^/%]|%2[5F])+"
 
     def names(least: int) -> str:
@@ -96,12 +86,12 @@ def key_pattern(*ref_types: type[KeyedRef]) -> str:
 
 
 def key_schema(description: str, *ref_types: type[KeyedRef]) -> dict[str, str]:
-    """The schema of a key of any of the reference types: one string, not a list of alternatives."""
+    """One string schema for any key."""
     return {"type": "string", "pattern": key_pattern(*ref_types), "description": description}
 
 
 def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler) -> object:
-    """For a union of reference types: a key becomes its reference, and the union then checks the kind."""
+    """Key to reference, for unions."""
     match value:
         case str():
             return handler(parse_key(value))
@@ -253,7 +243,7 @@ type Ref = Annotated[
 
 
 def key_of(ref: Ref) -> str:
-    """One line of text per thing, for files, messages and the index. `parse_key` reads it back."""
+    """The key of a thing."""
 
     def joined(*names: str) -> str:
         return "/".join(escaped_name(name) for name in names)
@@ -278,13 +268,10 @@ def key_of(ref: Ref) -> str:
 
 
 def parse_key(key: str) -> AnyRef:
-    """
-    The reference that `key_of` printed as this key. Only the exact form that `key_of` prints is accepted, so
-    a name with whitespace at its start or end, or with '%' outside %25 and %2F, is refused.
-    """
+    """Parse the exact form `key_of` prints."""
 
     def body(ref_type: type[KeyedRef]) -> str:
-        """The key after its kind, once it matches the form of the reference type."""
+        """The key after its kind."""
         if re.fullmatch(key_pattern(ref_type), key) is None or any(part != part.strip() for part in key.split("/")):
             raise ValueError(f"must be {ref_type.key_form}")
         return key.split(":", 1)[1]
@@ -337,7 +324,7 @@ def container_of(ref: Ref) -> SystemRef | CodebaseRef | DatasetRef | None:
 
 
 def name_of(ref: Ref) -> str:
-    """The last name of the thing, as its source spells it."""
+    """The last name of the thing."""
     match ref:
         case SystemRef():
             return ref.system

@@ -1,4 +1,4 @@
-"""Statements that write the rows of one claim, and the text form of a time that the index stores and sorts."""
+"""Claim row writes and the stored time text."""
 
 from datetime import UTC, datetime
 from typing import assert_never
@@ -25,7 +25,7 @@ from agent_skills_mcp.atlas.statements import (
 
 
 def utc_text(moment: datetime) -> str:
-    """Times in one zone and with every digit compare as text in the order of time, so the index sorts them."""
+    """UTC text with every digit, so it sorts in time order."""
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
@@ -58,7 +58,7 @@ def build_claim_insert(claim: Claim) -> Insert:
 
 
 def statement_inserts(claim: Claim) -> list[Insert]:
-    """The rows of the claim's statement in the statement tables. A thing that is declared already keeps its row."""
+    """Statement rows of the claim. Declared things keep their row."""
     statement = claim.statement
     match statement:
         case Declaration():
@@ -173,7 +173,7 @@ def statement_inserts(claim: Claim) -> list[Insert]:
 
 
 def statement_deletes(claim_id: str) -> list[Delete]:
-    """Removes the rows of the claim's statement from every statement table."""
+    """Delete the claim's statement rows."""
     return [
         delete(orm.Thing).where(orm.Thing.claim == claim_id),
         delete(orm.Name).where(orm.Name.claim == claim_id),

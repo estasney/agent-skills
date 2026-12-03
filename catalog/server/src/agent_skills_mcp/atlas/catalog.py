@@ -1,30 +1,4 @@
-"""
-The catalog import: the metadata that a database reports about itself becomes claims, with no model in the path.
-
-Rows file
----------
-JSON Lines: one JSON object per line. Only a line feed ends a line, as for every document of the atlas. Blank lines
-are skipped, and line numbers count every line of the file.
-One file holds the catalog of one system, which the atlas already declares. Each row names that `system` by its
-bare name, without 'system:'. `kind` selects the row type. `path` is the list of names that lead from the system
-to a dataset or routine, as the catalog spells them, at any depth: for example database, schema and table.
-
-- `dataset`: a table or a view. `system`, `path`. Optional: `description` (the comment), `definition` (the SQL that
-  defines a view).
-- `field`: a column. `system`, `path` (of its dataset), `field`. Optional: `data_type` (as the catalog reports it),
-  `description` (the comment).
-- `foreign_key`: one constraint. `system`, `path` and `fields` of the referencing dataset, `target_path` and
-  `target_fields` of the referenced dataset. List the columns of both sides in the order of the key.
-- `routine`: a stored procedure or function. `system`, `path`. Optional: `description`, `definition` (its source).
-
-Leave out an optional value or give null. Empty text is refused, so an export query turns an empty comment into
-null. A key outside this list is refused. A row may mention a dataset that another line of the same file declares.
-One bad row refuses the whole file.
-
-The file is kept in the atlas. Each claim cites its row as a passage. The quote copies the members that identify
-the row and those that show the statement, never a definition. A later export of the system is a new revision of the same document,
-so the claims of the old revision become stale.
-"""
+"""Catalog rows become claims. Format: docs/data-atlas/model.md, section 11.2.1."""
 
 import json
 from collections.abc import Sequence
@@ -109,14 +83,14 @@ class RoutineRow(AtlasRecord):
 
 
 class RowSystem(BaseModel):
-    """The member of a catalog row that names its system. The full parse of the row happens in the catalog import."""
+    """The row member naming its system."""
 
     system: ParsedBareName
 
 
 @dataclass(frozen=True)
 class RowsFile:
-    """Where the caller keeps the rows file in the atlas. The caller computes the revision from the content."""
+    """Where the rows file is kept. The caller computes the revision."""
 
     document: str
     revision: str
@@ -134,15 +108,12 @@ class NumberedRow:
 class RowStatement:
     statement: AnyStatement
     members: tuple[str, ...]
-    """The members of the row that show the statement, beside the members that identify the row."""
+    """Members that show the statement."""
 
 
 @dataclass(frozen=True)
 class Definition:
-    """
-    The source text of a view or a routine. No statement type holds it, so the import hands it to the caller,
-    which keeps it as a file for an extraction task. `key_of(subject)` is unique and stable, so it can name the file.
-    """
+    """View or routine source, kept as a file for extraction. `key_of(subject)` names the file."""
 
     subject: DatasetRef | ProcessRef
     text: str
@@ -155,7 +126,7 @@ class Imported:
 
 
 def system_of_rows(content: str) -> SystemRef | Refused:
-    """The system that the first row names. The import refuses a later row that names another one."""
+    """The system of the first row."""
     for line, text in enumerate(numbered_lines(content), start=1):
         if not text.strip():
             continue
@@ -168,7 +139,7 @@ def system_of_rows(content: str) -> SystemRef | Refused:
 
 
 def path_segment(name: str) -> str:
-    """A name as one path segment: percent-encoded, and never `.`, `..` or a hidden file."""
+    """A name as one safe path segment."""
     encoded = quote(name, safe=" ")
     return f"%2E{encoded[1:]}" if encoded.startswith(".") else encoded
 
@@ -178,16 +149,13 @@ def definitions_folder(system: SystemRef) -> str:
 
 
 def definition_document(system: SystemRef, subject: DatasetRef | ProcessRef) -> str:
-    """The catalog names a routine inside its system, so the path of a definition leaves the home out."""
+    """Routine paths leave the home out."""
     names = "/".join(path_segment(name) for name in subject.path)
     return f"{definitions_folder(system)}/{subject.kind}/{names}.sql"
 
 
 def identifying_members(row: AnyCatalogRow) -> tuple[str, ...]:
-    """
-    The members that tell the row apart from every other row of the file, so that a quote of them occurs only in
-    this row. A field's name alone, such as `id`, occurs in many rows.
-    """
+    """Members that make a quote unique to the row."""
     match row:
         case DatasetRow() | RoutineRow():
             return ("kind", "path")
@@ -221,8 +189,7 @@ def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
                 *described(row.ref, row.description),
             )
         case ForeignKeyRow():
-            # Each referencing record matches at most one referenced record. The catalog does not say whether the
-            # referencing columns are unique, so the import does not state one_to_one.
+            # A foreign key is many_to_one: the catalog does not say whether the referencing columns are unique.
             relationship = Relationship(
                 kind="relationship",
                 left=tuple(FieldRef(kind="field", system=row.system, path=row.path, field=name) for name in row.fields),
@@ -253,7 +220,7 @@ def definition_of(row: AnyCatalogRow) -> Definition | None:
 
 
 def member_spans(text: str) -> dict[str, tuple[int, int]]:
-    """Where each top-level member of a JSON object starts and ends in its text. The text must hold valid JSON."""
+    """Start and end of each top-level member in the JSON text."""
 
     def next_token(position: int) -> int:
         return len(text) - len(text[position:].lstrip())
@@ -282,7 +249,7 @@ def quote_of(text: str, members: tuple[str, ...]) -> str:
 def import_rows(
     rows: Sequence[NumberedRow], file: RowsFile, declared: AbstractSet[str], producer: Script, recorded: AwareDatetime
 ) -> Imported | Refused:
-    """`declared` holds the key of each thing that the atlas declares. The system of the file must be among them."""
+    """`declared` must hold the file's system."""
     system = key_of(file.system)
     problems = [] if system in declared else [f"{system} is not declared"]
     problems.extend(
@@ -337,7 +304,7 @@ def import_rows(
 def parse_catalog(
     content: str, file: RowsFile, declared: AbstractSet[str], producer: Script, recorded: AwareDatetime
 ) -> Imported | Refused:
-    """For the content of a rows file. The module docstring describes its format."""
+    """Parse a rows file."""
     adapter = TypeAdapter[AnyCatalogRow](CatalogRow)
     rows: list[NumberedRow] = []
     problems: list[str] = []

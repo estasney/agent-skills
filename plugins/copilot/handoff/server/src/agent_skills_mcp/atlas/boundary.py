@@ -1,7 +1,4 @@
-"""
-The result of a boundary check. Each boundary of the atlas (an extraction, a declaration, a judgment, a catalog
-import) parses its input and either accepts it whole or refuses it with every problem at once.
-"""
+"""Boundary check result: accept whole, or refuse with every problem."""
 
 from dataclasses import dataclass
 
@@ -17,13 +14,13 @@ class Accepted:
 
 @dataclass(frozen=True)
 class Refused:
-    """Nothing from the return entered the atlas. The agent corrects each problem and returns again."""
+    """Nothing entered the atlas. Fix each problem and resubmit."""
 
     problems: tuple[str, ...]
 
 
 def validation_problems(error: ValidationError) -> tuple[str, ...]:
-    """One line per error: where it is, then what is wrong. An error of the whole input has no location."""
+    """One line per error: location, then problem."""
     return tuple(
         f"{location}: {problem['msg']}"
         if (location := ".".join(str(part) for part in problem["loc"]))

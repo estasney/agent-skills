@@ -1,4 +1,4 @@
-"""Recursive walks over the index: from things to where their data comes from, or to what is derived from them."""
+"""Recursive lineage walks over the index."""
 
 import json
 from collections.abc import Sequence
@@ -11,27 +11,20 @@ from agent_skills_mcp.atlas import orm
 
 @dataclass(frozen=True)
 class RuleWalk:
-    """
-    The steps from a thing to everything whose rules can reach it. `containers` selects each reached thing that
-    is declared, with its container or None. `sources` selects pairs of a reached target and a source of a
-    derivation.
-    """
+    """Steps from a thing to whatever rules can reach it from."""
 
     containers: Select[str, str | None]
     sources: Select[str, str]
 
 
 def walk_from(keys: Sequence[str]) -> CTE:
-    """
-    The start of a recursive walk: the keys as rows of the column `key`. `json_each` takes the list as one bound
-    value, so a list of any length fits.
-    """
+    """Walk start: keys via `json_each` on one bound list."""
     entry = func.json_each(json.dumps(list(keys))).table_valued("value")
     return select(entry.c.value.label("key")).cte("reached", recursive=True)
 
 
 def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[str, str | None]:
-    """The record and state of each derivation whose `joined` column holds a reached key."""
+    """Record and state of each derivation joined to a reached key."""
     return (
         select(orm.Claim.record, orm.Claim.state)
         .select_from(reached)
@@ -42,10 +35,7 @@ def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[
 
 
 def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
-    """
-    Every derivation on a path from the things to where their data comes from. A field also follows the
-    derivations of its dataset.
-    """
+    """Derivations upstream. A field also follows its dataset."""
     start = walk_from(keys)
     reached = start.union(
         select(orm.Thing.container)
@@ -58,7 +48,7 @@ def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
 
 
 def downstream_select(keys: Sequence[str]) -> Select[str, str | None]:
-    """Every derivation on a path from the things to what is derived from them. A dataset includes its fields."""
+    """Derivations downstream. A dataset includes its fields."""
     start = walk_from(keys)
     reached = start.union(
         select(orm.Thing.key)
@@ -71,14 +61,14 @@ def downstream_select(keys: Sequence[str]) -> Select[str, str | None]:
 
 
 def citing_other_than(ignored_document: str | None) -> ColumnElement[bool]:
-    """True for a claim that does not cite `ignored_document`. A report cites no document."""
+    """Not citing `ignored_document`."""
     if ignored_document is None:
         return true()
     return orm.Claim.document.is_distinct_from(ignored_document)
 
 
 def rule_walk(key: str, ignored_document: str | None) -> RuleWalk:
-    """Derivations whose claims cite `ignored_document` are not followed."""
+    """Skips derivations citing `ignored_document`."""
     counted = (
         select(orm.Derivation.target, orm.Derivation.source)
         .join(orm.Claim, orm.Claim.id == orm.Derivation.claim)
@@ -102,7 +92,7 @@ def rule_walk(key: str, ignored_document: str | None) -> RuleWalk:
 
 
 def rule_scopes_select(scopes: Sequence[str], ignored_document: str | None) -> Select[str, str, str, str | None]:
-    """The rule, scope, claim record and claim state of each rule scope on one of `scopes`."""
+    """Rule scopes on `scopes`, with claim record and state."""
     view = orm.rule_in_scope
     return (
         select(view.c.rule, view.c.scope, orm.Claim.record, orm.Claim.state)

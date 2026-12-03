@@ -11,10 +11,7 @@ from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld, Verd
 
 
 def cut_partial_line(file: BinaryIO) -> None:
-    """
-    A writer that stopped in the middle of a line left bytes after the last line feed. They are cut off, so that
-    the next record starts on its own line. The file is read backwards in blocks, so a long file is not read whole.
-    """
+    """Cut a partial last line. Reads backwards in blocks."""
     end = file.seek(0, os.SEEK_END)
     kept = end
     while kept > 0:
@@ -37,7 +34,7 @@ def append_records(path: Path, records: Iterable[BaseModel]) -> None:
 
 
 def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter: TypeAdapter[R]) -> list[R]:
-    """`first_number` is the line number of the first line in the file, for the error message."""
+    """`first_number`: line number of the first line, for errors."""
     records: list[R] = []
     for number, line in enumerate(lines, start=first_number):
         try:
@@ -49,7 +46,7 @@ def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter:
 
 @dataclass(frozen=True)
 class RecordFolder[R: BaseModel]:
-    """One kind of record. Each writer appends to its own file, so writers that run together never share a file."""
+    """One record kind, one file per writer."""
 
     directory: Path
     adapter: TypeAdapter[R]
@@ -62,7 +59,7 @@ class RecordFolder[R: BaseModel]:
 
 
 class AtlasFiles:
-    """The committed files of one atlas."""
+    """Committed files of one atlas."""
 
     def __init__(self, root: Path) -> None:
         self.claims = RecordFolder(root / "claims", TypeAdapter(Claim))

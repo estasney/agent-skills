@@ -1,11 +1,4 @@
-"""
-The imperative shell of one atlas directory. It reads sources, the index and the ledger, hands what it read to the
-tested parts, and writes their results.
-
-Each operation runs in one immediate transaction of the atlas database, which first syncs the index. So the
-writers of one atlas run one after another, and each operation reads an index that holds every record. The caller
-reads the clock once and passes the time in.
-"""
+"""Imperative shell of one atlas directory. One immediate transaction per operation, after a sync."""
 
 import shutil
 from collections.abc import Generator, Iterable, Mapping, Sequence
@@ -115,10 +108,7 @@ from agent_skills_mcp.settings import AtlasSettings
 
 @dataclass(frozen=True)
 class CatalogImported:
-    """
-    `claims` counts only claims that the atlas did not hold, so a second import of the same file adds none. `gone`
-    counts the definition files of an earlier import that this import no longer has.
-    """
+    """`claims` counts new claims. `gone` counts definition files no longer present."""
 
     claims: int
     definitions: int
@@ -128,7 +118,7 @@ class CatalogImported:
 
 @dataclass(frozen=True)
 class SourcesAdded:
-    """`gone` counts the files that an earlier call found with one of the same patterns and that are no longer text."""
+    """`gone` counts earlier matches that are no longer text."""
 
     files: int
     not_text: int
@@ -138,7 +128,7 @@ class SourcesAdded:
 
 @dataclass(frozen=True)
 class DatasetsAdded:
-    """`gone` counts the datasets that an earlier call rendered and that the atlas no longer declares."""
+    """`gone` counts earlier renderings no longer declared."""
 
     datasets: int
     gone: int
@@ -153,11 +143,7 @@ class AtlasProgress:
 
 @dataclass(frozen=True)
 class Assignment:
-    """
-    A claimed task and the declared things that its findings may mention: the keys of things other than datasets,
-    then each dataset that the unit names, with its fields named there and the rules in force for it. `left_out`
-    counts the keys that the bound on the list cut.
-    """
+    """A claimed task and the declared things its findings may mention. `left_out` counts keys cut by the bound."""
 
     task: ClaimedTask
     declared: tuple[str, ...]
@@ -167,7 +153,7 @@ class Assignment:
 
 @dataclass(frozen=True)
 class WrongTask:
-    """No task has the lease (`task` is None), or the task's stage does not take this submission."""
+    """No task has the lease, or its stage refuses this submission."""
 
     lease: LeaseId
     task: Task | None
@@ -175,7 +161,7 @@ class WrongTask:
 
 @dataclass(frozen=True)
 class Refusal:
-    """Nothing entered the atlas. With no attempt left, the task has failed."""
+    """Nothing entered the atlas. With no attempt left, the task failed."""
 
     problems: tuple[str, ...]
     attempts_left: int
@@ -188,7 +174,7 @@ class Extracted:
 
 @dataclass(frozen=True)
 class Reviewed:
-    """A non-empty `comparison.to_judge` means the task now waits for judgments."""
+    """Non-empty `comparison.to_judge`: waiting for judgments."""
 
     comparison: Comparison
 
@@ -199,7 +185,7 @@ class JudgmentsRecorded:
 
 
 def text_of_file(path: Path) -> str | None:
-    """None for a file that is not UTF-8 text."""
+    """None if not UTF-8."""
     data = path.read_bytes()
     if b"\x00" in data:
         return None
@@ -210,7 +196,7 @@ def text_of_file(path: Path) -> str | None:
 
 
 def files_below(root: Path, pattern: str) -> list[Path]:
-    """The files that match the pattern and that lie below the root, also after symbolic links are followed."""
+    """Files matching the pattern below the root, links followed."""
     resolved_root = root.resolve()
     return sorted(
         path for path in root.glob(pattern) if path.is_file() and path.resolve().is_relative_to(resolved_root)
@@ -220,7 +206,7 @@ def files_below(root: Path, pattern: str) -> list[Path]:
 def readings_of(
     index: Connection, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
 ) -> list[Reading]:
-    """One reading for each changed document, with the claims of the document that the index holds now."""
+    """One reading per changed document, with its held claims."""
     return [
         reading_of(document, text, claims_of_document(index, document), producer, recorded)
         for document, text in changed.items()
@@ -230,10 +216,7 @@ def readings_of(
 def readings_with_tasks(
     index: Connection, tasks: LedgerTransaction, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
 ) -> list[Reading]:
-    """
-    One reading for each changed document, as `readings_of` makes it. The unfinished tasks of another revision of
-    each such document end as superseded, since their units no longer show the document.
-    """
+    """`readings_of`, and supersede tasks of other revisions."""
     readings = readings_of(index, changed, producer, recorded)
     for reading in readings:
         tasks.supersede(reading.document, reading.revision)
@@ -241,11 +224,7 @@ def readings_with_tasks(
 
 
 def claims_of_unit(index: Connection, tasks: LedgerTransaction, unit: SourceUnit) -> list[Found]:
-    """
-    The claims that cite lines of the unit at its revision, unless the latest reading of the document keeps them
-    for another revision, then the kept claims that belong to the unit (`holding_unit`). A kept claim still cites
-    the revision and the lines where it was read.
-    """
+    """Claims citing the unit, plus kept claims that belong to it."""
     kept = kept_claims(index, unit.document)
     kept_ids = {found.claim.id for found in kept}
     cited = [found for found in claims_citing(index, unit.window) if found.claim.id not in kept_ids]
@@ -265,7 +244,6 @@ def claims_of_unit(index: Connection, tasks: LedgerTransaction, unit: SourceUnit
 
 
 def reviewed_by_model(found: Found) -> bool:
-    """A script's claims are exact, so a verifier never judges them."""
     match found.claim.producer:
         case Script():
             return False
@@ -276,11 +254,7 @@ def reviewed_by_model(found: Found) -> bool:
 
 
 def grounding_of(index: Connection, findings: Sequence[Finding]) -> Grounding:
-    """
-    What the index holds that the findings must agree with: the declared things, the rules that a scope on each
-    dataset that the findings derive from requires, the rule scopes in force on each dataset derived from it, and
-    the rules in force, of either status, on each dataset that the findings mention when they declare a new rule.
-    """
+    """Index facts the findings must agree with: declared things and the rules that apply to the datasets involved."""
     flows = dataset_flows(finding.statement for finding in findings)
     sources = {key_of(flow.source) for flow in flows}
     targets = {key_of(flow.target) for flow in flows}
@@ -306,7 +280,7 @@ def grounding_of(index: Connection, findings: Sequence[Finding]) -> Grounding:
 
 
 def named_claims(judgments: Iterable[Judgment]) -> set[str]:
-    """The ids of the claims that judgments judge or name as a replacement."""
+    """Ids judged or named as replacements."""
     named: set[str] = set()
     for judgment in judgments:
         named.add(judgment.claim)
@@ -329,17 +303,14 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
 
 @contextmanager
 def synced_index(database: AtlasDatabase, atlas_dir: Path) -> Generator[Connection]:
-    """
-    An immediate transaction of the writer engine, in which the index already holds every complete line of the
-    record files. A read runs in it too: a sync writes, and a read in the same transaction sees what it loaded.
-    """
+    """Immediate writer transaction over a synced index."""
     with database.writer.begin() as connection:
         sync_index(connection, atlas_dir)
         yield connection
 
 
 class AtlasService:
-    """The build operations on one atlas directory, on the database of that directory."""
+    """Build operations on one atlas directory."""
 
     def __init__(self, atlas_dir: Path, database: AtlasDatabase, settings: AtlasSettings) -> None:
         self.atlas_dir = atlas_dir
@@ -356,10 +327,9 @@ class AtlasService:
         verdicts: Sequence[Upheld | Rejected] = (),
         readings: Sequence[Reading] = (),
     ) -> None:
-        """Appends the records to the writer's files and loads them into the index, inside the caller's transaction."""
-        # The files are written before the task changes and before the commit. A crash in between leaves records
-        # that the next sync loads, and a task that is as it was and is claimed again when its lease ends. A
-        # commit first could leave a done task whose records were never written.
+        """Append records and load them, in the caller's transaction."""
+        # Write files before the task change and commit. A crash leaves records for the next sync and a reclaimable
+        # task.
         if claims:
             self.files.claims.append(writer, claims)
         if verdicts:
@@ -383,12 +353,7 @@ class AtlasService:
         return result
 
     def import_catalog(self, content: str, now: AwareDatetime) -> CatalogImported | Refused:
-        """
-        `content` is a rows file, as the catalog module describes it. The atlas keeps a copy of it, the source
-        text of each view and routine as a file, and an extract task for each unit of those files. The rows file
-        and each definition file get a reading when their revision is new, and each definition file of an earlier
-        import that this import lacks gets a reading of the empty text.
-        """
+        """Import catalog rows."""
         match system_of_rows(content):
             case Refused() as refused:
                 return refused
@@ -435,7 +400,7 @@ class AtlasService:
             readings = readings_with_tasks(index, tasks, changed_documents(current, seen), script, now)
             writer = WriterName(parse_bare_name(f"catalog-{system.system}"))
             self.append_and_load(index, writer, readings=readings)
-            # After the readings, so that a row that the new revision keeps holds its statement.
+            # After the readings, so kept rows hold their statement.
             new_claims = not_held(imported.claims, claims_of_document(index, rows.document), content)
             self.append_and_load(index, writer, claims=new_claims)
             new_tasks = tasks.plan_extracts(planned)
@@ -449,12 +414,7 @@ class AtlasService:
     def add_sources(
         self, home: SystemRef | CodebaseRef, root: Path, patterns: Sequence[str], now: AwareDatetime
     ) -> SourcesAdded | Refused:
-        """
-        The document name of a file is the key of its home, `/`, and its path below the root. A call covers the
-        text files that its patterns find now and the documents that earlier calls on the home found with one of
-        the same patterns. Each covered document gets a reading when its revision is new, and a covered document
-        that is no longer a text file below the root gets a reading of the empty text.
-        """
+        """Read files matching patterns."""
         if not root.is_dir():
             return Refused((f"{root} is not a directory",))
         home_key = key_of(home)
@@ -490,11 +450,7 @@ class AtlasService:
         return SourcesAdded(files=len(texts), not_text=len(not_text), gone=gone_count(readings), new_tasks=new_tasks)
 
     def add_datasets(self, system: SystemRef, now: AwareDatetime) -> DatasetsAdded | Refused:
-        """
-        One rendering of each dataset of the system, with the fields that the atlas knows from other sources. The
-        document of a rendering is the dataset's key. Each rendering gets a reading when its revision is new, and
-        the rendering of a dataset that the atlas no longer declares gets a reading of the empty text.
-        """
+        """Render each dataset of the system. A dataset no longer declared gets an empty reading."""
         script = Script(kind="script", name="add-datasets")
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
@@ -505,7 +461,6 @@ class AtlasService:
                 key: "\n".join(dataset_lines(describe_dataset(index, key))) + "\n"
                 for key in dataset_keys(index, system_key)
             }
-            # A dataset key is `dataset:`, the system's name, `/` and the dataset's path.
             seen = {seen.document: seen.revision for seen in documents_below(index, f"dataset:{system.system}")}
             readings = readings_with_tasks(index, tasks, changed_documents(texts, seen), script, now)
             self.append_and_load(index, WriterName(parse_bare_name(script.name)), readings=readings)
@@ -554,10 +509,8 @@ class AtlasService:
 
     def claim_task(self, kind: TaskKind, worker: Agent, now: AwareDatetime) -> Assignment | None:
         """
-        The declared things come in this order until the bound is reached: for a review, the processes and rules
-        that claims of the unit declare; the things other than datasets and fields that the unit's text names;
-        each dataset that the text names, with its fields; then the other systems and codebases, and for a dataset
-        rendering also the other concepts. A rendering does not list its own dataset.
+        Listing order until the bound: review declarations, named non-datasets, named datasets with fields, other homes,
+        then concepts for a rendering.
         """
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
@@ -576,13 +529,12 @@ class AtlasService:
                     assert_never(claimed.kind)
             first = in_unit[:limit]
             named = things_named_in(index, claimed.unit.text, limit - len(first))
-            # A rendering shows its own dataset's fields and rules, so they are not listed again.
+            # A rendering already shows its own fields and rules.
             rendering = claimed.unit.document == claimed.about
             datasets = tuple(dataset for dataset in named.datasets if not rendering or dataset.key != claimed.about)
             listed = list(dict.fromkeys((*first, *named.things)))
             room = limit - len(first) - len(named.things) - sum(1 + len(dataset.fields) for dataset in datasets)
-            # A file lists the concepts that its text names. A rendering lists every concept, because an agent
-            # states there what fields mean.
+            # A rendering lists every concept.
             kinds = ("system:", "codebase:", "concept:") if rendering else ("system:", "codebase:")
             general = [key for key in sorted(declared_keys(index)) if key.startswith(kinds) and key not in listed]
         return Assignment(
@@ -595,10 +547,7 @@ class AtlasService:
     def submit_findings(
         self, lease: LeaseId, findings: Sequence[Finding], now: AwareDatetime
     ) -> Extracted | Reviewed | Refusal | WrongTask | EndedLease:
-        """
-        An extract task ends with the claims. A review task upholds the claims that the findings reproduce, adds
-        the findings that state something new, and waits for judgments of the rest.
-        """
+        """Extract: end with the claims. Review: uphold reproduced, add new, wait for judgments on the rest."""
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
@@ -659,8 +608,7 @@ class AtlasService:
                     return WrongTask(lease, other)
                 case _ as unreachable:
                     assert_never(unreachable)
-            # By the ids that the task lists: a listed claim can leave the unit while the task waits, when a
-            # reading that another clone of the atlas wrote changes the document's revision.
+            # By listed ids: a claim can leave the unit while the task waits.
             listed = claims_with_ids(index, task.to_judge)
             missing = [claim_id for claim_id in task.to_judge if claim_id not in listed]
             if missing:
@@ -683,7 +631,7 @@ class AtlasService:
                     assert_never(result)
 
     def record_verdicts(self, judgments: Sequence[Judgment], person: Person, now: AwareDatetime) -> Judged | Refused:
-        """A person's decisions on any claims of the atlas, such as contested ones. No task is involved."""
+        """A person's verdicts. No task."""
         with synced_index(self.database, self.atlas_dir) as index:
             result = record_verdicts(judgments, held_claim_ids(index, named_claims(judgments)), person, now)
             match result:
@@ -698,10 +646,7 @@ class AtlasService:
     def refuse(
         self, lease: LeaseId, problems: tuple[str, ...], parsed: Mapping[int, Finding]
     ) -> Refusal | WrongTask | EndedLease:
-        """
-        For a submission that did not parse whole. It still costs an attempt. `parsed` holds the findings that
-        parsed, by their position, and a claimed task adds their problems, so that every problem comes back at once.
-        """
+        """A partly parsed submission. Costs an attempt."""
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
