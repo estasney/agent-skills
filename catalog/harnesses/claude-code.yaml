@@ -11,6 +11,13 @@ plugins:
 manifest_fields: {}
 server_hooks:
   source: hooks/claude-code.json
+agents:
+  directory: agents
+  suffix: .md
+  models:
+    small: haiku
+    mid: sonnet
+    top: opus
 variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir_note: ''

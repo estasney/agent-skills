@@ -1,5 +1,59 @@
 {
   "$defs": {
+    "AgentLayout": {
+      "additionalProperties": false,
+      "properties": {
+        "directory": {
+          "description": "Directory for subagent files, relative to a plugin's directory",
+          "format": "path",
+          "title": "Directory",
+          "type": "string"
+        },
+        "suffix": {
+          "description": "File name suffix of a subagent file, after the subagent name",
+          "title": "Suffix",
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelTiers"
+        }
+      },
+      "required": [
+        "directory",
+        "suffix",
+        "models"
+      ],
+      "title": "AgentLayout",
+      "type": "object"
+    },
+    "ModelTiers": {
+      "additionalProperties": false,
+      "description": "The model each subagent tier runs on, in the harness's own model syntax. Templates read it as `models`.",
+      "properties": {
+        "small": {
+          "description": "Model for extraction subagents",
+          "title": "Small",
+          "type": "string"
+        },
+        "mid": {
+          "description": "Model for subagents that write from extracted facts",
+          "title": "Mid",
+          "type": "string"
+        },
+        "top": {
+          "description": "Model for subagents that verify the work of the other tiers",
+          "title": "Top",
+          "type": "string"
+        }
+      },
+      "required": [
+        "small",
+        "mid",
+        "top"
+      ],
+      "title": "ModelTiers",
+      "type": "object"
+    },
     "ServerHooks": {
       "additionalProperties": false,
       "properties": {
@@ -147,6 +201,10 @@
       "default": null,
       "description": "Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it."
     },
+    "agents": {
+      "$ref": "#/$defs/AgentLayout",
+      "description": "Where subagent files go and which model each tier runs on"
+    },
     "variables": {
       "$ref": "#/$defs/Variables"
     }
@@ -157,6 +215,7 @@
     "manifest",
     "marketplace",
     "plugins",
+    "agents",
     "variables"
   ],
   "title": "Harness",
