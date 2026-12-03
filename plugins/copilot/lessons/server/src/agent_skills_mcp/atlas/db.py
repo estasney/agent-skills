@@ -21,13 +21,14 @@ from agent_skills_mcp.atlas.files import work_directory
 def set_writer_pragmas(dbapi_connection: DBAPIConnection, connection_record: ConnectionPoolEntry) -> None:
     """
     A full rebuild of a large atlas can hold the write lock for minutes, so a writer waits up to five minutes.
+    The wait is set first, because the change to WAL needs a lock that another connection can hold.
     Foreign keys are off in SQLite until a connection turns them on.
     """
     cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA busy_timeout=300000")
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA synchronous=NORMAL")
-    cursor.execute("PRAGMA busy_timeout=300000")
     cursor.close()
 
 
