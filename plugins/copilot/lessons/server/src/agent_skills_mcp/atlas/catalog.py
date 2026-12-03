@@ -1,4 +1,4 @@
-"""Catalog rows become claims. Format: docs/data-atlas/model.md, section 11.2.1."""
+"""Catalog rows become claims."""
 
 import json
 from collections.abc import Sequence
