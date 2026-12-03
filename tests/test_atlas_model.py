@@ -128,12 +128,14 @@ def test_statement_parses_by_kind(rename: ColumnLineageStatement) -> None:
             },
             "at least 1",
         ),
+        ({"kind": "system", "system": "CRM", "names": []}, "at least 1"),
     ],
-    ids=["join-unpaired-columns", "lineage-without-inputs", "convention-blank-predicate"],
+    ids=["join-unpaired-columns", "lineage-without-inputs", "convention-blank-predicate", "system-without-names"],
 )
 def test_invalid_statements_are_rejected(payload: dict[str, object], message: str) -> None:
     """
-    Arrange: a join with unpaired columns, lineage with no inputs, and a convention with a blank predicate.
+    Arrange: a join with unpaired columns, lineage with no inputs, a convention with a blank predicate, and a system
+    with no names.
     Act: parse each one as a statement.
     Assert: validation fails with the reason.
     """

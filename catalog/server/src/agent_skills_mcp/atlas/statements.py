@@ -21,6 +21,18 @@ class Cardinality(StrEnum):
 # Operational layer
 
 
+class SystemStatement(AtlasModel):
+    """A system and the names people use for it, such as acronyms, full names and former names.
+
+    Records refer to the system by its key. Lookup resolves any of its names to the key.
+    """
+
+    kind: Literal["system"] = "system"
+    system: SystemCode
+    names: tuple[Text, ...] = Field(min_length=1)
+    description: Text | None = None
+
+
 class ProcessKind(StrEnum):
     service = "service"
     flow = "flow"
@@ -448,7 +460,8 @@ class OwnershipStatement(AtlasModel):
 
 
 type Statement = Annotated[
-    ProcessStatement
+    SystemStatement
+    | ProcessStatement
     | FeedStatement
     | WriteStatement
     | OwnedRelationStatement

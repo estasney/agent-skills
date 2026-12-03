@@ -16,7 +16,7 @@ type Name = Annotated[str, StringConstraints(min_length=1)]
 """A name as the catalog spells it. Case and quoting are kept exactly."""
 
 type SystemCode = Annotated[str, StringConstraints(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")]
-"""The acronym the organization uses for a system."""
+"""The key every record uses for a system. The names people use for it are in system statements."""
 
 type ConceptName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
 """Lowercase words joined by hyphens. Names entities, attributes, populations, value domains, metrics and processes."""
