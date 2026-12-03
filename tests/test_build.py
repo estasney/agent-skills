@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from skillbuild.build import build, check
+from skillbuild.models import Harness, load_yaml
 
 
 @pytest.fixture
@@ -92,6 +93,54 @@ def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError, match="no-such-skill"):
         build(tmp_path, tmp_path)
+
+
+@pytest.fixture
+def catalog_with_agent(repo_root: Path, tmp_path: Path) -> Path:
+    """A copy of the repository catalog whose repo-tree plugin ships one subagent that runs on the top tier."""
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    (tmp_path / "catalog/agents").mkdir()
+    (tmp_path / "catalog/agents/probe.md.j2").write_text(
+        "---\nname: probe\ndescription: Probe subagent.\nmodel: {{ models.top }}\n---\nRuns in {{ harness }}.\n"
+    )
+    plugin = tmp_path / "catalog/plugins/repo-tree.yaml"
+    plugin.write_text(plugin.read_text() + "agents:\n  - probe\n")
+    return tmp_path
+
+
+@pytest.mark.parametrize("harness_name", ["claude-code", "copilot"])
+def test_subagent_renders_with_harness_suffix_and_tier_model(catalog_with_agent: Path, harness_name: str) -> None:
+    """
+    Arrange: a catalog whose repo-tree plugin ships a subagent on the top tier.
+    Act: build it and read the subagent file at the harness's directory and suffix.
+    Assert: the file names the harness's top-tier model and the harness.
+    """
+    harness = load_yaml(Harness, catalog_with_agent / f"catalog/harnesses/{harness_name}.yaml")
+    build(catalog_with_agent, catalog_with_agent)
+
+    text = (
+        catalog_with_agent
+        / harness.plugins_dir
+        / "repo-tree"
+        / harness.agents.directory
+        / f"probe{harness.agents.suffix}"
+    ).read_text()
+
+    assert f"model: {harness.agents.models.top}\n" in text
+    assert f"Runs in {harness_name}." in text
+
+
+def test_unknown_subagent_fails_the_build(catalog_with_agent: Path) -> None:
+    """
+    Arrange: a catalog whose repo-tree plugin names a subagent with no template.
+    Act: build it.
+    Assert: the build raises FileNotFoundError.
+    """
+    plugin = catalog_with_agent / "catalog/plugins/repo-tree.yaml"
+    plugin.write_text(plugin.read_text().replace("  - probe\n", "  - no-such-agent\n"))
+
+    with pytest.raises(FileNotFoundError, match="no-such-agent"):
+        build(catalog_with_agent, catalog_with_agent)
 
 
 def test_unknown_plugin_fails_the_build(repo_root: Path, tmp_path: Path) -> None:

@@ -13,6 +13,13 @@ manifest_fields:
 server_hooks:
   source: hooks/copilot.json
   manifest_field: hooks
+agents:
+  directory: agents
+  suffix: .agent.md
+  models:
+    small: claude-haiku-5.5
+    mid: claude-sonnet-5.5
+    top: claude-opus-5.5
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'

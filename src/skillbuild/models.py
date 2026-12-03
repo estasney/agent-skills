@@ -35,6 +35,9 @@ class Plugin(Strict):
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
     description: str
     skills: list[str] = Field(min_length=1, description="Skill directory names under `catalog/skills/`")
+    agents: list[str] = Field(
+        default_factory=list, description="Subagent names. Each one is the template `catalog/agents/<name>.md.j2`"
+    )
     server: ServerUse | None = Field(
         default=None,
         description="Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin",
@@ -53,7 +56,9 @@ class Variables(Strict):
     """Template variables. Every harness must set every one."""
 
     plugin_root: str = Field(description="Variable that holds the installed plugin directory in MCP config")
-    skill_dir_note: str = Field(description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path")
+    skill_dir_note: str = Field(
+        description="Sentence that explains a placeholder in `script`, or empty when the harness expands the path"
+    )
     tool_prefix: str = Field(
         description="Prefix of a plugin's MCP tool names in tool permissions. `{plugin}` becomes the plugin name"
     )
@@ -63,6 +68,20 @@ class Variables(Strict):
     shell_tool: str = Field(description="How a skill names the shell tool, after `Run with`")
     script: str = Field(description="Shell expression for the path of a skill script. `{name}` becomes the file name")
     reconnect: str = Field(description="How the user restarts the plugin's MCP server, after `the user`")
+
+
+class ModelTiers(Strict):
+    """The model each subagent tier runs on, in the harness's own model syntax. Templates read it as `models`."""
+
+    small: str = Field(description="Model for extraction subagents")
+    mid: str = Field(description="Model for subagents that write from extracted facts")
+    top: str = Field(description="Model for subagents that verify the work of the other tiers")
+
+
+class AgentLayout(Strict):
+    directory: Path = Field(description="Directory for subagent files, relative to a plugin's directory")
+    suffix: str = Field(description="File name suffix of a subagent file, after the subagent name")
+    models: ModelTiers
 
 
 class Harness(Strict):
@@ -81,6 +100,7 @@ class Harness(Strict):
         default=None,
         description="Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it.",
     )
+    agents: AgentLayout = Field(description="Where subagent files go and which model each tier runs on")
     variables: Variables
 
 

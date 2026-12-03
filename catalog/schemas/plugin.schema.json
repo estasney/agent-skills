@@ -55,6 +55,14 @@
       "title": "Skills",
       "type": "array"
     },
+    "agents": {
+      "description": "Subagent names. Each one is the template `catalog/agents/<name>.md.j2`",
+      "items": {
+        "type": "string"
+      },
+      "title": "Agents",
+      "type": "array"
+    },
     "server": {
       "anyOf": [
         {

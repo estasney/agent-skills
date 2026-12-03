@@ -41,8 +41,8 @@ def skill_files(skill: Path) -> list[Path]:
     )
 
 
-def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
-    skill = skills_root / name
+def render_skill(env: Environment, catalog: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
+    skill = catalog / "skills" / name
     if not (skill / "SKILL.md.j2").is_file() and not (skill / "SKILL.md").is_file():
         raise FileNotFoundError(f"skill {name!r} has no SKILL.md or SKILL.md.j2 in {skill}")
     for source in skill_files(skill):
@@ -52,13 +52,21 @@ def render_skill(env: Environment, skills_root: Path, name: str, dest: Path, con
                 target = dest / relative.with_suffix("")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(
-                    env.get_template(source.relative_to(skills_root).as_posix()).render(context),
+                    env.get_template(source.relative_to(catalog).as_posix()).render(context),
                     encoding="utf-8",
                 )
             case _:
                 target = dest / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
+
+
+def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
+    source = catalog / "agents" / f"{name}.md.j2"
+    if not source.is_file():
+        raise FileNotFoundError(f"subagent {name!r} has no {source}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
 
 
 def mcp_servers(catalog: Path, harness: Harness, server: ServerUse) -> dict[str, object]:
@@ -95,9 +103,14 @@ def build_plugin(
         "harness": harness.name,
         **harness.variables.model_dump(),
         "tool_prefix": harness.variables.tool_prefix.replace("{plugin}", plugin.name),
+        "models": harness.agents.models.model_dump(),
     }
     for name in plugin.skills:
-        render_skill(env, catalog / "skills", name, plugin_root / "skills" / name, context)
+        render_skill(env, catalog, name, plugin_root / "skills" / name, context)
+    for name in plugin.agents:
+        render_agent(
+            env, catalog, name, plugin_root / harness.agents.directory / f"{name}{harness.agents.suffix}", context
+        )
     server_fields = {} if plugin.server is None else bundle_server(catalog, harness, plugin.server, plugin_root)
     write_json(
         plugin_root / harness.manifest,
@@ -139,7 +152,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marke
 def build(root: Path, out: Path) -> list[Harness]:
     catalog = root / "catalog"
     env = Environment(
-        loader=FileSystemLoader(catalog / "skills", encoding="utf-8"),
+        loader=FileSystemLoader(catalog, encoding="utf-8"),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
         trim_blocks=True,
@@ -180,9 +193,7 @@ def check(root: Path) -> list[str]:
         harnesses = build(root, Path(tmp))
         expected = generated_files(Path(tmp), harnesses)
     actual = generated_files(root, harnesses)
-    return sorted(
-        str(path) for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path)
-    )
+    return sorted(str(path) for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
 
 
 def main() -> None:
