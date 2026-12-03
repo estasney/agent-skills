@@ -86,6 +86,7 @@ def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Pa
     Assert: the submission is accepted, and the review upholds its claim, because both forms are one statement.
     """
     atlas = tmp_path / "atlas"
+    atlas.mkdir()
     rows = tmp_path / "shop.jsonl"
     rows.write_text(shop_rows(), encoding="utf-8")
     base = {"atlas_dir": str(atlas)}

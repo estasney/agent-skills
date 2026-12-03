@@ -45,4 +45,3 @@ ParsedClaimId = Annotated[
     AfterValidator(parse_claim_id),
     WithJsonSchema({"type": "string", "pattern": f"^{CLAIM_ID_PATTERN}$"}),
 ]
-ParsedWriterName = Annotated[WriterName, AfterValidator(parse_writer_name)]

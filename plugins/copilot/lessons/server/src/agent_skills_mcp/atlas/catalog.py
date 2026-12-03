@@ -21,8 +21,8 @@ Leave out an optional value or give null. Empty text is refused, so an export qu
 null. A key outside this list is refused. A row may mention a dataset that another line of the same file declares.
 One bad row refuses the whole file.
 
-The file is kept in the atlas. Each claim cites its row as a passage. The quote copies only the members of the row
-that show the statement, never a definition. A later export of the system is a new revision of the same document,
+The file is kept in the atlas. Each claim cites its row as a passage. The quote copies the members that identify
+the row and those that show the statement, never a definition. A later export of the system is a new revision of the same document,
 so the claims of the old revision become stale.
 """
 
@@ -128,7 +128,7 @@ class NumberedRow:
 class RowStatement:
     statement: AnyStatement
     members: tuple[str, ...]
-    """The members of the row whose text the quote copies."""
+    """The members of the row that show the statement, beside the members that identify the row."""
 
 
 @dataclass(frozen=True)
@@ -148,6 +148,22 @@ class Imported:
     definitions: tuple[Definition, ...]
 
 
+def identifying_members(row: AnyCatalogRow) -> tuple[str, ...]:
+    """
+    The members that tell the row apart from every other row of the file, so that a quote of them occurs only in
+    this row. A field's name alone, such as `id`, occurs in many rows.
+    """
+    match row:
+        case DatasetRow() | RoutineRow():
+            return ("kind", "path")
+        case FieldRow():
+            return ("path", "field")
+        case ForeignKeyRow():
+            return ("path", "fields", "target_path", "target_fields")
+        case _:
+            assert_never(row)
+
+
 def described(subject: Ref, description: str | None) -> tuple[RowStatement, ...]:
     if description is None:
         return ()
@@ -158,14 +174,14 @@ def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
     match row:
         case DatasetRow():
             return (
-                RowStatement(DatasetDeclaration(kind="dataset", ref=row.ref), ("path",)),
+                RowStatement(DatasetDeclaration(kind="dataset", ref=row.ref), ()),
                 *described(row.ref, row.description),
             )
         case FieldRow():
             return (
                 RowStatement(
                     FieldDeclaration(kind="field", ref=row.ref, data_type=row.data_type),
-                    ("field",) if row.data_type is None else ("field", "data_type"),
+                    () if row.data_type is None else ("data_type",),
                 ),
                 *described(row.ref, row.description),
             )
@@ -181,10 +197,10 @@ def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
                 ),
                 cardinality=Cardinality.many_to_one,
             )
-            return (RowStatement(relationship, ("path", "fields", "target_path", "target_fields")),)
+            return (RowStatement(relationship, ()),)
         case RoutineRow():
             return (
-                RowStatement(ProcessDeclaration(kind="process", ref=row.ref), ("path",)),
+                RowStatement(ProcessDeclaration(kind="process", ref=row.ref), ()),
                 *described(row.ref, row.description),
             )
         case _:
@@ -271,7 +287,7 @@ def import_rows(
                     revision=file.revision,
                     first_line=numbered.line,
                     last_line=numbered.line,
-                    quote=quote_of(numbered.text, row_statement.members),
+                    quote=quote_of(numbered.text, (*identifying_members(numbered.row), *row_statement.members)),
                 ),
                 producer,
                 recorded,

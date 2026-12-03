@@ -33,8 +33,8 @@ class ToolGroup(StrEnum):
 
 class AtlasSettings(Model):
     """
-    How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, and how long
-    the lists in their results may be.
+    How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, how long
+    the lists in their results may be, and how long SQL from an agent may run.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -48,6 +48,9 @@ class AtlasSettings(Model):
         default=40, description="The most keys of declared things that the result of a task claim lists."
     )
     listed_problems: PositiveInt = Field(default=20, description="The most problems that a refusal lists.")
+    query_time: timedelta = Field(
+        default=timedelta(seconds=10), gt=timedelta(0), description="How long one SQL statement of an agent may run."
+    )
 
 
 class ServerSettings(BaseSettings):

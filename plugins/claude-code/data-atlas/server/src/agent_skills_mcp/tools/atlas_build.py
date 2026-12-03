@@ -69,6 +69,14 @@ ModelName = Annotated[Text, Field(description="The model you run on, such as hai
 SubmittedTaskId = Annotated[LeaseId, Field(description="The task id that your atlas_claim_task call printed.")]
 
 
+def missing_atlas(atlas_dir: Path) -> ToolResult:
+    return ToolResult(
+        content=f"{atlas_dir} is not a directory. Create the atlas directory and run `git init` in it, then call "
+        "the tool again.",
+        is_error=True,
+    )
+
+
 def problem_lines(problems: Sequence[str], limit: int) -> list[str]:
     more = [f"- ({len(problems) - limit} more problems)"] if len(problems) > limit else []
     return [*(f"- {problem}" for problem in problems[:limit]), *more]
@@ -186,6 +194,8 @@ def atlas_declare(
     descriptions, concept relations and rule scopes. Write each thing as its key, as the tools print it; in a
     name, write '%' as %25 and '/' as %2F. Returns the count of recorded claims, or the problems.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).declare(
         statements,
         Report(kind="report", origin=origin, content=content),
@@ -219,6 +229,8 @@ def atlas_import_catalog(
     Returns the counts of new claims, definitions, definitions gone since the last import and planned extract
     tasks, or the bad lines.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     try:
         content = rows_file.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as error:
@@ -256,6 +268,8 @@ def atlas_add_sources(
     of the same patterns and that is gone. Returns the counts of files, of skipped files that are not text, of
     gone files, and of new tasks.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     try:
         result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).add_sources(
             home, root, patterns, datetime.now(UTC)
@@ -287,6 +301,8 @@ def atlas_add_datasets(
     The claims on an earlier rendering that differs become stale. Returns the counts of datasets, of datasets
     gone since the last call, and of new tasks.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).add_datasets(system, datetime.now(UTC))
     match result:
         case DatasetsAdded(datasets=datasets, gone=gone, new_tasks=new_tasks):
@@ -309,6 +325,8 @@ def atlas_plan_reviews(
     Plan a review task for each unit whose lines unverified claims of agents or people cite. A unit is reviewed
     once, so the claims that its verifier adds stay unverified. Returns the count of new tasks.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     planned: ReviewsPlanned = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).plan_reviews()
     unknown = f" {planned.unknown_units} cited passages have no unit in the ledger." if planned.unknown_units else ""
     return ToolResult(content=f"Planned {planned.new_tasks} review tasks.{unknown}")
@@ -321,6 +339,8 @@ def atlas_progress(
     databases: AtlasDatabases = GetAtlasDatabasesDep,
 ) -> ToolResult:
     """Return the task counts by kind and state, the failed tasks with their last problems, and claim counts by state."""
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     return ToolResult(
         content=progress_text(
             AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).progress(),
@@ -341,9 +361,12 @@ def atlas_claim_task(
     """
     Claim the next task of the kind. You never get the review of a unit that you extracted. Returns the task id,
     the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
-    mention: a line of keys, then each dataset that the unit names with the names of its fields there and the rules
-    in force for it. Or says that no task remains.
+    mention: a line of keys (the systems, codebases and the concepts that the unit names, or every concept for a
+    dataset rendering), then each other dataset that the unit names with the names of its fields there and the
+    rules in force for it. Or says that no task remains.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     assignment = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).claim_task(
         kind, Agent(kind="agent", name=agent, model=model), datetime.now(UTC)
     )
@@ -381,9 +404,32 @@ def refuse_arguments(
     except PydanticValidationError:
         # The problems already name the bad atlas_dir or task_id, or the tool takes no task.
         return refused(problems, limit)
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     return refusal_result(
-        AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).refuse(lease, problems), limit
+        AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).refuse(
+            lease, problems, findings_that_parse(arguments.get("findings"))
+        ),
+        limit,
     )
+
+
+def findings_that_parse(findings: object) -> dict[int, Finding]:
+    """
+    The findings of a submission that parse on their own, by position. The validation of the whole call already
+    named the problems of the others.
+    """
+    try:
+        items = TypeAdapter(list[object]).validate_python(findings)
+    except PydanticValidationError:
+        return {}
+    parsed: dict[int, Finding] = {}
+    for position, item in enumerate(items):
+        try:
+            parsed[position] = Finding.model_validate(item)
+        except PydanticValidationError:
+            continue
+    return parsed
 
 
 def atlas_submit_findings(
@@ -401,6 +447,8 @@ def atlas_submit_findings(
     as %25 and '/' as %2F. Returns the count of accepted claims, or the problems to correct. For a review task,
     the claims that the findings did not reproduce, which then need judgments, and your new claims with their ids.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     outcome = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).submit_findings(
         task_id, findings, datetime.now(UTC)
     )
@@ -440,6 +488,8 @@ def atlas_submit_judgments(
     Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems.
     Refused if your lease ended and another worker claimed the task.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     outcome = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).submit_judgments(
         task_id, judgments, datetime.now(UTC)
     )
@@ -465,6 +515,8 @@ def atlas_record_verdicts(
     Record a person's decisions on claims of the atlas, such as contested ones. Any claim id is accepted, and a
     replacement may be any claim of the atlas. Returns the count of verdicts, or the problems.
     """
+    if not atlas_dir.is_dir():
+        return missing_atlas(atlas_dir)
     result = AtlasService(atlas_dir, databases.open(atlas_dir), settings.atlas).record_verdicts(
         judgments, Person(kind="person", name=person), datetime.now(UTC)
     )

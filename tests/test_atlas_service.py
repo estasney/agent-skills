@@ -1,10 +1,14 @@
 import json
+import shutil
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
+from sqlalchemy import select
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -18,7 +22,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.declaration import ControlledStatement
-from agent_skills_mcp.atlas.index import NamedDataset, State, rules_in_force
+from agent_skills_mcp.atlas.index import State, rules_in_force
 from agent_skills_mcp.atlas.ledger import ClaimedTask, EndedLease, FailedTask, LeaseId, TaskCount, TaskKind, TaskState
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef
 from agent_skills_mcp.atlas.review import Judged, Judgment
@@ -51,6 +55,8 @@ def service_settings() -> AtlasSettings:
 
 
 def open_service(atlas: Path, databases: AtlasDatabases) -> AtlasService:
+    """The atlas directory must exist, as the tools require."""
+    atlas.mkdir(parents=True, exist_ok=True)
     return AtlasService(atlas, databases.open(atlas), service_settings())
 
 
@@ -229,24 +235,58 @@ def test_catalog_imported_as_a_then_b_then_a(tmp_path: Path, atlas_databases: At
     """
     Arrange: an atlas that imported catalog A, with a view, and holds an extractor's claim on the view's SQL.
     Act: import catalog B, which lacks the view, then import A again.
-    Assert: after B the claims of A and the claim on the view's SQL are stale; after A again only the claims
-    of B are stale, and no task or claim is added.
+    Assert: B keeps the claims of the rows it still has and adds no claim; the view's declaration and the claim
+    on the view's SQL are stale after B; after A again no claim is stale, and no task or claim is added.
     """
     service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [finding(view_id_from_table(), 1, "select id")])
     catalog_b = rows_text(shop_row_payloads()[:3])
+    catalog_claims = records(tmp_path / "claims/catalog-shop.jsonl", TypeAdapter(Claim))
+    view = next(claim for claim in catalog_claims if claim.statement == parse(view_declaration()))
+    on_view_sql = only_claim(tmp_path / "claims/atlas-extractor.jsonl")
+    of_view = [
+        parse(view_declaration()),
+        parse({"kind": "field", "ref": field("shop", "crm", "active_customer", "id")}),
+    ]
+    on_customer = [claim for claim in catalog_claims if claim.statement not in of_view]
 
     to_b = service.import_catalog(catalog_b, now() + timedelta(days=1))
-    after_b = service.progress().claims
+    after_b = claim_states(service)
     definition_after_b = (tmp_path / definition_document()).exists()
     back_to_a = service.import_catalog(shop_rows(), now() + timedelta(days=2))
-    after_a = service.progress().claims
+    after_a = claim_states(service)
 
-    assert to_b == CatalogImported(claims=4, definitions=0, gone=1, new_tasks=0)
-    assert (after_b[State.stale], after_b[State.unverified]) == (7, 7)
+    assert to_b == CatalogImported(claims=0, definitions=0, gone=1, new_tasks=0)
+    assert (after_b[view.id], after_b[on_view_sql.id]) == (State.stale, State.stale)
+    assert {after_b[claim.id] for claim in on_customer} == {State.unverified}
     assert not definition_after_b
     assert back_to_a == CatalogImported(claims=0, definitions=1, gone=0, new_tasks=0)
-    assert (after_a[State.stale], after_a[State.unverified]) == (4, 10)
+    assert State.stale not in after_a.values()
+    assert len(records(tmp_path / "claims/catalog-shop.jsonl", TypeAdapter(Claim))) == 6
+
+
+def test_catalog_without_one_column_makes_only_the_claims_of_that_column_stale(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: an atlas that imported the shop catalog.
+    Act: import the catalog again without the column deleted_at.
+    Assert: only the declaration of deleted_at is stale, the rows file gets a reading that keeps the other
+    claims, and no claim is added.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    without_column = rows_text([row for row in shop_row_payloads() if row.get("field") != "deleted_at"])
+    catalog_claims = records(tmp_path / "claims/catalog-shop.jsonl", TypeAdapter(Claim))
+
+    result = service.import_catalog(without_column, now() + timedelta(days=1))
+    states = claim_states(service)
+
+    assert result == CatalogImported(claims=0, definitions=1, gone=0, new_tasks=0)
+    assert [claim.statement for claim in catalog_claims if states[claim.id] is State.stale] == [
+        parse({"kind": "field", "ref": field("shop", "crm", "customer", "deleted_at")})
+    ]
+    reading = records(tmp_path / "readings/catalog-shop.jsonl", TypeAdapter(Reading))[-1]
+    assert (reading.document, len(reading.kept)) == ("catalog/shop/rows.jsonl", 5)
 
 
 def test_import_for_an_undeclared_system_is_refused(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
@@ -292,29 +332,6 @@ def test_sources_skip_files_that_are_not_text_or_outside_the_root(
         task.unit.revision,
         Script(kind="script", name="add-sources"),
     )
-
-
-def test_changed_file_makes_its_claims_stale_when_it_is_added_again(
-    tmp_path: Path, atlas_databases: AtlasDatabases
-) -> None:
-    """
-    Arrange: a source file with an extracted claim.
-    Act: change the file and add it again.
-    Assert: the claim is stale before any worker extracts the new revision, and one new task is planned.
-    """
-    service = declared_atlas(tmp_path / "atlas", atlas_databases)
-    root = tmp_path / "etl"
-    root.mkdir()
-    (root / "load.sql").write_text("select id\nfrom crm.customer\n", encoding="utf-8")
-    service.add_sources(etl(), root, ["*.sql"], now())
-    extracted(service, [finding(customer_declaration(), 2, "crm.customer")])
-    (root / "load.sql").write_text("select id, name\nfrom crm.customer\n", encoding="utf-8")
-
-    again = service.add_sources(etl(), root, ["*.sql"], now() + timedelta(hours=1))
-    claims = service.progress().claims
-
-    assert again == SourcesAdded(files=1, not_text=0, gone=0, new_tasks=1)
-    assert (claims[State.stale], claims[State.unverified]) == (1, 3)
 
 
 def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(
@@ -393,7 +410,7 @@ def test_unparsed_submission_costs_an_attempt(tmp_path: Path, atlas_databases: A
     service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
 
-    result = service.refuse(task.lease, ("findings: Input should be a valid list",))
+    result = service.refuse(task.lease, ("findings: Input should be a valid list",), {})
 
     assert result == Refusal(problems=("findings: Input should be a valid list",), attempts_left=1)
 
@@ -638,7 +655,8 @@ def test_datasets_are_rendered_with_their_fields(tmp_path: Path, atlas_databases
     Arrange: an atlas that imported the shop catalog and finished the extraction of the view's SQL.
     Act: add the datasets of shop, then claim the next extract task.
     Assert: each dataset is one task, whose document is the dataset key and whose lines name its fields; the
-    result lists the system that the lines name, the view with its field, then the other declared things.
+    result lists the system that the lines name and the other declared things with every concept, and does not
+    repeat the rendered view with its field.
     """
     service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [])
@@ -652,11 +670,7 @@ def test_datasets_are_rendered_with_their_fields(tmp_path: Path, atlas_databases
             assert (task.unit.document, task.about) == ("dataset:shop/crm/active_customer",) * 2
             assert task.unit.lines == ("dataset:shop/crm/active_customer", "field:shop/crm/active_customer/id")
             assert declared == ("system:shop", "codebase:etl", "concept:customer")
-            assert datasets == (
-                NamedDataset(
-                    key="dataset:shop/crm/active_customer", fields=("field:shop/crm/active_customer/id",), rules=()
-                ),
-            )
+            assert datasets == ()
             assert left_out == 0
         case None:
             pytest.fail("no dataset task to claim")
@@ -681,3 +695,402 @@ def test_the_list_of_declared_things_is_bounded(tmp_path: Path, atlas_databases:
             assert left_out > 0
         case None:
             pytest.fail("no task to claim")
+
+
+def view_declaration() -> Payload:
+    return {"kind": "dataset", "ref": dataset("shop", "crm", "active_customer")}
+
+
+def only_claim(path: Path) -> Claim:
+    (claim,) = records(path, TypeAdapter(Claim))
+    return claim
+
+
+def claim_states(service: AtlasService) -> dict[str, State]:
+    """The state of each claim that the index holds, by id."""
+    with synced_index(service.database, service.atlas_dir) as index:
+        return {claim_id: State(state) for claim_id, state in index.execute(select(orm.Claim.id, orm.Claim.state))}
+
+
+def load_sql(select_line: str) -> str:
+    return f"-- soft delete: rows with deleted_at set are gone\n{select_line}\nfrom crm.customer\nwhere deleted_at is null\n"
+
+
+def soft_delete_rule() -> Payload:
+    return {"kind": "rule", "ref": rule("soft-delete"), "description": "rows with deleted_at set are gone"}
+
+
+def soft_delete_required() -> Payload:
+    return rule_scope("soft-delete", dataset("shop", "crm", "customer"), "required")
+
+
+def id_declaration() -> Payload:
+    return {"kind": "field", "ref": field("shop", "crm", "customer", "id")}
+
+
+def load_findings() -> list[Finding]:
+    """What the extractor reads in `load_sql("select id")`: one claim on each of the lines 1 to 3."""
+    return [
+        finding(soft_delete_rule(), 1, "soft delete"),
+        finding(soft_delete_required(), 1, "rows with deleted_at set are gone"),
+        finding(id_declaration(), 2, "select id"),
+        finding(customer_declaration(), 3, "crm.customer"),
+    ]
+
+
+@dataclass(frozen=True)
+class LoadClaims:
+    """The extractor's claims on the first revision of load.sql."""
+
+    rule: Claim
+    scope: Claim
+    id: Claim
+    customer: Claim
+
+
+def sourced_atlas(tmp_path: Path, databases: AtlasDatabases) -> tuple[AtlasService, LoadClaims]:
+    """An atlas with the source file etl/load.sql, extracted into one claim per finding of `load_findings`."""
+    service = declared_atlas(tmp_path / "atlas", databases)
+    (tmp_path / "etl").mkdir()
+    (tmp_path / "etl/load.sql").write_text(load_sql("select id"), encoding="utf-8")
+    service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now())
+    extracted(service, load_findings())
+    rule_claim, scope, id_claim, customer = records(tmp_path / "atlas/claims/atlas-extractor.jsonl", TypeAdapter(Claim))
+    return service, LoadClaims(rule=rule_claim, scope=scope, id=id_claim, customer=customer)
+
+
+def line_two_changed(service: AtlasService, tmp_path: Path) -> SourcesAdded | Refused:
+    """Line 2 of load.sql no longer holds the quote "select id". Lines 1 and 3 stay as they were."""
+    (tmp_path / "etl/load.sql").write_text(load_sql("select customer_id"), encoding="utf-8")
+    return service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=1))
+
+
+def statement_rows(service: AtlasService) -> tuple[list[tuple[str, str]], list[str]]:
+    """The declared things with the claim of each, and the claims of the rule scopes."""
+    with synced_index(service.database, service.atlas_dir) as index:
+        things = [
+            (key, claim) for key, claim in index.execute(select(orm.Thing.key, orm.Thing.claim).order_by(orm.Thing.key))
+        ]
+        scopes = list(index.scalars(select(orm.RuleScope.claim)))
+    return things, scopes
+
+
+def judgments_of(payloads: list[Payload]) -> list[Judgment]:
+    return TypeAdapter(list[Judgment]).validate_python(payloads)
+
+
+def test_changed_line_makes_only_its_claim_stale(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a source file with one claim on each of three lines, each upheld by a verifier that reproduced it.
+    Act: change line 2 and add the file again.
+    Assert: the claim on line 2 is stale; the claims on lines 1 and 3 keep their state, their verdicts and their
+    rows in the statement tables; the reading keeps them; progress counts them as upheld; one task is planned.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+    service.submit_findings(review.lease, load_findings(), now())
+    things_before, scopes_before = statement_rows(service)
+
+    again = line_two_changed(service, tmp_path)
+    states = claim_states(service)
+    things_after, scopes_after = statement_rows(service)
+
+    assert again == SourcesAdded(files=1, not_text=0, gone=0, new_tasks=1)
+    assert states[claims.id.id] is State.stale
+    assert {states[claim.id] for claim in (claims.rule, claims.scope, claims.customer)} == {State.upheld}
+    assert len(records(tmp_path / "atlas/verdicts/atlas-verifier.jsonl", TypeAdapter[Upheld | Rejected](Verdict))) == 4
+    assert things_after == [thing for thing in things_before if thing[0] != "field:shop/crm/customer/id"]
+    assert scopes_after == scopes_before == [claims.scope.id]
+    reading = records(tmp_path / "atlas/readings/add-sources.jsonl", TypeAdapter(Reading))[-1]
+    assert set(reading.kept) == {claims.rule.id, claims.scope.id, claims.customer.id}
+    counted = service.progress().claims
+    assert (counted[State.upheld], counted[State.stale]) == (3, 1)
+
+
+def test_required_rule_stays_in_force_after_an_unrelated_edit(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a source file whose first line states a rule that is required on the table customer.
+    Act: change line 2 of the file and add it again.
+    Assert: the rule is still required on customer.
+    """
+    service, _ = sourced_atlas(tmp_path, atlas_databases)
+
+    line_two_changed(service, tmp_path)
+    with synced_index(service.database, service.atlas_dir) as index:
+        in_force = rules_in_force(index, "dataset:shop/crm/customer")
+
+    assert [(rule.rule, rule.status) for rule in in_force] == [("rule:soft-delete", RuleStatus.required)]
+
+
+def test_person_upheld_verdict_survives_an_unrelated_edit(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a source file whose rule scope a person upheld.
+    Act: change line 2 of the file and add it again.
+    Assert: the rule scope is still upheld.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    service.record_verdicts(
+        judgments_of([{"outcome": "upheld", "claim": claims.scope.id, "method": "stated"}]),
+        Person(kind="person", name="jane-doe"),
+        now(),
+    )
+
+    line_two_changed(service, tmp_path)
+
+    assert claim_states(service)[claims.scope.id] is State.upheld
+
+
+def test_rejected_claim_stays_rejected_when_its_file_changes_or_goes(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a source file with a claim on line 2 that a person rejected.
+    Act: change line 2 and add the file again, then delete the file and add it again.
+    Assert: the claim is rejected after each step, while the other claims go stale when the file is gone.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    service.record_verdicts(
+        judgments_of([{"outcome": "rejected", "claim": claims.id.id, "reason": "not_stated"}]),
+        Person(kind="person", name="jane-doe"),
+        now(),
+    )
+
+    line_two_changed(service, tmp_path)
+    after_change = claim_states(service)
+    (tmp_path / "etl/load.sql").unlink()
+    gone = service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=2))
+    after_delete = claim_states(service)
+
+    assert after_change[claims.id.id] is State.rejected
+    assert gone == SourcesAdded(files=0, not_text=0, gone=1, new_tasks=0)
+    assert after_delete[claims.id.id] is State.rejected
+    assert {after_delete[claim.id] for claim in (claims.rule, claims.scope, claims.customer)} == {State.stale}
+
+
+def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a source file with claims, whose line 2 changed and which was added again.
+    Act: extract the new revision with the statements of the kept claims and one new statement.
+    Assert: only the new statement becomes a claim.
+    """
+    service, _ = sourced_atlas(tmp_path, atlas_databases)
+    line_two_changed(service, tmp_path)
+    customer_id: Payload = {"kind": "field", "ref": field("shop", "crm", "customer", "customer_id")}
+    task = claimed(service, TaskKind.extract, extractor())
+
+    result = service.submit_findings(
+        task.lease, [*load_findings()[:2], finding(customer_id, 2, "customer_id"), load_findings()[3]], now()
+    )
+
+    assert result == Extracted(claims=1)
+    written = records(tmp_path / "atlas/claims/atlas-extractor.jsonl", TypeAdapter(Claim))
+    assert [claim.statement for claim in written[4:]] == [parse(customer_id)]
+
+
+def test_review_after_a_refresh_upholds_a_kept_claim(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a source file with unverified claims, whose line 2 changed, added again and extracted again.
+    Act: plan reviews, and the verifier reproduces the declaration of customer in the new revision.
+    Assert: one review is planned, on the new revision; the kept claim on customer is upheld, and the other kept
+    claims go to judgment; the stale claim takes no part.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    line_two_changed(service, tmp_path)
+    extracted(service, [])
+
+    planned = service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+    reviewed = service.submit_findings(review.lease, [finding(customer_declaration(), 3, "crm.customer")], now())
+
+    assert (planned.new_tasks, planned.unknown_units) == (1, 0)
+    assert review.unit.revision == document_revision(load_sql("select customer_id"))
+    match reviewed:
+        case Reviewed(comparison=comparison):
+            assert [verdict.claim for verdict in comparison.upheld] == [claims.customer.id]
+            assert comparison.new_claims == ()
+            assert {claim.id for claim in comparison.to_judge} == {claims.rule.id, claims.scope.id}
+        case other:
+            pytest.fail(f"expected a review, got {other}")
+    assert claim_states(service)[claims.customer.id] is State.upheld
+
+
+def test_verifier_does_not_uphold_its_own_claim_in_a_second_lease(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a review whose verifier reproduced one claim, found a new statement and left the rest to judgment,
+    and whose lease then ended.
+    Act: the same verifier claims the review again and submits the same findings.
+    Assert: the verifier's own claim gets no verdict and no copy, and stays unverified; the claims it did not
+    reproduce go to judgment again.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    name: Payload = {"kind": "name", "subject": dataset("shop", "crm", "customer"), "name": "crm.customer"}
+    findings = [finding(customer_declaration(), 3, "crm.customer"), finding(name, 3, "crm.customer")]
+    service.plan_reviews()
+    first = claimed(service, TaskKind.review, verifier())
+    service.submit_findings(first.lease, findings, now())
+    later = now() + timedelta(minutes=11)
+
+    second = service.claim_task(TaskKind.review, verifier(), later)
+    if second is None:
+        pytest.fail("the verifier got no task")
+    reviewed = service.submit_findings(second.task.lease, findings, later)
+
+    own = only_claim(tmp_path / "atlas/claims/atlas-verifier.jsonl")
+    assert second.task.id == first.id
+    match reviewed:
+        case Reviewed(comparison=comparison):
+            assert (comparison.upheld, comparison.new_claims) == ((), ())
+            assert {claim.id for claim in comparison.to_judge} == {claims.rule.id, claims.scope.id, claims.id.id}
+        case other:
+            pytest.fail(f"expected a review, got {other}")
+    verdicts = records(tmp_path / "atlas/verdicts/atlas-verifier.jsonl", TypeAdapter[Upheld | Rejected](Verdict))
+    assert [verdict.claim for verdict in verdicts] == [claims.customer.id]
+    assert claim_states(service)[own.id] is State.unverified
+
+
+def test_new_rendering_keeps_the_meaning_of_an_unchanged_field(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: the rendering of the table customer, with a meaning claim on the line of the field id.
+    Act: a person describes the field deleted_at, and the datasets are added again.
+    Assert: the rendering is a new revision, and the meaning claim stays unverified.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    extracted(service, [])
+    service.add_datasets(shop(), now())
+    extracted(service, [])
+    task = claimed(service, TaskKind.extract, extractor())
+    id_line = next(
+        number
+        for number, line in enumerate(task.unit.lines, start=task.unit.first_line)
+        if line.startswith("field:shop/crm/customer/id")
+    )
+    meaning: Payload = {
+        "kind": "meaning",
+        "asset": field("shop", "crm", "customer", "id"),
+        "concept": concept("customer"),
+        "match": "exact",
+    }
+    service.submit_findings(task.lease, [finding(meaning, id_line, "field:shop/crm/customer/id")], now())
+    claim = only_claim(tmp_path / "claims/atlas-extractor.jsonl")
+    declare(
+        service,
+        {"kind": "description", "subject": field("shop", "crm", "customer", "deleted_at"), "text": "When it left."},
+    )
+
+    again = service.add_datasets(shop(), now() + timedelta(hours=1))
+
+    assert again == DatasetsAdded(datasets=2, gone=0, new_tasks=1)
+    assert claim_states(service)[claim.id] is State.unverified
+
+
+def test_full_rebuild_gives_the_states_of_the_incremental_loads(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a source file with claims, one rejected and one upheld by a person, changed on line 2 and added
+    again, and extracted again.
+    Act: copy the record files into a new atlas directory, whose index is built from them in one load.
+    Assert: each claim has the state that the incremental loads gave it.
+    """
+    service, claims = sourced_atlas(tmp_path, atlas_databases)
+    service.record_verdicts(
+        judgments_of(
+            [
+                {"outcome": "rejected", "claim": claims.rule.id, "reason": "not_stated"},
+                {"outcome": "upheld", "claim": claims.scope.id, "method": "stated"},
+            ]
+        ),
+        Person(kind="person", name="jane-doe"),
+        now(),
+    )
+    line_two_changed(service, tmp_path)
+    extracted(service, [finding(customer_declaration(), 3, "crm.customer")])
+    incremental = claim_states(service)
+    for folder in ("claims", "verdicts", "readings"):
+        shutil.copytree(tmp_path / "atlas" / folder, tmp_path / "copy" / folder)
+
+    rebuilt = claim_states(open_service(tmp_path / "copy", atlas_databases))
+
+    assert rebuilt == incremental
+    assert (incremental[claims.rule.id], incremental[claims.scope.id], incremental[claims.id.id]) == (
+        State.rejected,
+        State.upheld,
+        State.stale,
+    )
+
+
+def test_file_task_lists_only_the_concepts_that_its_text_names(tmp_path: Path, atlas_databases: AtlasDatabases) -> None:
+    """
+    Arrange: a codebase with one file that names no concept and one that names the concept customer.
+    Act: claim the extract task of each file.
+    Assert: both list the system and the codebase, and only the second lists the concept.
+    """
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
+    root = tmp_path / "etl"
+    root.mkdir()
+    (root / "a.sql").write_text("delete from staging.batch\n", encoding="utf-8")
+    (root / "b.sql").write_text("-- one row per customer\nselect 1\n", encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now())
+
+    listed = [service.claim_task(TaskKind.extract, extractor(), now()) for _ in range(2)]
+
+    assert [(assignment.task.unit.document, assignment.declared) for assignment in listed if assignment] == [
+        ("codebase:etl/a.sql", ("codebase:etl", "system:shop")),
+        ("codebase:etl/b.sql", ("concept:customer", "codebase:etl", "system:shop")),
+    ]
+
+
+def test_refusal_of_a_partly_parsed_submission_checks_the_findings_that_parse(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: a claimed extract task of the view's SQL, a problem of a finding that did not parse, and a second
+    finding that parsed but quotes text that the unit does not hold.
+    Act: refuse the submission.
+    Assert: the refusal lists the problem of each finding, under its position, and costs one attempt.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = claimed(service, TaskKind.extract, extractor())
+    unparsed = "findings.0.statement: Input tag 'copy' does not match any of the expected tags"
+
+    result = service.refuse(task.lease, (unparsed,), {1: finding(view_id_from_table(), 1, "select name")})
+
+    assert result == Refusal(
+        problems=(unparsed, "findings.1: the quote is not in lines 1-1: 'select name'"), attempts_left=1
+    )
+
+
+def test_dropped_column_whose_name_another_table_has_goes_stale(
+    tmp_path: Path, atlas_databases: AtlasDatabases
+) -> None:
+    """
+    Arrange: an atlas that imported the shop catalog, where a table and a view both have a column id.
+    Act: import the catalog again without the view's column id.
+    Assert: the declaration of the view's id is stale, and the table's id stays unverified.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    view_id = parse({"kind": "field", "ref": field("shop", "crm", "active_customer", "id")})
+    table_id = parse({"kind": "field", "ref": field("shop", "crm", "customer", "id"), "data_type": "integer"})
+    without_column = rows_text(
+        [
+            row
+            for row in shop_row_payloads()
+            if not (row["kind"] == "field" and row["path"] == ["crm", "active_customer"])
+        ]
+    )
+    catalog_claims = records(tmp_path / "claims/catalog-shop.jsonl", TypeAdapter(Claim))
+
+    service.import_catalog(without_column, now() + timedelta(days=1))
+    states = claim_states(service)
+
+    assert [
+        states[claim.id]
+        for statement in (view_id, table_id)
+        for claim in catalog_claims
+        if claim.statement == statement
+    ] == [State.stale, State.unverified]

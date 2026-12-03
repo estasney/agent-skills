@@ -21,12 +21,14 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 
 1. upheld: a verifier reproduced or upheld it from the source. Prefer these.
 2. unverified: no verifier judged it.
-   1. A claim from a catalog import is exact as catalog metadata, and no model reviews it. Rely on it for datasets, fields, types, descriptions and foreign keys.
+   1. A claim that a script produced from a catalog is exact catalog metadata, although its state is unverified. No model reviews it. Rely on it for datasets, fields, types, descriptions and foreign keys.
    2. A claim from an extractor: use it, and say that it is unverified.
    3. A claim reported by a person: use it, and name who reported it.
 3. contested: verifiers disagree on the claim. Show the claim with its citation and say that it is contested.
-4. stale: the source changed after the claim was made. Say so.
-5. rejected: never use it.
+4. stale: the cited text is gone from the source. A stale claim is history, not a fact. Do not use it in an answer or a query. You can say that the atlas once held it.
+5. rejected: never use it. `atlas_about` leaves rejected claims out and gives their count.
+
+A state that a person decided names the person. Name the person when you use the claim.
 
 ## Steps
 
@@ -35,6 +37,9 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 3. Follow the lineage with `atlas_upstream` and `atlas_downstream`. A gap means the trace stops there.
 4. For a query, call `atlas_rules` for each dataset it reads. Apply each `required` rule in the query, and name it.
 5. For a question that these tools do not answer, call `atlas_schema` once, then `atlas_query`. Such questions include the same concept stored in several fields, and the processes of a codebase with the fields they read.
+   1. `atlas_query` runs one select statement on the index tables and the view that `atlas_schema` lists. No other table is readable.
+   2. A statement has a time limit. A statement that runs longer is stopped. Filter by key, and give a recursive common table expression a condition that ends it.
+   3. A key holds a colon. Write it as a normal string literal, such as `'system:shop'`.
 6. Write the SQL in the dialect of the system that holds the datasets. Spell names as the atlas spells them.
 
 ## Answer

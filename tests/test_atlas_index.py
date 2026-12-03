@@ -1,10 +1,10 @@
 from collections.abc import Iterable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import Connection, func, select
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DatabaseError
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import (
@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     Upheld,
 )
-from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases
+from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases, time_bound
 from agent_skills_mcp.atlas.index import (
     Found,
     NamedDataset,
@@ -28,7 +28,6 @@ from agent_skills_mcp.atlas.index import (
     State,
     Window,
     build_index,
-    cited_by_unverified,
     claim_counts,
     claims_about,
     claims_citing,
@@ -41,17 +40,18 @@ from agent_skills_mcp.atlas.index import (
     find_things,
     index_tables,
     latest_revision,
-    processes_and_rules_declared_in,
+    processes_and_rules_declared_by,
     query_read_only,
     required_rules,
     rules_in_force,
     things_named_in,
+    unverified_by_models,
     upstream_of,
 )
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_lines, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
-from agent_skills_mcp.atlas.submission import RequiredRule
+from agent_skills_mcp.atlas.submission import RuleExpression
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
@@ -585,10 +585,10 @@ def test_claims_citing_a_window_hold_only_its_lines(customers: Connection) -> No
 def test_review_skips_claims_that_a_script_produced(customers: Connection) -> None:
     """
     Arrange: unverified passage claims of an agent and of a catalog script.
-    Act: read the lines that unverified claims cite.
-    Assert: only the agent's citations are listed.
+    Act: read the unverified claims of models.
+    Assert: only the agent's claims are listed.
     """
-    assert {window.document for window in cited_by_unverified(customers)} == {
+    assert {cite(claim).split("@")[0] for claim in unverified_by_models(customers)} == {
         "app/models.py",
         "dataset:crm/public/customer",
     }
@@ -641,37 +641,58 @@ def test_claim_counts_hold_every_state(company: Connection) -> None:
     assert sum(counts.values()) == len(company_statements())
 
 
+def test_read_only_query_reads_the_index_tables_and_the_view(company: Connection) -> None:
+    """
+    Arrange: an index with claims, and a rule scope on a table.
+    Act: join two index tables, and select from the view of rule scopes.
+    Assert: both statements run and return the rows of the index.
+    """
+    joined = query_read_only(
+        company,
+        "select count(*) from claim join mention on mention.claim = claim.id where mention.key = 'system:crm'",
+        10,
+    )
+    scopes = query_read_only(company, "select scope, status from rule_in_scope order by scope", 10)
+
+    assert joined.rows != ((0,),)
+    assert ("dataset:dw/sales/customers", "holds") in scopes.rows
+
+
 @pytest.mark.parametrize(
     "sql",
     [
         pytest.param("delete from claim", id="delete"),
         pytest.param("create table extra (x)", id="create"),
         pytest.param("pragma user_version = 1", id="pragma"),
+        pytest.param("attach ':memory:' as extra", id="attach"),
+        pytest.param("select count(*) from task", id="ledger table"),
     ],
 )
-def test_read_only_query_refuses_a_write(company_database: AtlasDatabase, company: Connection, sql: str) -> None:
+def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
+    company_database: AtlasDatabase, company: Connection, sql: str
+) -> None:
     """
     Arrange: an index with claims.
-    Act: run a statement that writes.
+    Act: run a write, a pragma, an attach or a read of a ledger table.
     Assert: the database refuses it, and the claims are unchanged.
     """
-    with pytest.raises(OperationalError, match="readonly"):
+    with pytest.raises(DatabaseError, match="not authorized"):
         query_read_only(company, sql, 10)
 
     with company_database.reader.connect() as connection:
         assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
 
 
-def test_read_only_query_refuses_a_write_to_an_attached_database(company: Connection) -> None:
+def test_read_only_query_that_does_not_end_is_stopped(company: Connection) -> None:
     """
-    Arrange: an index with claims, on a connection where an agent attached a second database.
-    Act: create a table in the attached database.
-    Assert: the database refuses it.
+    Arrange: an index with claims, and a time bound of a tenth of a second.
+    Act: count the rows of a recursive common table expression without an end.
+    Assert: the database interrupts the statement, which raises a timeout.
     """
-    query_read_only(company, "attach ':memory:' as extra", 10)
+    sql = "with recursive n (x) as (select 1 union all select x + 1 from n) select count(*) from n"
 
-    with pytest.raises(OperationalError, match="readonly"):
-        query_read_only(company, "create table extra.notes (x)", 10)
+    with pytest.raises(TimeoutError), time_bound(company, timedelta(milliseconds=100)):
+        query_read_only(company, sql, 10)
 
 
 def test_read_only_query_passes_a_key_literal_unchanged(company: Connection) -> None:
@@ -802,14 +823,14 @@ def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(
     [
         pytest.param(
             "dataset:crm/public/customer",
-            [RequiredRule(rule="rule:exclude-deleted-records", expression="deleted_at is null")],
+            [RuleExpression(rule="rule:exclude-deleted-records", expression="deleted_at is null")],
             id="a dataset of the system that has the named field",
         ),
         pytest.param("dataset:dw/sales/customers", [], id="a dataset whose load applies the rule"),
     ],
 )
 def test_required_rules_of_a_dataset_carry_their_expression(
-    company: Connection, key: str, expected: list[RequiredRule]
+    company: Connection, key: str, expected: list[RuleExpression]
 ) -> None:
     """
     Arrange: a rule required on a source system, which holds on a table whose load applies it.
@@ -879,7 +900,7 @@ def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared(
 ) -> None:
     """
     Arrange: claims on lines of one file that declare a job, a rule and a table, and a rejected declaration.
-    Act: read the processes and rules declared inside the window of the unit.
+    Act: read the processes and rules that the claims declare.
     Assert: the job and the rule are listed, and the table and the rejected process are not.
     """
     job = process({"kind": "codebase", "codebase": "billing"}, "jobs.py", "load")
@@ -905,7 +926,7 @@ def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared(
     database = indexed(databases, tmp_path, declarations, [rejection])
 
     with database.reader.connect() as connection:
-        keys = processes_and_rules_declared_in(connection, Window("codebase:billing/jobs.py", "r1", 1, 10))
+        keys = processes_and_rules_declared_by(connection, [declared.id for declared in declarations])
 
     assert keys == ["process:codebase:billing/jobs.py/load", "rule:active-only"]
 

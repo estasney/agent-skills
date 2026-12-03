@@ -81,6 +81,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     the record files hold the claims and verdicts of each producer.
     """
     atlas = tmp_path / "atlas"
+    atlas.mkdir()
     rows = tmp_path / "shop.jsonl"
     rows.write_text(shop_rows(), encoding="utf-8")
     root = tmp_path / "etl"
@@ -269,6 +270,7 @@ def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool:
     person's verdict is recorded.
     """
     atlas = tmp_path / "atlas"
+    atlas.mkdir()
     base = {"atlas_dir": str(atlas)}
     declared_and_imported(atlas, tmp_path / "shop.jsonl", call_tool)
     extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
@@ -306,6 +308,7 @@ def test_submission_under_an_ended_lease_is_refused(tmp_path: Path, data_dir: Pa
     Assert: the answer says that the task is no longer A's.
     """
     atlas = tmp_path / "atlas"
+    atlas.mkdir()
     settings = ServerSettings(
         data_dir=data_dir,
         vexicon_requirement="vexicon[mcp]==0.0.0",
@@ -372,3 +375,58 @@ def test_problem_list_is_bounded(tmp_path: Path, call_tool: ToolCaller) -> None:
     assert lines[0] == "Refused:"
     assert len(lines) == 22
     assert lines[-1] == "- (5 more problems)"
+
+
+def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported, and the extract task of the view's SQL claimed.
+    Act: submit a finding of an unknown kind and a finding that names a column the atlas does not declare.
+    Assert: one refusal lists the problem of each finding under its position.
+    """
+    atlas = tmp_path / "atlas"
+    atlas.mkdir()
+    base = {"atlas_dir": str(atlas)}
+    declared_and_imported(atlas, tmp_path / "shop.jsonl", call_tool)
+    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    unknown_column = {**identity(), "source": field("shop", "crm", "customer", "customer_id")}
+
+    text = refusal(
+        call_tool,
+        "atlas_submit_findings",
+        {
+            **base,
+            "task_id": task_id_of(extract),
+            "findings": [finding({"kind": "copy"}, 1, "select id"), finding(unknown_column, 1, "select id")],
+        },
+    )
+
+    lines = numbered_lines(text)
+    assert lines[0].startswith("Refused. Correct each problem and submit again.")
+    assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement", "- findings.1"]
+    assert lines[2].startswith("- findings.1: field:shop/crm/customer/customer_id is not declared")
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        pytest.param("atlas_progress", {}, id="progress"),
+        pytest.param("atlas_plan_reviews", {}, id="plan reviews"),
+        pytest.param("atlas_claim_task", {"kind": "extract", "agent": "atlas-extractor", "model": "haiku"}, id="claim"),
+    ],
+)
+def test_build_tool_refuses_a_missing_atlas_directory(
+    tmp_path: Path, call_tool: ToolCaller, tool: str, arguments: Mapping[str, object]
+) -> None:
+    """
+    Arrange: a path where no directory exists.
+    Act: call a build tool on it.
+    Assert: the tool says that it is not a directory, and creates nothing.
+    """
+    missing = tmp_path / "missing"
+
+    text = refusal(call_tool, tool, {"atlas_dir": str(missing), **arguments})
+
+    assert "is not a directory" in text
+    assert not missing.exists()

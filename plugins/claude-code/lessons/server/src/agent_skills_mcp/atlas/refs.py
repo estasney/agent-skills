@@ -174,8 +174,9 @@ class ProcessRef(KeyedRef):
     path: Names = Field(
         description=(
             "Stored in a database: its qualified name there, split at the dots, with the system as home. "
-            "In code: the file's path relative to the codebase, then the qualified name of the function or class "
-            "as one name, with the codebase as home. A file that runs as a whole: its path alone."
+            "In code: each part of the file's path relative to the codebase, then the qualified name of the "
+            "function or class as one name, with the codebase as home. A file that runs as a whole: its path alone. "
+            "A file that creates a database routine declares the routine in the database."
         )
     )
 

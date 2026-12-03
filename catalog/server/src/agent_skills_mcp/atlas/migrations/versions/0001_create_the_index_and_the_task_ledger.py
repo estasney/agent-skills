@@ -26,7 +26,7 @@ def upgrade() -> None:
             "state",
             sa.Text(),
             nullable=False,
-            comment="unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a document that is not the revision of its latest reading.",
+            comment="unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a document that is not the revision of its latest reading, and that reading does not keep it. A rejected claim is never stale.",
         ),
         sa.Column("producer_kind", sa.Text(), nullable=False),
         sa.Column("producer_name", sa.Text(), nullable=False),
@@ -154,6 +154,15 @@ def upgrade() -> None:
         sa.Column("record", sa.Text(), nullable=False, comment="The whole verdict as JSON."),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_verdict")),
         comment="A judgment on a claim.",
+        sqlite_strict=True,
+    )
+    op.create_table(
+        "kept",
+        sa.Column("reading", sa.Integer(), nullable=False),
+        sa.Column("claim", sa.Text(), nullable=False),
+        sa.ForeignKeyConstraint(["reading"], ["reading.id"], name=op.f("fk_kept_reading_reading")),
+        sa.PrimaryKeyConstraint("reading", "claim", name=op.f("pk_kept")),
+        comment="A claim that a reading keeps: it cites another revision of the document, and its quote still occurs in the revision read. While the reading is the latest of its document, the claim is not stale.",
         sqlite_strict=True,
     )
     op.create_table(
@@ -425,6 +434,7 @@ def downgrade() -> None:
         batch_op.drop_index("access_asset")
 
     op.drop_table("access")
+    op.drop_table("kept")
     op.drop_table("verdict")
     with op.batch_alter_table("task", schema=None) as batch_op:
         batch_op.drop_index("task_by_kind_state")

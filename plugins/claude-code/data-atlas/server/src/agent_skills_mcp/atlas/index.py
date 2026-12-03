@@ -12,6 +12,7 @@ from enum import StrEnum
 from sqlalchemy import (
     ColumnElement,
     Connection,
+    Select,
     SQLColumnExpression,
     func,
     insert,
@@ -28,7 +29,7 @@ from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scope
 from agent_skills_mcp.atlas.queries.writes import claim_insert, statement_deletes, statement_inserts, utc_text
 from agent_skills_mcp.atlas.refs import Ref, key_of
 from agent_skills_mcp.atlas.statements import RuleScope, RuleStatus, Transformation, declared_by, mentioned_by
-from agent_skills_mcp.atlas.submission import RequiredRule
+from agent_skills_mcp.atlas.submission import RuleExpression
 
 type SqlValue = int | float | str | bytes | None
 
@@ -149,24 +150,46 @@ class QueryResult:
     truncated: bool
 
 
-def latest_revision(connection: Connection, document: str) -> str | None:
-    """The revision of the document's latest reading. None for a document that the atlas never saw."""
-    return connection.scalar(
-        select(orm.Reading.revision)
+def latest_reading(document: str) -> Select[int, str]:
+    """The id and revision of the document's latest reading."""
+    return (
+        select(orm.Reading.id, orm.Reading.revision)
         .where(orm.Reading.document == document)
         .order_by(orm.Reading.recorded.desc(), orm.Reading.id.desc())
         .limit(1)
     )
 
 
+def latest_revision(connection: Connection, document: str) -> str | None:
+    """The revision of the document's latest reading. None for a document that the atlas never saw."""
+    row = connection.execute(latest_reading(document)).one_or_none()
+    return None if row is None else row.revision
+
+
+def stale(connection: Connection, claim_id: str, document: str | None, revision: str | None) -> bool:
+    """
+    The latest reading of the cited document has another revision and does not keep the claim. A claim with a
+    report cites no document, so it is never stale.
+    """
+    if document is None:
+        return False
+    latest = connection.execute(latest_reading(document)).one_or_none()
+    if latest is None or latest.revision == revision:
+        return False
+    kept = select(orm.Kept.claim).where(orm.Kept.reading == latest.id, orm.Kept.claim == claim_id)
+    return connection.scalar(kept) is None
+
+
 def refresh_state(connection: Connection, claim_id: str) -> None:
-    """Work out the state of one claim again, and move its statement into or out of the statement tables."""
+    """
+    Work out the state of one claim again, and move its statement into or out of the statement tables. A rejected
+    claim stays rejected when its document changes, so a decision is never lost to a new revision.
+    """
     record, old, document, revision = connection.execute(
         select(orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision).where(
             orm.Claim.id == claim_id
         )
     ).one()
-    read_revision = None if document is None else latest_revision(connection, document)
     # A person's latest verdict decides, so that a person resolves a contested claim.
     decided = connection.scalar(
         select(orm.Verdict.outcome)
@@ -179,18 +202,17 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
         if decided is not None
         else sorted(connection.scalars(select(orm.Verdict.outcome).distinct().where(orm.Verdict.claim == claim_id)))
     )
-    if read_revision is not None and read_revision != revision:
-        new = State.stale
-    else:
-        match outcomes:
-            case []:
-                new = State.unverified
-            case ["upheld"]:
-                new = State.upheld
-            case ["rejected"]:
-                new = State.rejected
-            case _:
-                new = State.contested
+    match outcomes:
+        case ["rejected"]:
+            new = State.rejected
+        case _ if stale(connection, claim_id, document, revision):
+            new = State.stale
+        case []:
+            new = State.unverified
+        case ["upheld"]:
+            new = State.upheld
+        case _:
+            new = State.contested
     # A claim that was just added has the empty state.
     excluded = {State.rejected, State.stale, ""}
     if old not in excluded and new in excluded:
@@ -257,14 +279,19 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
 
 
 def add_readings(connection: Connection, readings: Iterable[Reading]) -> None:
-    """Each claim of a document that was read again gets its state again, so old claims go stale at once."""
+    """
+    Each claim of a document that was read again gets its state again, so a claim that the reading does not keep
+    goes stale at once.
+    """
     documents: set[str] = set()
     for reading in readings:
-        connection.execute(
-            insert(orm.Reading).values(
-                document=reading.document, revision=reading.revision, recorded=utc_text(reading.recorded)
-            )
-        )
+        reading_id = connection.execute(
+            insert(orm.Reading)
+            .values(document=reading.document, revision=reading.revision, recorded=utc_text(reading.recorded))
+            .returning(orm.Reading.id)
+        ).scalar_one()
+        if reading.kept:
+            connection.execute(insert(orm.Kept), [{"reading": reading_id, "claim": claim} for claim in reading.kept])
         documents.add(reading.document)
     for document in sorted(documents):
         for claim_id in connection.scalars(select(orm.Claim.id).where(orm.Claim.document == document)).all():
@@ -380,10 +407,10 @@ def rules_in_scope(connection: Connection, key: str, ignored_document: str | Non
     return [RuleInScope(rule=rule.rule, status=rule.status, expression=expressions.get(rule.rule)) for rule in in_force]
 
 
-def required_rules(connection: Connection, dataset_key: str) -> list[RequiredRule]:
+def required_rules(connection: Connection, dataset_key: str) -> list[RuleExpression]:
     """The rules that a reader of the dataset must apply, so that a derivation from it must state what it did."""
     return [
-        RequiredRule(rule=rule.rule, expression=rule.expression)
+        RuleExpression(rule=rule.rule, expression=rule.expression)
         for rule in rules_in_scope(connection, dataset_key)
         if rule.status is RuleStatus.required
     ]
@@ -438,8 +465,8 @@ def things_named_in(connection: Connection, text: str, limit: int) -> NamedInTex
     return NamedInText(things=tuple(shown_things), datasets=tuple(datasets), left_out=total - shown)
 
 
-def processes_and_rules_declared_in(connection: Connection, window: Window) -> list[str]:
-    """The keys of the processes and rules that claims citing lines inside the window declare, unless rejected."""
+def processes_and_rules_declared_by(connection: Connection, claim_ids: Iterable[str]) -> list[str]:
+    """The keys of the processes and rules that the claims declare, unless a claim is rejected."""
     return list(
         connection.scalars(
             select(orm.Mention.key)
@@ -447,10 +474,7 @@ def processes_and_rules_declared_in(connection: Connection, window: Window) -> l
             .select_from(orm.Claim)
             .join(orm.Mention, orm.Mention.claim == orm.Claim.id)
             .where(
-                orm.Claim.document == window.document,
-                orm.Claim.revision == window.revision,
-                orm.Claim.first_line >= window.first_line,
-                orm.Claim.last_line <= window.last_line,
+                orm.Claim.id.in_(sorted(claim_ids)),
                 orm.Claim.kind.in_(("process", "rule")),
                 orm.Claim.state != State.rejected,
             )
@@ -560,29 +584,44 @@ def claims_citing(connection: Connection, window: Window) -> list[Found]:
     return read_found(rows)
 
 
-def cited_by_unverified(connection: Connection) -> list[Window]:
-    """
-    The lines that unverified claims of agents and people cite as passages. The caller finds the units that
-    hold them. A script's claims are exact, so no model reviews them.
-    """
+def claims_of_document(connection: Connection, document: str) -> list[Found]:
+    """Every claim whose passage cites the document, at any revision and in every state."""
     rows = connection.execute(
-        select(orm.Claim.document, orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line)
-        .distinct()
+        select(orm.Claim.record, orm.Claim.state)
+        .where(orm.Claim.document == document)
+        .order_by(orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line, orm.Claim.id)
+    )
+    return read_found(rows)
+
+
+def kept_claims(connection: Connection, document: str) -> list[Found]:
+    """The claims that the latest reading of the document keeps, in every state."""
+    latest = latest_reading(document).subquery()
+    rows = connection.execute(
+        select(orm.Claim.record, orm.Claim.state)
+        .select_from(orm.Kept)
+        .join(latest, latest.c.id == orm.Kept.reading)
+        .join(orm.Claim, orm.Claim.id == orm.Kept.claim)
+        .order_by(orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line, orm.Claim.id)
+    )
+    return read_found(rows)
+
+
+def unverified_by_models(connection: Connection) -> list[Claim]:
+    """
+    The unverified passage claims of agents and people. The caller finds the units that hold them. A script's
+    claims are exact, so no model reviews them.
+    """
+    rows = connection.scalars(
+        select(orm.Claim.record)
         .where(
             orm.Claim.state == State.unverified,
             orm.Claim.evidence_kind == "passage",
             orm.Claim.producer_kind != "script",
         )
-        .order_by(orm.Claim.document, orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line)
+        .order_by(orm.Claim.document, orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line, orm.Claim.id)
     )
-    windows: list[Window] = []
-    for row in rows:
-        match row:
-            case (str() as document, str() as revision, int() as first_line, int() as last_line):
-                windows.append(Window(document=document, revision=revision, first_line=first_line, last_line=last_line))
-            case _:
-                raise ValueError(f"a passage claim without a document, revision or lines: {row}")
-    return windows
+    return [Claim.model_validate_json(record) for record in rows]
 
 
 def dataset_keys(connection: Connection, system_key: str) -> list[str]:
@@ -688,6 +727,29 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
     )
 
 
+def deciding_people(connection: Connection, claim_ids: Iterable[str]) -> dict[str, str]:
+    """
+    The name of the person whose verdict decided the state of each claim, by claim id. A person's latest verdict
+    decides, and only while the claim's state is its outcome: a claim that went stale since is not decided by it.
+    """
+    latest = (
+        func.row_number()
+        .over(partition_by=orm.Verdict.claim, order_by=(orm.Verdict.recorded.desc(), orm.Verdict.id.desc()))
+        .label("latest")
+    )
+    verdicts = (
+        select(orm.Verdict.claim, orm.Verdict.outcome, orm.Verdict.producer_name, latest)
+        .where(orm.Verdict.producer_kind == "person", orm.Verdict.claim.in_(sorted(claim_ids)))
+        .subquery()
+    )
+    decided = (
+        select(verdicts.c.claim, verdicts.c.producer_name)
+        .join(orm.Claim, orm.Claim.id == verdicts.c.claim)
+        .where(verdicts.c.latest == 1, orm.Claim.state == verdicts.c.outcome)
+    )
+    return dict(connection.execute(decided).all())
+
+
 def claim_counts(connection: Connection) -> dict[State, int]:
     """The number of claims in each state, with every state present."""
     counted = dict(connection.execute(select(orm.Claim.state, func.count()).group_by(orm.Claim.state)).all())
@@ -696,8 +758,8 @@ def claim_counts(connection: Connection) -> dict[State, int]:
 
 def query_read_only(connection: Connection, sql: str, row_limit: int) -> QueryResult:
     """
-    One SQL statement from an agent, on a connection of the reader engine. The database refuses a write with
-    `sqlalchemy.exc.OperationalError`. Rows after `row_limit` are not read.
+    One SQL statement from an agent, on a connection of the reader engine. The database refuses a statement other
+    than a read of the index with `sqlalchemy.exc.DatabaseError`. Rows after `row_limit` are not read.
     """
     # The driver gets the agent's text unchanged. text() would read ':name' as a bound parameter, also inside a
     # string literal such as '%:crm/%', and fail for want of a value.

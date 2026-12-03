@@ -1,14 +1,20 @@
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
+from time import monotonic
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import func, insert, select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import URL, create_engine, event, func, insert, select, text
+from sqlalchemy.exc import DatabaseError, DBAPIError, OperationalError
+from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import AtlasDatabases
+from agent_skills_mcp.atlas.db import AtlasDatabases, time_bound
+
+RECORDED = "2026-12-01T09:00:00.000000+00:00"
 
 
 def atlas_dir(tmp_path: Path) -> Path:
@@ -105,18 +111,18 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
         def write() -> None:
             with other.writer.begin() as connection:
                 entered.set()
-                connection.execute(insert(orm.SourceMatch).values(home="system:crm", pattern="*.sql", document="b"))
+                connection.execute(insert(orm.Reading).values(document="b", revision="r1", recorded=RECORDED))
 
         with first.open(root).writer.begin() as connection:
-            connection.execute(insert(orm.SourceMatch).values(home="system:crm", pattern="*.sql", document="a"))
+            connection.execute(insert(orm.Reading).values(document="a", revision="r1", recorded=RECORDED))
             thread = threading.Thread(target=write)
             thread.start()
             entered_while_held = entered.wait(0.5)
             with other.reader.connect() as reader:
-                read_while_held = reader.execute(select(func.count()).select_from(orm.SourceMatch)).scalar_one()
+                read_while_held = reader.execute(select(func.count()).select_from(orm.Reading)).scalar_one()
         thread.join()
         with other.reader.connect() as reader:
-            documents = reader.execute(select(orm.SourceMatch.document).order_by(orm.SourceMatch.document)).scalars()
+            documents = reader.execute(select(orm.Reading.document).order_by(orm.Reading.document)).scalars()
             stored = list(documents)
 
     assert entered_while_held is False
@@ -125,24 +131,158 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
     assert stored == ["a", "b"]
 
 
-def test_reader_refuses_writes(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("insert into reading (document, revision, recorded) values ('a', 'r1', 'now')", id="insert"),
+        pytest.param("pragma query_only = off", id="pragma"),
+        pytest.param("select count(*) from task", id="count of a ledger table"),
+        pytest.param("select kind from task", id="column of a ledger table"),
+        pytest.param("select version_num from alembic_version", id="migration version"),
+        pytest.param("select name from sqlite_master", id="schema table"),
+    ],
+)
+def test_reader_refuses_statements_other_than_reads_of_the_index(tmp_path: Path, sql: str) -> None:
     """
     Arrange: an opened atlas database.
-    Act: send a select, an insert, and a statement that turns query_only off followed by a write, on the reader.
-    Assert: the select returns a row, and the database refuses both writes.
+    Act: send a write, a pragma, a read of a ledger table and a read of the schema table on the reader.
+    Assert: the database refuses each of them.
     """
-    with AtlasDatabases() as databases:
-        database = databases.open(atlas_dir(tmp_path))
-        with database.reader.connect() as reader:
-            count = reader.execute(text("select count(*) from task")).scalar_one()
-            with pytest.raises(OperationalError, match="readonly"):
-                reader.execute(text("insert into source_match values ('system:crm', '*.sql', 'a')"))
-        with database.reader.connect() as reader:
-            reader.execute(text("pragma query_only = off"))
-            with pytest.raises(OperationalError, match="readonly"):
-                reader.execute(text("delete from task"))
+    with (
+        AtlasDatabases() as databases,
+        databases.open(atlas_dir(tmp_path)).reader.connect() as reader,
+        pytest.raises(DatabaseError, match=r"not authorized|prohibited"),
+    ):
+        reader.exec_driver_sql(sql)
 
-    assert count == 0
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        pytest.param("attach '{target}' as copy", id="attach"),
+        pytest.param("vacuum into '{target}'", id="vacuum into"),
+    ],
+)
+def test_reader_creates_no_file(tmp_path: Path, sql: str) -> None:
+    """
+    Arrange: an opened atlas database, and a path where no file exists.
+    Act: on the reader, attach a database at that path, or copy the database to it.
+    Assert: the database refuses the statement, and no file exists at the path.
+    """
+    target = tmp_path / "copy.db"
+
+    with (
+        AtlasDatabases() as databases,
+        databases.open(atlas_dir(tmp_path)).reader.connect() as reader,
+        pytest.raises(DBAPIError),
+    ):
+        reader.exec_driver_sql(sql.format(target=target))
+
+    assert not target.exists()
+
+
+def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Path) -> None:
+    """
+    Arrange: an atlas database with two readings of one document.
+    Act: on the reader, join the readings to a recursive common table expression of three numbers and count them.
+    Assert: the count is the product of the two row counts.
+    """
+    sql = """
+        with recursive n (x) as (select 1 union all select x + 1 from n where x < 3)
+        select count(*) from n join reading on reading.document = 'a'
+    """
+    root = atlas_dir(tmp_path)
+
+    with AtlasDatabases() as databases:
+        database = databases.open(root)
+        with database.writer.begin() as connection:
+            connection.execute(
+                insert(orm.Reading),
+                [{"document": "a", "revision": revision, "recorded": RECORDED} for revision in ("r1", "r2")],
+            )
+        with database.reader.connect() as reader:
+            count = reader.exec_driver_sql(sql).scalar_one()
+
+    assert count == 6
+
+
+def test_statement_that_runs_past_the_bound_is_interrupted(tmp_path: Path) -> None:
+    """
+    Arrange: an opened atlas database, and a bound of a tenth of a second.
+    Act: count the rows of a recursive common table expression that never ends, on the reader.
+    Assert: the database interrupts the statement, which raises a timeout soon after the bound.
+    """
+    sql = "with recursive c (x) as (select 1 union all select x + 1 from c) select count(*) from c"
+
+    with AtlasDatabases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
+        started = monotonic()
+        with pytest.raises(TimeoutError), time_bound(reader, timedelta(milliseconds=100)):
+            reader.exec_driver_sql(sql).scalar_one()
+        elapsed = monotonic() - started
+
+    assert elapsed < 5
+
+
+def test_failed_migration_disposes_its_engine(tmp_path: Path) -> None:
+    """
+    Arrange: an atlas database file that holds a table of the first migration but no migration version.
+    Act: open the atlas.
+    Assert: the migration fails, and every connection that the engine opened is closed again.
+    """
+    root = atlas_dir(tmp_path)
+    work = root / ".work"
+    work.mkdir()
+    with AtlasDatabases() as databases:
+        engine = create_engine(URL.create("sqlite", database=str(work / "atlas.sqlite")))
+        with engine.begin() as connection:
+            connection.execute(text("create table claim (id text)"))
+        engine.dispose()
+        opened: list[object] = []
+        closed: list[object] = []
+
+        def on_connect(dbapi_connection: object, record: object) -> None:
+            opened.append(dbapi_connection)
+
+        def on_close(dbapi_connection: object, record: object) -> None:
+            closed.append(dbapi_connection)
+
+        event.listen(Pool, "connect", on_connect)
+        event.listen(Pool, "close", on_close)
+        try:
+            with pytest.raises(OperationalError, match="already exists"):
+                databases.open(root)
+        finally:
+            event.remove(Pool, "connect", on_connect)
+            event.remove(Pool, "close", on_close)
+
+    assert opened
+    assert closed == opened
+
+
+def test_processes_that_open_a_new_atlas_together_all_open_it(tmp_path: Path) -> None:
+    """
+    Arrange: ten new atlas directories.
+    Act: open each from four registries at the same moment, as four server processes do.
+    Assert: every open succeeds, and each database is in WAL mode.
+    """
+    roots = [tmp_path / f"atlas-{number}" for number in range(10)]
+    for root in roots:
+        root.mkdir()
+
+    def open_together(root: Path) -> list[str]:
+        start = threading.Barrier(4)
+
+        def open_once(position: int) -> str:
+            start.wait()
+            with AtlasDatabases() as databases, databases.open(root).writer.begin() as connection:
+                return connection.execute(text("pragma journal_mode")).scalar_one()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return list(pool.map(open_once, range(4)))
+
+    modes = [mode for root in roots for mode in open_together(root)]
+
+    assert modes == ["wal"] * 40
 
 
 def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
@@ -156,8 +296,8 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
     with AtlasDatabases() as databases:
         first = databases.open(root)
         again = databases.open(root / ".work" / "..")
-        with again.reader.connect() as reader:
-            version = reader.execute(text("select version_num from alembic_version")).scalar_one()
+        with again.writer.begin() as connection:
+            version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
     assert version == "0001"

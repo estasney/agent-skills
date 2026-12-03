@@ -25,7 +25,7 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 
 1. Locate the atlas directory. Use the argument if it names one. Otherwise ask the user. If the directory does not exist, create it and run `git init` in it.
 2. Call `atlas_progress` to see what the atlas holds.
-3. Declare the systems and codebases. A system is a deployed data store or application. A codebase is a repository or service that the organization writes. Propose the list, ask the user to confirm it, and call `atlas_declare`. A statement names each thing by its key, in the form that the tools print, such as `system:shop` or `codebase:etl`. Set `origin` to who stated them, `content` to their words, `agent` to Claude and `model` to your model name.
+3. Declare the systems and codebases. A system is a deployed data store or application. A codebase is a repository or service that the organization writes. Propose the list, ask the user to confirm it, and call `atlas_declare`. A statement names each thing by its key, in the form that the tools print, such as `system:shop` or `codebase:etl`. A key holds a bare name: lowercase words joined by `-`. If the user spells a system or codebase in another form, such as `orders_service` for `codebase:orders-service`, add a name statement with the user's spelling, so that `atlas_find` finds it. Set `origin` to who stated them, `content` to their words, `agent` to Claude and `model` to your model name.
 4. Import catalog metadata. One rows file holds the catalog of one declared system. Ask the user to export each system into its own rows file, or to approve the export command. Call `atlas_import_catalog` once for each rows file. The tool keeps the rows file and the definitions of views and routines under `catalog/` in the atlas directory, and plans extract tasks for the definitions. If it refuses the file, fix the named lines or ask the user to fix the export.
 5. Add sources. For each declared system or codebase with files, call `atlas_add_sources` with its key, its root directory and the patterns of files that hold logic about data: SQL, transformation code, job definitions, data access code, schema definitions, and notes such as glossaries and data dictionaries. Leave out tests, generated files and vendored code unless the user asks for them.
 6. Declare the concepts that the glossaries and notes define, so that an extractor can state a meaning or a formula from them. Read those notes, propose each concept with its definition as the note writes it, ask the user to confirm, and declare the confirmed concepts with `atlas_declare`, with the user's words as `content`.
@@ -39,7 +39,13 @@ Pass the absolute path of the atlas directory as `atlas_dir` to every atlas tool
 10. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Do not list claims. To see contested claims, the user can ask a question with the atlas-lookup skill. The user can also decide them (see Decisions of the user).
 11. Commit. In the atlas directory, add each of `catalog/`, `claims/`, `verdicts/` and `readings/` that exists, and commit with a message that names the systems and codebases of this run. `.work/` holds local state and ignores itself.
 
-To refresh an atlas, run step 2, step 4 for each system whose catalog changed, then steps 5 to 11. A changed export makes the claims of the earlier export stale. A changed file gets new units. A unit that did not change gets no second task.
+To refresh an atlas:
+
+1. Run step 2, and step 4 for each system whose catalog changed.
+2. Run step 5 again with the same keys, roots and patterns. A changed file gets new units and new extract tasks. A unit that did not change gets no second task. A file that is gone makes its claims stale.
+3. Run steps 7 and 8 for the new tasks, then step 9.3 and steps 7 and 8 again, then steps 10 and 11.
+
+A claim whose quoted text is still in the new source keeps its state and its verdicts, and the other claims of a changed source go stale.
 
 ## Decisions of the user
 

@@ -16,7 +16,7 @@ from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_v
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage
-from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, DatasetRef, FieldRef, ProcessRef, SystemRef, key_of
 from agent_skills_mcp.atlas.statements import (
     Access,
     AnyStatement,
@@ -92,7 +92,9 @@ class SourceUnit:
 
 
 @dataclass(frozen=True)
-class RequiredRule:
+class RuleExpression:
+    """A rule of the atlas with the expression of its declaration, or None if no declaration in force gives one."""
+
     rule: str
     """The key of the rule."""
     expression: str | None
@@ -112,8 +114,10 @@ class Grounding:
 
     declared: AbstractSet[str]
     """The key of each declared thing."""
-    required_rules: Mapping[str, Sequence[RequiredRule]]
+    required_rules: Mapping[str, Sequence[RuleExpression]]
     """The rules required on each source of `dataset_flows`, by the key of the source."""
+    rules_in_scope: Mapping[str, Sequence[RuleExpression]]
+    """The rules in force on each dataset that a scope of a newly declared rule names, by the key of the dataset."""
     held_scopes: Sequence[RuleScope]
     """The rule scopes that the atlas holds on the targets of `dataset_flows`."""
 
@@ -152,14 +156,16 @@ def validation_problems(error: ValidationError) -> tuple[str, ...]:
     )
 
 
-def undeclared_problems(findings: Sequence[Finding], declared: AbstractSet[str]) -> list[str]:
+def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[str]:
     """
     A thing that one finding declares counts as declared for every finding. For a thing that is not declared,
     the line suggests a few declared things of the same kind with the same last name.
     """
-    known = declared | {key_of(ref) for finding in findings if (ref := declared_by(finding.statement)) is not None}
+    known = declared | {
+        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
+    }
     mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
-    for position, finding in enumerate(findings):
+    for position, finding in findings.items():
         for key in undeclared([finding.statement], known):
             mentioned_in[key].append(position)
 
@@ -197,22 +203,26 @@ def dataset_flows(statements: Iterable[AnyStatement]) -> tuple[DatasetFlow, ...]
     return tuple(dict.fromkeys(flow for flow in flows if flow.source != flow.target))
 
 
-def rule_problems(findings: Sequence[Finding], grounding: Grounding) -> list[str]:
+def rule_scopes(findings: Mapping[int, Finding]) -> list[tuple[int, RuleScope]]:
+    return [
+        (position, finding.statement)
+        for position, finding in findings.items()
+        if isinstance(finding.statement, RuleScope)
+    ]
+
+
+def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
     """
     A rule required on a source must have a scope on each dataset derived from it, so a reader of the target
     learns whether the process applied the rule. A scope of any status, in the atlas or in the findings, answers.
     """
-    statements = [finding.statement for finding in findings]
     scoped = {
         (key_of(scope.rule), key_of(scope.scope))
-        for scope in (
-            *grounding.held_scopes,
-            *(statement for statement in statements if isinstance(statement, RuleScope)),
-        )
+        for scope in (*grounding.held_scopes, *(scope for _, scope in rule_scopes(findings)))
     }
     first_positions: dict[DatasetFlow, int] = {}
-    for position, statement in enumerate(statements):
-        for flow in dataset_flows([statement]):
+    for position, finding in findings.items():
+        for flow in dataset_flows([finding.statement]):
             first_positions.setdefault(flow, position)
     problems: list[str] = []
     for flow, position in first_positions.items():
@@ -229,19 +239,116 @@ def rule_problems(findings: Sequence[Finding], grounding: Grounding) -> list[str
     return problems
 
 
+def new_rule_datasets(findings: Iterable[Finding], declared: AbstractSet[str]) -> list[str]:
+    """The keys of the datasets that findings scope a rule on, where the findings declare the rule and the atlas not."""
+    new_rules = {
+        key_of(statement.ref)
+        for finding in findings
+        if isinstance(statement := finding.statement, RuleDeclaration) and key_of(statement.ref) not in declared
+    }
+    return sorted(
+        {
+            key_of(dataset)
+            for _, scope in rule_scopes(dict(enumerate(findings)))
+            if key_of(scope.rule) in new_rules and (dataset := scoped_dataset(scope)) is not None
+        }
+    )
+
+
+def scoped_dataset(scope: RuleScope) -> DatasetRef | None:
+    """The dataset of a scope on a dataset or a field. A scope on a system names no single dataset."""
+    match scope.scope:
+        case SystemRef():
+            return None
+        case DatasetRef() | FieldRef():
+            return dataset_of(scope.scope)
+        case _:
+            assert_never(scope.scope)
+
+
+def comparable_expression(expression: str) -> str:
+    return " ".join(expression.casefold().split())
+
+
+def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
+    """
+    A newly declared rule whose expression equals the expression of a rule already in force on a dataset that the
+    findings scope it on is the same rule under a second key. Whitespace and letter case do not count.
+    """
+    expressions = {
+        key_of(statement.ref): comparable_expression(statement.expression)
+        for finding in findings.values()
+        if isinstance(statement := finding.statement, RuleDeclaration) and statement.expression is not None
+    }
+    problems: list[str] = []
+    for position, scope in rule_scopes(findings):
+        rule = key_of(scope.rule)
+        scoped = scoped_dataset(scope)
+        if rule not in expressions or scoped is None:
+            continue
+        dataset = key_of(scoped)
+        problems.extend(
+            f"findings.{position}: {rule} has the expression of {existing.rule}, which is in force on {dataset}: "
+            f"use {existing.rule} instead of declaring a new rule"
+            for existing in grounding.rules_in_scope.get(dataset, ())
+            if existing.rule != rule
+            and existing.expression is not None
+            and comparable_expression(existing.expression) == expressions[rule]
+        )
+    return problems
+
+
+def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[str]:
+    """
+    `document` is the unit's document name: the key of its system or codebase, `/`, and the file's relative path.
+    A process that a finding declares in the codebase of that file is named by the parts of the file's path first.
+    """
+    problems: list[str] = []
+    for position, finding in findings.items():
+        if not isinstance(finding.statement, ProcessDeclaration):
+            continue
+        ref = finding.statement.ref
+        match ref.home:
+            case SystemRef():
+                continue
+            case CodebaseRef() as home:
+                prefix = f"{key_of(home)}/"
+            case _:
+                assert_never(ref.home)
+        if not document.startswith(prefix):
+            continue
+        expected = tuple(document.removeprefix(prefix).split("/"))
+        if ref.path[: len(expected)] != expected:
+            problems.append(
+                f"findings.{position}: {key_of(ref)} must start with the parts of its file's path: "
+                f"{key_of(ProcessRef(kind='process', home=home, path=expected))}, then the qualified name of the "
+                "function or class; a routine that the file creates in a database has the system as home"
+            )
+    return problems
+
+
+def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding) -> list[str]:
+    """
+    The problems of the findings that parsed, by their position in the submission. A finding that did not parse is
+    left out by its caller, so the problems of the others still come back in the same pass.
+    """
+    return [
+        *(
+            f"findings.{position}: {problem}"
+            for position, finding in findings.items()
+            if (problem := citation_problem(finding, unit)) is not None
+        ),
+        *process_path_problems(findings, unit.document),
+        *undeclared_problems(findings, grounding.declared),
+        *rule_problems(findings, grounding),
+        *repeated_rule_problems(findings, grounding),
+    ]
+
+
 def accept_extraction(
     extraction: Extraction, unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Accepted | Refused:
-    findings = extraction.findings
-    problems = [
-        *(
-            f"findings.{position}: {problem}"
-            for position, finding in enumerate(findings)
-            if (problem := citation_problem(finding, unit)) is not None
-        ),
-        *undeclared_problems(findings, grounding.declared),
-        *rule_problems(findings, grounding),
-    ]
+    problems = boundary_problems(dict(enumerate(extraction.findings)), unit, grounding)
     if problems:
         return Refused(tuple(problems))
     return Accepted(
@@ -262,14 +369,3 @@ def accept_extraction(
             for finding in extraction.findings
         )
     )
-
-
-def parse_extraction(
-    returned: str, unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
-) -> Accepted | Refused:
-    """For a return that arrives as text."""
-    try:
-        extraction = Extraction.model_validate_json(returned)
-    except ValidationError as error:
-        return Refused(validation_problems(error))
-    return accept_extraction(extraction, unit, grounding, producer, recorded)

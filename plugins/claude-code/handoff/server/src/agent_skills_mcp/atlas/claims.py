@@ -1,7 +1,8 @@
 import hashlib
 import json
+from collections.abc import Iterable
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, assert_never
 
 from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
@@ -150,10 +151,37 @@ type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
 class Reading(AtlasRecord):
     """
     The atlas saw a document at one revision. The script that plans or imports the document writes it. A claim
-    that cites another revision than the one of the document's latest reading is stale.
+    that cites another revision than the one of the document's latest reading is stale, unless the reading keeps it.
     """
 
     document: Text
     revision: Text
     producer: Script
     recorded: AwareDatetime
+    kept: tuple[ParsedClaimId, ...] = Field(
+        default=(),
+        description=(
+            "The claims of the document, citing another revision, that were in force and whose quote this "
+            "revision still holds. They keep their state."
+        ),
+    )
+
+
+def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
+    """
+    The ids of the claims whose passage quote occurs in the text. Each run of whitespace, line breaks included,
+    counts as one space in the quote and in the text, as at the extraction boundary, so a quote still occurs after
+    its lines were indented or wrapped again. A report quotes no text, so a claim with a report is never among them.
+    """
+    collapsed = " ".join(text.split())
+    quoted: list[ClaimId] = []
+    for claim in claims:
+        match claim.evidence:
+            case Passage(quote=quote):
+                if " ".join(quote.split()) in collapsed:
+                    quoted.append(claim.id)
+            case Report():
+                pass
+            case _:
+                assert_never(claim.evidence)
+    return tuple(quoted)

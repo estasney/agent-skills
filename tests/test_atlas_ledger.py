@@ -430,3 +430,17 @@ def test_earlier_matches_follow_the_pattern(database: AtlasDatabase) -> None:
 
     assert by_sql == {"codebase:dw/load.sql"}
     assert by_other == frozenset()
+
+
+def test_extract_units_of_one_revision(database: AtlasDatabase) -> None:
+    """
+    Arrange: the units of the script planned at one revision, and the units of a changed script.
+    Act: read the extract units of the first revision.
+    Assert: they are the units of the first revision, in the order of their lines.
+    """
+    changed = split_into_units(script_units()[0].document, load_script().replace("insert", "merge"), max_lines=7)
+    with transaction(database) as tasks:
+        tasks.plan_extracts(planned((*reversed(script_units()), *changed)))
+        units = tasks.extract_units(script_units()[0].document, script_units()[0].revision)
+
+    assert units == script_units()

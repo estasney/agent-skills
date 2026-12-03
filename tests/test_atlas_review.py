@@ -66,7 +66,8 @@ def key_claim() -> Claim:
 
 
 def compare(existing: list[Found], reproduced: list[Claim]) -> Comparison:
-    return compare_extractions(existing, Accepted(tuple(reproduced)), verifier(), recorded())
+    """The claims of the unit are all the claims of its document."""
+    return compare_extractions(existing, existing, Accepted(tuple(reproduced)), verifier(), recorded())
 
 
 def test_reproduced_statement_is_upheld_even_with_another_quote() -> None:
@@ -133,6 +134,44 @@ def test_already_rejected_claim_takes_no_part() -> None:
     comparison = compare([Found(region_claim(), State.rejected)], [reproduced])
 
     assert comparison == Comparison(upheld=(), new_claims=(), to_judge=())
+
+
+def test_verifier_does_not_uphold_its_own_claim() -> None:
+    """
+    Arrange: an unverified claim that the verifier added in an earlier lease of the review, and an extractor's
+    unverified claim.
+    Act: the verifier submits the same claim again, and nothing else.
+    Assert: the verifier's own claim gets no verdict, no judgment and no copy; only the extractor's claim is
+    judged.
+    """
+    own = passage_claim(derivation("postal_code"), 3, "substr(postal_code, 1, 2)", verifier())
+
+    comparison = compare([Found(own, State.unverified), Found(key_claim(), State.unverified)], [own])
+
+    assert comparison == Comparison(upheld=(), new_claims=(), to_judge=(key_claim(),))
+
+
+def test_statement_that_another_unit_of_the_document_holds_is_not_new() -> None:
+    """
+    Arrange: a unit without claims, in a document whose other unit holds an unverified claim and a rejected claim.
+    Act: the verifier states both statements in this unit.
+    Assert: the held statement is not new; the rejected statement is new, because a rejected claim holds nothing.
+    """
+    rejected = passage_claim(derivation("customer_id"), 2, "select customer_id", extractor())
+    reproduced = [
+        passage_claim(derivation("postal_code"), 9, "postal_code", verifier()),
+        passage_claim(derivation("customer_id"), 8, "customer_id", verifier()),
+    ]
+
+    comparison = compare_extractions(
+        [],
+        [Found(region_claim(), State.unverified), Found(rejected, State.rejected)],
+        Accepted(tuple(reproduced)),
+        verifier(),
+        recorded(),
+    )
+
+    assert comparison == Comparison(upheld=(), new_claims=(reproduced[1],), to_judge=())
 
 
 def test_line_to_judge_shows_id_statement_lines_and_quote() -> None:

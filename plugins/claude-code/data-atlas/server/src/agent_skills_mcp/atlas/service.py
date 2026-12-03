@@ -20,7 +20,18 @@ from sqlalchemy import Connection
 
 from agent_skills_mcp.atlas.base import ClaimId, ParsedSlug, WriterName, parse_writer_name
 from agent_skills_mcp.atlas.catalog import Imported, RowsFile, parse_catalog
-from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Reading, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Passage,
+    Person,
+    Reading,
+    Rejected,
+    Report,
+    Script,
+    Upheld,
+    claims_quoted_in,
+)
 from agent_skills_mcp.atlas.db import AtlasDatabase
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations
 from agent_skills_mcp.atlas.files import AtlasFiles
@@ -29,19 +40,22 @@ from agent_skills_mcp.atlas.index import (
     NamedDataset,
     State,
     Window,
-    cited_by_unverified,
     claim_counts,
     claims_about,
     claims_citing,
+    claims_of_document,
     dataset_keys,
     declared_keys,
     describe_dataset,
     documents_below,
     held_claim_ids,
+    kept_claims,
     latest_revision,
-    processes_and_rules_declared_in,
+    processes_and_rules_declared_by,
     required_rules,
+    rules_in_scope,
     things_named_in,
+    unverified_by_models,
 )
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
@@ -69,6 +83,7 @@ from agent_skills_mcp.atlas.review import (
     UpheldJudgment,
     accept_judgments,
     compare_extractions,
+    not_held,
     record_verdicts,
 )
 from agent_skills_mcp.atlas.statements import RuleScope
@@ -78,9 +93,12 @@ from agent_skills_mcp.atlas.submission import (
     Finding,
     Grounding,
     Refused,
+    RuleExpression,
     SourceUnit,
     accept_extraction,
+    boundary_problems,
     dataset_flows,
+    new_rule_datasets,
     validation_problems,
 )
 from agent_skills_mcp.atlas.sync import sync_index
@@ -227,24 +245,70 @@ def files_below(root: Path, pattern: str) -> list[Path]:
     )
 
 
-def readings_to_write(
-    current: Mapping[str, str], seen: Mapping[str, str], producer: Script, recorded: AwareDatetime
-) -> list[Reading]:
+def changed_documents(current: Mapping[str, str], seen: Mapping[str, str]) -> dict[str, str]:
     """
-    `current` holds the revision of each document that a plan or an import finds now. `seen` holds the revision
-    of the latest reading of each document that the plan or import covers. A document whose latest reading has
-    its revision needs no new reading. A covered document that is not found now is gone: its reading has the
-    revision of the empty text, so that every claim that cites it is stale.
+    `current` holds the text of each document that a plan or an import finds now. `seen` holds the revision of
+    the latest reading of each document that the plan or import covers. Returns the text of each document whose
+    revision is new. A covered document that is not found now is gone, and its text is empty.
     """
-    gone = document_revision("")
-    return [
-        Reading(document=document, revision=revision, producer=producer, recorded=recorded)
-        for document, revision in (
-            *current.items(),
-            *((document, gone) for document in seen if document not in current),
-        )
-        if seen.get(document) != revision
+    texts = {**current, **{document: "" for document in seen if document not in current}}
+    return {document: text for document, text in texts.items() if seen.get(document) != document_revision(text)}
+
+
+def cited_revision(claim: Claim) -> str | None:
+    match claim.evidence:
+        case Passage(revision=revision):
+            return revision
+        case Report():
+            return None
+        case _:
+            assert_never(claim.evidence)
+
+
+def reading_of(
+    document: str, text: str, document_claims: Iterable[Found], producer: Script, recorded: AwareDatetime
+) -> Reading:
+    """
+    A reading of the document at the revision of `text`. It keeps each claim of the document that cites another
+    revision, is not stale, and whose quote still occurs in the text. A kept claim keeps its id, its verdicts and
+    its state. Empty text, for a document that is gone, keeps no claim.
+    """
+    revision = document_revision(text)
+    candidates = [
+        found.claim
+        for found in document_claims
+        if found.state is not State.stale and cited_revision(found.claim) != revision
     ]
+    return Reading(
+        document=document,
+        revision=revision,
+        producer=producer,
+        recorded=recorded,
+        kept=claims_quoted_in(text, candidates),
+    )
+
+
+def readings_of(
+    index: Connection, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
+) -> list[Reading]:
+    """One reading for each changed document, with the claims of the document that the index holds now."""
+    return [
+        reading_of(document, text, claims_of_document(index, document), producer, recorded)
+        for document, text in changed.items()
+    ]
+
+
+def claims_of_unit(index: Connection, unit: SourceUnit) -> list[Found]:
+    """
+    The claims that cite lines of the unit at its revision, then the claims that the latest reading of the
+    document keeps and whose quote occurs in the unit's text. A kept claim still cites the revision and the lines
+    where it was read.
+    """
+    cited = claims_citing(index, window_of(unit))
+    cited_ids = {found.claim.id for found in cited}
+    kept = [found for found in kept_claims(index, unit.document) if found.claim.id not in cited_ids]
+    quoted = set(claims_quoted_in("\n".join(unit.lines), (found.claim for found in kept)))
+    return [*cited, *(found for found in kept if found.claim.id in quoted)]
 
 
 def gone_count(readings: Iterable[Reading]) -> int:
@@ -280,14 +344,22 @@ def in_force(found: Found) -> bool:
 def grounding_of(index: Connection, findings: Sequence[Finding]) -> Grounding:
     """
     What the index holds that the findings must agree with: the declared things, the rules required on each
-    dataset that the findings derive from, and the rule scopes in force on each dataset derived from it.
+    dataset that the findings derive from, the rule scopes in force on each dataset derived from it, and the rules
+    in force on each dataset that a newly declared rule is scoped on.
     """
     flows = dataset_flows(finding.statement for finding in findings)
     sources = {key_of(flow.source) for flow in flows}
     targets = {key_of(flow.target) for flow in flows}
+    declared = declared_keys(index)
     return Grounding(
-        declared=declared_keys(index),
+        declared=declared,
         required_rules={source: tuple(required_rules(index, source)) for source in sorted(sources)},
+        rules_in_scope={
+            dataset: tuple(
+                RuleExpression(rule=rule.rule, expression=rule.expression) for rule in rules_in_scope(index, dataset)
+            )
+            for dataset in new_rule_datasets(findings, declared)
+        },
         held_scopes=tuple(
             found.claim.statement
             for target in sorted(targets)
@@ -403,18 +475,13 @@ class AtlasService:
                     pass
                 case _ as unreachable:
                     assert_never(unreachable)
-            line_count = len(numbered_lines(content))
-            held = {
-                found.claim.id for found in claims_citing(index, Window(rows.document, rows.revision, 1, line_count))
-            }
-            new_claims = [claim for claim in imported.claims if claim.id not in held]
             rows_path = self.atlas_dir / rows.document
             rows_path.parent.mkdir(parents=True, exist_ok=True)
             rows_path.write_text(content, encoding="utf-8")
             folder = self.atlas_dir / definitions_folder(system)
             if folder.exists():
                 shutil.rmtree(folder)
-            current = {rows.document: rows.revision}
+            current = {rows.document: content}
             planned: list[PlannedUnit] = []
             for definition in imported.definitions:
                 document = definition_document(system, definition.subject)
@@ -422,7 +489,7 @@ class AtlasService:
                 path = self.atlas_dir / document
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
-                current[document] = document_revision(text)
+                current[document] = text
                 about = key_of(definition.subject)
                 planned.extend(
                     PlannedUnit(unit, about) for unit in split_into_units(document, text, self.settings.unit_lines)
@@ -431,10 +498,12 @@ class AtlasService:
             rows_seen = latest_revision(index, rows.document)
             if rows_seen is not None:
                 seen[rows.document] = rows_seen
-            readings = readings_to_write(current, seen, script, now)
-            self.append_and_load(
-                index, parse_writer_name(f"catalog-{system.system}"), claims=new_claims, readings=readings
-            )
+            readings = readings_of(index, changed_documents(current, seen), script, now)
+            writer = parse_writer_name(f"catalog-{system.system}")
+            self.append_and_load(index, writer, readings=readings)
+            # After the readings, so that a row that the new revision keeps holds its statement.
+            new_claims = not_held(imported.claims, claims_of_document(index, rows.document))
+            self.append_and_load(index, writer, claims=new_claims)
             new_tasks = tasks.plan_extracts(planned)
         return CatalogImported(
             claims=len(new_claims),
@@ -477,8 +546,7 @@ class AtlasService:
             seen = {
                 seen.document: seen.revision for seen in documents_below(index, home_key) if seen.document in covered
             }
-            current = {document: document_revision(text) for document, text in texts.items()}
-            readings = readings_to_write(current, seen, script, now)
+            readings = readings_of(index, changed_documents(texts, seen), script, now)
             self.append_and_load(index, parse_writer_name(script.name), readings=readings)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, home_key)
@@ -505,9 +573,7 @@ class AtlasService:
             }
             # A dataset key is `dataset:`, the system's name, `/` and the dataset's path.
             seen = {seen.document: seen.revision for seen in documents_below(index, f"dataset:{system.system}")}
-            readings = readings_to_write(
-                {key: document_revision(text) for key, text in texts.items()}, seen, script, now
-            )
+            readings = readings_of(index, changed_documents(texts, seen), script, now)
             self.append_and_load(index, parse_writer_name(script.name), readings=readings)
             new_tasks = tasks.plan_extracts(
                 PlannedUnit(unit, key)
@@ -519,7 +585,34 @@ class AtlasService:
     def plan_reviews(self) -> ReviewsPlanned:
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
-            return tasks.plan_reviews(cited_by_unverified(index))
+            read: dict[str, str | None] = {}
+            windows: list[Window] = []
+            unplaced = 0
+            for claim in unverified_by_models(index):
+                match claim.evidence:
+                    case Passage() as passage:
+                        pass
+                    case Report():
+                        raise ValueError(f"{claim.id} has a report, but only passage claims are reviewed")
+                    case _:
+                        assert_never(claim.evidence)
+                if passage.document not in read:
+                    read[passage.document] = latest_revision(index, passage.document)
+                latest = read[passage.document]
+                if latest is None or latest == passage.revision:
+                    windows.append(Window(passage.document, passage.revision, passage.first_line, passage.last_line))
+                    continue
+                # A kept claim is reviewed in the units of the revision that kept it, which hold its quote.
+                holding = [
+                    window_of(unit)
+                    for unit in tasks.extract_units(passage.document, latest)
+                    if claims_quoted_in("\n".join(unit.lines), [claim])
+                ]
+                windows.extend(holding)
+                if not holding:
+                    unplaced += 1
+            planned = tasks.plan_reviews(dict.fromkeys(windows))
+            return ReviewsPlanned(planned.new_tasks, planned.unknown_units + unplaced)
 
     def progress(self) -> AtlasProgress:
         with synced_index(self.database, self.atlas_dir) as index:
@@ -530,7 +623,8 @@ class AtlasService:
         """
         The declared things come in this order until the bound is reached: for a review, the processes and rules
         that claims of the unit declare; the things other than datasets and fields that the unit's text names;
-        each dataset that the text names, with its fields; then the other systems, codebases and concepts.
+        each dataset that the text names, with its fields; then the other systems and codebases, and for a dataset
+        rendering also the other concepts. A rendering does not list its own dataset.
         """
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
@@ -540,24 +634,28 @@ class AtlasService:
             limit = self.settings.listed_keys
             match claimed.kind:
                 case TaskKind.review:
-                    in_unit = processes_and_rules_declared_in(index, window_of(claimed.unit))
+                    in_unit = processes_and_rules_declared_by(
+                        index, [found.claim.id for found in claims_of_unit(index, claimed.unit)]
+                    )
                 case TaskKind.extract:
                     in_unit = []
                 case _:
                     assert_never(claimed.kind)
             first = in_unit[:limit]
             named = things_named_in(index, "\n".join(claimed.unit.lines), limit - len(first))
+            # A rendering shows its own dataset's fields and rules, so they are not listed again.
+            rendering = claimed.unit.document == claimed.about
+            datasets = tuple(dataset for dataset in named.datasets if not rendering or dataset.key != claimed.about)
             listed = list(dict.fromkeys((*first, *named.things)))
-            room = limit - len(first) - len(named.things) - sum(1 + len(dataset.fields) for dataset in named.datasets)
-            general = [
-                key
-                for key in sorted(declared_keys(index))
-                if key.startswith(("system:", "codebase:", "concept:")) and key not in listed
-            ]
+            room = limit - len(first) - len(named.things) - sum(1 + len(dataset.fields) for dataset in datasets)
+            # A file lists the concepts that its text names. A rendering lists every concept, because an agent
+            # states there what fields mean.
+            kinds = ("system:", "codebase:", "concept:") if rendering else ("system:", "codebase:")
+            general = [key for key in sorted(declared_keys(index)) if key.startswith(kinds) and key not in listed]
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),
-            datasets=named.datasets,
+            datasets=datasets,
             left_out=len(in_unit) - len(first) + named.left_out + len(general[room:]),
         )
 
@@ -592,14 +690,18 @@ class AtlasService:
             writer = parse_writer_name(task.worker.name)
             match task.kind:
                 case TaskKind.extract:
-                    self.append_and_load(index, writer, claims=result.claims)
+                    new_claims = not_held(result.claims, claims_of_document(index, task.unit.document))
+                    self.append_and_load(index, writer, claims=new_claims)
                     tasks.complete(task)
-                    return Extracted(claims=len(result.claims))
+                    return Extracted(claims=len(new_claims))
                 case TaskKind.review:
-                    existing = [
-                        found for found in claims_citing(index, window_of(task.unit)) if reviewed_by_model(found)
-                    ]
-                    comparison = compare_extractions(existing, result, task.worker, now)
+                    comparison = compare_extractions(
+                        [found for found in claims_of_unit(index, task.unit) if reviewed_by_model(found)],
+                        claims_of_document(index, task.unit.document),
+                        result,
+                        task.worker,
+                        now,
+                    )
                     self.append_and_load(index, writer, claims=comparison.new_claims, verdicts=comparison.upheld)
                     if comparison.to_judge:
                         tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now)
@@ -624,7 +726,7 @@ class AtlasService:
                 case _ as unreachable:
                     assert_never(unreachable)
             unit_claims: dict[ClaimId, Claim] = {
-                found.claim.id: found.claim for found in claims_citing(index, window_of(task.unit))
+                found.claim.id: found.claim for found in claims_of_unit(index, task.unit)
             }
             missing = [claim_id for claim_id in task.to_judge if claim_id not in unit_claims]
             if missing:
@@ -659,12 +761,20 @@ class AtlasService:
                     assert_never(result)
         return result
 
-    def refuse(self, lease: LeaseId, problems: tuple[str, ...]) -> Refusal | WrongTask | EndedLease:
-        """For a submission that did not parse, so no stage of the task could look at it. It still costs an attempt."""
+    def refuse(
+        self, lease: LeaseId, problems: tuple[str, ...], parsed: Mapping[int, Finding]
+    ) -> Refusal | WrongTask | EndedLease:
+        """
+        For a submission that did not parse whole. It still costs an attempt. `parsed` holds the findings that
+        parsed, by their position, and a claimed task adds their problems, so that every problem comes back at once.
+        """
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
-                case ClaimedTask() | JudgingTask() as task:
+                case ClaimedTask() as task:
+                    grounding = grounding_of(index, list(parsed.values()))
+                    return self.refusal(tasks, task, (*problems, *boundary_problems(parsed, task.unit, grounding)))
+                case JudgingTask() as task:
                     return self.refusal(tasks, task, problems)
                 case EndedLease() as ended:
                     return ended

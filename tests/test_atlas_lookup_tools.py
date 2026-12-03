@@ -1,14 +1,33 @@
+import asyncio
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
+from fastmcp import Client
+from fastmcp.client.client import CallToolResult
 from fastmcp.exceptions import ToolError
+from mcp.types import TextContent
 
 from agent_skills_mcp.atlas.base import WriterName
-from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Reason, Rejected, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Person,
+    Reason,
+    Rejected,
+    Report,
+    Script,
+    Upheld,
+)
+from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.files import AtlasFiles
+from agent_skills_mcp.server import build_server
+from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
@@ -574,11 +593,19 @@ def test_missing_atlas_directory_is_refused_and_not_created(call_tool: ToolCalle
     assert not (tmp_path / "missing").exists()
 
 
-@pytest.mark.parametrize("sql", ["select nothing from nowhere", "delete from claim"])
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select nothing from nowhere",
+        "delete from claim",
+        "select count(*) from task",
+        "attach '/nonexistent/atlas.db' as e",
+    ],
+)
 def test_sql_that_the_index_refuses_says_what_to_do(call_tool: ToolCaller, atlas: Path, sql: str) -> None:
     """
     Arrange: an atlas.
-    Act: query it with SQL that names no table, or that writes.
+    Act: query it with SQL that names no table, that writes, that reads the task ledger, or that attaches a file.
     Assert: the error says to read the schema.
     """
     with pytest.raises(ToolError, match="Call atlas_schema"):
@@ -753,3 +780,176 @@ def test_document_cited_at_two_revisions_keeps_the_revision_on_each_citation(
         "dw:README.md@0000000000000001#L1-L1",
         "dw:README.md@0000000000000002#L1-L1",
     ]
+
+
+def test_query_that_runs_past_the_time_bound_says_how_to_narrow(data_dir: Path, atlas: Path) -> None:
+    """
+    Arrange: an atlas, and a server whose SQL statements may run a fifth of a second.
+    Act: count the rows of a recursive common table expression that never ends.
+    Assert: the error says that the SQL was stopped and how to narrow it.
+    """
+    settings = ServerSettings(
+        data_dir=data_dir,
+        vexicon_requirement="vexicon[mcp]==0.0.0",
+        atlas=AtlasSettings(query_time=timedelta(milliseconds=200)),
+    )
+    sql = "with recursive c (x) as (select 1 union all select x + 1 from c) select count(*) from c"
+
+    async def query() -> CallToolResult:
+        async with Client(build_server(settings)) as client:
+            return await client.call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql}, raise_on_error=False)
+
+    result = asyncio.run(query())
+
+    assert result.is_error
+    match result.content:
+        case [TextContent(text=text)]:
+            assert text.startswith("The SQL ran longer than 0.2 seconds and was stopped. Narrow the query")
+        case other:
+            pytest.fail(f"expected one text, got {other}")
+
+
+def test_about_leaves_out_rejected_claims_and_counts_them(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a warehouse column with a rejected claim of an input from a second system.
+    Act: ask about the column.
+    Assert: no line names the rejected input, and the last line counts the one claim left out.
+    """
+    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "field:dw/sales/customers/region"})
+
+    assert "erp" not in text
+    assert text.splitlines()[-1] == "(1 rejected claims left out)"
+
+
+def test_lookup_answers_while_another_process_holds_the_write_lock(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: an atlas whose index holds every record, and a write transaction that a second registry holds open,
+    as another server process does during a long build.
+    Act: ask about a table through a new server.
+    Assert: the answer arrives while the write transaction is still open.
+    """
+    call_tool("atlas_find", {"atlas_dir": str(atlas), "text": "customers"})
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        AtlasDatabases() as other,
+        other.open(atlas).writer.begin(),
+    ):
+        answer = pool.submit(call_tool, "atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+        text = answer.result(timeout=20)
+
+    assert "writes dataset:dw/sales/customers" in text
+
+
+def test_state_that_a_person_decided_names_the_person(call_tool: ToolCaller, atlas: Path) -> None:
+    """
+    Arrange: a job's write access that a verifier upheld and a person then rejected.
+    Act: ask about the loaded table, then again after the person upheld the access.
+    Assert: while the rejection decides, the access is left out and no line names a person. After the person
+    upheld it, its line names the person.
+    """
+    person = Person(kind="person", name="jane-doe")
+    files = AtlasFiles(atlas)
+    files.verdicts.append(
+        WriterName("jane-doe"),
+        [
+            Rejected(
+                outcome="rejected",
+                claim=load_writes_customers().id,
+                producer=person,
+                recorded=recorded(),
+                reason=Reason.not_stated,
+            )
+        ],
+    )
+    rejected = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+    files.verdicts.append(
+        WriterName("jane-doe"),
+        [
+            Upheld(
+                outcome="upheld",
+                claim=load_writes_customers().id,
+                producer=person,
+                recorded=recorded() + timedelta(days=1),
+                method=Method.stated,
+            )
+        ],
+    )
+
+    upheld = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+
+    assert lines_with(rejected, "writes dataset:dw/sales/customers") == []
+    assert "by person" not in rejected
+    (writes,) = lines_with(upheld, "writes dataset:dw/sales/customers")
+    assert claims_of(writes) == [
+        f"{load_writes_customers().id} upheld by person jane-doe, dw:jobs/load_customers.sql#L1-L1"
+    ]
+
+
+def two_source_atlas(root: Path) -> Path:
+    """
+    A warehouse table whose column region comes from the customer system and whose column client_no comes from a
+    second system. A job filters the whole table by a column of the customer system.
+    """
+    files = AtlasFiles(root)
+    files.claims.append(
+        WriterName("test"),
+        [
+            *declarations(),
+            reported(
+                derivation(
+                    field("dw", "sales", "customers", "region"),
+                    field("crm", "public", "customer", "postal_code"),
+                    "transformation",
+                )
+            ),
+            reported(
+                derivation(
+                    field("dw", "sales", "customers", "customer_key"),
+                    field("erp", "main", "clients", "client_no"),
+                    "identity",
+                )
+            ),
+            reported(
+                derivation(
+                    dataset("dw", "sales", "customers"), field("crm", "public", "customer", "deleted_at"), "filter"
+                )
+            ),
+        ],
+    )
+    return root
+
+
+@pytest.mark.parametrize(
+    ("tool", "key", "expected"),
+    [
+        pytest.param(
+            "atlas_upstream",
+            "field:dw/sales/customers/region",
+            [
+                ("step 1", "dataset:dw/sales/customers <- field:crm/public/customer/deleted_at (filter)"),
+                ("step 1", "field:dw/sales/customers/region <- field:crm/public/customer/postal_code (transformation)"),
+            ],
+            id="upstream of one field",
+        ),
+        pytest.param(
+            "atlas_downstream",
+            "field:erp/main/clients/client_no",
+            [("step 1", "field:dw/sales/customers/customer_key <- field:erp/main/clients/client_no (identity)")],
+            id="downstream of one source",
+        ),
+    ],
+)
+def test_trace_of_a_field_leaves_out_the_other_fields_of_its_dataset(
+    call_tool: ToolCaller, tmp_path: Path, tool: str, key: str, expected: list[tuple[str, str]]
+) -> None:
+    """
+    Arrange: a table with two derived fields from different sources, and a filter of the whole table.
+    Act: trace one field upstream, and one source downstream.
+    Assert: the trace holds the derivations of that field and of the whole table, and not those of the other field.
+    """
+    atlas = two_source_atlas(tmp_path / "atlas")
+
+    text = call_tool(tool, {"atlas_dir": str(atlas), "key": key})
+
+    assert sorted(steps(text)) == expected

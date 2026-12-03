@@ -54,7 +54,8 @@ class Claim(Derived):
         Text,
         comment=(
             "unverified, upheld, rejected, contested or stale. A claim is stale when it cites a revision of a "
-            "document that is not the revision of its latest reading."
+            "document that is not the revision of its latest reading, and that reading does not keep it. A rejected "
+            "claim is never stale."
         ),
     )
     producer_kind: Mapped[str] = mapped_column(Text)
@@ -105,6 +106,24 @@ class Reading(Derived):
     document: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
     recorded: Mapped[str] = mapped_column(Text)
+
+
+class Kept(Derived):
+    __tablename__ = "kept"
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": (
+                "A claim that a reading keeps: it cites another revision of the document, and its quote still "
+                "occurs in the revision read. While the reading is the latest of its document, the claim is not "
+                "stale."
+            ),
+        },
+    )
+
+    reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
+    # No foreign key, as for a verdict: the index still loads a reading whose kept claim is missing from the files.
+    claim: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
 class Verdict(Derived):

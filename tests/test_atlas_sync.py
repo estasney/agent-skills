@@ -3,16 +3,29 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import TypeAdapter
 from sqlalchemy import Connection, delete, func, insert, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import WriterName
-from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Reading, Report, Script, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Reading,
+    Reason,
+    Rejected,
+    Report,
+    Script,
+    Upheld,
+    claims_quoted_in,
+)
 from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.atlas.index import State, claim_counts
-from agent_skills_mcp.atlas.sync import sync_index
-from agent_skills_mcp.atlas.units import document_revision
+from agent_skills_mcp.atlas.sync import index_is_behind, sync_index
+from agent_skills_mcp.atlas.units import document_revision, numbered_lines
 from tests.atlas_payloads import parse, system
 
 
@@ -101,16 +114,22 @@ def test_repeated_sync_loads_nothing(tmp_path: Path) -> None:
     assert changes == 0
 
 
+def rewrite(atlas: Path, claims: list[Claim]) -> None:
+    """Replace the claim file of one writer, as a git checkout of another commit does."""
+    path = atlas / "claims" / "import.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(claim.model_dump_json(exclude_defaults=True) + "\n" for claim in claims), encoding="utf-8")
+
+
 def test_shortened_file_rebuilds_the_index(tmp_path: Path) -> None:
     """
     Arrange: a synced index of a file with two claims, and the file rewritten with one of them.
     Act: sync.
     Assert: only the remaining claim is in the index.
     """
-    files = AtlasFiles(tmp_path)
-    files.claims.replace(WriterName("import"), [declaration("crm"), declaration("erp")])
+    rewrite(tmp_path, [declaration("crm"), declaration("erp")])
     counts(tmp_path)
-    files.claims.replace(WriterName("import"), [declaration("dw")])
+    rewrite(tmp_path, [declaration("dw")])
 
     keys = synced(tmp_path, thing_keys)
 
@@ -123,10 +142,9 @@ def test_rewritten_file_of_the_same_length_rebuilds_the_index(tmp_path: Path) ->
     Act: sync.
     Assert: only the new claim is in the index.
     """
-    files = AtlasFiles(tmp_path)
-    files.claims.replace(WriterName("import"), [declaration("aaa")])
+    rewrite(tmp_path, [declaration("aaa")])
     counts(tmp_path)
-    files.claims.replace(WriterName("import"), [declaration("bbb")])
+    rewrite(tmp_path, [declaration("bbb")])
 
     keys = synced(tmp_path, thing_keys)
 
@@ -229,19 +247,21 @@ def test_append_after_a_partial_last_line_cuts_it_off(tmp_path: Path) -> None:
 
     files.claims.append(WriterName("a"), [declaration("dw")])
 
-    assert [claim.statement for claim in files.claims.read_all()] == [
+    written = [TypeAdapter(Claim).validate_json(line) for line in numbered_lines(path.read_text(encoding="utf-8"))]
+    assert [claim.statement for claim in written] == [
         declaration("crm").statement,
         declaration("dw").statement,
     ]
     assert counts(tmp_path)[State.unverified] == 2
 
 
-def read_at(revision: str, hour: int) -> Reading:
+def read_at(revision: str, hour: int, kept: tuple[Claim, ...] = ()) -> Reading:
     return Reading(
         document="codebase:billing/load.py",
         revision=revision,
         producer=Script(kind="script", name="add-sources"),
         recorded=datetime(2026, 12, 1, hour, tzinfo=UTC),
+        kept=tuple(claim.id for claim in kept),
     )
 
 
@@ -344,3 +364,121 @@ def test_claims_of_a_new_revision_are_live_while_the_old_ones_are_stale(tmp_path
     files.claims.append(WriterName("reader"), [cited("invoices", "r2")])
 
     assert states(tmp_path) == {"customer": State.stale, "orders": State.stale, "invoices": State.unverified}
+
+
+def test_claim_that_a_new_revision_keeps_keeps_its_state(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision, with an upheld and an unverified claim, and an index synced with them.
+    Act: record a reading of a new revision that keeps the upheld claim, and sync.
+    Assert: the kept claim is still upheld and its dataset still declared; the other claim is stale.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+
+    files.readings.append(WriterName("add-sources"), [read_at("r2", 10, kept=(cited("customer", "r1"),))])
+
+    assert states(tmp_path) == {"customer": State.upheld, "orders": State.stale}
+    assert declared(tmp_path) == ["dataset:crm/public/customer", "system:crm"]
+
+
+def test_claim_stays_kept_while_each_new_reading_keeps_it(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision, then read at a second revision that keeps one claim.
+    Act: record a third revision that keeps the claim again, then a fourth that does not.
+    Assert: the claim is upheld after the third reading and stale after the fourth.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+    customer = cited("customer", "r1")
+    files.readings.append(WriterName("add-sources"), [read_at("r2", 10, kept=(customer,))])
+
+    files.readings.append(WriterName("add-sources"), [read_at("r3", 11, kept=(customer,))])
+    third = states(tmp_path)["customer"]
+    files.readings.append(WriterName("add-sources"), [read_at("r4", 12)])
+    fourth = states(tmp_path)["customer"]
+
+    assert (third, fourth) == (State.upheld, State.stale)
+
+
+def test_rejected_claim_is_never_stale(tmp_path: Path) -> None:
+    """
+    Arrange: a file planned at one revision, with a claim that a verifier rejected.
+    Act: record a reading of a new revision that does not keep the claim, and sync; then rebuild the index.
+    Assert: the claim is rejected after the sync and after the rebuild.
+    """
+    files = file_with_claims_of_one_revision(tmp_path)
+    orders = cited("orders", "r1")
+    files.verdicts.append(
+        WriterName("verifier"),
+        [
+            Rejected(
+                outcome="rejected",
+                claim=orders.id,
+                producer=Agent(kind="agent", name="verifier", model="top"),
+                recorded=recorded(),
+                reason=Reason.not_stated,
+            )
+        ],
+    )
+
+    files.readings.append(WriterName("add-sources"), [read_at("r2", 10)])
+    synced_state = states(tmp_path)["orders"]
+    synced(tmp_path, lambda connection: connection.execute(delete(orm.SourceFile)))
+    rebuilt_state = states(tmp_path)["orders"]
+
+    assert (synced_state, rebuilt_state) == (State.rejected, State.rejected)
+
+
+def test_quote_occurs_in_a_text_whose_whitespace_changed() -> None:
+    """
+    Arrange: a claim whose quote spans a line break, a claim that quotes 'orders', and a text that holds the
+    first quote with other line breaks and indentation, and not 'orders'.
+    Act: find the claims whose quote occurs in the text.
+    Assert: only the first claim, because each run of whitespace counts as one space.
+    """
+    wrapped = Claim.record(
+        cited("customer", "r1").statement,
+        Passage(
+            kind="passage",
+            document="codebase:billing/load.py",
+            revision="r1",
+            first_line=1,
+            last_line=2,
+            quote="from public.customer  where",
+        ),
+        Agent(kind="agent", name="reader", model="small"),
+        recorded(),
+    )
+
+    quoted = claims_quoted_in("select *\n  from public.customer\n\twhere true\n", [wrapped, cited("orders", "r1")])
+
+    assert quoted == (wrapped.id,)
+
+
+def is_behind(atlas: Path) -> bool:
+    """Ask on the reader engine, as a lookup does."""
+    with AtlasDatabases() as databases, databases.open(atlas).reader.connect() as connection:
+        return index_is_behind(connection, atlas)
+
+
+def test_index_is_behind_until_a_sync_loads_each_change(tmp_path: Path) -> None:
+    """
+    Arrange: a claim file, then a sync, an appended claim, a rewritten file of the same length, and a deleted file.
+    Act: ask before and after each sync whether the index is behind the files.
+    Assert: the index is behind after each change and current after each sync.
+    """
+    files = AtlasFiles(tmp_path)
+    files.claims.append(WriterName("import"), [declaration("crm")])
+    behind: list[bool] = [is_behind(tmp_path)]
+    counts(tmp_path)
+    behind.append(is_behind(tmp_path))
+    files.claims.append(WriterName("import"), [declaration("erp")])
+    behind.append(is_behind(tmp_path))
+    counts(tmp_path)
+    rewrite(tmp_path, [declaration("crm"), declaration("erx")])
+    behind.append(is_behind(tmp_path))
+    counts(tmp_path)
+    (tmp_path / "claims" / "import.jsonl").unlink()
+    behind.append(is_behind(tmp_path))
+    counts(tmp_path)
+    behind.append(is_behind(tmp_path))
+
+    assert behind == [True, False, True, True, True, False]

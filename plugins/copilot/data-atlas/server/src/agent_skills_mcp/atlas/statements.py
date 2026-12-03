@@ -8,6 +8,7 @@ needs a judgment is a reference to a declared thing or a member of a closed list
 import json
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from enum import Enum, StrEnum
 from typing import Annotated, Literal, Self, assert_never
 
@@ -30,6 +31,17 @@ from agent_skills_mcp.atlas.refs import (
     container_of,
     key_of,
 )
+
+
+@dataclass(frozen=True)
+class SourceCopy:
+    """
+    Marks an optional field that only copies text of the source. Two statements that differ only in such fields
+    state one fact, because two readers copy the same source text in different ways.
+    """
+
+
+OptionalCopy = Annotated[Text | SkipJsonSchema[None], SourceCopy()]
 
 
 class SystemDeclaration(AtlasRecord):
@@ -56,7 +68,7 @@ class FieldDeclaration(AtlasRecord):
 
     kind: Literal["field"]
     ref: FieldRef
-    data_type: Text | SkipJsonSchema[None] = Field(default=None, description="The type as the system reports it.")
+    data_type: OptionalCopy = Field(default=None, description="The type as the system reports it.")
 
 
 class ProcessDeclaration(AtlasRecord):
@@ -65,9 +77,9 @@ class ProcessDeclaration(AtlasRecord):
     kind: Literal["process"]
     ref: ProcessRef = Field(
         description=(
-            "In a database: process:system:<system>/<its qualified name there, split at the dots>. In code: "
-            "process:codebase:<codebase>/<file path, '/' as %2F>/<qualified name of the function or class>. "
-            "A file that runs as a whole: its path alone."
+            "In a database: process:system:<system>/<qualified name, split at dots>. In code: "
+            "process:codebase:<codebase>/<file path>/<qualified name of function or class>. A file that runs "
+            "as a whole: its path alone. A routine a file creates: in its database."
         )
     )
 
@@ -84,9 +96,7 @@ class RuleDeclaration(AtlasRecord):
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="What the source says the rule is and why, copied from it.")
-    expression: Text | SkipJsonSchema[None] = Field(
-        default=None, description="The condition as a query would write it."
-    )
+    expression: OptionalCopy = Field(default=None, description="The condition as a query would write it.")
 
 
 class Name(AtlasRecord):
@@ -138,7 +148,7 @@ class Derivation(AtlasRecord):
     source: DataRef
     transformation: Transformation
     process: ProcessRef | SkipJsonSchema[None] = Field(default=None, description="The process that does it.")
-    expression: Text | SkipJsonSchema[None] = Field(default=None, description="The text that computes the target.")
+    expression: OptionalCopy = Field(default=None, description="The text that computes the target.")
 
     @model_validator(mode="after")
     def check_distinct(self) -> Self:
@@ -184,7 +194,7 @@ class Meaning(AtlasRecord):
     asset: DataRef
     concept: ConceptRef
     match: Match
-    restriction: Text | SkipJsonSchema[None] = Field(
+    restriction: OptionalCopy = Field(
         default=None,
         description="For a narrower match: the condition that selects the part, as a query would write it.",
     )
@@ -419,9 +429,15 @@ type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 
 def comparison_key(statement: AnyStatement) -> str:
     """
-    The statement as text in which each run of whitespace is one space. Two statements that differ only in the
-    whitespace of their text, such as an expression copied with other line breaks, have the same key.
+    The statement as text without its optional source copies, in which each run of whitespace is one space. Two
+    statements that differ only in such a copy, or in the whitespace of a required text such as a description,
+    have the same key.
     """
+    copies = {
+        name
+        for name, info in type(statement).model_fields.items()
+        if any(isinstance(marker, SourceCopy) for marker in info.metadata)
+    }
 
     def collapsed(value: Json) -> Json:
         match value:
@@ -436,4 +452,5 @@ def comparison_key(statement: AnyStatement) -> str:
             case _:
                 assert_never(value)
 
-    return json.dumps(collapsed(statement.model_dump(mode="json", exclude_defaults=True)), sort_keys=True)
+    dumped = statement.model_dump(mode="json", exclude_defaults=True, exclude=copies)
+    return json.dumps(collapsed(dumped), sort_keys=True)

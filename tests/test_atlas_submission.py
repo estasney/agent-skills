@@ -1,8 +1,7 @@
-import json
 from datetime import UTC, datetime
 
 import pytest
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.claims import Agent, Passage
 from agent_skills_mcp.atlas.statements import RuleScope
@@ -11,9 +10,10 @@ from agent_skills_mcp.atlas.submission import (
     Extraction,
     Grounding,
     Refused,
-    RequiredRule,
+    RuleExpression,
     SourceUnit,
-    parse_extraction,
+    accept_extraction,
+    validation_problems,
 )
 from tests.atlas_payloads import Payload, concept, dataset, field, process, rule_scope, system
 
@@ -52,7 +52,8 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
     """The atlas requires the rule exclude-deleted on the source table crm/public/customer."""
     return Grounding(
         declared=declared(),
-        required_rules={"dataset:crm/public/customer": (RequiredRule("rule:exclude-deleted", "deleted_at is null"),)},
+        required_rules={"dataset:crm/public/customer": (RuleExpression("rule:exclude-deleted", "deleted_at is null"),)},
+        rules_in_scope={},
         held_scopes=held_scopes,
     )
 
@@ -72,19 +73,21 @@ def region_finding() -> Payload:
     }
 
 
-def submit(returned: str, grounding: Grounding | None = None) -> Accepted | Refused:
+def submit(findings: list[Payload], grounding: Grounding | None = None) -> Accepted | Refused:
     """Without a grounding, the atlas declares the things of `declared` and requires no rule."""
-    return parse_extraction(
-        returned,
+    return accept_extraction(
+        Extraction.model_validate({"findings": findings}),
         load_script(),
-        Grounding(declared=declared(), required_rules={}, held_scopes=()) if grounding is None else grounding,
+        Grounding(declared=declared(), required_rules={}, rules_in_scope={}, held_scopes=())
+        if grounding is None
+        else grounding,
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
     )
 
 
-def return_of(*findings: Payload) -> str:
-    return json.dumps({"findings": list(findings)})
+def return_of(*findings: Payload) -> list[Payload]:
+    return list(findings)
 
 
 def problems_of(result: Accepted | Refused) -> tuple[str, ...]:
@@ -101,7 +104,7 @@ def test_return_that_fits_becomes_claims_that_cite_the_unit() -> None:
     Act: parse the return.
     Assert: it is accepted as one claim, whose evidence is a passage of the unit at its revision.
     """
-    result = submit(json.dumps({"findings": [region_finding()]}))
+    result = submit([region_finding()])
 
     match result:
         case Accepted(claims=(claim,)):
@@ -130,78 +133,78 @@ def test_quote_may_differ_from_the_lines_in_spacing_only() -> None:
         "quote": "select customer_id, substr(postal_code, 1, 2)",
     }
 
-    assert problems_of(submit(json.dumps({"findings": [finding]}))) == ()
+    assert problems_of(submit([finding])) == ()
 
 
 @pytest.mark.parametrize(
-    ("returned", "problem"),
+    ("finding", "problem"),
     [
         pytest.param(
-            "The job copies customers and removes deleted ones.", "Invalid JSON", id="prose in place of the model"
-        ),
-        pytest.param(
-            json.dumps({"findings": [{**region_finding(), "note": "probably right"}]}),
+            {**region_finding(), "note": "probably right"},
             "findings.0.note: Extra inputs are not permitted",
             id="a field outside the model",
         ),
         pytest.param(
-            json.dumps(
-                {
-                    "findings": [
-                        {
-                            **region_finding(),
-                            "statement": {
-                                "kind": "concept",
-                                "ref": concept("client"),
-                                "definition": "A customer of the company.",
-                            },
-                        }
-                    ]
-                }
-            ),
+            {
+                **region_finding(),
+                "statement": {"kind": "concept", "ref": concept("client"), "definition": "A customer of the company."},
+            },
             "findings.0.statement: Input tag 'concept' found using 'kind' does not match any of the expected tags",
             id="a concept declared by an extracting agent",
         ),
+    ],
+)
+def test_finding_outside_the_form_is_refused_with_its_place(finding: Payload, problem: str) -> None:
+    """
+    Arrange: a finding that does not fit the form of the return.
+    Act: parse the findings, as the submission tool does with its argument.
+    Assert: parsing fails, and the problem line names the finding and what to correct.
+    """
+    with pytest.raises(ValidationError) as caught:
+        Extraction.model_validate({"findings": [finding]})
+
+    assert any(line.startswith(problem) for line in validation_problems(caught.value))
+
+
+@pytest.mark.parametrize(
+    ("findings", "problem"),
+    [
         pytest.param(
-            json.dumps({"findings": [{**region_finding(), "quote": "left(postal_code, 2)"}]}),
+            [{**region_finding(), "quote": "left(postal_code, 2)"}],
             "findings.0: the quote is not in lines 3-3: 'left(postal_code, 2)'",
             id="a quote that the cited lines do not hold",
         ),
         pytest.param(
-            json.dumps({"findings": [{**region_finding(), "first_line": 9, "last_line": 12}]}),
+            [{**region_finding(), "first_line": 9, "last_line": 12}],
             "findings.0: lines 9-12 are outside the unit, which holds lines 1-5",
             id="lines outside the unit",
         ),
         pytest.param(
-            json.dumps(
+            [
                 {
-                    "findings": [
-                        {
-                            "statement": {
-                                "kind": "derivation",
-                                "target": dataset("dw", "sales", "customers"),
-                                "source": field("crm", "public", "customer", "deleted_at"),
-                                "transformation": "filter",
-                            },
-                            "first_line": 5,
-                            "last_line": 5,
-                            "quote": "where deleted_at is null",
-                        }
-                    ]
+                    "statement": {
+                        "kind": "derivation",
+                        "target": dataset("dw", "sales", "customers"),
+                        "source": field("crm", "public", "customer", "deleted_at"),
+                        "transformation": "filter",
+                    },
+                    "first_line": 5,
+                    "last_line": 5,
+                    "quote": "where deleted_at is null",
                 }
-            ),
+            ],
             "field:crm/public/customer/deleted_at is not declared",
             id="a field that the atlas has not declared",
         ),
     ],
 )
-def test_return_with_one_problem_is_refused_whole(returned: str, problem: str) -> None:
+def test_return_with_one_problem_is_refused_whole(findings: list[Payload], problem: str) -> None:
     """
     Arrange: a return that breaks the boundary in one way.
-    Act: parse the return.
+    Act: accept the return.
     Assert: it is refused and the problem says what to correct.
     """
-    problems = problems_of(submit(returned))
+    problems = problems_of(submit(findings))
 
     assert any(problem in found for found in problems), problems
 
@@ -214,7 +217,7 @@ def test_good_finding_beside_a_bad_one_does_not_enter_the_atlas() -> None:
     """
     bad = {**region_finding(), "quote": "left(postal_code, 2)"}
 
-    result = submit(json.dumps({"findings": [region_finding(), bad]}))
+    result = submit([region_finding(), bad])
 
     assert problems_of(result) == ("findings.1: the quote is not in lines 3-3: 'left(postal_code, 2)'",)
 
@@ -345,3 +348,122 @@ def test_every_problem_of_a_return_comes_back_at_once() -> None:
         "findings.1: dataset:crm/public/client is not declared",
         missing_scope(0),
     )
+
+
+def python_job() -> SourceUnit:
+    return SourceUnit(
+        document="codebase:etl/jobs/load.py",
+        revision="9a1b2c3",
+        first_line=1,
+        lines=("def load_customers():", "    run('insert into sales.customers select * from crm.customer')"),
+    )
+
+
+def process_declared(home: Payload, *path: str) -> Payload:
+    return {
+        "statement": {"kind": "process", "ref": process(home, *path)},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": "def load_customers():",
+    }
+
+
+@pytest.mark.parametrize(
+    ("declared_process", "problems"),
+    [
+        pytest.param(
+            process_declared({"kind": "codebase", "codebase": "etl"}, "jobs", "load.py", "load_customers"),
+            (),
+            id="file path and function",
+        ),
+        pytest.param(
+            process_declared({"kind": "codebase", "codebase": "etl"}, "jobs", "load.py"),
+            (),
+            id="file that runs as a whole",
+        ),
+        pytest.param(
+            process_declared(system("dw"), "sales", "load_customers"),
+            (),
+            id="routine in a database",
+        ),
+        pytest.param(
+            process_declared({"kind": "codebase", "codebase": "etl"}, "load_customers"),
+            (
+                "findings.0: process:codebase:etl/load_customers must start with the parts of its file's path: "
+                "process:codebase:etl/jobs/load.py, then the qualified name of the function or class; a routine "
+                "that the file creates in a database has the system as home",
+            ),
+            id="function without its file",
+        ),
+    ],
+)
+def test_process_in_code_is_named_by_its_file_path_first(declared_process: Payload, problems: tuple[str, ...]) -> None:
+    """
+    Arrange: a unit of a Python file of the codebase etl.
+    Act: submit the declaration of a process.
+    Assert: a process of the codebase must start with the parts of the file's path; a database routine need not.
+    """
+    result = accept_extraction(
+        Extraction.model_validate({"findings": [declared_process]}),
+        python_job(),
+        Grounding(declared={"codebase:etl", "system:dw"}, required_rules={}, rules_in_scope={}, held_scopes=()),
+        Agent(kind="agent", name="extractor", model="small"),
+        datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+    assert problems_of(result) == problems
+
+
+def rule_declared(name: str, expression: str) -> Payload:
+    return {
+        "statement": {
+            "kind": "rule",
+            "ref": {"kind": "rule", "rule": name},
+            "description": "Deleted rows stay in the table.",
+            "expression": expression,
+        },
+        "first_line": 5,
+        "last_line": 5,
+        "quote": "where deleted_at is null",
+    }
+
+
+def new_rule_scope(name: str) -> Payload:
+    return {
+        "statement": rule_scope(name, dataset("dw", "sales", "customers"), "holds"),
+        "first_line": 5,
+        "last_line": 5,
+        "quote": "where deleted_at is null",
+    }
+
+
+@pytest.mark.parametrize(
+    ("expression", "problems"),
+    [
+        pytest.param(
+            "Deleted_At  IS NULL",
+            (
+                "findings.1: rule:not-deleted has the expression of rule:exclude-deleted, which is in force on "
+                "dataset:dw/sales/customers: use rule:exclude-deleted instead of declaring a new rule",
+            ),
+            id="same expression in other case and spacing",
+        ),
+        pytest.param("deleted_at is not null", (), id="another expression"),
+    ],
+)
+def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: str, problems: tuple[str, ...]) -> None:
+    """
+    Arrange: a table on which the rule exclude-deleted is in force.
+    Act: submit a new rule and its scope on that table.
+    Assert: a new rule with the same expression is refused with the name of the existing rule; another is accepted.
+    """
+    grounding = Grounding(
+        declared=declared(),
+        required_rules={},
+        rules_in_scope={"dataset:dw/sales/customers": (RuleExpression("rule:exclude-deleted", "deleted_at is null"),)},
+        held_scopes=(),
+    )
+
+    result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
+
+    assert problems_of(result) == problems

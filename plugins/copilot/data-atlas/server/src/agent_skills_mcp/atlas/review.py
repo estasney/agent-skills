@@ -33,18 +33,55 @@ class Comparison:
     """The unverified claims whose statement the verifier did not reproduce."""
 
 
+def held_statements(document_claims: Iterable[Found]) -> set[str]:
+    """
+    The comparison keys of the statements that claims of one document hold: the claims that are unverified,
+    upheld or contested. A stale or rejected claim holds no statement, so the same statement can be claimed again.
+    """
+    held: set[str] = set()
+    for found in document_claims:
+        match found.state:
+            case State.unverified | State.upheld | State.contested:
+                held.add(comparison_key(found.claim.statement))
+            case State.rejected | State.stale:
+                pass
+            case _:
+                assert_never(found.state)
+    return held
+
+
+def not_held(claims: Iterable[Claim], document_claims: Sequence[Found]) -> tuple[Claim, ...]:
+    """
+    The claims whose statement no claim of their document holds yet, and whose id the atlas does not hold. A
+    claim that a new revision keeps holds its statement, so a second extraction adds no copy of it.
+    """
+    held = held_statements(document_claims)
+    known_ids = {found.claim.id for found in document_claims}
+    return tuple(claim for claim in claims if claim.id not in known_ids and comparison_key(claim.statement) not in held)
+
+
 def compare_extractions(
-    existing: Iterable[Found], reproduced: Accepted, producer: Agent, recorded: AwareDatetime
+    unit_claims: Iterable[Found],
+    document_claims: Iterable[Found],
+    reproduced: Accepted,
+    producer: Agent,
+    recorded: AwareDatetime,
 ) -> Comparison:
     """
-    `existing` holds the claims that cite the unit, with their states. Only unverified claims receive a verdict.
-    A claim that is already upheld, rejected or contested keeps its verdicts, and its statement is not new.
-    A stale claim cites an older revision, so the verifier's claim of the same statement is new.
-    Statements that differ only in whitespace are the same statement.
+    `unit_claims` holds the claims of the unit, with their states. The verifier's own claims take no part, so a
+    verifier never upholds a claim that it produced. Only unverified claims receive a verdict. A claim that is
+    already upheld, rejected or contested keeps its verdicts, and its statement is not new. A stale claim cites
+    text that is gone, so it takes no part.
+
+    `document_claims` holds every claim of the unit's document. A statement that one of them holds is not new
+    either, also when the verifier itself claimed it in an earlier lease of the task. Statements that differ only
+    in what `comparison_key` ignores are the same statement.
     """
     unverified: list[Claim] = []
-    known: set[str] = set()
-    for found in existing:
+    known = held_statements(document_claims)
+    for found in unit_claims:
+        if found.claim.producer == producer:
+            continue
         match found.state:
             case State.unverified:
                 unverified.append(found.claim)

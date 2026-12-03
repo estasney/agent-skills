@@ -20,6 +20,7 @@ from sqlalchemy import Connection, Insert, delete, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.db import AtlasDatabase
 from agent_skills_mcp.atlas.files import AtlasFiles, RecordFolder, parse_lines
 from agent_skills_mcp.atlas.index import build_index
 from agent_skills_mcp.atlas.units import numbered_lines
@@ -142,6 +143,39 @@ def load_folder[R: BaseModel](
         if appended.mark != mark:
             connection.execute(mark_upsert(relative, appended.mark))
     return records
+
+
+def index_is_behind(connection: Connection, root: Path) -> bool:
+    """
+    True if a record file holds bytes after its mark, a loaded file changed or is gone, or a marked file is missing.
+    It only reads, so it runs on the reader engine and does not wait for a writer.
+    """
+    marks = stored_marks(connection)
+    files = AtlasFiles(root)
+    paths = {
+        path.relative_to(root).as_posix(): path
+        for folder in (files.claims, files.verdicts, files.readings)
+        for path in folder.paths()
+    }
+    if marks.keys() - paths.keys():
+        return True
+    for relative, path in paths.items():
+        mark = marks.get(relative, Mark.start())
+        if path.stat().st_size != mark.loaded_bytes or not mark_holds(mark, read_from(path, mark.tail_start)):
+            return True
+    return False
+
+
+def load_new_records(database: AtlasDatabase, root: Path) -> None:
+    """
+    For a lookup: syncs the index in an immediate transaction only if a record file is ahead of it, so that a
+    lookup with nothing to load never waits for the write lock.
+    """
+    with database.reader.connect() as connection:
+        behind = index_is_behind(connection, root)
+    if behind:
+        with database.writer.begin() as connection:
+            sync_index(connection, root)
 
 
 def sync_index(connection: Connection, root: Path) -> None:

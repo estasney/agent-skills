@@ -289,6 +289,15 @@ def extract_task_holding(cited: CitedLines) -> Select[int]:
     )
 
 
+def extract_units_of(document: str, revision: str) -> Select[str, str, int, list[str]]:
+    """The units of the extract tasks of one revision of a document, in the order of their lines."""
+    return (
+        select(orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.lines)
+        .where(orm.Task.kind == TaskKind.extract, orm.Task.document == document, orm.Task.revision == revision)
+        .order_by(orm.Task.first_line)
+    )
+
+
 def insert_review_of(extract_task: int) -> Insert:
     """A pending review task on the unit of the extract task. Inserts nothing if the unit already has one."""
     unit_of_extract = select(
@@ -480,6 +489,13 @@ class LedgerTransaction:
                 continue
             new_tasks += self.connection.execute(insert_review_of(found)).rowcount
         return ReviewsPlanned(new_tasks, unknown_units)
+
+    def extract_units(self, document: str, revision: str) -> tuple[SourceUnit, ...]:
+        """The units that extract tasks cover in one revision of a document."""
+        return tuple(
+            SourceUnit(document=document, revision=revision, first_line=first_line, lines=tuple(lines))
+            for document, revision, first_line, lines in self.connection.execute(extract_units_of(document, revision))
+        )
 
     def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
         """

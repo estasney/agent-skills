@@ -20,7 +20,9 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
     Verdict,
 )
+from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.files import AtlasFiles
+from agent_skills_mcp.atlas.index import Found, State, claims_about
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CodebaseRef,
@@ -37,6 +39,7 @@ from agent_skills_mcp.atlas.refs import (
     parse_key,
 )
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key, undeclared
+from agent_skills_mcp.atlas.sync import sync_index
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
@@ -401,8 +404,8 @@ def test_rejection_cannot_name_the_rejected_claim_as_its_replacement() -> None:
 def test_records_of_several_writers_are_read_back_together(tmp_path: Path) -> None:
     """
     Arrange: an empty atlas folder, and two writers that each hold one claim.
-    Act: each writer appends its claim, one writer appends a verdict, then read all claims and verdicts.
-    Assert: each writer has its own file, and the records read back equal the records written.
+    Act: each writer appends its claim, one writer appends a verdict, then sync the index and read the claims.
+    Assert: each writer has its own file, and the index holds the claims written, the first upheld by the verdict.
     """
     files = AtlasFiles(tmp_path)
     by_script = claim_of({"kind": "dataset", "ref": dataset("crm", "public", "customer")})
@@ -424,15 +427,20 @@ def test_records_of_several_writers_are_read_back_together(tmp_path: Path) -> No
     files.claims.append(WriterName("task-2"), [by_person])
     files.verdicts.append(WriterName("task-3"), [verdict])
 
+    with AtlasDatabases() as databases, databases.open(tmp_path).writer.begin() as connection:
+        sync_index(connection, tmp_path)
+        about_dataset = claims_about(connection, "dataset:crm/public/customer")
+        about_system = claims_about(connection, "system:crm")
+
     assert sorted(path.name for path in (tmp_path / "claims").iterdir()) == ["task-1.jsonl", "task-2.jsonl"]
-    assert files.claims.read_all() == [by_script, by_person]
-    assert files.verdicts.read_all() == [verdict]
+    assert about_dataset == [Found(claim=by_script, state=State.upheld)]
+    assert about_system == [Found(claim=by_person, state=State.unverified)]
 
 
 def test_unreadable_record_is_reported_with_its_file_and_line(tmp_path: Path) -> None:
     """
     Arrange: a claims file whose second line is not a claim.
-    Act: read all claims.
+    Act: sync the index.
     Assert: the error names the file and line 2.
     """
     files = AtlasFiles(tmp_path)
@@ -440,33 +448,61 @@ def test_unreadable_record_is_reported_with_its_file_and_line(tmp_path: Path) ->
     with (tmp_path / "claims" / "task-1.jsonl").open("a") as file:
         file.write('{"id": "c-0000000000000000"}\n')
 
-    with pytest.raises(ValueError, match=r"task-1\.jsonl:2"):
-        files.claims.read_all()
+    with (
+        AtlasDatabases() as databases,
+        databases.open(tmp_path).writer.begin() as connection,
+        pytest.raises(ValueError, match=r"task-1\.jsonl:2"),
+    ):
+        sync_index(connection, tmp_path)
 
 
 def test_statements_that_differ_only_in_whitespace_compare_as_one() -> None:
     """
-    Arrange: a derivation whose expression spans two lines, the same derivation on one line, and one whose
-    expression differs in a character.
+    Arrange: a description whose text spans two lines, the same description on one line, and one whose text
+    differs in a word.
     Act: take the comparison key of each.
-    Assert: the first two share a key and the third has another.
+    Assert: the first two share a key and the third has another, because a required text counts.
     """
 
-    def with_expression(expression: str) -> AnyStatement:
+    def described(text: str) -> AnyStatement:
+        return parse({"kind": "description", "subject": field("dw", "sales", "customers", "region"), "text": text})
+
+    two_lines = described("Two-letter\n   sales area.")
+
+    assert comparison_key(two_lines) == comparison_key(described("Two-letter sales area."))
+    assert comparison_key(two_lines) != comparison_key(described("Three-letter sales area."))
+
+
+@pytest.mark.parametrize(
+    ("copied", "other"),
+    [
+        pytest.param({"expression": "substr(postal_code, 1, 2)"}, {}, id="expression left out"),
+        pytest.param(
+            {"expression": "substr(postal_code, 1, 2)"}, {"expression": "left(postal_code, 2)"}, id="other expression"
+        ),
+    ],
+)
+def test_derivations_that_differ_only_in_an_optional_copy_compare_as_one(copied: Payload, other: Payload) -> None:
+    """
+    Arrange: a derivation with an expression copied from its source, and the same derivation with another copy or
+    none.
+    Act: take the comparison key of each, and of a derivation with another transformation.
+    Assert: the first two share a key, because an optional copy of source text does not count; the third differs.
+    """
+
+    def derivation(transformation: str, details: Payload) -> AnyStatement:
         return parse(
             {
                 "kind": "derivation",
                 "target": field("dw", "sales", "customers", "region"),
                 "source": field("crm", "public", "customer", "postal_code"),
-                "transformation": "transformation",
-                "expression": expression,
+                "transformation": transformation,
+                **details,
             }
         )
 
-    two_lines = with_expression("substr(postal_code,\n       1, 2)")
-
-    assert comparison_key(two_lines) == comparison_key(with_expression("substr(postal_code, 1, 2)"))
-    assert comparison_key(two_lines) != comparison_key(with_expression("substr(postal_code, 1, 3)"))
+    assert comparison_key(derivation("transformation", copied)) == comparison_key(derivation("transformation", other))
+    assert comparison_key(derivation("transformation", copied)) != comparison_key(derivation("identity", copied))
 
 
 @pytest.mark.parametrize(

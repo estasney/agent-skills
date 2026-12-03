@@ -8,7 +8,6 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.base import WriterName
 from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld, Verdict
-from agent_skills_mcp.atlas.units import numbered_lines
 
 
 def cut_partial_line(file: BinaryIO) -> None:
@@ -48,15 +47,13 @@ def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter:
     return records
 
 
-def read_records[R](path: Path, adapter: TypeAdapter[R]) -> list[R]:
-    # Decoded from bytes, because a file opened as text would also end lines at a carriage return.
-    return parse_lines(path, numbered_lines(path.read_bytes().decode("utf-8")), 1, adapter)
-
-
 def work_directory(root: Path) -> Path:
-    """The local state of an atlas: derived or private to this machine, so git ignores it."""
+    """
+    The local state of an atlas: derived or private to this machine, so git ignores it. The atlas directory must
+    exist, so that a wrong path does not become a new atlas.
+    """
     work = root / ".work"
-    work.mkdir(parents=True, exist_ok=True)
+    work.mkdir(exist_ok=True)
     ignore = work / ".gitignore"
     if not ignore.exists():
         ignore.write_text("*\n", encoding="utf-8")
@@ -73,17 +70,8 @@ class RecordFolder[R: BaseModel]:
     def append(self, writer: WriterName, records: Iterable[R]) -> None:
         append_records(self.directory / f"{writer}.jsonl", records)
 
-    def replace(self, writer: WriterName, records: Iterable[R]) -> None:
-        """For a writer that states everything again on each run, such as a catalog import."""
-        path = self.directory / f"{writer}.jsonl"
-        path.unlink(missing_ok=True)
-        append_records(path, records)
-
     def paths(self) -> list[Path]:
         return sorted(self.directory.glob("*.jsonl"))
-
-    def read_all(self) -> list[R]:
-        return [record for path in self.paths() for record in read_records(path, self.adapter)]
 
 
 class AtlasFiles:

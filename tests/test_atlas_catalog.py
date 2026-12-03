@@ -128,7 +128,7 @@ def test_evidence_is_a_short_passage_of_the_rows_file() -> None:
     Arrange: the shop catalog, whose view row carries its SQL.
     Act: import it.
     Assert: each claim cites its line of the rows file at its revision with a quote copied from that line, and the
-    view is declared by a quote of its path alone, not of its SQL.
+    view is declared by a quote of its kind and path, not of its SQL.
     """
     content = rows_file(*shop_rows())
     lines = content.splitlines()
@@ -153,7 +153,7 @@ def test_evidence_is_a_short_passage_of_the_rows_file() -> None:
         revision="r1",
         first_line=8,
         last_line=8,
-        quote='"path": ["sales", "open_orders"]',
+        quote='"kind": "dataset", "system": "shop", "path": ["sales", "open_orders"]',
     )
     assert all(claim.producer == Script(kind="script", name="catalog-import") for claim in claims)
 
