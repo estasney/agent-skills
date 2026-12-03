@@ -8,9 +8,9 @@ The `agent-skills` marketplace lists one plugin per feature. Add the marketplace
 
 Claude Code:
 
-```text
-/plugin marketplace add estasney/agent-skills
-/plugin install handoff@agent-skills
+```bash
+claude plugin marketplace add estasney/agent-skills
+claude plugin install handoff@agent-skills
 ```
 
 GitHub Copilot CLI:
