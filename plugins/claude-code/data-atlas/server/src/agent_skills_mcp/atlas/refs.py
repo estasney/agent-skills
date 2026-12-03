@@ -57,6 +57,16 @@ class KeyedRef(AtlasRecord):
                 assert_never(handler.mode)
 
 
+def escaped_name(name: str) -> str:
+    """A name as a key writes it: '%' as %25 and '/' as %2F, so that '/' only separates names."""
+    return name.replace("%", "%25").replace("/", "%2F")
+
+
+def unescaped_name(text: str) -> str:
+    """The name that `escaped_name` wrote as this text."""
+    return re.sub("%25|%2F", lambda escape: "%" if escape.group() == "%25" else "/", text)
+
+
 def key_pattern(*ref_types: type[KeyedRef]) -> str:
     """
     One regular expression for the keys of the reference types, valid in Python and in JSON Schema. Types whose
@@ -65,7 +75,7 @@ def key_pattern(*ref_types: type[KeyedRef]) -> str:
     kinds_by_names: dict[int, list[str]] = {}
     for ref_type in ref_types:
         kinds_by_names.setdefault(ref_type.key_names, []).append(ref_type.key_kinds)
-    # A name inside a key writes '%' as %25 and '/' as %2F.
+    # A name as `escaped_name` writes it.
     name = "([^/%]|%2[5F])+"
 
     def names(least: int) -> str:
@@ -88,6 +98,15 @@ def key_pattern(*ref_types: type[KeyedRef]) -> str:
 def key_schema(description: str, *ref_types: type[KeyedRef]) -> dict[str, str]:
     """The schema of a key of any of the reference types: one string, not a list of alternatives."""
     return {"type": "string", "pattern": key_pattern(*ref_types), "description": description}
+
+
+def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    """For a union of reference types: a key becomes its reference, and the union then checks the kind."""
+    match value:
+        case str():
+            return handler(parse_key(value))
+        case _:
+            return handler(value)
 
 
 class SystemRef(KeyedRef):
@@ -145,13 +164,26 @@ class FieldRef(KeyedRef):
         return DatasetRef(kind="dataset", system=self.system, path=self.path)
 
 
-def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler) -> object:
-    """For a union of reference types: a key becomes its reference, and the union then checks the kind."""
-    match value:
-        case str():
-            return handler(parse_key(value))
-        case _:
-            return handler(value)
+class ConceptRef(KeyedRef):
+    """A business idea, apart from where it is stored."""
+
+    key_kinds = "concept"
+    key_names = 0
+    key_form = "concept:<concept>"
+
+    kind: Literal["concept"]
+    concept: ParsedSlug = Field(description="The bare name of a declared concept, without 'concept:'.")
+
+
+class RuleRef(KeyedRef):
+    """A condition on data."""
+
+    key_kinds = "rule"
+    key_names = 0
+    key_form = "rule:<rule>"
+
+    kind: Literal["rule"]
+    rule: ParsedSlug = Field(description="The bare name of the rule, without 'rule:'.")
 
 
 type HomeRef = Annotated[
@@ -179,28 +211,6 @@ class ProcessRef(KeyedRef):
             "A file that creates a database routine declares the routine in the database."
         )
     )
-
-
-class ConceptRef(KeyedRef):
-    """A business idea, apart from where it is stored."""
-
-    key_kinds = "concept"
-    key_names = 0
-    key_form = "concept:<concept>"
-
-    kind: Literal["concept"]
-    concept: ParsedSlug = Field(description="The bare name of a declared concept, without 'concept:'.")
-
-
-class RuleRef(KeyedRef):
-    """A condition on data."""
-
-    key_kinds = "rule"
-    key_names = 0
-    key_form = "rule:<rule>"
-
-    kind: Literal["rule"]
-    rule: ParsedSlug = Field(description="The bare name of the rule, without 'rule:'.")
 
 
 type AnyRef = SystemRef | CodebaseRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef
@@ -246,7 +256,7 @@ def key_of(ref: Ref) -> str:
     """One line of text per thing, for files, messages and the index. `parse_key` reads it back."""
 
     def joined(*names: str) -> str:
-        return "/".join(name.replace("%", "%25").replace("/", "%2F") for name in names)
+        return "/".join(escaped_name(name) for name in names)
 
     match ref:
         case SystemRef():
@@ -280,9 +290,7 @@ def parse_key(key: str) -> AnyRef:
         return key.split(":", 1)[1]
 
     def names(text: str) -> tuple[str, ...]:
-        return tuple(
-            re.sub("%25|%2F", lambda escape: "%" if escape.group() == "%25" else "/", name) for name in text.split("/")
-        )
+        return tuple(unescaped_name(name) for name in text.split("/"))
 
     match key.split(":", 1)[0]:
         case "system":

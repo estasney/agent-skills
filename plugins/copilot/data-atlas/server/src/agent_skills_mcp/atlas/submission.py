@@ -15,7 +15,7 @@ from typing import Annotated, Self, assert_never
 from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
-from agent_skills_mcp.atlas.claims import Agent, Claim, Passage
+from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
 from agent_skills_mcp.atlas.refs import (
     CodebaseRef,
     ConceptRef,
@@ -155,7 +155,7 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
             f"which holds lines {unit.first_line}-{unit.last_line}"
         )
     cited = unit.lines[finding.first_line - unit.first_line : finding.last_line - unit.first_line + 1]
-    if " ".join(finding.quote.split()) not in " ".join(" ".join(cited).split()):
+    if not quote_occurs(finding.quote, "\n".join(cited)):
         return f"the quote is not in lines {finding.first_line}-{finding.last_line}: {finding.quote!r}"
     return None
 

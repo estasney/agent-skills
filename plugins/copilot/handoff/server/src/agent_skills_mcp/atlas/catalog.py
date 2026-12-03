@@ -48,8 +48,11 @@ from agent_skills_mcp.atlas.statements import (
     declared_by,
     undeclared,
 )
-from agent_skills_mcp.atlas.submission import Refused
+from agent_skills_mcp.atlas.submission import Refused, validation_problems
 from agent_skills_mcp.atlas.units import numbered_lines
+
+type AnyCatalogRow = DatasetRow | FieldRow | ForeignKeyRow | RoutineRow
+type CatalogRow = Annotated[AnyCatalogRow, Field(discriminator="kind")]
 
 
 class DatasetRow(AtlasRecord):
@@ -102,10 +105,6 @@ class RoutineRow(AtlasRecord):
     @property
     def ref(self) -> ProcessRef:
         return ProcessRef(kind="process", home=SystemRef(kind="system", system=self.system), path=self.path)
-
-
-type AnyCatalogRow = DatasetRow | FieldRow | ForeignKeyRow | RoutineRow
-type CatalogRow = Annotated[AnyCatalogRow, Field(discriminator="kind")]
 
 
 @dataclass(frozen=True)
@@ -312,11 +311,7 @@ def parse_catalog(
         try:
             rows.append(NumberedRow(line, text, adapter.validate_json(text)))
         except ValidationError as error:
-            for problem in error.errors():
-                location = ".".join(str(part) for part in problem["loc"])
-                problems.append(
-                    f"line {line}: {location}: {problem['msg']}" if location else f"line {line}: {problem['msg']}"
-                )
+            problems.extend(f"line {line}: {problem}" for problem in validation_problems(error))
     if problems:
         return Refused(tuple(problems))
     return import_rows(rows, file, declared, producer, recorded)

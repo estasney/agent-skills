@@ -33,6 +33,8 @@ from agent_skills_mcp.atlas.render import cite, describe
 from agent_skills_mcp.atlas.statements import comparison_key
 from agent_skills_mcp.atlas.submission import Accepted, Refused
 
+type Judgment = Annotated[UpheldJudgment | RejectedJudgment, Field(discriminator="outcome")]
+
 
 @dataclass(frozen=True)
 class Comparison:
@@ -42,6 +44,36 @@ class Comparison:
     """The verifier's claims whose statement no claim of the unit states. A rejection can name one as replacement."""
     to_judge: tuple[Claim, ...]
     """The unverified claims whose statement the verifier did not reproduce."""
+
+
+class UpheldJudgment(AtlasRecord):
+    """The source shows that the claim is correct."""
+
+    outcome: Literal["upheld"]
+    claim: ParsedClaimId
+    method: Literal[Method.stated, Method.implied] = Field(
+        description=(
+            "stated: the cited lines state the claim. "
+            "implied: the cited lines state it only together with other lines of the unit."
+        )
+    )
+
+
+class RejectedJudgment(AtlasRecord):
+    """The source does not show the claim."""
+
+    outcome: Literal["rejected"]
+    claim: ParsedClaimId
+    reason: Reason
+    replacement: ParsedClaimId | SkipJsonSchema[None] = Field(
+        default=None,
+        description="A claim that states the fact correctly, such as one of your new claims.",
+    )
+
+
+@dataclass(frozen=True)
+class Judged:
+    verdicts: tuple[Upheld | Rejected, ...]
 
 
 def held_statements(document_claims: Iterable[Found], text: str) -> set[str]:
@@ -138,39 +170,6 @@ def judging_line(claim: Claim) -> str:
             return f"{new_claim_line(claim)} | {cite(claim)}"
         case _:
             assert_never(claim.evidence)
-
-
-class UpheldJudgment(AtlasRecord):
-    """The source shows that the claim is correct."""
-
-    outcome: Literal["upheld"]
-    claim: ParsedClaimId
-    method: Literal[Method.stated, Method.implied] = Field(
-        description=(
-            "stated: the cited lines state the claim. "
-            "implied: the cited lines state it only together with other lines of the unit."
-        )
-    )
-
-
-class RejectedJudgment(AtlasRecord):
-    """The source does not show the claim."""
-
-    outcome: Literal["rejected"]
-    claim: ParsedClaimId
-    reason: Reason
-    replacement: ParsedClaimId | SkipJsonSchema[None] = Field(
-        default=None,
-        description="A claim that states the fact correctly, such as one of your new claims.",
-    )
-
-
-type Judgment = Annotated[UpheldJudgment | RejectedJudgment, Field(discriminator="outcome")]
-
-
-@dataclass(frozen=True)
-class Judged:
-    verdicts: tuple[Upheld | Rejected, ...]
 
 
 def replacement_problem(judgment: Judgment, candidates: AbstractSet[str], candidates_are: str) -> str | None:

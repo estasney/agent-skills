@@ -9,6 +9,32 @@ from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement
 
+type Evidence = Annotated[Passage | Report, Field(discriminator="kind")]
+type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
+type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
+
+
+class Method(StrEnum):
+    """How the producer of a verdict found the claim correct."""
+
+    reproduced = "reproduced"
+    """The verifier stated the same statement before it saw the claim."""
+    stated = "stated"
+    """The cited lines state the claim."""
+    implied = "implied"
+    """The cited lines state the claim only together with other lines of the unit."""
+
+
+class Reason(StrEnum):
+    """
+    not_stated: the unit does not say it. wrong_thing: the unit says it about another thing than the claim names.
+    wrong_detail: the things are right, but a direction, transformation, mode or value differs.
+    """
+
+    not_stated = "not_stated"
+    wrong_thing = "wrong_thing"
+    wrong_detail = "wrong_detail"
+
 
 class Passage(AtlasRecord):
     """Lines of text that a verifier can open again."""
@@ -35,9 +61,6 @@ class Report(AtlasRecord):
     content: Text = Field(description="What it reported, in its own words.")
 
 
-type Evidence = Annotated[Passage | Report, Field(discriminator="kind")]
-
-
 class Script(AtlasRecord):
     kind: Literal["script"]
     name: Text
@@ -54,19 +77,6 @@ class Person(AtlasRecord):
     name: Text
 
 
-type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
-
-
-def compute_claim_id(statement: AnyStatement, evidence: Passage | Report) -> ClaimId:
-    """Fields left at their default are not hashed, so a new optional field keeps every existing id."""
-    hashed = {
-        "statement": statement.model_dump(mode="json", exclude_defaults=True),
-        "evidence": evidence.model_dump(mode="json", exclude_defaults=True),
-    }
-    digest = hashlib.sha256(json.dumps(hashed, sort_keys=True).encode()).hexdigest()
-    return ClaimId(f"c-{digest[:16]}")
-
-
 class Claim(AtlasRecord):
     """One statement with its evidence. A claim is never edited: a verdict or a new claim follows it."""
 
@@ -80,8 +90,8 @@ class Claim(AtlasRecord):
     def record(
         cls,
         statement: AnyStatement,
-        evidence: Passage | Report,
-        producer: Script | Agent | Person,
+        evidence: Evidence,
+        producer: Producer,
         recorded: AwareDatetime,
     ) -> Self:
         return cls(
@@ -98,28 +108,6 @@ class Claim(AtlasRecord):
         if self.id != expected:
             raise ValueError(f"id must be {expected}, the hash of the statement and evidence")
         return self
-
-
-class Method(StrEnum):
-    """How the producer of a verdict found the claim correct."""
-
-    reproduced = "reproduced"
-    """The verifier stated the same statement before it saw the claim."""
-    stated = "stated"
-    """The cited lines state the claim."""
-    implied = "implied"
-    """The cited lines state the claim only together with other lines of the unit."""
-
-
-class Reason(StrEnum):
-    """
-    not_stated: the unit does not say it. wrong_thing: the unit says it about another thing than the claim names.
-    wrong_detail: the things are right, but a direction, transformation, mode or value differs.
-    """
-
-    not_stated = "not_stated"
-    wrong_thing = "wrong_thing"
-    wrong_detail = "wrong_detail"
 
 
 class Upheld(AtlasRecord):
@@ -145,9 +133,6 @@ class Rejected(AtlasRecord):
         return self
 
 
-type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
-
-
 class Reading(AtlasRecord):
     """
     The atlas saw a document at one revision. The script that plans or imports the document writes it. A claim
@@ -167,18 +152,34 @@ class Reading(AtlasRecord):
     )
 
 
+def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:
+    """Fields left at their default are not hashed, so a new optional field keeps every existing id."""
+    hashed = {
+        "statement": statement.model_dump(mode="json", exclude_defaults=True),
+        "evidence": evidence.model_dump(mode="json", exclude_defaults=True),
+    }
+    digest = hashlib.sha256(json.dumps(hashed, sort_keys=True).encode()).hexdigest()
+    return ClaimId(f"c-{digest[:16]}")
+
+
+def quote_occurs(quote: str, text: str) -> bool:
+    """
+    Each run of whitespace, line breaks included, counts as one space in the quote and in the text, so a quote
+    still occurs after its lines were indented or wrapped again.
+    """
+    return " ".join(quote.split()) in " ".join(text.split())
+
+
 def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
     """
-    The ids of the claims whose passage quote occurs in the text. Each run of whitespace, line breaks included,
-    counts as one space in the quote and in the text, as at the extraction boundary, so a quote still occurs after
-    its lines were indented or wrapped again. A report quotes no text, so a claim with a report is never among them.
+    The ids of the claims whose passage quote occurs in the text, as `quote_occurs` decides, the rule of the
+    extraction boundary. A report quotes no text, so a claim with a report is never among them.
     """
-    collapsed = " ".join(text.split())
     quoted: list[ClaimId] = []
     for claim in claims:
         match claim.evidence:
             case Passage(quote=quote):
-                if " ".join(quote.split()) in collapsed:
+                if quote_occurs(quote, text):
                     quoted.append(claim.id)
             case Report():
                 pass

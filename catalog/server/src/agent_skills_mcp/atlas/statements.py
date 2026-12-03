@@ -43,7 +43,120 @@ class SourceCopy:
     """
 
 
-OptionalCopy = Annotated[Text | SkipJsonSchema[None], SourceCopy()]
+OptionalText = Text | SkipJsonSchema[None]
+OptionalCopy = Annotated[OptionalText, SourceCopy()]
+type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
+type Declaration = (
+    SystemDeclaration
+    | CodebaseDeclaration
+    | DatasetDeclaration
+    | FieldDeclaration
+    | ProcessDeclaration
+    | ConceptDeclaration
+    | RuleDeclaration
+)
+type AnyStatement = (
+    Declaration
+    | Name
+    | Description
+    | Derivation
+    | Access
+    | Meaning
+    | ConceptRelation
+    | Relationship
+    | RuleScope
+    | Formula
+    | Gap
+)
+type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
+
+
+# Not a StrEnum, because a member named `join` would replace `str.join`.
+# The members are the OpenLineage transformation subtypes.
+class Transformation(Enum):
+    """
+    How the source takes part in the target. identity: the target is the source unchanged, a rename included.
+    transformation: computed from the source row by row. aggregation: computed from many rows of the source.
+    The others: the source only decides which rows or which value.
+    """
+
+    identity = "identity"
+    transformation = "transformation"
+    aggregation = "aggregation"
+    join = "join"
+    group_by = "group_by"
+    filter = "filter"
+    sort = "sort"
+    window = "window"
+    conditional = "conditional"
+
+    @property
+    def is_direct(self) -> bool:
+        """A direct input supplies the value. An indirect input only decides which rows or which value."""
+        return self in {Transformation.identity, Transformation.transformation, Transformation.aggregation}
+
+
+class AccessMode(StrEnum):
+    read = "read"
+    write = "write"
+
+
+# The members are the SKOS mapping relations.
+class Match(StrEnum):
+    """
+    How what the asset stores relates to the concept. exact: the same. narrower: part of what the concept
+    covers, such as a filtered copy. broader: more than the concept covers. related: linked, but none of these.
+    """
+
+    exact = "exact"
+    narrower = "narrower"
+    broader = "broader"
+    related = "related"
+
+
+class ConceptRelationKind(StrEnum):
+    """
+    narrower_than: each instance of the subject is an instance of the other. attribute_of: the subject is a
+    property of the other. related_to: linked, but none of these.
+    """
+
+    narrower_than = "narrower_than"
+    attribute_of = "attribute_of"
+    related_to = "related_to"
+
+
+class Cardinality(StrEnum):
+    one_to_one = "one_to_one"
+    one_to_many = "one_to_many"
+    many_to_one = "many_to_one"
+    many_to_many = "many_to_many"
+
+
+class RuleStatus(StrEnum):
+    """
+    required: a reader of the scope must apply the rule. holds: the data in the scope already meets the rule,
+    for example because the process that loads it applied the rule. A requirement from upstream ends there.
+    """
+
+    required = "required"
+    holds = "holds"
+
+
+class Missing(StrEnum):
+    derivation = "derivation"
+    access = "access"
+    meaning = "meaning"
+
+
+class Cause(StrEnum):
+    """
+    source_unavailable: the code or definition that would show it is not available. decided_at_run_time: the
+    source builds it while it runs. not_parsed: the source could not be parsed.
+    """
+
+    source_unavailable = "source_unavailable"
+    decided_at_run_time = "decided_at_run_time"
+    not_parsed = "not_parsed"
 
 
 class SystemDeclaration(AtlasRecord):
@@ -98,9 +211,7 @@ class RuleDeclaration(AtlasRecord):
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="What the source says the rule is and why, copied from it.")
-    expression: Text | SkipJsonSchema[None] = Field(
-        default=None, description="The condition as a query would write it."
-    )
+    expression: OptionalText = Field(default=None, description="The condition as a query would write it.")
 
 
 class Name(AtlasRecord):
@@ -117,31 +228,6 @@ class Description(AtlasRecord):
     kind: Literal["description"]
     subject: Ref
     text: Text = Field(description="Copied from the source.")
-
-
-# Not a StrEnum, because a member named `join` would replace `str.join`.
-# The members are the OpenLineage transformation subtypes.
-class Transformation(Enum):
-    """
-    How the source takes part in the target. identity: the target is the source unchanged, a rename included.
-    transformation: computed from the source row by row. aggregation: computed from many rows of the source.
-    The others: the source only decides which rows or which value.
-    """
-
-    identity = "identity"
-    transformation = "transformation"
-    aggregation = "aggregation"
-    join = "join"
-    group_by = "group_by"
-    filter = "filter"
-    sort = "sort"
-    window = "window"
-    conditional = "conditional"
-
-    @property
-    def is_direct(self) -> bool:
-        """A direct input supplies the value. An indirect input only decides which rows or which value."""
-        return self in {Transformation.identity, Transformation.transformation, Transformation.aggregation}
 
 
 class Derivation(AtlasRecord):
@@ -161,11 +247,6 @@ class Derivation(AtlasRecord):
         return self
 
 
-class AccessMode(StrEnum):
-    read = "read"
-    write = "write"
-
-
 class Access(AtlasRecord):
     """A process reads or writes a dataset or a field."""
 
@@ -173,19 +254,6 @@ class Access(AtlasRecord):
     process: ProcessRef
     asset: DataRef
     mode: AccessMode
-
-
-# The members are the SKOS mapping relations.
-class Match(StrEnum):
-    """
-    How what the asset stores relates to the concept. exact: the same. narrower: part of what the concept
-    covers, such as a filtered copy. broader: more than the concept covers. related: linked, but none of these.
-    """
-
-    exact = "exact"
-    narrower = "narrower"
-    broader = "broader"
-    related = "related"
 
 
 class Meaning(AtlasRecord):
@@ -198,7 +266,7 @@ class Meaning(AtlasRecord):
     asset: DataRef
     concept: ConceptRef
     match: Match
-    restriction: Text | SkipJsonSchema[None] = Field(
+    restriction: OptionalText = Field(
         default=None,
         description="For a narrower match: the condition that selects the part, as a query would write it.",
     )
@@ -208,17 +276,6 @@ class Meaning(AtlasRecord):
         if self.restriction is not None and self.match is not Match.narrower:
             raise ValueError("restriction needs match 'narrower'")
         return self
-
-
-class ConceptRelationKind(StrEnum):
-    """
-    narrower_than: each instance of the subject is an instance of the other. attribute_of: the subject is a
-    property of the other. related_to: linked, but none of these.
-    """
-
-    narrower_than = "narrower_than"
-    attribute_of = "attribute_of"
-    related_to = "related_to"
 
 
 class ConceptRelation(AtlasRecord):
@@ -234,13 +291,6 @@ class ConceptRelation(AtlasRecord):
         if self.subject == self.other:
             raise ValueError("subject and other must differ")
         return self
-
-
-class Cardinality(StrEnum):
-    one_to_one = "one_to_one"
-    one_to_many = "one_to_many"
-    many_to_one = "many_to_one"
-    many_to_many = "many_to_many"
 
 
 class Relationship(AtlasRecord):
@@ -260,16 +310,6 @@ class Relationship(AtlasRecord):
         return self
 
 
-class RuleStatus(StrEnum):
-    """
-    required: a reader of the scope must apply the rule. holds: the data in the scope already meets the rule,
-    for example because the process that loads it applied the rule. A requirement from upstream ends there.
-    """
-
-    required = "required"
-    holds = "holds"
-
-
 class RuleScope(AtlasRecord):
     """Where a rule applies: the scope, what the scope contains and what derives from the scope."""
 
@@ -277,7 +317,7 @@ class RuleScope(AtlasRecord):
     rule: RuleRef
     scope: ScopeRef
     status: RuleStatus
-    having_field: Text | SkipJsonSchema[None] = Field(
+    having_field: OptionalText = Field(
         default=None,
         description="For a system scope: the rule applies only to datasets that have a field of this name.",
     )
@@ -304,23 +344,6 @@ class Formula(AtlasRecord):
     inputs: tuple[FieldRef, ...] = Field(min_length=1, description="The fields that the expression reads.")
 
 
-class Missing(StrEnum):
-    derivation = "derivation"
-    access = "access"
-    meaning = "meaning"
-
-
-class Cause(StrEnum):
-    """
-    source_unavailable: the code or definition that would show it is not available. decided_at_run_time: the
-    source builds it while it runs. not_parsed: the source could not be parsed.
-    """
-
-    source_unavailable = "source_unavailable"
-    decided_at_run_time = "decided_at_run_time"
-    not_parsed = "not_parsed"
-
-
 class Gap(AtlasRecord):
     """The subject has a derivation, an access or a meaning that the unit does not show. Quote where it stops."""
 
@@ -328,31 +351,6 @@ class Gap(AtlasRecord):
     subject: SubjectRef
     missing: Missing
     cause: Cause
-
-
-type Declaration = (
-    SystemDeclaration
-    | CodebaseDeclaration
-    | DatasetDeclaration
-    | FieldDeclaration
-    | ProcessDeclaration
-    | ConceptDeclaration
-    | RuleDeclaration
-)
-type AnyStatement = (
-    Declaration
-    | Name
-    | Description
-    | Derivation
-    | Access
-    | Meaning
-    | ConceptRelation
-    | Relationship
-    | RuleScope
-    | Formula
-    | Gap
-)
-type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 
 
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
@@ -426,9 +424,6 @@ def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -
     batch = list(statements)
     known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
     return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
-
-
-type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 
 
 def comparison_key(statement: AnyStatement) -> str:
