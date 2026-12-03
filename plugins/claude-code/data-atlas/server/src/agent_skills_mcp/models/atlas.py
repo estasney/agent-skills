@@ -25,10 +25,7 @@ def parse_pattern(pattern: str) -> str:
 
 
 AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]
-AtlasDir = Annotated[
-    AbsolutePath,
-    Field(description="The atlas directory that atlas_locate returned."),
-]
+ProjectId = Annotated[str, Field(min_length=1, description="The project id that atlas_locate returned.")]
 GlobPattern = Annotated[str, AfterValidator(parse_pattern)]
 AgentName = Annotated[Slug, AfterValidator(parse_slug), Field(description="Your agent name, such as atlas-extractor.")]
 ModelName = Annotated[Text, Field(description="The model you run on, such as haiku.")]

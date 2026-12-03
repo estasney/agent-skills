@@ -1,7 +1,4 @@
-"""
-A project is the git repository that holds the working directory, or that directory outside git. Clones of one
-remote are one project.
-"""
+"""Project is git repo. Clones are one."""
 
 import hashlib
 import re

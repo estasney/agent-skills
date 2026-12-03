@@ -139,6 +139,7 @@ class Reading(Readable):
     project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"))
     document: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
+    producer_name: Mapped[str] = mapped_column(Text)
     recorded: Mapped[str] = mapped_column(Text)
 
 

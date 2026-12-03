@@ -8,7 +8,8 @@ import pytest
 
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Passage
-from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases
+from agent_skills_mcp.atlas.db import AtlasDatabase
+from agent_skills_mcp.atlas.index import add_documents
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -27,6 +28,7 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.units import SourceUnit, split_into_units
 from agent_skills_mcp.settings import AtlasSettings
+from tests.atlas_db import Atlases
 
 
 def start() -> datetime:
@@ -47,9 +49,13 @@ def ledger() -> Ledger:
 
 @pytest.fixture
 def database(tmp_path: Path) -> Generator[AtlasDatabase]:
-    """The database of an atlas directory, migrated to the head revision."""
-    with AtlasDatabases() as databases:
-        yield databases.open(tmp_path)
+    """Holds the script and its changed revision."""
+    with Atlases() as databases:
+        opened = databases.open(tmp_path)
+        with opened.writer.begin() as connection:
+            add_documents(connection, {script_document(): load_script()})
+            add_documents(connection, {script_document(): load_script().replace("insert", "merge")})
+        yield opened
 
 
 @contextmanager
@@ -72,8 +78,12 @@ def load_script() -> str:
     )
 
 
+def script_document() -> str:
+    return "codebase:dw/jobs/load_customers.sql"
+
+
 def script_units() -> tuple[SourceUnit, ...]:
-    return split_into_units("codebase:dw/jobs/load_customers.sql", load_script(), max_lines=7)
+    return split_into_units(script_document(), load_script(), max_lines=7)
 
 
 def planned(units: tuple[SourceUnit, ...]) -> list[PlannedUnit]:
@@ -153,11 +163,11 @@ def test_revision_follows_content() -> None:
     assert len(revisions) == 2
 
 
-def test_planning_is_idempotent(database: AtlasDatabase, tmp_path: Path) -> None:
+def test_planning_is_idempotent(database: AtlasDatabase) -> None:
     """
     Arrange: an empty ledger.
     Act: plan the script's units twice.
-    Assert: the second planning adds nothing, and git ignores the work directory.
+    Assert: the second planning adds nothing.
     """
     with transaction(database) as tasks:
         first = tasks.plan_extracts(planned(script_units()))
@@ -167,7 +177,6 @@ def test_planning_is_idempotent(database: AtlasDatabase, tmp_path: Path) -> None
 
     assert (first, second) == (2, 0)
     assert progress.counts == (TaskCount(TaskKind.extract, TaskState.pending, 2),)
-    assert (tmp_path / ".work" / ".gitignore").read_text(encoding="utf-8") == "*\n"
 
 
 def test_claim_gives_stored_unit(database: AtlasDatabase) -> None:
@@ -336,7 +345,7 @@ def test_two_connections_claim_different_tasks(database: AtlasDatabase, tmp_path
     lock = threading.Lock()
 
     def claim(worker: Agent) -> None:
-        with AtlasDatabases() as databases:
+        with Atlases() as databases:
             own = databases.open(tmp_path)
             barrier.wait()
             with transaction(own) as tasks:

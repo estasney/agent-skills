@@ -225,6 +225,7 @@ def add_readings(connection: Connection, project: str, readings: Iterable[Readin
                 project=project,
                 document=reading.document,
                 revision=reading.revision,
+                producer_name=reading.producer.name,
                 recorded=utc_text(reading.recorded),
             )
             .returning(orm.Reading.id)

@@ -48,6 +48,7 @@ def upgrade() -> None:
 
     with op.batch_alter_table("reading", schema=None) as batch_op:
         batch_op.add_column(sa.Column("project", sa.Text(), nullable=False))
+        batch_op.add_column(sa.Column("producer_name", sa.Text(), nullable=False))
         batch_op.create_foreign_key(
             batch_op.f("fk_reading_document_document"), "document", ["document", "revision"], ["document", "revision"]
         )
@@ -74,6 +75,7 @@ def downgrade() -> None:
     with op.batch_alter_table("reading", schema=None) as batch_op:
         batch_op.drop_constraint(batch_op.f("fk_reading_project_project"), type_="foreignkey")
         batch_op.drop_constraint(batch_op.f("fk_reading_document_document"), type_="foreignkey")
+        batch_op.drop_column("producer_name")
         batch_op.drop_column("project")
 
     with op.batch_alter_table("kept", schema=None) as batch_op:

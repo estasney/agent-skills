@@ -214,7 +214,7 @@ def upgrade(engine: Engine) -> None:
 
 
 class Atlas:
-    """The atlas database of one process, opened on first use."""
+    """Lazy atlas database."""
 
     def __init__(self, path: Path) -> None:
         self.path = path

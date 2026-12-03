@@ -15,7 +15,7 @@ An atlas holds claims about data. Each claim has a state and a citation. Answer 
 {{ arguments }}
 </optional_user_argument>
 
-First call `atlas_locate` with the absolute path of your working directory. Pass the directory that it returns as `atlas_dir` to every other atlas tool. If it says the atlas is new and empty, tell the user to build it with the atlas-build skill. The other tools only read.
+The lookup tools read the one atlas of every project and take no project. If a tool says the atlas has no claims, tell the user to build it with the atlas-build skill. The tools only read.
 
 ## Claim states
 

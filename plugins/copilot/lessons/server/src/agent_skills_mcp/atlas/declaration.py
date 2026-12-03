@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, Field
 
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report
+from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     CodebaseDeclaration,
     ConceptDeclaration,
@@ -51,3 +52,7 @@ def accept_declarations(
     if missing:
         return Refused(tuple(f"{key} is not declared: add its declaration to the statements" for key in missing))
     return Accepted(tuple(Claim.record(statement, report, producer, recorded) for statement in statements))
+
+
+def declared_codebases(statements: Sequence[ControlledStatement]) -> list[str]:
+    return [key_of(statement.ref) for statement in statements if isinstance(statement, CodebaseDeclaration)]

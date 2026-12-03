@@ -1,5 +1,5 @@
 """
-The lookup tools of an atlas. Each tool syncs the index, reads it and returns short lines of text.
+The lookup tools of an atlas. Each tool reads the atlas and returns short lines of text.
 
 An agent that reads these results pays for each token, so a result has one line per claim or row, and a
 result that is longer than its bound is cut with a line that says how to ask a narrower question.
@@ -419,7 +419,7 @@ def filled_atlas(atlas: Atlas) -> AtlasDatabase | ToolResult:
 
 
 def look_up(atlas: Atlas, read: Callable[[Connection], ToolResult]) -> ToolResult:
-    """`read` sees one state and blocks no writer."""
+    """Snapshot read."""
     match filled_atlas(atlas):
         case ToolResult() as refusal:
             return refusal

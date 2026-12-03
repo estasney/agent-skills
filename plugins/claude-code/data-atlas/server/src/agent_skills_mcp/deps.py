@@ -6,25 +6,25 @@ from fastmcp.dependencies import Depends
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.lifespan import Lifespan, lifespan
 
-from agent_skills_mcp.atlas.db import AtlasDatabases
+from agent_skills_mcp.atlas.db import Atlas
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings
 
 
-def server_lifespan(settings: ServerSettings, store: HandoffStore, atlas_databases: AtlasDatabases | None) -> Lifespan:
-    """`atlas_databases` is None when the atlas tools are off. The lifespan disposes its engines at the end."""
+def server_lifespan(settings: ServerSettings, store: HandoffStore, atlas: Atlas | None) -> Lifespan:
+    """`atlas` is None when the atlas tools are off."""
 
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:
         context: dict[str, object] = {"server_settings": settings, "handoff_store": store}
-        match atlas_databases:
+        match atlas:
             case None:
                 yield context
-            case AtlasDatabases():
-                with atlas_databases:
-                    yield {**context, "atlas_databases": atlas_databases}
+            case Atlas():
+                with atlas:
+                    yield {**context, "atlas": atlas}
             case _:
-                assert_never(atlas_databases)
+                assert_never(atlas)
 
     return run
 
@@ -40,11 +40,11 @@ def borrow_server_settings() -> Generator[ServerSettings]:
 
 
 @contextmanager
-def borrow_atlas_databases() -> Generator[AtlasDatabases]:
-    """Provides the server's registry to a tool without closing it when the call ends."""
-    yield get_context().lifespan_context["atlas_databases"]
+def borrow_atlas() -> Generator[Atlas]:
+    """Not closed when the call ends."""
+    yield get_context().lifespan_context["atlas"]
 
 
 GetStoreDep = Depends(borrow_handoff_store)
 GetServerSettingsDep = Depends(borrow_server_settings)
-GetAtlasDatabasesDep = Depends(borrow_atlas_databases)
+GetAtlasDep = Depends(borrow_atlas)

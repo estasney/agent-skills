@@ -327,7 +327,7 @@ def extract_task_holding(cited: CitedLines) -> Select[int]:
     )
 
 
-def extract_units_of(document: str, revision: str) -> Select[str, str, int, int, str]:
+def build_extract_units_select(document: str, revision: str) -> Select[str, str, int, int, str]:
     """Extract units by line."""
     return (
         select(orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.last_line, orm.Document.text)
@@ -489,7 +489,7 @@ class LedgerTransaction:
 
     def extract_units(self, document: str, revision: str) -> tuple[SourceUnit, ...]:
         """Extract units of one revision."""
-        return tuple(unit_of(*row) for row in self.connection.execute(extract_units_of(document, revision)))
+        return tuple(unit_of(*row) for row in self.connection.execute(build_extract_units_select(document, revision)))
 
     def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
         """Never review own extract."""

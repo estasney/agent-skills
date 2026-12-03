@@ -32,7 +32,11 @@ class HandoffStore:
             )
             for path in paths
             if is_handoff_name(path.stem)
-            and (needle is None or needle in path.stem.casefold() or needle in path.read_text(encoding="utf-8").casefold())
+            and (
+                needle is None
+                or needle in path.stem.casefold()
+                or needle in path.read_text(encoding="utf-8").casefold()
+            )
         ]
 
     def save_handoff(self, project: ProjectName, slug: Slug, content: str, now: datetime | None = None) -> Path:

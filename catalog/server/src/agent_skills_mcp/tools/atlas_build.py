@@ -210,7 +210,6 @@ def refuse_arguments(
         project = TypeAdapter(ProjectId).validate_python(arguments.get("project"))
         lease = TypeAdapter(LeaseId).validate_python(arguments.get("task_id"))
     except PydanticValidationError:
-        # The problems already name the bad project or task_id, or the tool takes no task.
         return refused(problems, limit)
     match opened_service(project, atlas, settings.atlas):
         case ToolResult() as refusal:

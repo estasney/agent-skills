@@ -95,9 +95,8 @@ class ServerSettings(BaseSettings):
         return self.data_dir / "settings.yaml"
 
     @property
-    def atlases_dir(self) -> Path:
-        """Holds one atlas directory for each project."""
-        return self.data_dir / "atlases"
+    def atlas_path(self) -> Path:
+        return self.data_dir / "atlas.sqlite"
 
 
 def load_user_settings(path: Path) -> UserSettings:

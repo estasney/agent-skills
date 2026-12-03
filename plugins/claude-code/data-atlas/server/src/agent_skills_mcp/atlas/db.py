@@ -1,4 +1,4 @@
-"""Atlas database. Safe across processes."""
+"""Atlas database, one for every project. Safe across processes."""
 
 # For driver-only settings that SQLAlchemy does not cover.
 import errno
@@ -73,7 +73,7 @@ def create_in_wal_mode(path: Path) -> None:
             case errno.EPERM | errno.EOPNOTSUPP | errno.ENOTSUP:
                 raise OSError(
                     error.errno,
-                    f"The atlas directory needs a file system with hard links: the database is made as {draft.name} "
+                    f"The data directory needs a file system with hard links: the database is made as {draft.name} "
                     f"and then linked to {path.name}, and the file system refused the link ({error.strerror})",
                     str(path.parent),
                 ) from error
@@ -213,49 +213,39 @@ def upgrade(engine: Engine) -> None:
         command.upgrade(config, "head")
 
 
-def work_directory(root: Path) -> Path:
-    """Git-ignored local state."""
-    work = root / ".work"
-    work.mkdir(exist_ok=True)
-    ignore = work / ".gitignore"
-    if not ignore.exists():
-        ignore.write_text("*\n", encoding="utf-8")
-    return work
+class Atlas:
+    """Lazy atlas database."""
 
-
-class AtlasDatabases:
-    """Databases of one process."""
-
-    def __init__(self) -> None:
+    def __init__(self, path: Path) -> None:
+        self.path = path
         self.lock = Lock()
-        self.opened: dict[Path, AtlasDatabase] = {}
+        self.opened: AtlasDatabase | None = None
 
     def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> None:
         with self.lock:
-            for database in self.opened.values():
-                database.writer.dispose()
-                database.reader.dispose()
-            self.opened.clear()
+            if self.opened is not None:
+                self.opened.writer.dispose()
+                self.opened.reader.dispose()
+                self.opened = None
 
-    def open(self, atlas_dir: Path) -> AtlasDatabase:
+    def open(self) -> AtlasDatabase:
         """Create if missing. Migrate if behind."""
-        key = atlas_dir.resolve()
         with self.lock:
-            if key not in self.opened:
-                path = work_directory(key) / "atlas.sqlite"
-                create_in_wal_mode(path)
-                remove_leftover_drafts(path)
-                writer = writer_engine(path)
+            if self.opened is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                create_in_wal_mode(self.path)
+                remove_leftover_drafts(self.path)
+                writer = writer_engine(self.path)
                 with ExitStack() as on_failure:
                     on_failure.callback(writer.dispose)
-                    stored = stored_schema(path)
+                    stored = stored_schema(self.path)
                     if not stored.at_head:
                         upgrade(writer)
-                        stored = stored_schema(path)
+                        stored = stored_schema(self.path)
                     on_failure.pop_all()
                 unreadable = stored.names - {table.name for table in index_tables()}
-                self.opened[key] = AtlasDatabase(writer=writer, reader=build_reader_engine(path, unreadable))
-            return self.opened[key]
+                self.opened = AtlasDatabase(writer=writer, reader=build_reader_engine(self.path, unreadable))
+            return self.opened

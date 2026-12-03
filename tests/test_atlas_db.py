@@ -14,7 +14,8 @@ from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription
-from agent_skills_mcp.atlas.db import AtlasDatabases, time_bound
+from agent_skills_mcp.atlas.db import time_bound
+from tests.atlas_db import Atlases
 
 
 def atlas_dir(tmp_path: Path) -> Path:
@@ -28,18 +29,17 @@ def test_fresh_database_matches_metadata(tmp_path: Path) -> None:
     """
     Arrange: an atlas directory without a work directory.
     Act: open its database.
-    Assert: the schema at the head migration equals the metadata, the view exists, and git ignores the work directory.
+    Assert: the schema at the head migration equals the metadata, and the view exists.
     """
     root = atlas_dir(tmp_path)
 
-    with AtlasDatabases() as databases, databases.open(root).writer.begin() as connection:
+    with Atlases() as databases, databases.open(root).writer.begin() as connection:
         differences = compare_metadata(MigrationContext.configure(connection), orm.Base.metadata)
         view_rows = connection.execute(select(orm.rule_in_scope)).all()
 
     assert differences == []
     assert view_rows == []
-    assert (root / ".work" / ".gitignore").read_text(encoding="utf-8") == "*\n"
-    assert (root / ".work" / "atlas.sqlite").is_file()
+    assert (root / "atlas.sqlite").is_file()
 
 
 def test_view_applies_scope_on_system_to_datasets_with_field(tmp_path: Path) -> None:
@@ -57,12 +57,13 @@ def test_view_applies_scope_on_system_to_datasets_with_field(tmp_path: Path) -> 
         ("field:crm/region/name", "field", "dataset:crm/region", "name"),
     ]
 
-    with AtlasDatabases() as databases, databases.open(atlas_dir(tmp_path)).writer.begin() as connection:
+    with Atlases() as databases, databases.open(atlas_dir(tmp_path)).writer.begin() as connection:
         connection.execute(
             insert(orm.Claim),
             [
                 {
                     "id": "c1",
+                    "project": "shop-0000",
                     "kind": "rule_scope",
                     "state": "unverified",
                     "producer_kind": "agent",
@@ -103,27 +104,26 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
     is open.
     """
     root = atlas_dir(tmp_path)
-    recorded = "2026-12-01T09:00:00.000000+00:00"
     entered = threading.Event()
 
-    with AtlasDatabases() as first, AtlasDatabases() as second:
+    with Atlases() as first, Atlases() as second:
         other = second.open(root)
 
         def write() -> None:
             with other.writer.begin() as connection:
                 entered.set()
-                connection.execute(insert(orm.Reading).values(document="b", revision="r1", recorded=recorded))
+                connection.execute(insert(orm.Document).values(document="b", revision="r1", text=""))
 
         with first.open(root).writer.begin() as connection:
-            connection.execute(insert(orm.Reading).values(document="a", revision="r1", recorded=recorded))
+            connection.execute(insert(orm.Document).values(document="a", revision="r1", text=""))
             thread = threading.Thread(target=write)
             thread.start()
             entered_while_held = entered.wait(0.5)
             with other.reader.connect() as reader:
-                read_while_held = reader.execute(select(func.count()).select_from(orm.Reading)).scalar_one()
+                read_while_held = reader.execute(select(func.count()).select_from(orm.Document)).scalar_one()
         thread.join()
         with other.reader.connect() as reader:
-            documents = reader.execute(select(orm.Reading.document).order_by(orm.Reading.document)).scalars()
+            documents = reader.execute(select(orm.Document.document).order_by(orm.Document.document)).scalars()
             stored = list(documents)
 
     assert entered_while_held is False
@@ -136,7 +136,7 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
     "sql",
     [
         pytest.param(
-            "insert into reading (document, revision, recorded) select document, revision, recorded from reading",
+            "insert into document (document, revision, text) select document, revision, text from document",
             id="insert",
         ),
         pytest.param("pragma query_only = off", id="pragma"),
@@ -153,7 +153,7 @@ def test_reader_refuses_statements_other_than_reads_of_the_index(tmp_path: Path,
     Assert: the database refuses each of them.
     """
     with (
-        AtlasDatabases() as databases,
+        Atlases() as databases,
         databases.open(atlas_dir(tmp_path)).reader.connect() as reader,
         pytest.raises(DatabaseError, match=r"not authorized|prohibited"),
     ):
@@ -177,7 +177,7 @@ def test_reader_creates_no_file(tmp_path: Path, sql: str) -> None:
     """
     target = tmp_path / "copy.db"
 
-    with AtlasDatabases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
+    with Atlases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
         reader.execute(text("commit"))
         with pytest.raises(DatabaseError, match=r"not authorized|authorization denied"):
             reader.execute(text(sql), {"target": str(target)})
@@ -194,7 +194,7 @@ def test_reader_refuses_a_value_longer_than_its_length_limit(tmp_path: Path) -> 
     """
     sql = "select length(zeroblob(20000000))"
 
-    with AtlasDatabases() as databases:
+    with Atlases() as databases:
         database = databases.open(atlas_dir(tmp_path))
         with database.writer.begin() as writer:
             built = writer.execute(text(sql)).scalar_one()
@@ -208,7 +208,7 @@ def test_file_system_without_hard_links_is_named(tmp_path: Path, monkeypatch: py
     """
     Arrange: a file system that refuses each hard link, as some network and FAT file systems do.
     Act: open a new atlas.
-    Assert: the error says that the atlas directory needs a file system with hard links, and no draft is left.
+    Assert: the error says that the data directory needs a file system with hard links, and no draft is left.
     """
     root = atlas_dir(tmp_path)
 
@@ -217,51 +217,48 @@ def test_file_system_without_hard_links_is_named(tmp_path: Path, monkeypatch: py
 
     monkeypatch.setattr(Path, "hardlink_to", refuse_link)
 
-    with AtlasDatabases() as databases, pytest.raises(PermissionError, match="needs a file system with hard links"):
+    with Atlases() as databases, pytest.raises(PermissionError, match="needs a file system with hard links"):
         databases.open(root)
 
-    assert sorted(path.name for path in (root / ".work").iterdir()) == [".gitignore"]
+    assert sorted(path.name for path in root.iterdir()) == []
 
 
 def test_open_removes_drafts_that_a_crash_left(tmp_path: Path) -> None:
     """
-    Arrange: a work directory with a draft database and its WAL file, as a crash leaves them, and another file
+    Arrange: a directory with a draft database and its WAL file, as a crash leaves them, and another file
     whose name starts with the database's name.
     Act: open the atlas.
     Assert: the draft and its WAL file are gone, and the other file stays.
     """
-    root = atlas_dir(tmp_path)
-    work = root / ".work"
-    work.mkdir()
+    work = atlas_dir(tmp_path)
     draft = f"atlas.sqlite.{'0123456789abcdef' * 2}"
     for name in (draft, f"{draft}-wal", "atlas.sqlite.notes"):
         (work / name).write_bytes(b"left")
 
-    with AtlasDatabases() as databases:
-        databases.open(root)
+    with Atlases() as databases:
+        databases.open(work)
 
-    assert sorted(path.name for path in work.iterdir()) == [".gitignore", "atlas.sqlite", "atlas.sqlite.notes"]
+    assert sorted(path.name for path in work.iterdir()) == ["atlas.sqlite", "atlas.sqlite.notes"]
 
 
 def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Path) -> None:
     """
-    Arrange: an atlas database with two readings of one document.
-    Act: on the reader, join the readings to a recursive common table expression of three numbers and count them.
+    Arrange: an atlas database with two revisions of one document.
+    Act: on the reader, join the revisions to a recursive common table expression of three numbers and count them.
     Assert: the count is the product of the two row counts.
     """
     sql = """
         with recursive n (x) as (select 1 union all select x + 1 from n where x < 3)
-        select count(*) from n join reading on reading.document = :document
+        select count(*) from n join document on document.document = :document
     """
     root = atlas_dir(tmp_path)
-    recorded = "2026-12-01T09:00:00.000000+00:00"
 
-    with AtlasDatabases() as databases:
+    with Atlases() as databases:
         database = databases.open(root)
         with database.writer.begin() as connection:
             connection.execute(
-                insert(orm.Reading),
-                [{"document": "a", "revision": revision, "recorded": recorded} for revision in ("r1", "r2")],
+                insert(orm.Document),
+                [{"document": "a", "revision": revision, "text": ""} for revision in ("r1", "r2")],
             )
         with database.reader.connect() as reader:
             count = reader.execute(text(sql), {"document": "a"}).scalar_one()
@@ -277,7 +274,7 @@ def test_statement_that_runs_past_the_bound_is_interrupted(tmp_path: Path) -> No
     """
     sql = "with recursive c (x) as (select 1 union all select x + 1 from c) select count(*) from c"
 
-    with AtlasDatabases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
+    with Atlases() as databases, databases.open(atlas_dir(tmp_path)).reader.connect() as reader:
         started = monotonic()
         with pytest.raises(TimeoutError), time_bound(reader, timedelta(milliseconds=100)):
             reader.execute(text(sql)).scalar_one()
@@ -293,10 +290,8 @@ def test_failed_migration_disposes_its_engine(tmp_path: Path) -> None:
     Assert: the migration fails, and every connection that the engine opened is closed again.
     """
     root = atlas_dir(tmp_path)
-    work = root / ".work"
-    work.mkdir()
-    with AtlasDatabases() as databases:
-        engine = create_engine(URL.create("sqlite", database=str(work / "atlas.sqlite")))
+    with Atlases() as databases:
+        engine = create_engine(URL.create("sqlite", database=str(root / "atlas.sqlite")))
         with engine.begin() as connection:
             connection.execute(text("create table claim (id text)"))
         engine.dispose()
@@ -337,7 +332,7 @@ def test_processes_that_open_a_new_atlas_together_all_open_it(tmp_path: Path) ->
 
         def open_once(position: int) -> str:
             start.wait()
-            with AtlasDatabases() as databases, databases.open(root).writer.begin() as connection:
+            with Atlases() as databases, databases.open(root).writer.begin() as connection:
                 return connection.execute(text("pragma journal_mode")).scalar_one()
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -356,26 +351,29 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
     """
     root = atlas_dir(tmp_path)
 
-    with AtlasDatabases() as databases:
+    with Atlases() as databases:
         first = databases.open(root)
-        again = databases.open(root / ".work" / "..")
+        again = databases.open(root / "sub" / "..")
         with again.writer.begin() as connection:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0001"
+    assert version == "0002"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
     """
-    Arrange: a task with its unit lines and no problems, written through one registry.
+    Arrange: a task with no problems, written through one registry.
     Act: read it through a second registry on the same directory.
-    Assert: the lines come back as a list, the missing problems are SQL null, and a lease gets the next id.
+    Assert: the missing problems are SQL null, and a lease gets the next id.
     """
     root = atlas_dir(tmp_path)
 
-    with AtlasDatabases() as first, AtlasDatabases() as second:
+    with Atlases() as first, Atlases() as second:
         with first.open(root).writer.begin() as connection:
+            connection.execute(
+                insert(orm.Document).values(document="codebase:dw/jobs/load.sql", revision="r1", text="")
+            )
             task_id = connection.execute(
                 insert(orm.Task)
                 .values(
@@ -384,7 +382,6 @@ def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
                     revision="r1",
                     first_line=1,
                     last_line=2,
-                    lines=["select 1", "from dual"],
                     about="codebase:dw",
                     state="pending",
                     problems=None,
@@ -393,26 +390,26 @@ def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
             ).scalar_one()
             lease_id = connection.execute(insert(orm.Lease).values(task=task_id).returning(orm.Lease.id)).scalar_one()
         with second.open(root).writer.begin() as connection:
-            lines, attempts = connection.execute(select(orm.Task.lines, orm.Task.attempts)).one()
+            attempts = connection.execute(select(orm.Task.attempts)).scalar_one()
             without_problems = connection.execute(
                 select(func.count()).select_from(orm.Task).where(orm.Task.problems.is_(None))
             ).scalar_one()
 
     assert (task_id, lease_id) == (1, 1)
-    assert (lines, attempts) == (["select 1", "from dual"], 0)
+    assert attempts == 0
     assert without_problems == 1
 
 
-def test_derived_tables_hold_index_and_offsets() -> None:
+def test_readable_tables_hold_records_and_index() -> None:
     """
     Arrange: the metadata.
-    Act: list the derived tables.
-    Assert: they hold the index and the offsets but not the ledger, and claim comes before the tables that
+    Act: list the readable tables.
+    Assert: they hold the records and the index but not the ledger, and claim comes before the tables that
     refer to it.
     """
-    names = [table.name for table in orm.derived_tables()]
+    names = [table.name for table in orm.readable_tables()]
 
-    assert {"claim", "mention", "verdict", "thing", "rule_scope", "source_file"} <= set(names)
+    assert {"project", "document", "claim", "mention", "verdict", "thing", "rule_scope"} <= set(names)
     assert {"task", "lease", "source_match"}.isdisjoint(names)
     assert names.index("claim") < names.index("mention")
 
@@ -444,7 +441,7 @@ def test_writer_connections_check_foreign_keys_and_wait_for_the_lock(tmp_path: P
     read: list[tuple[object, ...]] = []
     refused: list[str] = []
 
-    with AtlasDatabases() as databases:
+    with Atlases() as databases:
         writer = databases.open(atlas_dir(tmp_path)).writer
         with writer.connect() as first, writer.connect() as second:
             drivers = {id(first.connection.driver_connection), id(second.connection.driver_connection)}

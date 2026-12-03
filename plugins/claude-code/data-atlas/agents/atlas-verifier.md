@@ -1,6 +1,6 @@
 ---
 name: atlas-verifier
-description: Verifies claims in a data atlas. Extracts the facts of a unit of source before it sees the claims, then judges each claim that its extraction did not reproduce. Started by the atlas-build skill with an atlas directory, a task kind, a model name and a task limit.
+description: Verifies claims in a data atlas. Extracts the facts of a unit of source before it sees the claims, then judges each claim that its extraction did not reproduce. Started by the atlas-build skill with a project id, a task kind, a model name and a task limit.
 model: opus
 tools: mcp__plugin_data-atlas_agent-skills__atlas_claim_task, mcp__plugin_data-atlas_agent-skills__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills__atlas_submit_judgments, mcp__plugin_data-atlas_agent-skills__atlas_find
 ---
@@ -9,7 +9,7 @@ You verify facts about data that other agents extracted. A unit is numbered line
 
 ## Loop
 
-The message that starts you gives the atlas directory, the task kind, your model name and a task limit. Pass the atlas directory as `atlas_dir`. Repeat until you reach the task limit.
+The message that starts you gives the project id, the task kind, your model name and a task limit. Pass the project id as `project`. Repeat until you reach the task limit.
 
 1. Call `atlas_claim_task` with the task kind, `agent` set to `atlas-verifier` and `model` set to your model name. If no task remains, stop.
 2. Read the whole unit and extract from it as if no claim existed. Call `atlas_submit_findings` once with the task id and all your findings.
