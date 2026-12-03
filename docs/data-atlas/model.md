@@ -63,7 +63,15 @@ A thing has a typed reference. The reference shows its container.
     3. Rules in force: the rules that reach a thing from itself, its containers and its sources. The nearest scope decides. A rule is required if any path delivers it unsatisfied.
     4. Things found by part of a name.
 
-## 7. Use cases
+## 7. Handoffs between models
+1. Each handoff from one model to another is an interface with a type. The receiving side parses the text, and a return that does not parse is refused whole.
+2. An extracting agent returns an extraction: findings, each with one statement, a line range and a quote.
+3. The ledger supplies the unit of source, so an agent cannot cite another document.
+4. A return becomes claims only if it parses, each quote is in its cited lines, and each thing it mentions is declared.
+5. An extracting agent cannot declare a system, a codebase or a concept. The user names systems and codebases, and a controlled step declares concepts.
+6. A refusal lists each problem, so the agent can correct the return.
+
+## 8. Use cases
 | Question | Statements that answer it |
 |---|---|
 | Which columns do the codebases need? | Access by processes whose home is a codebase, then Derivation upstream of those fields. |
@@ -75,7 +83,7 @@ A thing has a typed reference. The reference shows its container.
 | Which columns hold the same data under different names? | Meaning from each field to one concept. A narrower match holds the condition for a subset. |
 | Which filters must a query apply? | Rule scope with status required, on the dataset, its system, or anything it is derived from. A scope with status holds ends the requirement downstream. |
 
-## 8. Concerns
+## 9. Concerns
 1. Knowledge that fits no statement type is not stored. A person must extend the model for it.
 2. Concepts are things that agents refer to. If each agent declares its own concepts, the same idea gets several keys. Concept declarations therefore need a controlled step.
 3. A wrong Meaning creates false duplicates.
