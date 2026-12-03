@@ -1,4 +1,4 @@
-"""Boundary check result: accept whole, or refuse with every problem."""
+"""Boundary result. All or nothing."""
 
 from dataclasses import dataclass
 
@@ -20,7 +20,7 @@ class Refused:
 
 
 def validation_problems(error: ValidationError) -> tuple[str, ...]:
-    """One line per error: location, then problem."""
+    """One line per error."""
     return tuple(
         f"{location}: {problem['msg']}"
         if (location := ".".join(str(part) for part in problem["loc"]))

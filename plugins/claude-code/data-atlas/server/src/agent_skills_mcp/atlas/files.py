@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.claims import Claim, Reading, Rejected, Upheld, Verd
 
 
 def cut_partial_line(file: BinaryIO) -> None:
-    """Cut a partial last line. Reads backwards in blocks."""
+    """Cut bytes after last newline."""
     end = file.seek(0, os.SEEK_END)
     kept = end
     while kept > 0:
@@ -34,7 +34,7 @@ def append_records(path: Path, records: Iterable[BaseModel]) -> None:
 
 
 def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter: TypeAdapter[R]) -> list[R]:
-    """`first_number`: line number of the first line, for errors."""
+    """Parse record lines."""
     records: list[R] = []
     for number, line in enumerate(lines, start=first_number):
         try:
@@ -46,7 +46,7 @@ def parse_lines[R](path: Path, lines: Iterable[str], first_number: int, adapter:
 
 @dataclass(frozen=True)
 class RecordFolder[R: BaseModel]:
-    """One record kind, one file per writer."""
+    """File per writer."""
 
     directory: Path
     adapter: TypeAdapter[R]

@@ -1,4 +1,4 @@
-"""Units: numbered lines of a document revision."""
+"""Units of a document."""
 
 import hashlib
 from dataclasses import dataclass
@@ -16,7 +16,7 @@ class Window:
 
 @dataclass(frozen=True)
 class SourceUnit:
-    """Lines given to one agent."""
+    """Lines given to an agent."""
 
     document: str
     revision: str
@@ -40,12 +40,12 @@ class SourceUnit:
 
 
 def document_revision(text: str) -> str:
-    """Hash of the text. Gone documents hash the empty text."""
+    """Text hash."""
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def numbered_lines(text: str) -> list[str]:
-    """Split at line feeds, drop CR."""
+    """LF only. Strip CR."""
     lines = text.split("\n")
     if lines[-1] == "":
         lines.pop()
@@ -53,7 +53,7 @@ def numbered_lines(text: str) -> list[str]:
 
 
 def window_end(lines: list[str], start: int, max_lines: int) -> int:
-    """End of the window from `start`, at the last blank line in its second half."""
+    """Prefer blank line."""
     hard_end = min(start + max_lines, len(lines))
     if hard_end == len(lines):
         return hard_end

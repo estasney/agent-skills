@@ -1,4 +1,4 @@
-"""Claim row writes and the stored time text."""
+"""Claim row writes."""
 
 from datetime import UTC, datetime
 from typing import assert_never
@@ -25,7 +25,7 @@ from agent_skills_mcp.atlas.statements import (
 
 
 def utc_text(moment: datetime) -> str:
-    """UTC text with every digit, so it sorts in time order."""
+    """Sortable UTC text."""
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
@@ -58,7 +58,7 @@ def build_claim_insert(claim: Claim) -> Insert:
 
 
 def statement_inserts(claim: Claim) -> list[Insert]:
-    """Statement rows of the claim. Declared things keep their row."""
+    """Existing thing kept."""
     statement = claim.statement
     match statement:
         case Declaration():

@@ -1,4 +1,4 @@
-"""Recursive lineage walks over the index."""
+"""Recursive walks."""
 
 import json
 from collections.abc import Sequence
@@ -11,14 +11,14 @@ from agent_skills_mcp.atlas import orm
 
 @dataclass(frozen=True)
 class RuleWalk:
-    """Steps from a thing to whatever rules can reach it from."""
+    """Rule walk steps."""
 
     containers: Select[str, str | None]
     sources: Select[str, str]
 
 
 def walk_from(keys: Sequence[str]) -> CTE:
-    """Walk start: keys via `json_each` on one bound list."""
+    """Keys via json_each."""
     entry = func.json_each(json.dumps(list(keys))).table_valued("value")
     return select(entry.c.value.label("key")).cte("reached", recursive=True)
 
@@ -35,7 +35,7 @@ def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[
 
 
 def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
-    """Derivations upstream. A field also follows its dataset."""
+    """Upstream derivations."""
     start = walk_from(keys)
     reached = start.union(
         select(orm.Thing.container)
@@ -48,7 +48,7 @@ def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
 
 
 def downstream_select(keys: Sequence[str]) -> Select[str, str | None]:
-    """Derivations downstream. A dataset includes its fields."""
+    """Downstream derivations."""
     start = walk_from(keys)
     reached = start.union(
         select(orm.Thing.key)
@@ -92,7 +92,7 @@ def rule_walk(key: str, ignored_document: str | None) -> RuleWalk:
 
 
 def rule_scopes_select(scopes: Sequence[str], ignored_document: str | None) -> Select[str, str, str, str | None]:
-    """Rule scopes on `scopes`, with claim record and state."""
+    """Scopes of rules."""
     view = orm.rule_in_scope
     return (
         select(view.c.rule, view.c.scope, orm.Claim.record, orm.Claim.state)

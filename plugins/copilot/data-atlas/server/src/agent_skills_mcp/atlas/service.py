@@ -1,4 +1,4 @@
-"""Imperative shell of one atlas directory. One immediate transaction per operation, after a sync."""
+"""Atlas I/O."""
 
 import shutil
 from collections.abc import Generator, Iterable, Mapping, Sequence
@@ -108,7 +108,7 @@ from agent_skills_mcp.settings import AtlasSettings
 
 @dataclass(frozen=True)
 class CatalogImported:
-    """`claims` counts new claims. `gone` counts definition files no longer present."""
+    """Catalog import counts."""
 
     claims: int
     definitions: int
@@ -118,7 +118,7 @@ class CatalogImported:
 
 @dataclass(frozen=True)
 class SourcesAdded:
-    """`gone` counts earlier matches that are no longer text."""
+    """Source add counts."""
 
     files: int
     not_text: int
@@ -128,7 +128,7 @@ class SourcesAdded:
 
 @dataclass(frozen=True)
 class DatasetsAdded:
-    """`gone` counts earlier renderings no longer declared."""
+    """Dataset add counts."""
 
     datasets: int
     gone: int
@@ -143,7 +143,7 @@ class AtlasProgress:
 
 @dataclass(frozen=True)
 class Assignment:
-    """A claimed task and the declared things its findings may mention. `left_out` counts keys cut by the bound."""
+    """A claimed task and its known things."""
 
     task: ClaimedTask
     declared: tuple[str, ...]
@@ -153,7 +153,7 @@ class Assignment:
 
 @dataclass(frozen=True)
 class WrongTask:
-    """No task has the lease, or its stage refuses this submission."""
+    """No task or wrong stage."""
 
     lease: LeaseId
     task: Task | None
@@ -196,7 +196,7 @@ def text_of_file(path: Path) -> str | None:
 
 
 def files_below(root: Path, pattern: str) -> list[Path]:
-    """Files matching the pattern below the root, links followed."""
+    """Follows symlinks."""
     resolved_root = root.resolve()
     return sorted(
         path for path in root.glob(pattern) if path.is_file() and path.resolve().is_relative_to(resolved_root)
@@ -206,7 +206,7 @@ def files_below(root: Path, pattern: str) -> list[Path]:
 def readings_of(
     index: Connection, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
 ) -> list[Reading]:
-    """One reading per changed document, with its held claims."""
+    """Readings of changed documents."""
     return [
         reading_of(document, text, claims_of_document(index, document), producer, recorded)
         for document, text in changed.items()
@@ -216,7 +216,7 @@ def readings_of(
 def readings_with_tasks(
     index: Connection, tasks: LedgerTransaction, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
 ) -> list[Reading]:
-    """`readings_of`, and supersede tasks of other revisions."""
+    """Supersede old tasks."""
     readings = readings_of(index, changed, producer, recorded)
     for reading in readings:
         tasks.supersede(reading.document, reading.revision)
@@ -224,7 +224,7 @@ def readings_with_tasks(
 
 
 def claims_of_unit(index: Connection, tasks: LedgerTransaction, unit: SourceUnit) -> list[Found]:
-    """Claims citing the unit, plus kept claims that belong to it."""
+    """Unit claims, kept ones included."""
     kept = kept_claims(index, unit.document)
     kept_ids = {found.claim.id for found in kept}
     cited = [found for found in claims_citing(index, unit.window) if found.claim.id not in kept_ids]
@@ -254,7 +254,7 @@ def reviewed_by_model(found: Found) -> bool:
 
 
 def grounding_of(index: Connection, findings: Sequence[Finding]) -> Grounding:
-    """Index facts the findings must agree with: declared things and the rules that apply to the datasets involved."""
+    """Index facts findings must match."""
     flows = dataset_flows(finding.statement for finding in findings)
     sources = {key_of(flow.source) for flow in flows}
     targets = {key_of(flow.target) for flow in flows}
@@ -303,7 +303,7 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
 
 @contextmanager
 def synced_index(database: AtlasDatabase, atlas_dir: Path) -> Generator[Connection]:
-    """Immediate writer transaction over a synced index."""
+    """Synced writer transaction."""
     with database.writer.begin() as connection:
         sync_index(connection, atlas_dir)
         yield connection
@@ -327,7 +327,6 @@ class AtlasService:
         verdicts: Sequence[Upheld | Rejected] = (),
         readings: Sequence[Reading] = (),
     ) -> None:
-        """Append records and load them, in the caller's transaction."""
         # Write files before the task change and commit. A crash leaves records for the next sync and a reclaimable
         # task.
         if claims:
@@ -450,7 +449,7 @@ class AtlasService:
         return SourcesAdded(files=len(texts), not_text=len(not_text), gone=gone_count(readings), new_tasks=new_tasks)
 
     def add_datasets(self, system: SystemRef, now: AwareDatetime) -> DatasetsAdded | Refused:
-        """Render each dataset of the system. A dataset no longer declared gets an empty reading."""
+        """Render datasets."""
         script = Script(kind="script", name="add-datasets")
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
@@ -508,10 +507,7 @@ class AtlasService:
             return AtlasProgress(tasks=tasks.progress(), claims=claim_counts(index))
 
     def claim_task(self, kind: TaskKind, worker: Agent, now: AwareDatetime) -> Assignment | None:
-        """
-        Listing order until the bound: review declarations, named non-datasets, named datasets with fields, other homes,
-        then concepts for a rendering.
-        """
+        """Claim a task with its known things."""
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
             claimed = tasks.claim_next(kind, worker, now)
@@ -547,7 +543,7 @@ class AtlasService:
     def submit_findings(
         self, lease: LeaseId, findings: Sequence[Finding], now: AwareDatetime
     ) -> Extracted | Reviewed | Refusal | WrongTask | EndedLease:
-        """Extract: end with the claims. Review: uphold reproduced, add new, wait for judgments on the rest."""
+        """Extract ends. Review compares."""
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):
@@ -631,7 +627,7 @@ class AtlasService:
                     assert_never(result)
 
     def record_verdicts(self, judgments: Sequence[Judgment], person: Person, now: AwareDatetime) -> Judged | Refused:
-        """A person's verdicts. No task."""
+        """A person's verdicts."""
         with synced_index(self.database, self.atlas_dir) as index:
             result = record_verdicts(judgments, held_claim_ids(index, named_claims(judgments)), person, now)
             match result:
@@ -646,7 +642,7 @@ class AtlasService:
     def refuse(
         self, lease: LeaseId, problems: tuple[str, ...], parsed: Mapping[int, Finding]
     ) -> Refusal | WrongTask | EndedLease:
-        """A partly parsed submission. Costs an attempt."""
+        """Refused. Costs attempt."""
         with synced_index(self.database, self.atlas_dir) as index:
             tasks = self.ledger.transaction(index)
             match task_of_lease(tasks, lease):

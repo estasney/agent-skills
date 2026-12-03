@@ -16,4 +16,5 @@ One catalog of skills, built into one marketplace per harness that lists several
 - `make build` after a change, `make check` before a commit, and commit the generated files. CI runs `make check`.
 - `make check` fails when the committed output or a schema differs from a fresh build.
 - `make validate` checks the catalog YAML against `catalog/schemas/`. A new YAML file needs a line in the `validate` target.
+- Alembic owns the atlas schema: a change to `catalog/server/src/agent_skills_mcp/atlas/orm.py` needs a migration in `atlas/migrations/versions/`.
 - After a change to `catalog/server/pyproject.toml`, run `uv lock` in `catalog/server/` and at the root.

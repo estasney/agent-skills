@@ -1,4 +1,4 @@
-"""What the index knows of one dataset."""
+"""Dataset description types."""
 
 from dataclasses import dataclass
 
@@ -7,7 +7,7 @@ from agent_skills_mcp.atlas.statements import RuleStatus, Transformation
 
 @dataclass(frozen=True)
 class RuleInScope:
-    """A rule in force. `expression` None if undeclared. `own`: decided on the thing or a container."""
+    """A rule in force for a thing."""
 
     rule: str
     status: RuleStatus
@@ -17,7 +17,7 @@ class RuleInScope:
 
 @dataclass(frozen=True)
 class DatasetSource:
-    """A source of a whole dataset."""
+    """Whole-dataset derivation."""
 
     source: str
     transformation: Transformation
@@ -34,7 +34,7 @@ class DescribedField:
 
 @dataclass(frozen=True)
 class DescribedDataset:
-    """A dataset and its fields, without its own rendering."""
+    """A dataset and its fields."""
 
     key: str
     names: tuple[str, ...]

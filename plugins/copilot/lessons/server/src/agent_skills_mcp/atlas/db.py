@@ -1,4 +1,4 @@
-"""The `.work/atlas.sqlite` database. Safe for concurrent processes."""
+"""Atlas database. Safe across processes."""
 
 # For driver-only settings that SQLAlchemy does not cover.
 import errno
@@ -39,16 +39,14 @@ class StoredSchema:
 
 @dataclass(frozen=True)
 class AtlasDatabase:
-    """`writer`: immediate transactions. `reader`: snapshot reads limited to the index tables and view."""
+    """Writer immediate. Reader snapshot, read only."""
 
     writer: Engine
     reader: Engine
 
 
 def create_in_wal_mode(path: Path) -> None:
-    """
-    Create in WAL mode under a draft name, then hard-link into place. SQLite does not wait for the WAL switch lock.
-    """
+    """WAL via draft and hard link."""
     if path.exists():
         return
     draft = path.with_name(f"{path.name}.{uuid4().hex}")
@@ -86,7 +84,7 @@ def create_in_wal_mode(path: Path) -> None:
 
 
 def remove_leftover_drafts(path: Path) -> None:
-    """Remove leftover drafts and journals. The database file must exist."""
+    """Remove leftover drafts."""
     if not path.exists():
         raise FileNotFoundError(f"{path} must exist before its drafts are removed")
     draft = re.compile(rf"{re.escape(path.name)}\.[0-9a-f]{{32}}(-wal|-shm|-journal)?")
@@ -96,7 +94,7 @@ def remove_leftover_drafts(path: Path) -> None:
 
 
 def begin_immediate(connection: Connection) -> None:
-    """Immediate BEGIN, after the connection pragmas run once."""
+    """Pragmas, then BEGIN IMMEDIATE."""
     if "pragmas" not in connection.info:
         connection.execute(text("PRAGMA foreign_keys=ON"))
         connection.execute(text("PRAGMA synchronous=NORMAL"))
@@ -105,12 +103,14 @@ def begin_immediate(connection: Connection) -> None:
 
 
 def begin_deferred(connection: Connection) -> None:
-    """Snapshot read, no writer lock."""
     connection.execute(text("BEGIN"))
 
 
 def writer_engine(path: Path) -> Engine:
-    """Immediate transactions. Writers wait up to five minutes."""
+    """
+    Immediate transactions. Writers wait five minutes for the lock.
+    https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#enabling-non-legacy-sqlite-transactional-modes-with-the-sqlite3-or-aiosqlite-driver
+    """
     engine = create_engine(
         URL.create("sqlite", database=str(path)), connect_args={"isolation_level": None, "timeout": 300}
     )
@@ -168,7 +168,7 @@ def build_reader_engine(path: Path, unreadable: frozenset[str]) -> Engine:
 
 @contextmanager
 def time_bound(connection: Connection, bound: timedelta) -> Generator[None]:
-    """Interrupt a statement after the bound. Raises `TimeoutError`."""
+    """Raise TimeoutError past bound."""
     driver = driver_connection_of(connection.connection.driver_connection)
     deadline = monotonic() + bound.total_seconds()
     driver.set_progress_handler(lambda: monotonic() > deadline, 1000)
@@ -191,7 +191,7 @@ def migration_config() -> Config:
 
 
 def stored_schema(path: Path) -> StoredSchema:
-    """Read-only, lock-free schema read."""
+    """Read-only. No writer wait."""
     engine = create_engine(read_only_url(path), poolclass=NullPool)
     try:
         with engine.connect() as connection:
@@ -206,7 +206,7 @@ def stored_schema(path: Path) -> StoredSchema:
 
 
 def upgrade(engine: Engine) -> None:
-    """Migrate in one immediate transaction."""
+    """Migrate once."""
     config = migration_config()
     with engine.begin() as connection:
         config.attributes["connection"] = connection
@@ -214,7 +214,7 @@ def upgrade(engine: Engine) -> None:
 
 
 def work_directory(root: Path) -> Path:
-    """`.work/` of an existing atlas directory, ignored by git."""
+    """Git-ignored local state."""
     work = root / ".work"
     work.mkdir(exist_ok=True)
     ignore = work / ".gitignore"
@@ -224,7 +224,7 @@ def work_directory(root: Path) -> Path:
 
 
 class AtlasDatabases:
-    """Databases of one server process. The first `open` migrates."""
+    """Databases of one process."""
 
     def __init__(self) -> None:
         self.lock = Lock()
@@ -241,7 +241,7 @@ class AtlasDatabases:
             self.opened.clear()
 
     def open(self, atlas_dir: Path) -> AtlasDatabase:
-        """Create `.work/` and the database if missing, then migrate if behind."""
+        """Create if missing. Migrate if behind."""
         key = atlas_dir.resolve()
         with self.lock:
             if key not in self.opened:

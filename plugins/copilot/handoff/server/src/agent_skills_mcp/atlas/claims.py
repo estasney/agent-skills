@@ -29,8 +29,7 @@ class Method(StrEnum):
 
 class Reason(StrEnum):
     """
-    not_stated: the unit does not say it. wrong_thing: the unit says it about another thing than the claim names.
-    wrong_detail: the things are right, but a direction, transformation, mode or value differs.
+    not_stated: unit does not say it. wrong_thing: says it of another thing. wrong_detail: right thing, wrong detail.
     """
 
     not_stated = "not_stated"
@@ -97,7 +96,7 @@ class Person(AtlasRecord):
 
 
 class Claim(AtlasRecord):
-    """One statement with its evidence. A claim is never edited: a verdict or a new claim follows it."""
+    """Statement with evidence. Immutable."""
 
     id: ParsedClaimId
     statement: Statement
@@ -153,7 +152,7 @@ class Rejected(AtlasRecord):
 
 
 class Reading(AtlasRecord):
-    """A document seen at one revision. Claims citing another revision go stale unless kept."""
+    """A document seen at one revision."""
 
     document: Text
     revision: Text
@@ -177,7 +176,7 @@ class Found:
 
 
 def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:
-    """Default fields are not hashed, so new optional fields keep ids."""
+    """Defaults not hashed."""
     hashed = {
         "statement": statement.model_dump(mode="json", exclude_defaults=True),
         "evidence": evidence.model_dump(mode="json", exclude_defaults=True),
@@ -187,12 +186,12 @@ def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:
 
 
 def quote_occurs(quote: str, text: str) -> bool:
-    """Whitespace runs count as one space on both sides."""
+    """Whitespace-insensitive match."""
     return " ".join(quote.split()) in " ".join(text.split())
 
 
 def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
-    """Ids of passage claims quoted in the text."""
+    """Ids of claims quoted in the text."""
     quoted: list[ClaimId] = []
     for claim in claims:
         match claim.evidence:
@@ -217,12 +216,12 @@ def cited_revision(claim: Claim) -> str | None:
 
 
 def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None:
-    """First unit of the latest revision whose text holds the kept claim's quote."""
+    """First unit holding quote."""
     return next((unit for unit in units if claims_quoted_in(unit.text, [claim])), None)
 
 
 def changed_documents(current: Mapping[str, str], seen: Mapping[str, str]) -> dict[str, str]:
-    """Text of each covered document with a new revision. A missing document has empty text."""
+    """Changed documents. Gone is empty."""
     texts = {**current, **{document: "" for document in seen if document not in current}}
     return {document: text for document, text in texts.items() if seen.get(document) != document_revision(text)}
 

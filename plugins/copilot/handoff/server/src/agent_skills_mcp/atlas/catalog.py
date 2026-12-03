@@ -83,14 +83,14 @@ class RoutineRow(AtlasRecord):
 
 
 class RowSystem(BaseModel):
-    """The row member naming its system."""
+    """Row system."""
 
     system: ParsedBareName
 
 
 @dataclass(frozen=True)
 class RowsFile:
-    """Where the rows file is kept. The caller computes the revision."""
+    """Rows file path."""
 
     document: str
     revision: str
@@ -113,7 +113,7 @@ class RowStatement:
 
 @dataclass(frozen=True)
 class Definition:
-    """View or routine source, kept as a file for extraction. `key_of(subject)` names the file."""
+    """View or routine source."""
 
     subject: DatasetRef | ProcessRef
     text: str
@@ -126,7 +126,7 @@ class Imported:
 
 
 def system_of_rows(content: str) -> SystemRef | Refused:
-    """The system of the first row."""
+    """First row system."""
     for line, text in enumerate(numbered_lines(content), start=1):
         if not text.strip():
             continue
@@ -149,13 +149,13 @@ def definitions_folder(system: SystemRef) -> str:
 
 
 def definition_document(system: SystemRef, subject: DatasetRef | ProcessRef) -> str:
-    """Routine paths leave the home out."""
+    """Path without home."""
     names = "/".join(path_segment(name) for name in subject.path)
     return f"{definitions_folder(system)}/{subject.kind}/{names}.sql"
 
 
 def identifying_members(row: AnyCatalogRow) -> tuple[str, ...]:
-    """Members that make a quote unique to the row."""
+    """Members unique to row."""
     match row:
         case DatasetRow() | RoutineRow():
             return ("kind", "path")
@@ -220,7 +220,7 @@ def definition_of(row: AnyCatalogRow) -> Definition | None:
 
 
 def member_spans(text: str) -> dict[str, tuple[int, int]]:
-    """Start and end of each top-level member in the JSON text."""
+    """Top-level member spans."""
 
     def next_token(position: int) -> int:
         return len(text) - len(text[position:].lstrip())
@@ -249,7 +249,7 @@ def quote_of(text: str, members: tuple[str, ...]) -> str:
 def import_rows(
     rows: Sequence[NumberedRow], file: RowsFile, declared: AbstractSet[str], producer: Script, recorded: AwareDatetime
 ) -> Imported | Refused:
-    """`declared` must hold the file's system."""
+    """Rows to claims."""
     system = key_of(file.system)
     problems = [] if system in declared else [f"{system} is not declared"]
     problems.extend(

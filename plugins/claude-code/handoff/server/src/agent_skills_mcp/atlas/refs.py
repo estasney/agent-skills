@@ -1,4 +1,4 @@
-"""Typed references to things. Agents write them as keys."""
+"""Typed refs. Key is text form."""
 
 import re
 from typing import Annotated, ClassVar, Literal, Self, assert_never
@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.base import BARE_NAME_PATTERN, AtlasRecord, Names, P
 
 
 class KeyedRef(AtlasRecord):
-    """A reference that also parses from its key. The schema shows the key pattern."""
+    """Ref that parses from key."""
 
     key_kinds: ClassVar[str]
     """Key start before the bare name, without capturing groups."""
@@ -52,7 +52,7 @@ class KeyedRef(AtlasRecord):
 
 
 def escaped_name(name: str) -> str:
-    """Escape '%' and '/' in a name."""
+    """Escape % and /."""
     return name.replace("%", "%25").replace("/", "%2F")
 
 
@@ -62,7 +62,7 @@ def unescaped_name(text: str) -> str:
 
 
 def key_pattern(*ref_types: type[KeyedRef]) -> str:
-    """Key pattern valid in Python and JSON Schema."""
+    """Shared key regex."""
     kinds_by_names: dict[int, list[str]] = {}
     for ref_type in ref_types:
         kinds_by_names.setdefault(ref_type.key_names, []).append(ref_type.key_kinds)
@@ -86,12 +86,12 @@ def key_pattern(*ref_types: type[KeyedRef]) -> str:
 
 
 def key_schema(description: str, *ref_types: type[KeyedRef]) -> dict[str, str]:
-    """One string schema for any key."""
+    """One string schema."""
     return {"type": "string", "pattern": key_pattern(*ref_types), "description": description}
 
 
 def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler) -> object:
-    """Key to reference, for unions."""
+    """Key to ref."""
     match value:
         case str():
             return handler(parse_key(value))
@@ -185,7 +185,7 @@ type HomeRef = Annotated[
 
 
 class ProcessRef(KeyedRef):
-    """A unit of logic that runs and reads or writes data. It is stored in a system or written in a codebase."""
+    """Code that reads or writes data."""
 
     key_kinds = "process:(system|codebase)"
     key_names = 1
@@ -243,7 +243,7 @@ type Ref = Annotated[
 
 
 def key_of(ref: Ref) -> str:
-    """The key of a thing."""
+    """Inverse of parse_key."""
 
     def joined(*names: str) -> str:
         return "/".join(escaped_name(name) for name in names)
@@ -268,7 +268,7 @@ def key_of(ref: Ref) -> str:
 
 
 def parse_key(key: str) -> AnyRef:
-    """Parse the exact form `key_of` prints."""
+    """Strict inverse of key_of."""
 
     def body(ref_type: type[KeyedRef]) -> str:
         """The key after its kind."""

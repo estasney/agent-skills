@@ -1,4 +1,4 @@
-"""Tables of `.work/atlas.sqlite`. Alembic owns the schema."""
+"""Atlas tables."""
 
 from collections.abc import Iterable
 
@@ -37,7 +37,7 @@ class Base(DeclarativeBase):
 
 
 class Derived(Base):
-    """An index table. A rebuild empties it."""
+    """Index table. Rebuild empties."""
 
     __abstract__ = True
 
@@ -396,13 +396,13 @@ class SourceMatch(Base):
 
 
 def derived_tables() -> list[Table]:
-    """Index tables in foreign key order."""
+    """FK order."""
     derived = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Derived)}
     return [table for table in Base.metadata.sorted_tables if table in derived]
 
 
 def describe_tables(tables: Iterable[Table]) -> list[TableDescription]:
-    """Tables with their columns, in order."""
+    """Tables with columns."""
     return [
         TableDescription(
             name=table.name,

@@ -18,7 +18,7 @@ from agent_skills_mcp.atlas.units import numbered_lines
 
 @dataclass(frozen=True)
 class Mark:
-    """Load mark of one file."""
+    """Load mark."""
 
     loaded_bytes: int
     loaded_lines: int
@@ -32,7 +32,7 @@ class Mark:
 
 @dataclass(frozen=True)
 class Appended:
-    """Complete lines after a mark."""
+    """Partial last line waits."""
 
     lines: tuple[str, ...]
     first_number: int
@@ -40,7 +40,7 @@ class Appended:
 
 
 def mark_holds(mark: Mark, from_tail: bytes) -> bool:
-    """`from_tail`: file from `mark.tail_start`. True if the tail is unchanged."""
+    """Tail unchanged."""
     tail = from_tail[: mark.loaded_bytes - mark.tail_start]
     return len(tail) == mark.loaded_bytes - mark.tail_start and hashlib.sha256(tail).hexdigest() == mark.tail_hash
 
@@ -72,7 +72,6 @@ def read_from(path: Path, offset: int) -> bytes:
 
 
 def mark_upsert(path: str, mark: Mark) -> Insert:
-    """Upsert the mark of `path`."""
     statement = sqlite_insert(orm.SourceFile).values(
         path=path,
         loaded_bytes=mark.loaded_bytes,
@@ -115,7 +114,7 @@ def marks_hold(root: Path, marks: dict[str, Mark]) -> bool:
 
 
 def clear_index(connection: Connection) -> None:
-    """Delete every derived row, children first."""
+    """FK order."""
     for table in reversed(orm.derived_tables()):
         connection.execute(delete(table))
 
@@ -123,7 +122,6 @@ def clear_index(connection: Connection) -> None:
 def load_folder[R: BaseModel](
     connection: Connection, root: Path, folder: RecordFolder[R], marks: dict[str, Mark]
 ) -> list[R]:
-    """Load appended lines and move the marks."""
     records: list[R] = []
     for path in folder.paths():
         relative = path.relative_to(root).as_posix()
@@ -151,7 +149,7 @@ def sync_index(connection: Connection, root: Path) -> None:
 
 
 def index_is_behind(connection: Connection, root: Path) -> bool:
-    """A record file is ahead, changed or missing. Read-only."""
+    """Read only. No writer wait."""
     marks = stored_marks(connection)
     files = AtlasFiles(root)
     paths = {
@@ -169,7 +167,7 @@ def index_is_behind(connection: Connection, root: Path) -> bool:
 
 
 def load_new_records(database: AtlasDatabase, root: Path) -> None:
-    """Sync only when behind, so a lookup rarely waits."""
+    """Sync only if behind."""
     with database.reader.connect() as connection:
         behind = index_is_behind(connection, root)
     if behind:

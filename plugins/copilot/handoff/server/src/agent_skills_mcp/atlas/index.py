@@ -41,9 +41,7 @@ from agent_skills_mcp.atlas.units import Window
 
 @dataclass(frozen=True)
 class RuleInForce:
-    """
-    A rule reaching a thing, with its deciding scopes. `own`: a scope is on the thing or a container, not a source.
-    """
+    """A rule and its deciding scopes."""
 
     rule: str
     status: RuleStatus
@@ -53,7 +51,7 @@ class RuleInForce:
 
 @dataclass(frozen=True)
 class RuleGraph:
-    """The walk from `key`: containers, derivation sources, and rule scopes by thing."""
+    """Rule walk result."""
 
     key: str
     containers: Mapping[str, str]
@@ -77,7 +75,7 @@ class Contained:
 
 @dataclass(frozen=True)
 class NamedDataset:
-    """A dataset named in a text, its named fields and its rules in force."""
+    """A named dataset."""
 
     key: str
     fields: tuple[str, ...]
@@ -86,7 +84,7 @@ class NamedDataset:
 
 @dataclass(frozen=True)
 class NamedInText:
-    """Declared things a text names. `left_out` counts keys cut by the limit."""
+    """Things named in a text."""
 
     things: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
@@ -104,7 +102,7 @@ def latest_reading(document: str) -> Select[int, str]:
 
 
 def stale(connection: Connection, claim_id: str, document: str | None, revision: str | None) -> bool:
-    """Latest reading has another revision and does not keep the claim. Reports are never stale."""
+    """Not kept by the latest reading."""
     if document is None:
         return False
     latest = connection.execute(latest_reading(document)).one_or_none()
@@ -135,7 +133,7 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
-    """Recompute one claim's state and move its statement in or out of the statement tables. Rejected stays rejected."""
+    """Recompute state. Rejected stays."""
     record, old, document, revision = connection.execute(
         select(orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision).where(
             orm.Claim.id == claim_id
@@ -178,14 +176,13 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
 
 
 def subjects_of(claim: Claim) -> list[str]:
-    """Keys a claim is about. A declaration is about its thing."""
+    """Claim subjects."""
     declared = declared_by(claim.statement)
     refs = mentioned_by(claim.statement) if declared is None else (declared,)
     return list(dict.fromkeys(key_of(ref) for ref in refs))
 
 
 def add_claims(connection: Connection, claims: Iterable[Claim]) -> None:
-    """Skip stored ids."""
     for claim in claims:
         if connection.execute(build_claim_insert(claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
@@ -209,7 +206,7 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
 
 
 def add_readings(connection: Connection, readings: Iterable[Reading]) -> None:
-    """Recompute the states of claims of each read document."""
+    """Recompute states of read documents."""
     documents: set[str] = set()
     for reading in readings:
         reading_id = connection.execute(
@@ -231,7 +228,7 @@ def build_index(
     verdicts: Iterable[Upheld | Rejected],
     readings: Iterable[Reading] = (),
 ) -> None:
-    """Load records. Claims first."""
+    """Claims first."""
     add_claims(connection, claims)
     add_verdicts(connection, verdicts)
     add_readings(connection, readings)
@@ -246,9 +243,7 @@ def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
 
 
 def nearest_scopes(graph: RuleGraph, by_scope: Mapping[str, Sequence[Found]]) -> list[Found]:
-    """
-    Scopes of one rule that decide for `graph.key`. First scoped thing on each source path, nearest container wins.
-    """
+    """Nearest scope wins."""
     nearest: list[Found] = []
     seen = {graph.key}
     pending = [graph.key]
@@ -293,7 +288,7 @@ def rules_reaching(graph: RuleGraph) -> list[RuleInForce]:
 
 
 def rules_in_force(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInForce]:
-    """`rules_reaching` on the index walk. Ignores claims citing `ignored_document`."""
+    """Rules in force for a thing."""
     walk = rule_walk(key, ignored_document)
     containers = {inner: outer for inner, outer in connection.execute(walk.containers) if outer is not None}
     sources: defaultdict[str, list[str]] = defaultdict(list)
@@ -313,7 +308,7 @@ def rules_in_force(connection: Connection, key: str, ignored_document: str | Non
 
 
 def rules_in_scope(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInScope]:
-    """Rules in force, each with its declared expression."""
+    """Rules in force, with expressions."""
     in_force = rules_in_force(connection, key, ignored_document)
     expressions = dict(
         connection.execute(
@@ -329,7 +324,7 @@ def rules_in_scope(connection: Connection, key: str, ignored_document: str | Non
 
 
 def required_rules(connection: Connection, dataset_key: str) -> list[RuleExpression]:
-    """Rules required by a scope on the dataset or a container. Rules reaching only through sources are left out."""
+    """Rules scoped on dataset or container."""
     return [
         RuleExpression(rule=rule.rule, expression=rule.expression)
         for rule in rules_in_scope(connection, dataset_key)
@@ -342,18 +337,18 @@ def read_found(rows: Iterable[tuple[str, str | None]]) -> list[Found]:
 
 
 def latest_revision(connection: Connection, document: str) -> str | None:
-    """Revision of the latest reading. None if never seen."""
+    """None if unseen."""
     row = connection.execute(latest_reading(document)).one_or_none()
     return None if row is None else row.revision
 
 
 def upstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
-    """Derivations upstream of the things. A field also follows its dataset."""
+    """Field follows dataset."""
     return read_found(connection.execute(upstream_select(list(keys))))
 
 
 def downstream_of(connection: Connection, keys: Iterable[str]) -> list[Found]:
-    """Derivations downstream of the things. A dataset includes its fields."""
+    """Dataset includes fields."""
     return read_found(connection.execute(downstream_select(list(keys))))
 
 
@@ -398,7 +393,7 @@ def things_named_in(connection: Connection, text: str, limit: int) -> NamedInTex
 
 
 def processes_and_rules_declared_by(connection: Connection, claim_ids: Iterable[str]) -> list[str]:
-    """Processes and rules declared by claims not rejected."""
+    """Processes and rules declared."""
     return list(
         connection.scalars(
             select(orm.Mention.key)
@@ -416,7 +411,7 @@ def processes_and_rules_declared_by(connection: Connection, claim_ids: Iterable[
 
 
 def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]:
-    """Seen documents of a home, by name, with latest revisions."""
+    """Seen documents of a home."""
     prefix = f"{home_key}/"
     newest = (
         func.row_number()
@@ -436,7 +431,7 @@ def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]
 
 
 def find_things(connection: Connection, text: str) -> list[str]:
-    """Keys whose name, given name or description holds the text. Case, space, `_` and `-` ignored."""
+    """Fuzzy name search."""
 
     def joined_with_spaces(value: SQLColumnExpression[str] | str) -> ColumnElement[str]:
         return func.replace(func.replace(func.lower(value), "_", " "), "-", " ")
@@ -453,7 +448,7 @@ def find_things(connection: Connection, text: str) -> list[str]:
 
 
 def contents_of(connection: Connection, key: str) -> list[Contained]:
-    """Things contained by one thing, by key, with declared data types."""
+    """Contained things with data types."""
     rows = connection.execute(
         select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
         .select_from(orm.Thing)
@@ -490,7 +485,7 @@ def claims_with_ids(connection: Connection, claim_ids: Iterable[str]) -> dict[st
 
 
 def relationships_of_fields(connection: Connection, dataset_key: str) -> list[Found]:
-    """Relationships pairing a field of the dataset."""
+    """Relationships on the dataset's fields."""
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
         .where(
@@ -557,7 +552,7 @@ def kept_claims(connection: Connection, document: str) -> list[Found]:
 
 
 def unverified_by_models(connection: Connection) -> list[Claim]:
-    """Unverified passage claims of agents and people. Script claims need no review."""
+    """Script claims skip review."""
     rows = connection.scalars(
         select(orm.Claim.record)
         .where(
@@ -581,10 +576,7 @@ def dataset_keys(connection: Connection, system_key: str) -> list[str]:
 
 
 def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
-    """
-    Names, descriptions, writers, derivations, rules and fields of a dataset. Claims citing its own rendering are left
-    out, so the rendering stays stable.
-    """
+    """Skip own rendering claims."""
     declared = select(orm.Thing.key).where(orm.Thing.key == key, orm.Thing.kind == "dataset")
     if connection.scalar(declared) is None:
         raise LookupError(f"{key} is not a declared dataset")
@@ -667,7 +659,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
 
 
 def deciding_people(connection: Connection, claim_ids: Iterable[str]) -> dict[str, str]:
-    """Person whose latest verdict decided each claim's current state, by claim id."""
+    """Latest verdict, if still state."""
     latest = (
         func.row_number()
         .over(partition_by=orm.Verdict.claim, order_by=(orm.Verdict.recorded.desc(), orm.Verdict.id.desc()))
@@ -733,5 +725,5 @@ def query_read_only(
 
 
 def index_tables() -> list[TableDescription]:
-    """Tables and view readable by agent SQL, with comments."""
+    """Agent-readable tables."""
     return orm.describe_tables([*orm.derived_tables(), orm.rule_in_scope])

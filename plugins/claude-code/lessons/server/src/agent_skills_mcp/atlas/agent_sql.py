@@ -1,4 +1,4 @@
-"""Types of agent SQL: bound values, rows and readable tables."""
+"""Agent SQL values."""
 
 from dataclasses import dataclass
 

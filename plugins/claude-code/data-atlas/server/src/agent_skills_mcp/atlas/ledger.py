@@ -77,7 +77,7 @@ class PendingTask:
 
 @dataclass(frozen=True)
 class ClaimedTask:
-    """Held until the lease ends. `attempts` counts refused submissions."""
+    """Held under a lease."""
 
     id: TaskId
     kind: TaskKind
@@ -111,7 +111,7 @@ class DoneTask:
 
 @dataclass(frozen=True)
 class FailedTask:
-    """No attempt left. `problems` from the last refusal."""
+    """Out of attempts."""
 
     id: TaskId
     kind: TaskKind
@@ -121,7 +121,7 @@ class FailedTask:
 
 @dataclass(frozen=True)
 class SupersededTask:
-    """The document changed revision before the task ended."""
+    """Revision changed."""
 
     id: TaskId
     kind: TaskKind
@@ -130,7 +130,7 @@ class SupersededTask:
 
 @dataclass(frozen=True)
 class EndedLease:
-    """A later lease exists. Submissions are refused."""
+    """Lease lost."""
 
     lease: LeaseId
     task: TaskId
@@ -146,7 +146,7 @@ class PlannedUnit:
 
 @dataclass(frozen=True)
 class ReviewsPlanned:
-    """`unknown_units` counts passages with no unit in this ledger."""
+    """Planned review counts."""
 
     new_tasks: int
     unknown_units: int
@@ -166,7 +166,7 @@ class Progress:
 
 
 class CitedLines(Protocol):
-    """Lines of one document at one revision."""
+    """Lines of one revision."""
 
     @property
     def document(self) -> str: ...
@@ -201,7 +201,7 @@ class TaskRow(BaseModel):
 
 
 def stored_task(row: TaskRow) -> Task:
-    """Raises on a corrupt row."""
+    """Raise on corrupt row."""
     task_id = TaskId(row.id)
     unit = SourceUnit(document=row.document, revision=row.revision, first_line=row.first_line, lines=row.lines)
     match row.state:
@@ -255,7 +255,7 @@ def stored_lease(row: TaskRow) -> datetime:
 
 
 def microseconds(moment: datetime) -> int:
-    """Whole microseconds since the epoch."""
+    """Lossless time."""
     if moment.tzinfo is None:
         raise ValueError("the time must carry a time zone")
     return (moment - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
@@ -272,7 +272,7 @@ def held_state(task: ClaimedTask | JudgingTask) -> TaskState:
 
 
 def reopened_if_superseded(statement: Insert) -> Insert:
-    """One task per unit and kind. A superseded task is pending again."""
+    """Superseded task pending again."""
     return statement.on_conflict_do_update(
         index_elements=[orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.last_line, orm.Task.kind],
         set_={
@@ -322,7 +322,7 @@ def extract_task_holding(cited: CitedLines) -> Select[int]:
 
 
 def extract_units_of(document: str, revision: str) -> Select[str, str, int, list[str]]:
-    """Extract units of one revision, by line."""
+    """Extract units by line."""
     return (
         select(orm.Task.document, orm.Task.revision, orm.Task.first_line, orm.Task.lines)
         .where(orm.Task.kind == TaskKind.extract, orm.Task.document == document, orm.Task.revision == revision)
@@ -347,7 +347,7 @@ def insert_review_of(extract_task: int) -> Insert:
 
 
 def extracted_by(worker: Agent) -> ColumnElement[bool]:
-    """The worker, by name and model, held the unit's extract task last."""
+    """Worker held the extract last."""
     extract = aliased(orm.Task, name="extract")
     return (
         select(extract.id)
@@ -365,7 +365,7 @@ def extracted_by(worker: Agent) -> ColumnElement[bool]:
 
 
 def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[int]:
-    """Oldest pending or expired task of the kind."""
+    """Oldest pending or expired."""
     open_task = or_(
         orm.Task.state == TaskState.pending,
         and_(
@@ -384,7 +384,7 @@ def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[i
 
 
 def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) -> Update:
-    """Clears the claims to judge on re-lease."""
+    """Release clears claims."""
     return (
         update(orm.Task)
         .where(orm.Task.id == task_id)
@@ -429,7 +429,7 @@ def task_and_latest_lease(lease: LeaseId) -> Select[int, int | None]:
 
 
 def unchanged(task: ClaimedTask | JudgingTask) -> Update:
-    """Optimistic update: matches only an unchanged task."""
+    """Optimistic lock."""
     return update(orm.Task).where(
         orm.Task.id == task.id,
         orm.Task.state == held_state(task),
@@ -458,9 +458,7 @@ def insert_match(home: str, pattern: str, document: str) -> Insert:
 
 
 class LedgerTransaction:
-    """
-    Ledger operations in the caller's immediate write transaction. Stage changes raise `ValueError` on a changed task.
-    """
+    """Caller commits. Stale task raises."""
 
     def __init__(self, connection: Connection, settings: AtlasSettings) -> None:
         self.connection = connection
@@ -471,7 +469,7 @@ class LedgerTransaction:
         return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
 
     def plan_reviews(self, passages: Iterable[CitedLines]) -> ReviewsPlanned:
-        """One review per extract unit holding a passage."""
+        """One review per unit."""
         new_tasks = 0
         unknown_units = 0
         for passage in passages:
@@ -490,7 +488,7 @@ class LedgerTransaction:
         )
 
     def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
-        """Oldest claimable task of the kind, never a review of the worker's own extract."""
+        """Never review own extract."""
         found = self.connection.execute(claimable_task(kind, worker, now - self.settings.lease)).scalar_one_or_none()
         if found is None:
             return None
@@ -515,7 +513,7 @@ class LedgerTransaction:
         return stored_task(TaskRow.model_validate(row))
 
     def task_of_lease(self, lease: LeaseId) -> Task | EndedLease:
-        """The task while the lease is its latest. Raises `KeyError` for an unknown lease."""
+        """Raises KeyError."""
         row = self.connection.execute(task_and_latest_lease(lease)).one_or_none()
         if row is None:
             raise KeyError(f"no lease {lease}")
@@ -552,15 +550,15 @@ class LedgerTransaction:
         return JudgingTask(task.id, task.unit, task.lease, task.worker, now, task.attempts, to_judge)
 
     def complete(self, task: ClaimedTask | JudgingTask) -> None:
-        """Keeps the worker so it never reviews its own unit."""
+        """Keep worker."""
         self.change(task, unchanged(task).values(state=TaskState.done, to_judge=None))
 
     def supersede(self, document: str, revision: str) -> int:
-        """End tasks of other revisions. Returns the count."""
+        """End tasks of other revisions."""
         return self.connection.execute(supersede_other_revisions(document, revision)).rowcount
 
     def earlier_matches(self, home: str, found: Mapping[str, Iterable[str]]) -> frozenset[str]:
-        """Earlier matches of these patterns on the home. Records the new ones."""
+        """Earlier matches. Record new."""
         earlier = frozenset(
             self.connection.scalars(
                 select(orm.SourceMatch.document).where(
@@ -595,7 +593,7 @@ class LedgerTransaction:
         return Progress(counts, tuple(failed))
 
     def change(self, task: ClaimedTask | JudgingTask, statement: Update) -> None:
-        """Run an `unchanged` update. Raises on no match."""
+        """Raise on no match."""
         if self.connection.execute(statement).rowcount != 1:
             raise ValueError(f"task {task.id} changed since it was read")
 
@@ -605,8 +603,5 @@ class Ledger:
     settings: AtlasSettings
 
     def transaction(self, connection: Connection) -> LedgerTransaction:
-        """
-        `connection` must be in a transaction of `AtlasDatabase.writer`. Record and index writes for a task change go in
-        it.
-        """
+        """Needs writer transaction."""
         return LedgerTransaction(connection, self.settings)

@@ -1,4 +1,4 @@
-"""Domain model. Agent returns must validate against it."""
+"""Domain model. Only way in."""
 
 import json
 from collections.abc import Iterable
@@ -30,7 +30,7 @@ from agent_skills_mcp.atlas.refs import (
 
 @dataclass(frozen=True)
 class SourceCopy:
-    """An optional field copying source text. It does not change the statement's identity."""
+    """Source copy. Not compared."""
 
 
 OptionalText = Text | SkipJsonSchema[None]
@@ -61,9 +61,15 @@ type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 # Not a StrEnum: a `join` member would replace `str.join`. OpenLineage transformation subtypes.
 class Transformation(Enum):
     """
-    How the source takes part in the target. identity: the target is the source unchanged, a rename included.
-    transformation: computed from the source row by row. aggregation: computed from many rows of the source.
-    The others: the source only decides which rows or which value.
+    identity: unchanged or renamed.
+    transformation: computed row by row.
+    aggregation: computed from many rows.
+    join: decides rows only.
+    group_by: decides rows only.
+    filter: decides rows only.
+    sort: decides order only.
+    window: decides rows or value only.
+    conditional: decides value only.
     """
 
     identity = "identity"
@@ -78,7 +84,7 @@ class Transformation(Enum):
 
     @property
     def is_direct(self) -> bool:
-        """A direct input supplies the value. An indirect input only decides which rows or which value."""
+        """Supplies value."""
         return self in {Transformation.identity, Transformation.transformation, Transformation.aggregation}
 
 
@@ -90,8 +96,10 @@ class AccessMode(StrEnum):
 # The members are the SKOS mapping relations.
 class Match(StrEnum):
     """
-    How what the asset stores relates to the concept. exact: the same. narrower: part of what the concept
-    covers, such as a filtered copy. broader: more than the concept covers. related: linked, but none of these.
+    exact: the same.
+    narrower: part of the concept.
+    broader: more than the concept.
+    related: linked otherwise.
     """
 
     exact = "exact"
@@ -102,8 +110,9 @@ class Match(StrEnum):
 
 class ConceptRelationKind(StrEnum):
     """
-    narrower_than: each instance of the subject is an instance of the other. attribute_of: the subject is a
-    property of the other. related_to: linked, but none of these.
+    narrower_than: each subject instance is an other instance.
+    attribute_of: subject is a property of the other.
+    related_to: linked otherwise.
     """
 
     narrower_than = "narrower_than"
@@ -120,8 +129,8 @@ class Cardinality(StrEnum):
 
 class RuleStatus(StrEnum):
     """
-    required: a reader of the scope must apply the rule. holds: the data in the scope already meets the rule,
-    for example because the process that loads it applied the rule. A requirement from upstream ends there.
+    required: readers must apply it.
+    holds: data already meets it.
     """
 
     required = "required"
@@ -136,8 +145,9 @@ class Missing(StrEnum):
 
 class Cause(StrEnum):
     """
-    source_unavailable: the code or definition that would show it is not available. decided_at_run_time: the
-    source builds it while it runs. not_parsed: the source could not be parsed.
+    source_unavailable: source not available.
+    decided_at_run_time: built at run time.
+    not_parsed: source did not parse.
     """
 
     source_unavailable = "source_unavailable"
@@ -146,7 +156,7 @@ class Cause(StrEnum):
 
 
 class Declaration(AtlasRecord):
-    """Declares the thing of `ref`. No fields, so one class pattern matches all seven."""
+    """Declares the thing of `ref`."""
 
 
 class SystemDeclaration(Declaration):
@@ -205,7 +215,7 @@ class RuleDeclaration(Declaration):
 
 
 class Name(AtlasRecord):
-    """A name that people or systems use for the subject: a full name, an acronym, a former name, a synonym."""
+    """Name, acronym, synonym."""
 
     kind: Literal["name"]
     subject: Ref
@@ -247,10 +257,7 @@ class Access(AtlasRecord):
 
 
 class Meaning(AtlasRecord):
-    """
-    What an asset stores. For a dataset: one record stands for one instance of the concept.
-    For a field: the value is the concept, or identifies an instance of it.
-    """
+    """What asset stores."""
 
     kind: Literal["meaning"]
     asset: DataRef
@@ -284,7 +291,7 @@ class ConceptRelation(AtlasRecord):
 
 
 class Relationship(AtlasRecord):
-    """Records of two datasets match where each left field equals the right field at the same position."""
+    """Join on paired fields."""
 
     kind: Literal["relationship"]
     left: tuple[FieldRef, ...] = Field(min_length=1)
@@ -301,7 +308,7 @@ class Relationship(AtlasRecord):
 
 
 class RuleScope(AtlasRecord):
-    """Where a rule applies: the scope, what the scope contains and what derives from the scope."""
+    """Where a rule applies."""
 
     kind: Literal["rule_scope"]
     rule: RuleRef
@@ -335,7 +342,7 @@ class Formula(AtlasRecord):
 
 
 class Gap(AtlasRecord):
-    """The subject has a derivation, an access or a meaning that the unit does not show. Quote where it stops."""
+    """Unit stops. Quote stop."""
 
     kind: Literal["gap"]
     subject: SubjectRef
@@ -344,7 +351,7 @@ class Gap(AtlasRecord):
 
 
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
-    """Things that must be declared first. A declaration needs its container."""
+    """Must be declared first."""
     match statement:
         case Declaration():
             container = container_of(statement.ref)
@@ -394,14 +401,14 @@ def declared_by(statement: AnyStatement) -> Ref | None:
 
 
 def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -> list[str]:
-    """Mentioned keys declared nowhere."""
+    """Declared nowhere."""
     batch = list(statements)
     known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
     return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
 
 
 def comparison_key(statement: AnyStatement) -> str:
-    """Statement text without source copies, whitespace collapsed."""
+    """Text without source copies."""
     copies = {
         name
         for name, info in type(statement).model_fields.items()

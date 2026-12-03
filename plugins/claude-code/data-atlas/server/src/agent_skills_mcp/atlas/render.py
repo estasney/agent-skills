@@ -34,7 +34,7 @@ def one_line(text: str) -> str:
 
 
 def describe(statement: AnyStatement) -> str:
-    """Join whitespace into single spaces."""
+    """Collapse whitespace."""
     match statement:
         case SystemDeclaration() | CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
             text = f"declared {key_of(statement.ref)}"
@@ -103,7 +103,7 @@ def bracketed(expression: str | None) -> str:
 
 
 def dataset_lines(dataset: DescribedDataset) -> tuple[str, ...]:
-    """Dataset line, then writers, sources and rules, then one line per field."""
+    """One line per thing."""
     return (
         labelled(dataset.key, (), dataset.names, dataset.descriptions),
         *(f"written by {process}" for process in dataset.writers),
@@ -131,7 +131,7 @@ def sql_value(value: SqlValue) -> str:
 
 
 def query_lines(result: QueryResult) -> tuple[str, ...]:
-    """Header, rows, and a note when rows were cut."""
+    """Header, rows, cut note."""
     more = (f"(only the first {len(result.rows)} rows)",) if result.truncated else ()
     return (
         " | ".join(result.columns),
@@ -141,7 +141,7 @@ def query_lines(result: QueryResult) -> tuple[str, ...]:
 
 
 def schema_lines(tables: Sequence[TableDescription]) -> tuple[str, ...]:
-    """Table line with columns, then indented comments."""
+    """Table, then comments."""
     return tuple(
         line
         for table in tables

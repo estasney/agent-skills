@@ -1,4 +1,4 @@
-"""Extraction boundary. One problem refuses the whole return."""
+"""Extractor boundary. All or nothing."""
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -85,7 +85,7 @@ class Extraction(AtlasRecord):
 
 @dataclass(frozen=True)
 class RuleExpression:
-    """A rule and its declared expression, or None."""
+    """Rule and expression."""
 
     rule: str
     expression: str | None
@@ -93,7 +93,7 @@ class RuleExpression:
 
 @dataclass(frozen=True)
 class DatasetFlow:
-    """Data flows from the source dataset to the target dataset."""
+    """Source to target dataset."""
 
     source: DatasetRef
     target: DatasetRef
@@ -125,7 +125,7 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
 
 
 def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[str]:
-    """Undeclared things, with suggestions of the same kind and last name."""
+    """Suggest same-name things."""
     known = declared | {
         key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
     }
@@ -177,7 +177,7 @@ def rule_scopes(findings: Mapping[int, Finding]) -> list[tuple[int, RuleScope]]:
 
 
 def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
-    """A rule required on a source needs a scope on each derived dataset."""
+    """Required rule needs downstream scope."""
     scoped = {
         (key_of(scope.rule), key_of(scope.scope))
         for scope in (*grounding.held_scopes, *(scope for _, scope in rule_scopes(findings)))
@@ -213,7 +213,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
 
 
 def rule_comparison_datasets(findings: Sequence[Finding], declared: AbstractSet[str]) -> list[str]:
-    """Datasets to compare a new rule against."""
+    """Datasets for new rule checks."""
     declares_new_rule = any(
         isinstance(statement := finding.statement, RuleDeclaration) and key_of(statement.ref) not in declared
         for finding in findings
@@ -234,7 +234,7 @@ def comparable_expression(expression: str) -> str:
 
 
 def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
-    """A new rule equal to one in scope, ignoring whitespace and case."""
+    """Same expression, same rule."""
     in_scope: dict[str, tuple[str, str]] = {}
     for dataset, rules in grounding.rules_in_scope.items():
         for existing in rules:
@@ -259,7 +259,7 @@ def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding
 
 
 def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[str]:
-    """A declared process in the file's codebase starts with the file's path."""
+    """Process names start with file path."""
     problems: list[str] = []
     for position, finding in findings.items():
         if not isinstance(finding.statement, ProcessDeclaration):
@@ -285,7 +285,7 @@ def process_path_problems(findings: Mapping[int, Finding], document: str) -> lis
 
 
 def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding) -> list[str]:
-    """Problems of the parsed findings, by position."""
+    """Problems by position."""
     return [
         *(
             f"findings.{position}: {problem}"

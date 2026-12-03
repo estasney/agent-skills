@@ -46,7 +46,7 @@ def accept_declarations(
     producer: Agent | Person,
     recorded: AwareDatetime,
 ) -> Accepted | Refused:
-    """`declared`: declared keys the statements mention."""
+    """Accept or refuse direct statements."""
     missing = undeclared(statements, declared)
     if missing:
         return Refused(tuple(f"{key} is not declared: add its declaration to the statements" for key in missing))

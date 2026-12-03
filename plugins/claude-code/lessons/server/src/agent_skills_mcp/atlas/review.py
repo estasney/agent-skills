@@ -1,4 +1,4 @@
-"""Verifier boundary. Verifier extracts again, then judges only claims it did not reproduce."""
+"""Verifier boundary."""
 
 from collections import Counter
 from collections.abc import Iterable, Sequence
@@ -72,7 +72,7 @@ class Judged:
 
 
 def held_statements(document_claims: Iterable[Found], text: str) -> set[str]:
-    """Comparison keys held by a document's claims. A rejection holds while its quote is in `text`."""
+    """Statements a document holds."""
     held: set[str] = set()
     rejected: list[Claim] = []
     for found in document_claims:
@@ -91,7 +91,7 @@ def held_statements(document_claims: Iterable[Found], text: str) -> set[str]:
 
 
 def not_held(claims: Iterable[Claim], document_claims: Sequence[Found], text: str) -> tuple[Claim, ...]:
-    """Claims whose statement and id the atlas does not hold yet."""
+    """Claims not held yet."""
     held = held_statements(document_claims, text)
     known_ids = {found.claim.id for found in document_claims}
     return tuple(claim for claim in claims if claim.id not in known_ids and comparison_key(claim.statement) not in held)
@@ -134,12 +134,12 @@ def compare_extractions(
 
 
 def new_claim_line(claim: Claim) -> str:
-    """A new claim of the verifier, with its id."""
+    """Verifier's new claim."""
     return f"{claim.id}: {describe(claim.statement)}"
 
 
 def judging_line(claim: Claim) -> str:
-    """A passage by lines and quote only."""
+    """Passage by lines and quote."""
     match claim.evidence:
         case Passage() as passage:
             return f"{new_claim_line(claim)} | L{passage.first_line}-L{passage.last_line} {passage.quote!r}"
@@ -199,7 +199,7 @@ def accept_judgments(
     producer: Agent,
     recorded: AwareDatetime,
 ) -> Judged | Refused:
-    """`unit_claims`: ids of claims citing the unit."""
+    """Accept or refuse judgments."""
     listed = [claim.id for claim in to_judge]
     judged = {judgment.claim for judgment in judgments}
     problems = [
@@ -224,7 +224,7 @@ def accept_judgments(
 def record_verdicts(
     judgments: Sequence[Judgment], existing: AbstractSet[str], producer: Person, recorded: AwareDatetime
 ) -> Judged | Refused:
-    """A person's verdicts. `existing`: ids in the atlas."""
+    """A person's verdicts."""
     problems = [
         *(
             f"judgments.{position}: {judgment.claim} is not a claim of the atlas"
