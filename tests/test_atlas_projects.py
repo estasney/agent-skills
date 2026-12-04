@@ -82,3 +82,15 @@ def test_a_folder_outside_git_is_its_own_project(tmp_path: Path) -> None:
 
     assert project_of(first).id.startswith("notes-")
     assert project_of(first) != project_of(second)
+
+
+def test_a_folder_outside_git_is_one_project_each_time(tmp_path: Path) -> None:
+    """
+    Arrange: a folder outside any git repository, such as a home directory.
+    Act: find its project twice.
+    Assert: both give the same id.
+    """
+    home = tmp_path / "home" / "jane"
+    home.mkdir(parents=True)
+
+    assert project_of(home).id == project_of(home).id

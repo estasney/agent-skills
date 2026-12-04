@@ -24,6 +24,7 @@ from agent_skills_mcp.atlas.refs import parse_key
 from agent_skills_mcp.atlas.search import (
     SearchEntry,
     ThingIndex,
+    build_paused_stamp,
     build_query_texts,
     read_database_stamp,
     read_snapshot,
@@ -573,3 +574,22 @@ def test_vexicon_records_give_the_metadata_of_each_record() -> None:
         {"key": "concept:churn", "kind": "concept"},
     ]
     assert parse_metadata_lines(described) == [{"atlas_stamp": "1 claims"}]
+
+
+def test_find_during_a_build_searches_the_index_as_it_is_and_says_so(build_billing_atlas: Path) -> None:
+    """
+    Arrange: an index that a build paused, which holds no entry.
+    Act: find by a word.
+    Assert: the index is not rebuilt, and the last line says that it is behind while a build runs.
+    """
+    search = FakeThingSearch(ranked=["concept:churn"])
+    search.stamp = build_paused_stamp()
+
+    text = call_with(build_billing_atlas, search, "atlas_find", {"text": "cancelled"})
+
+    assert search.entries == {}
+    assert search.stamp == build_paused_stamp()
+    assert text.splitlines()[-1] == (
+        "The search index is behind while a build runs: meaning matches can miss what the build added."
+    )
+    assert "concept:churn | A customer who ends their subscription." in text.splitlines()

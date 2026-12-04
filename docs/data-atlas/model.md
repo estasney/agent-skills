@@ -128,11 +128,29 @@ One database holds the atlas of every project. Systems and datasets are shared b
 6. A rows file is a staging file. `atlas_import_catalog` deletes it after the import commits.
 7. One line splitter is used everywhere. It splits only at line feeds and removes the carriage return of a CRLF ending.
 
+### 8.1 Tracked things
+1. The owner tracks repositories and sources. Tracking writes a declaration and a row of the `tracked` table in one transaction. It reads no file and starts no build.
+2. A row has the project, the key (`codebase:<name>` or `system:<name>`), the root directory of a codebase, the optional rows file of a system, the patterns of a codebase as JSON, the optional owner, the time added and the time untracked (null while tracked).
+3. `atlas_track_repo` takes an absolute directory path, an optional name and optional patterns. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
+4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The producer is the script `track`, and the report's origin is the text `user`. The tools take no person name.
+5. No patterns: the default patterns. One function lists them: SQL, YAML, ORM models, migrations, job and pipeline code, schema definitions, glossaries and data dictionaries. The row stores null, so a later default applies.
+6. Files in an excluded directory are never counted or read for a tracked repo. One function lists the names: tests, fixtures, vendored and generated code, `node_modules`, virtual environments, build output. Each directory whose name starts with `.` is excluded too.
+7. Tracking a tracked repo again updates its root and patterns. Tracking an untracked thing again tracks it again.
+8. `atlas_track_source` takes a name, and an optional rows file path. Tracking it again without a path keeps the earlier path.
+9. `owner` is optional free text on both tracking tools: who is responsible for the repo or source, a person, a team or any string. It is stripped, and empty means none. The agent never asks for it and passes it only when the user says it. Tracking again without `owner` keeps the earlier owner; with `owner` it replaces it. `atlas_tracked` shows it on the item's line when one is set.
+10. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
+11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
+12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
+13. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files, and the lines and characters of the new and changed ones. Tokens: characters divided by 4, once for the extract pass and once for the review pass. No price.
+14. `atlas_read_tracked` is the first step of a build. For each tracked repo it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure.
+15. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
+
 ## 9. Database
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
     1. The records: `project`, `document`, `claim`, `reading`, `kept` and `verdict`.
     2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records.
     3. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
+    4. The tracking: the table `tracked` (section 8.1). No record points at it.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
@@ -172,22 +190,26 @@ One database holds the atlas of every project. Systems and datasets are shared b
 | pending | extract, review | Waits for a worker. |
 | claimed | extract, review | A worker holds a lease and must submit findings. |
 | judging | review | The verifier must judge the claims it did not reproduce. |
-| done | extract, review | The task ended with records. It keeps its worker. |
-| failed | extract, review | The last refusal used the last attempt. It keeps its problems. |
+| done | extract, review | The task ended with records. It keeps its worker. A task whose attempts ran out after it kept findings records the count of dropped findings in its problems. |
+| failed | extract, review | The last refusal used the last attempt, and no finding of the task was accepted. It keeps its problems. A failed extract task has one retry left until another agent claims it (section 10.2). |
 | superseded | extract, review | The document was seen at another revision before the task ended. The task ended without a result. Progress counts it apart from failed tasks. |
 
 Each state is a separate type. A stored row that lacks a field its state needs raises an error.
 
 ### 10.2 Leases and attempts
-1. A worker claims the open task of a kind with the lowest position in its batch. An open task is pending, or claimed or judging with a lease older than the lease time.
+1. A worker claims the open task of a kind with the lowest position in its batch. An open task is pending, or claimed or judging with a lease older than the lease time. For an extract claim, a failed extract task with its retry left is open too, for a worker whose agent name differs from the worker that failed it.
 2. Each claim writes a new lease. The id that the claim result prints is the lease id.
 3. A submission under a lease that is not the latest lease of its task is refused. A submission to a superseded task is refused with a text that says that the document changed.
 4. A judging task that another worker claims starts again in state claimed. Its list of claims to judge is cleared. Verdicts and claims of the earlier lease stay.
 5. A worker never gets the review task of a unit whose extract task it held last, by agent name and model.
-6. A refused submission adds one attempt. The refusal that reaches the attempt limit fails the task.
-7. A submission whose arguments do not parse also costs an attempt if its task id parses.
-8. A submission with zero findings is valid. It completes the task.
-9. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
+6. A submission with a refused finding or judgment adds one attempt. A submission whose findings are all accepted adds none.
+7. The refusal that reaches the attempt limit ends the task: done when the task kept at least one finding, failed when it kept none. Dropped findings are counted in the task's problems.
+8. A submission whose arguments do not parse also costs an attempt if its task id parses. Its findings that parse on their own are checked and accepted as in any submission.
+9. A submission with zero findings is valid. It completes the task.
+10. The ledger keeps the claims of the findings accepted so far in `accepted`. A new lease of a review task clears them.
+11. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
+12. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The atlas skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
+13. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
 
 ### 10.3 Settings
 
@@ -205,13 +227,14 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `listed_assets` | The most datasets and fields that store the concept in an `atlas_concept` result. |
 | `listed_steps` | The most derivation lines in a trace. |
 | `listed_gaps` | The most gap lines in a trace. |
+| `listed_words` | The most words of field names in an `atlas_concept_candidates` result. |
 | `query_rows` | The most rows of one SQL statement from an agent. |
 | `query_line_width` | The most characters of one row of an agent's SQL result before the row is cut. |
 | `query_time` | The longest run of one SQL statement from an agent. |
 | `search_time` | The longest wait for the search index, in `atlas_find` or after a build tool. |
 
 ## 11. Boundaries
-Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. All problems come back in one pass.
+Each boundary parses its input and checks it before a record is written. One problem refuses the whole input, apart from the findings of an extraction (section 11.4). A refusal lists every problem, each with its position. All problems come back in one pass.
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
@@ -233,7 +256,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 2. Review tasks are planned for the extract units that hold unverified passage claims of agents or people. A kept claim is reviewed in the one unit that it belongs to. A script's claims are not reviewed.
 3. A unit gets one review task. The claims that its verifier adds stay unverified.
 4. The verifier gets the unit text and the declared things that the unit names. It also gets the keys of the processes and rules that the claims of the unit declared. It sees no derivation, access, meaning or rule scope of a claim.
-5. The verifier extracts again. Its findings pass the extraction boundary. All its findings go into its first accepted submission. After that submission, the task is done or waits for judgments, and it takes no more findings.
+5. The verifier extracts again. Its findings pass the extraction boundary. The ledger keeps its accepted findings until none is left to correct or the attempts run out. Only then does the script compare. After that, the task is done or waits for judgments, and it takes no more findings.
 6. The script compares the verifier's statements with the claims of the unit that the verifier did not produce. A verifier never upholds its own claim.
 7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
@@ -271,11 +294,17 @@ Each boundary parses its input and checks it before a record is written. One pro
 2. A file that creates a database routine declares a database process. Its home is the system, and its path is the qualified name, split at the dots.
 3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. The comparison ignores whitespace and letter case. The problem names the existing rule.
 
+### 11.4 Findings one by one
+1. The extraction boundary checks each finding. A finding with no problem of its own is accepted. A finding with a problem is refused with its problem lines.
+2. A finding that mentions a thing that only refused findings of the same submission declare is refused too. Its line names those findings. The check repeats until no finding is refused anew, together with the rule check (section 12) on the findings that are left.
+3. An extract task writes the accepted findings as claims at once, in the same transaction. A review task keeps them until the comparison (section 11.1).
+4. The result counts the accepted findings and lists the problems of the refused ones. The worker submits again only the refused findings, corrected. A repeated finding that the atlas already holds adds nothing (section 7.1).
+
 ## 12. Rule check for derivations
 1. A submission that derives a dataset, or one of its fields, from another dataset forms a dataset flow. A field stands for its dataset.
 2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out.
 3. For each such rule, a rule scope on the target dataset must exist, in the atlas or in the same submission. Any status answers.
-4. If it is missing, the submission is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
+4. If it is missing, each derivation of the flow is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
 5. The check is a pure function. The caller passes in the required rules of each source.
 
 ## 13. How rules propagate
@@ -293,33 +322,40 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 
 | Tool | Caller | Purpose |
 |---|---|---|
-| `atlas_locate` | build skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
-| `atlas_declare` | build skill | Record systems, codebases, concepts and other controlled statements that a person made. |
-| `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, delete the rows file. |
-| `atlas_add_sources` | build skill | Read matching text files below a root, write readings. |
-| `atlas_add_datasets` | build skill | Render each dataset of a system, write readings. |
-| `atlas_map` | build skill | Documents that wait for a plan, with line count and what each is about. |
-| `atlas_plan` | build skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
-| `atlas_plan_reviews` | build skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, open batches, claim counts by state. |
-| `atlas_record_verdicts` | build skill | Record a person's verdicts on claims. |
+| `atlas_track_repo` | atlas skill | Declare and track a codebase by its directory (section 8.1). Reads no file. |
+| `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file. Reads no file. |
+| `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
+| `atlas_untrack` | atlas skill | Stop tracking a thing. Its claims, documents and tasks stay. |
+| `atlas_estimate` | atlas skill | Files, lines and rough tokens that a build of the tracked repos reads. No model. Writes nothing. |
+| `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
+| `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
+| `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
+| `atlas_declare` | atlas skill | Record systems, codebases, concepts and other controlled statements that a person made. |
+| `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
+| `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
+| `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
+| `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about. |
+| `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
+| `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
+| `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
+| `atlas_record_verdicts` | atlas skill | Record a person's verdicts on claims. |
 | `atlas_claim_task` | extractor, verifier | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
-| `atlas_find` | lookup skill, build skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
-| `atlas_about` | lookup skill, build skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
-| `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
-| `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
-| `atlas_rules` | lookup skill | The rules in force for a thing, with status, declaration and deciding scopes. |
-| `atlas_concept` | lookup skill | What a query about one concept needs, in one result (section 14.1). |
-| `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
-| `atlas_schema` | lookup skill, build skill | The index tables and the view, with their comments. |
+| `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
+| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
+| `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
+| `atlas_downstream` | atlas skill | Derivations in force away from the thing, by step, and the gaps. |
+| `atlas_rules` | atlas skill | The rules in force for a thing, with status, declaration and deciding scopes. |
+| `atlas_concept` | atlas skill | What a query about one concept needs, in one result (section 14.1). |
+| `atlas_query` | atlas skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
+| `atlas_schema` | atlas skill | The index tables and the view, with their comments. |
 
 1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
-5. The lookup skill tells an agent not to use a stale claim as a fact.
+5. The atlas skill tells an agent not to use a stale claim as a fact.
 
 ### 14.1 Lookup by concept
 1. `atlas_concept` takes a concept key. An unknown key gets the answer of the other lookup tools. A key of another kind is refused with a line that names `atlas_about`.
@@ -342,18 +378,28 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 4. Port `ThingSearch`. The adapter runs the pinned vexicon with `uvx` as an MCP client. Tests use an in-memory adapter.
 5. The adapter exists when the user settings allow vexicon and the server pins a release. The `atlas` tool group does not serve the `vexicon_` tools.
 6. Stamp in space metadata: claim, verdict and reading counts, newest time.
-7. After a build commits, the index replaces the entries of touched keys and the assets that store them. Stamp mismatch: rebuild whole.
-8. Lookup with missing or other stamp: rebuild whole first.
-9. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
-10. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
-11. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
-12. Index missing, failed or slow: substring matches, then a note.
+7. After a build tool commits, the index replaces the entries of touched keys and the assets that store them. Stamp mismatch: rebuild whole.
+8. While the ledger holds an open task (pending, claimed or judging), a build tool does not sync. It writes the paused stamp instead. A commit that ends the last open task starts one whole rebuild and does not wait for it.
+9. Lookup with missing or other stamp: rebuild whole first. Lookup with the paused stamp: search the index as it is, and say in the last line that it is behind while a build runs.
+10. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
+11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
+12. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
+13. Index missing, failed or slow: substring matches, then a note.
 
 ### 14.3 Question set
 `atlas/evaluate.py` compares the substring search with `atlas_find`. In `catalog/server`:
 1. `uv run python -m agent_skills_mcp.atlas.evaluate candidates` prints each claim in force with a known answer key, one JSON line.
 2. Write questions as JSON Lines of `question`, `expected`, `kind`.
 3. `uv run python -m agent_skills_mcp.atlas.evaluate score <questions.jsonl>` refuses a question that holds a word of its answer. Prints top-5 share per search, overall and per kind.
+
+### 14.4 The atlas skill
+1. One skill, `atlas`, is the entry for every ask about the atlas. Its description names plain asks: add, list, untrack, estimate, build, refresh, find concepts, questions about data and SQL.
+2. `SKILL.md` maps the kind of ask to one action. `build.md` holds the build and `answer.md` the lookup. The agent reads a detail file only when the action needs it.
+3. Adding only tracks (section 8.1). A build starts only on the owner's ask in the same turn, after `atlas_estimate` and the owner's go.
+4. A repo named without a path is looked up in the working directory and one level below. Several or no matches: the agent asks for the path.
+5. A build starts with `atlas_read_tracked`. Concepts come only from the owner. The meaning round runs only when a concept is declared.
+6. Each worker takes one open batch and pulls its tasks until none is left. The orchestrator starts a worker for each next open batch when one finishes, so one worker at a time also finishes the build.
+7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a go for one small model pass, a proposal, the owner's pick, then `atlas_declare`.
 
 ## 15. How each question is answered
 
@@ -392,7 +438,12 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
 23. The first search by meaning downloads vexicon, its dependencies and an embedding model. Until the index is built, `atlas_find` answers without it.
 24. The vexicon proxy of another plugin and the adapter run two vexicon processes on one data directory.
-25. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face cache directory does not exist. The index then stays empty, and `atlas_find` answers without it.
+25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
+26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face hub cache directory does not exist. The server creates it before it starts vexicon, resolved as Hugging Face resolves it: `HF_HUB_CACHE`, else `HF_HOME/hub`, else `XDG_CACHE_HOME/huggingface/hub`, else `.cache/huggingface/hub` in the home directory. If it cannot create it, the index stays empty, and `atlas_find` answers without it.
+27. Excluded directories are skipped after the glob. The glob of a pattern with `**` still walks them, so a large `node_modules` makes `atlas_estimate` and `atlas_read_tracked` slow, not costly.
+28. The token estimate counts only the text of files. Prompts, tool definitions, tool results, planning and retries add to it. The definitions of a catalog import are not counted.
+29. `atlas_read_tracked` deletes an imported rows file, as `atlas_import_catalog` does. The next build needs a new export at the same path.
+30. The state in `atlas_tracked` comes from documents and tasks. A repo whose files changed on disk still shows `built` until a build reads them. `atlas_estimate` shows the change.
 
 ## 17. Concepts and modules
 
@@ -418,7 +469,8 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | Text lines of results and renderings | `atlas/render.py` |
 | Projects | `atlas/projects.py` |
 | Build operations of one project | `atlas/service.py` |
+| Tracked things, default patterns, excluded directories | `atlas/tracking.py` |
 | Search index of things: entries, stamp, port, sync, `atlas_find` order and reasons | `atlas/search.py`, `atlas/queries/search.py` |
 | Vexicon adapter of the search index | `vexicon_search.py` |
 | Question set | `atlas/evaluate.py` |
-| Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py` |
+| Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py` |

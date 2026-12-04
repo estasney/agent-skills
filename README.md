@@ -22,7 +22,7 @@ copilot plugin marketplace add estasney/agent-skills
 
 | Plugin | Skills | MCP server | Claude Code | Copilot CLI |
 | --- | --- | --- | --- | --- |
-| data-atlas | atlas-build, atlas-lookup | yes | yes | yes |
+| data-atlas | atlas | yes | yes | yes |
 | handoff | handoff, read-handoff | yes | yes | yes |
 | jb-db-parser | jb-db-parser | no | yes | yes |
 | lessons | import, learn | yes, with vexicon | yes | yes |

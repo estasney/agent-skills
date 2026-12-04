@@ -10,10 +10,13 @@ from mcp.types import TextContent
 from pydantic import TypeAdapter
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
-from agent_skills_mcp.atlas.units import numbered_lines
+from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
+from agent_skills_mcp.atlas.ledger import FailedTask, OpenBatch, Progress, TaskCount, TaskId, TaskKind, TaskState
+from agent_skills_mcp.atlas.service import AtlasProgress
+from agent_skills_mcp.atlas.units import SourceUnit, numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
+from agent_skills_mcp.tools.atlas_build import progress_text
 from tests.atlas_db import locate_project, plan_all, records_by, whole_documents
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run
@@ -155,7 +158,8 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "dataset:shop/crm/customer fields deleted_at, id"
     )
     assert numbered_lines(unparsed) == [
-        "Refused. Correct each problem and submit again. Attempts left: 2.",
+        "Accepted 0 findings and refused the findings below. Submit again only the refused findings, corrected. "
+        "Attempts left: 2.",
         "- findings.0.statement.derivation.transformation: Input should be 'identity', 'transformation', "
         "'aggregation', 'join', 'group_by', 'filter', 'sort', 'window' or 'conditional'",
     ]
@@ -432,7 +436,7 @@ def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
     )
 
     lines = numbered_lines(text)
-    assert lines[0].startswith("Refused. Correct each problem and submit again.")
+    assert lines[0].startswith("Accepted 0 findings and refused the findings below.")
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement", "- findings.1"]
     assert lines[2].startswith("- findings.1: field:shop/crm/customer/customer_id is not declared")
 
@@ -520,3 +524,64 @@ def test_submission_after_the_document_changed_says_so(tmp_path: Path, call_tool
         "a result. Claim the next task."
     )
     assert "superseded 1" in progress.splitlines()[0]
+
+
+def test_progress_shows_failed_tasks_with_a_retry_apart() -> None:
+    """
+    Arrange: two failed extract tasks of one batch, one with its retry left and one failed for good.
+    Act: write the progress text.
+    Assert: the batch is listed for a retry by the verifier, and only the retryable task says it has a retry left.
+    """
+    unit = SourceUnit(document="codebase:etl/load.sql", revision="0", first_line=1, lines=("select 1",))
+    progress = AtlasProgress(
+        tasks=Progress(
+            counts=(TaskCount(TaskKind.extract, TaskState.failed, 2),),
+            batches=(),
+            retry_batches=(OpenBatch("etl", TaskKind.extract, 1),),
+            failed=(
+                FailedTask(TaskId(1), TaskKind.extract, unit, ("findings.0: bad quote",), retryable=True),
+                FailedTask(TaskId(2), TaskKind.extract, unit, ("findings.0: bad quote",), retryable=False),
+            ),
+        ),
+        claims=dict.fromkeys(State, 0),
+    )
+
+    assert numbered_lines(progress_text(progress, 20)) == [
+        "extract: failed 2",
+        "review: none",
+        "claims: unverified 0, upheld 0, rejected 0, contested 0, stale 0",
+        "retry extract batch etl with the verifier: 1",
+        "failed extract codebase:etl/load.sql L1-L1 (one retry left): findings.0: bad quote",
+        "failed extract codebase:etl/load.sql L1-L1: findings.0: bad quote",
+    ]
+
+
+def test_finding_that_parses_beside_one_that_does_not_is_accepted(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported, and the extract task of the view's SQL claimed.
+    Act: submit a finding of an unknown kind beside a good finding, then the good finding again.
+    Assert: the good finding is a claim at once, the refusal lists only the other, and the resubmission adds no
+    second claim and completes the task.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    submission = {**base, "task_id": task_id_of(extract)}
+
+    text = refusal(
+        call_tool,
+        "atlas_submit_findings",
+        {**submission, "findings": [finding({"kind": "copy"}, 1, "select id"), finding(identity(), 1, "select id")]},
+    )
+    again = call_tool("atlas_submit_findings", {**submission, "findings": [finding(identity(), 1, "select id")]})
+
+    lines = numbered_lines(text)
+    assert lines[0] == (
+        "Accepted 1 findings and refused the findings below. Submit again only the refused findings, corrected. "
+        "Attempts left: 2."
+    )
+    assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement"]
+    assert again == "Accepted 0 claims. Task done."
+    assert len(records_by(tmp_path, orm.Claim, "atlas-extractor")) == 1

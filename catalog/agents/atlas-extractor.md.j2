@@ -13,7 +13,7 @@ The message that starts you gives the project id, the task kind, your model name
 
 1. Call `atlas_claim_task` with the task kind, the batch, `agent` set to `atlas-extractor` and `model` set to your model name. If the batch has no task left, stop.
 2. Read the whole unit. Call `atlas_submit_findings` with the task id and your findings.
-3. If the tool refuses the submission, correct only the listed problems and submit again. Each refusal uses one attempt.
+3. If the tool refuses findings, it keeps the accepted ones. Submit again only the refused findings, corrected. Each refusal uses one attempt.
 4. If the tool says that the task is done, failed or in another state, go to step 1.
 
 ## Keys

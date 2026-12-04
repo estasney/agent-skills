@@ -5,7 +5,7 @@ from typing import Annotated
 from pydantic import AwareDatetime, Field
 
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
-from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report
+from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     CodebaseDeclaration,
@@ -42,7 +42,7 @@ def accept_declarations(
     statements: Sequence[ControlledStatement],
     report: Report,
     declared: AbstractSet[str],
-    producer: Agent | Person,
+    producer: Script | Agent | Person,
     recorded: AwareDatetime,
 ) -> Accepted | Refused:
     """Accept or refuse direct statements."""

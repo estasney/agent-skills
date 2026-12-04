@@ -365,7 +365,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0002"
+    assert version == "0005"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:

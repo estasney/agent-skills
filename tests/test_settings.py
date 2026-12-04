@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
+from agent_skills_mcp.vexicon import build_vexicon_command, vexicon_paths
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -136,3 +137,34 @@ def test_handoffs_group_alone_does_not_start_vexicon(tmp_path: Path) -> None:
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
     assert not (tmp_path / "vexicon").exists()
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [
+        pytest.param({}, ("home", ".cache", "huggingface", "hub"), id="default"),
+        pytest.param({"XDG_CACHE_HOME": "xdg"}, ("xdg", "huggingface", "hub"), id="XDG_CACHE_HOME"),
+        pytest.param({"HF_HOME": "hf", "XDG_CACHE_HOME": "xdg"}, ("hf", "hub"), id="HF_HOME"),
+        pytest.param({"HF_HUB_CACHE": "hub-cache", "HF_HOME": "hf"}, ("hub-cache",), id="HF_HUB_CACHE"),
+    ],
+)
+def test_vexicon_command_makes_the_hugging_face_cache_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], expected: tuple[str, ...]
+) -> None:
+    """
+    Arrange: a temporary home and the Hugging Face variables of one rule, each a folder below the temporary path.
+    Act: build the vexicon command.
+    Assert: the hub cache folder of that rule exists, and the other candidates do not.
+    """
+    for name in ("HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    for name, folder in variables.items():
+        monkeypatch.setenv(name, str(tmp_path / folder))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    settings = ServerSettings(data_dir=tmp_path / "data", vexicon_requirement="vexicon[mcp]==0.0.0")
+
+    build_vexicon_command("vexicon[mcp]==0.0.0", vexicon_paths(settings), UserSettings())
+
+    made = sorted(path.relative_to(tmp_path).parts for path in tmp_path.rglob("hub*") if path.is_dir())
+    assert made == [expected]

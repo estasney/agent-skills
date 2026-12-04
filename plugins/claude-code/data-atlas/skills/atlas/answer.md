@@ -1,19 +1,8 @@
----
-name: atlas-lookup
-description: Answer a question about data, or write a SQL query, from a data atlas. Use when asked where a column comes from, which process populates a table, which columns a service needs, which upstream systems are in use, which columns hold the same data, which filters a query must apply, or to write SQL against datasets that an atlas describes.
-argument-hint: "[question]"
-allowed-tools: mcp__plugin_data-atlas_agent-skills__atlas_locate, mcp__plugin_data-atlas_agent-skills__atlas_find, mcp__plugin_data-atlas_agent-skills__atlas_about, mcp__plugin_data-atlas_agent-skills__atlas_upstream, mcp__plugin_data-atlas_agent-skills__atlas_downstream, mcp__plugin_data-atlas_agent-skills__atlas_rules, mcp__plugin_data-atlas_agent-skills__atlas_concept, mcp__plugin_data-atlas_agent-skills__atlas_query, mcp__plugin_data-atlas_agent-skills__atlas_schema
----
-
-# Use a data atlas
+# Answer from the atlas
 
 An atlas holds claims about data. Each claim has a state and a citation. Answer from the claims, and show the user what each fact rests on.
 
-<optional_user_argument>
-`$ARGUMENTS`
-</optional_user_argument>
-
-Lookup tools take no project. No claims: tell the user to build with the atlas-build skill.
+Lookup tools take no project. No claims: tell the user that nothing is built yet, and that they can add a repo or a source and ask for a build.
 
 ## Claim states
 

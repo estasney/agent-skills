@@ -1,0 +1,424 @@
+import json
+from collections.abc import Callable, Mapping
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+from mcp.types import TextContent
+from sqlalchemy import select
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.server import build_server
+from agent_skills_mcp.settings import ServerSettings
+from tests.atlas_db import Atlases, locate_project, plan_all
+from tests.conftest import run
+
+type ToolCaller = Callable[[str, Mapping[str, object]], str]
+
+
+def make_caller(data_dir: Path) -> ToolCaller:
+    """A tool caller on its own data directory."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "settings.yaml").write_text("vexicon: false\n")
+
+    def call(name: str, arguments: Mapping[str, object]) -> str:
+        async def once() -> str:
+            settings = ServerSettings(data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0")
+            async with Client(build_server(settings)) as client:
+                result = await client.call_tool(name, dict(arguments))
+                match result.content[0]:
+                    case TextContent(text=text):
+                        return text
+                    case other:
+                        raise TypeError(f"expected text content, got {type(other).__name__}")
+
+        return run(once())
+
+    return call
+
+
+def refusal(call_tool: ToolCaller, name: str, arguments: Mapping[str, object]) -> str:
+    with pytest.raises(ToolError) as refused:
+        call_tool(name, arguments)
+    return str(refused.value)
+
+
+def write_files(root: Path, files: Mapping[str, str]) -> Path:
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def read_documents(data_dir: Path) -> list[tuple[str, str]]:
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        rows = connection.execute(
+            select(orm.Document.document, orm.Document.revision).order_by(orm.Document.document, orm.Document.revision)
+        )
+        return [(document, revision) for document, revision in rows]
+
+
+def read_script_claims(data_dir: Path) -> list[str]:
+    """Claims of scripts other than track."""
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        return list(
+            connection.scalars(
+                select(orm.Claim.id)
+                .where(orm.Claim.producer_kind == "script", orm.Claim.producer_name != "track")
+                .order_by(orm.Claim.id)
+            )
+        )
+
+
+def read_producers(data_dir: Path) -> list[tuple[str, str]]:
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        rows = connection.execute(select(orm.Claim.producer_kind, orm.Claim.producer_name).order_by(orm.Claim.id))
+        return [(kind, name) for kind, name in rows]
+
+
+def shop_rows() -> str:
+    rows = [
+        {"kind": "dataset", "system": "shop", "path": ["crm", "customer"]},
+        {"kind": "field", "system": "shop", "path": ["crm", "customer"], "field": "customer_id"},
+        {"kind": "field", "system": "shop", "path": ["crm", "customer"], "field": "customerName"},
+    ]
+    return "\n".join(json.dumps(row) for row in rows) + "\n"
+
+
+def test_track_repo_reads_no_file(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository directory whose only file is not text.
+    Act: track it by path alone, then list what is tracked.
+    Assert: the codebase is declared under the directory name and tracked, and no document was read.
+    """
+    root = tmp_path / "Billing API"
+    root.mkdir()
+    (root / "load.sql").write_bytes(b"\x00\xff")
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    tracked = call_tool("atlas_track_repo", {**base, "path": str(root)})
+    listed = call_tool("atlas_tracked", base)
+
+    assert tracked == f"Tracked codebase:billing-api at {root} with the default patterns. Nothing was read."
+    assert listed.splitlines()[0] == f"codebase:billing-api {root} tracked"
+    assert "unverified 1" in listed
+    assert read_documents(tmp_path) == []
+    assert read_producers(tmp_path) == [("script", "track")]
+
+
+def test_tracking_claim_is_unverified_by_script_track(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked source.
+    Act: look it up.
+    Assert: its declaration is unverified by the script track.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+
+    about = call_tool("atlas_about", {"key": "system:shop"})
+
+    assert "unverified by script track" in about
+
+
+def test_owner_is_stored_kept_and_replaced(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository and a source.
+    Act: track the repo with a padded owner and the source without one; track the repo again without an owner,
+    then again with another owner; list after each step.
+    Assert: the stripped owner is listed, the source line shows none, a re-track without owner keeps it, and one
+    with owner replaces it.
+    """
+    root = write_files(tmp_path / "billing", {"a.sql": "select 1\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    def lines() -> list[str]:
+        return call_tool("atlas_tracked", base).splitlines()[:2]
+
+    call_tool("atlas_track_repo", {**base, "path": str(root), "owner": "  payments team "})
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+    stored = lines()
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    kept = lines()
+    call_tool("atlas_track_repo", {**base, "path": str(root), "owner": "jane@example.com"})
+    replaced = lines()
+
+    assert stored == [f"codebase:billing {root} tracked, owner payments team", "system:shop tracked"]
+    assert kept == stored
+    assert replaced == [f"codebase:billing {root} tracked, owner jane@example.com", "system:shop tracked"]
+
+
+def test_empty_owner_is_none(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a source.
+    Act: track it with a blank owner.
+    Assert: its line shows no owner.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    call_tool("atlas_track_source", {**base, "name": "shop", "owner": "  "})
+
+    assert call_tool("atlas_tracked", base).splitlines()[0] == "system:shop tracked"
+
+
+def test_track_repo_refuses_a_path_that_is_not_a_directory(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a file, not a directory.
+    Act: track it as a repository.
+    Assert: refused, and nothing is tracked.
+    """
+    file = write_files(tmp_path / "repo", {"a.sql": "select 1\n"}) / "a.sql"
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    text = refusal(call_tool, "atlas_track_repo", {**base, "path": str(file)})
+
+    assert "is not a directory" in text
+    assert call_tool("atlas_tracked", base).splitlines()[0] == "Nothing is tracked."
+
+
+def test_track_repo_again_updates_its_path_and_patterns(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository tracked under the name etl, and a second checkout with one SQL and one Python file.
+    Act: track the second checkout under the same name with a Python pattern, then estimate.
+    Assert: one tracked line with the new path, and the estimate counts only the Python file.
+    """
+    first = write_files(tmp_path / "old" / "etl", {"a.sql": "select 1\n"})
+    second = write_files(tmp_path / "new" / "etl", {"a.sql": "select 1\n", "job.py": "run()\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(first)})
+
+    again = call_tool("atlas_track_repo", {**base, "path": str(second), "name": "etl", "patterns": ["*.py"]})
+    listed = call_tool("atlas_tracked", base)
+    estimate = call_tool("atlas_estimate", base)
+
+    assert again == f"Tracked codebase:etl at {second} with 1 patterns. Nothing was read."
+    assert [line for line in listed.splitlines() if line.startswith("codebase:")] == [f"codebase:etl {second} tracked"]
+    assert estimate.splitlines()[0].startswith(
+        "codebase:etl: 1 new, 0 changed, 0 unchanged files; read 1 files, 1 lines"
+    )
+
+
+def test_track_source_records_its_rows_file_without_reading_it(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a rows file path that does not exist yet.
+    Act: track the source with it, read the tracked things, then write the rows file and read again.
+    Assert: tracking reads nothing, the first read says the rows file is missing, the second imports it and
+    deletes it.
+    """
+    rows = tmp_path / "shop.jsonl"
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    tracked = call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(rows)})
+    missing = call_tool("atlas_read_tracked", base)
+    rows.write_text(shop_rows(), encoding="utf-8")
+    imported = call_tool("atlas_read_tracked", base)
+
+    assert tracked == f"Tracked system:shop, with the rows file {rows} to import at build time. Nothing was read."
+    assert missing.splitlines()[0] == f"system:shop: no rows file at {rows}; export the catalog there to import it"
+    assert imported.splitlines() == [
+        "system:shop: imported 3 new claims and 0 definitions, 0 definitions gone",
+        "Call atlas_map, then atlas_plan.",
+    ]
+    assert not rows.exists()
+
+
+def test_read_tracked_equals_add_sources_and_import(tmp_path: Path) -> None:
+    """
+    Arrange: one repository and one rows file, and two empty atlases.
+    Act: in one atlas track both and read them; in the other declare both, import the rows and add the sources.
+    Assert: both atlases hold the same documents and the same claims of scripts.
+    """
+    root = write_files(tmp_path / "etl", {"load.sql": "select 1\n", "jobs/run.sql": "select 2\n"})
+    tracking = make_caller(tmp_path / "tracking")
+    adding = make_caller(tmp_path / "adding")
+    tracked = {"project": locate_project(tracking, tmp_path)}
+    added = {"project": locate_project(adding, tmp_path)}
+    rows = tmp_path / "shop.jsonl"
+
+    rows.write_text(shop_rows(), encoding="utf-8")
+    tracking("atlas_track_repo", {**tracked, "path": str(root), "patterns": ["**/*.sql"]})
+    tracking("atlas_track_source", {**tracked, "name": "shop", "catalog_path": str(rows)})
+    tracking("atlas_read_tracked", tracked)
+    rows.write_text(shop_rows(), encoding="utf-8")
+    adding(
+        "atlas_declare",
+        {
+            **added,
+            "statements": [
+                {"kind": "system", "ref": "system:shop"},
+                {"kind": "codebase", "ref": "codebase:etl"},
+            ],
+            "origin": "jane",
+            "content": "Track shop and etl.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+    adding("atlas_import_catalog", {**added, "rows_file": str(rows)})
+    adding("atlas_add_sources", {**added, "home": "codebase:etl", "root": str(root), "patterns": ["**/*.sql"]})
+
+    assert read_documents(tmp_path / "tracking") == read_documents(tmp_path / "adding")
+    assert read_script_claims(tmp_path / "tracking") == read_script_claims(tmp_path / "adding")
+    assert len(read_documents(tmp_path / "tracking")) == 3
+
+
+def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with default patterns, read once, then one file changed and one added, and SQL
+    files in excluded directories.
+    Act: estimate.
+    Assert: one new, one changed and one unchanged file; the excluded directories and the README are not
+    counted; the tokens are the characters divided by 4, for each pass; nothing was written.
+    """
+    root = write_files(
+        tmp_path / "etl",
+        {
+            "a.sql": "select 1\n",
+            "b.sql": "select 2\n",
+            "README.md": "notes\n",
+            "node_modules/x/c.sql": "select 3\n",
+            "tests/t.sql": "select 4\n",
+            ".venv/v.sql": "select 5\n",
+        },
+    )
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    read = call_tool("atlas_read_tracked", base)
+    write_files(root, {"a.sql": "select 10\nfrom one\n", "models.py": "class Customer: ...\n"})
+    before = read_documents(tmp_path)
+
+    estimate = call_tool("atlas_estimate", {**base, "keys": ["codebase:etl"]})
+
+    assert read.splitlines()[0] == "codebase:etl: read 2 files, skipped 0 that are not text, 0 gone"
+    characters = len("select 10\nfrom one\n") + len("class Customer: ...\n")
+    assert estimate.splitlines()[:2] == [
+        f"codebase:etl: 1 new, 1 changed, 1 unchanged files; read 2 files, 3 lines: about {characters // 4} tokens "
+        f"for the extract pass (small model) and {characters // 4} for the review pass (top model)",
+        f"total: read 2 files, 3 lines: about {characters // 4} tokens for the extract pass (small model) and "
+        f"{characters // 4} for the review pass (top model)",
+    ]
+    assert "prompts" in estimate.splitlines()[2]
+    assert read_documents(tmp_path) == before
+
+
+def test_estimate_refuses_a_key_that_is_not_tracked(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas that tracks nothing.
+    Act: estimate one key.
+    Assert: refused with the key.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    text = refusal(call_tool, "atlas_estimate", {**base, "keys": ["codebase:etl"]})
+
+    assert "codebase:etl is not tracked" in text
+
+
+def test_tracked_shows_the_state_of_each_repo(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with one SQL file.
+    Act: list after tracking, after reading and planning, and after the extract task is done.
+    Assert: the state goes from tracked to building to built.
+    """
+    root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+
+    def state() -> str:
+        return call_tool("atlas_tracked", base).splitlines()[0].rsplit(" ", 1)[1]
+
+    tracked = state()
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+    building = state()
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    task_id = int(claimed.removeprefix("task ").split(":", 1)[0])
+    call_tool("atlas_submit_findings", {**base, "task_id": task_id, "findings": []})
+    built = state()
+
+    assert (tracked, building, built) == ("tracked", "building", "built")
+
+
+def test_untrack_keeps_claims_and_documents(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository, read once.
+    Act: untrack it, then untrack it again.
+    Assert: nothing is tracked, the claims and documents stay, and the second call says it is not tracked.
+    """
+    root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_read_tracked", base)
+    claims = call_tool("atlas_tracked", base).splitlines()[-1]
+    documents = read_documents(tmp_path)
+
+    untracked = call_tool("atlas_untrack", {**base, "key": "codebase:etl"})
+    listed = call_tool("atlas_tracked", base).splitlines()
+    again = refusal(call_tool, "atlas_untrack", {**base, "key": "codebase:etl"})
+
+    assert untracked == "Untracked codebase:etl. Its claims, documents and tasks stay."
+    assert listed[0] == "Nothing is tracked."
+    assert listed[-1] == claims
+    assert read_documents(tmp_path) == documents
+    assert "codebase:etl is not tracked" in again
+
+
+def test_one_concept_is_declared_in_one_call(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an empty atlas.
+    Act: declare one concept with the person's words, then list what is tracked.
+    Assert: the concept is recorded, and the list shows it with its definition.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    declared = call_tool(
+        "atlas_declare",
+        {
+            **base,
+            "statements": [
+                {"kind": "concept", "ref": "concept:churn", "definition": "A customer who ended a subscription."}
+            ],
+            "origin": "jane",
+            "content": "churn, a customer who ended a subscription",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+    listed = call_tool("atlas_tracked", base)
+
+    assert declared == "Recorded 1 claims."
+    assert "concept:churn: A customer who ended a subscription." in listed.splitlines()
+
+
+def test_concept_candidates_list_glossaries_and_field_words(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with a glossary, another in an excluded directory, and a source whose catalog
+    declares fields in snake and camel case.
+    Act: list the concept candidates.
+    Assert: the glossary outside excluded directories and the common words of field names, by count.
+    """
+    root = write_files(
+        tmp_path / "etl",
+        {
+            "docs/Glossary.md": "churn: a customer who left\n",
+            "node_modules/x/glossary.md": "x\n",
+            "a.sql": "select 1\n",
+        },
+    )
+    rows = tmp_path / "shop.jsonl"
+    rows.write_text(shop_rows(), encoding="utf-8")
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(rows)})
+    call_tool("atlas_read_tracked", base)
+
+    found = call_tool("atlas_concept_candidates", base)
+
+    assert found.splitlines() == [
+        "glossary-like files:",
+        str(root / "docs" / "Glossary.md"),
+        "field name words: customer 2, id 1, name 1",
+    ]

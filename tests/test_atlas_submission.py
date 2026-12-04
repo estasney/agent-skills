@@ -3,10 +3,17 @@ from datetime import UTC, datetime
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
+from agent_skills_mcp.atlas.boundary import validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Passage
 from agent_skills_mcp.atlas.statements import RuleScope
-from agent_skills_mcp.atlas.submission import Extraction, Grounding, RuleExpression, accept_extraction
+from agent_skills_mcp.atlas.submission import (
+    Checked,
+    Extraction,
+    Finding,
+    Grounding,
+    RuleExpression,
+    accept_extraction,
+)
 from agent_skills_mcp.atlas.units import SourceUnit
 from tests.atlas_payloads import Payload, concept, dataset, field, process, rule_scope, system
 
@@ -66,10 +73,14 @@ def region_finding() -> Payload:
     }
 
 
-def submit(findings: list[Payload], grounding: Grounding | None = None) -> Accepted | Refused:
+def by_position(findings: list[Payload]) -> dict[int, Finding]:
+    return dict(enumerate(Extraction.model_validate({"findings": findings}).findings))
+
+
+def submit(findings: list[Payload], grounding: Grounding | None = None) -> Checked:
     """Without a grounding, the atlas declares the things of `declared` and requires no rule."""
     return accept_extraction(
-        Extraction.model_validate({"findings": findings}),
+        by_position(findings),
         load_script(),
         Grounding(declared=declared(), required_rules={}, rules_in_scope={}, held_scopes=())
         if grounding is None
@@ -83,12 +94,8 @@ def return_of(*findings: Payload) -> list[Payload]:
     return list(findings)
 
 
-def problems_of(result: Accepted | Refused) -> tuple[str, ...]:
-    match result:
-        case Refused(problems=problems):
-            return problems
-        case Accepted():
-            return ()
+def problems_of(result: Checked) -> tuple[str, ...]:
+    return result.problems
 
 
 def test_return_that_fits_becomes_claims_that_cite_the_unit() -> None:
@@ -100,7 +107,7 @@ def test_return_that_fits_becomes_claims_that_cite_the_unit() -> None:
     result = submit([region_finding()])
 
     match result:
-        case Accepted(claims=(claim,)):
+        case Checked(claims=(claim,), refused=()):
             assert claim.evidence == Passage(
                 kind="passage",
                 document="dw/jobs/load_customers.sql",
@@ -191,28 +198,78 @@ def test_finding_outside_the_form_is_refused_with_its_place(finding: Payload, pr
         ),
     ],
 )
-def test_return_with_one_problem_is_refused_whole(findings: list[Payload], problem: str) -> None:
+def test_finding_with_one_problem_is_refused(findings: list[Payload], problem: str) -> None:
     """
     Arrange: a return that breaks the boundary in one way.
     Act: accept the return.
-    Assert: it is refused and the problem says what to correct.
+    Assert: its finding is refused and the problem says what to correct.
     """
-    problems = problems_of(submit(findings))
+    result = submit(findings)
 
-    assert any(problem in found for found in problems), problems
+    assert any(problem in found for found in result.problems), result.problems
+    assert (result.claims, result.refused) == ((), (0,))
 
 
-def test_good_finding_beside_a_bad_one_does_not_enter_the_atlas() -> None:
+def test_good_finding_beside_a_bad_one_is_accepted() -> None:
     """
     Arrange: a return with one finding that fits and one whose quote is not in the cited lines.
     Act: parse the return.
-    Assert: the return is refused, so the agent corrects it and no partial result is stored.
+    Assert: the good finding becomes a claim, and only the bad one is refused with its problem.
     """
     bad = {**region_finding(), "quote": "left(postal_code, 2)"}
 
     result = submit([region_finding(), bad])
 
-    assert problems_of(result) == ("findings.1: the quote is not in lines 3-3: 'left(postal_code, 2)'",)
+    assert [claim.statement for claim in result.claims] == [by_position([region_finding()])[0].statement]
+    assert result.refused == (1,)
+    assert result.problems == ("findings.1: the quote is not in lines 3-3: 'left(postal_code, 2)'",)
+
+
+def test_finding_that_needs_a_refused_declaration_is_refused_with_its_cause() -> None:
+    """
+    Arrange: a return that declares a new field with a quote that its line does not hold, a name of that field,
+    and a good derivation.
+    Act: parse the return.
+    Assert: the declaration is refused for its quote, the name because only the refused declaration declares the
+    field, and the derivation is accepted.
+    """
+    new_field = field("dw", "sales", "customers", "segment")
+    declaration: Payload = {
+        "statement": {"kind": "field", "ref": new_field},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": "segment",
+    }
+    name: Payload = {
+        "statement": {"kind": "name", "subject": new_field, "name": "segment"},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": "insert into sales.customers",
+    }
+
+    result = submit([declaration, name, region_finding()])
+
+    assert result.refused == (0, 1)
+    assert result.problems == (
+        "findings.0: the quote is not in lines 1-1: 'segment'",
+        "findings.1: field:dw/sales/customers/segment is declared only by the refused findings.0",
+    )
+    assert len(result.claims) == 1
+
+
+def test_derivation_whose_scope_is_refused_is_refused_too() -> None:
+    """
+    Arrange: a source table on which a rule is required, a derivation of the target from it, and a scope of the
+    rule on the target with a quote that its line does not hold.
+    Act: parse the return.
+    Assert: the scope is refused for its quote, then the derivation for the missing scope.
+    """
+    bad_scope = {**scope_finding("holds"), "quote": "deleted is null"}
+
+    result = submit(return_of(region_finding(), bad_scope), soft_delete())
+
+    assert result.claims == ()
+    assert result.problems == ("findings.1: the quote is not in lines 5-5: 'deleted is null'", missing_scope(0))
 
 
 def test_form_of_the_return_is_one_json_schema_without_the_controlled_declarations() -> None:
@@ -397,7 +454,7 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
     Assert: a process of the codebase must start with the parts of the file's path; a database routine need not.
     """
     result = accept_extraction(
-        Extraction.model_validate({"findings": [declared_process]}),
+        by_position([declared_process]),
         python_job(),
         Grounding(declared={"codebase:etl", "system:dw"}, required_rules={}, rules_in_scope={}, held_scopes=()),
         Agent(kind="agent", name="extractor", model="small"),
@@ -438,6 +495,7 @@ def new_rule_scope(name: str) -> Payload:
             (
                 "findings.0: rule:not-deleted has the expression of rule:exclude-deleted, which is in scope on "
                 "dataset:dw/sales/customers: use rule:exclude-deleted instead of declaring a new rule",
+                "findings.1: rule:not-deleted is declared only by the refused findings.0",
             ),
             id="same expression in other case and spacing",
         ),
@@ -448,7 +506,8 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
     """
     Arrange: a table on which the rule exclude-deleted is in force.
     Act: submit a new rule and its scope on that table.
-    Assert: a new rule with the same expression is refused with the name of the existing rule; another is accepted.
+    Assert: a new rule with the same expression is refused with the name of the existing rule, and its scope with
+    it; another is accepted.
     """
     grounding = Grounding(
         declared=declared(),

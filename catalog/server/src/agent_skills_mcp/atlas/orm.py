@@ -383,11 +383,18 @@ class Task(Base):
         comment="Lease start, in whole microseconds since the epoch, so stored and read times compare equal.",
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0, comment="Refused submissions.")
+    retries: Mapped[int] = mapped_column(
+        Integer, default=0, comment="Times another agent took the task again after it failed. An extract task gets one."
+    )
     problems: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Problems of the latest refused submission."
     )
     to_judge: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Claim ids a judging verifier must judge."
+    )
+    accepted: Mapped[list[dict[str, object]] | None] = mapped_column(
+        JSON(none_as_null=True),
+        comment="Claims of the findings accepted so far. A review compares them once no finding is left to correct.",
     )
 
 
@@ -408,6 +415,26 @@ class SourceMatch(Base):
     home: Mapped[str] = mapped_column(Text, primary_key=True, comment="The key of the system or codebase.")
     pattern: Mapped[str] = mapped_column(Text, primary_key=True)
     document: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
+class Tracked(Base):
+    __tablename__ = "tracked"
+    __table_args__ = ({"comment": "A repository or system that the owner asked the atlas to track."},)
+
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name> or system:<name>.")
+    root: Mapped[str | None] = mapped_column(Text, comment="Absolute path of the directory of a codebase.")
+    catalog_path: Mapped[str | None] = mapped_column(
+        Text, comment="Absolute path of the catalog rows file of a system, imported at build time."
+    )
+    patterns: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), comment="Glob patterns of the files of a codebase, relative to its root."
+    )
+    owner: Mapped[str | None] = mapped_column(
+        Text, comment="Who is responsible for it: a person, a team or any text. Null when not given."
+    )
+    added: Mapped[str] = mapped_column(Text)
+    untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
 
 
 def readable_tables() -> list[Table]:
