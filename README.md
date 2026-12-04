@@ -41,7 +41,7 @@ make check  # what CI runs: stale output, schema validation and tests
 
 ## Versions
 
-CI bumps a plugin's version when a merged pull request changes its built files under `plugins/`. Label the pull request `major` or `minor`; without a label the bump is a patch. Never change a version by hand.
+CI bumps a plugin's version when a merged pull request changes its built files under `plugins/`. A server file below a folder named after a tool group, such as `atlas/`, counts only for the plugins that turn that group on. Label the pull request `major` or `minor`; without a label the bump is a patch. Never change a version by hand.
 
 ## Settings
 

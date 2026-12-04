@@ -72,6 +72,32 @@ def test_shared_file_names_only_plugins_whose_built_copy_changed(plugins_dirs: l
     assert changed == ["handoff", "lessons"]
 
 
+def test_tool_group_folder_names_only_plugins_with_that_group(plugins_dirs: list[Path]) -> None:
+    """
+    Arrange: the atlas server folder changed in three plugins, a shared server file changed in one, and one plugin
+        turns the atlas group on.
+    Act: list the changed plugins with each plugin's tool groups.
+    Assert: the atlas plugin and the plugin with the shared file are named.
+    """
+    paths = [
+        "plugins/claude-code/data-atlas/server/src/agent_skills_mcp/atlas/service.py",
+        "plugins/claude-code/handoff/server/src/agent_skills_mcp/atlas/service.py",
+        "plugins/copilot/lessons/server/src/agent_skills_mcp/atlas/migrations/versions/0001.py",
+        "plugins/copilot/lessons/server/src/agent_skills_mcp/settings.py",
+        "plugins/copilot/handoff/skills/atlas/SKILL.md",
+    ]
+    tool_groups = {
+        "data-atlas": frozenset({"atlas"}),
+        "handoff": frozenset({"handoffs"}),
+        "lessons": frozenset({"vexicon"}),
+    }
+
+    changed = list_changed_plugins(paths, plugins_dirs, tool_groups)
+
+    assert changed == ["data-atlas", "handoff", "lessons"]
+    assert list_changed_plugins(paths[:3], plugins_dirs, tool_groups) == ["data-atlas"]
+
+
 @pytest.mark.parametrize(
     ("part", "expected"),
     [("patch", "1.4.8"), ("minor", "1.5.0"), ("major", "2.0.0")],
