@@ -200,7 +200,7 @@ class TaskRow(BaseModel):
     to_judge: tuple[ParsedClaimId, ...] | None
 
 
-def unit_of(document: str, revision: str, first_line: int, last_line: int, text: str) -> SourceUnit:
+def build_source_unit(document: str, revision: str, first_line: int, last_line: int, text: str) -> SourceUnit:
     lines = tuple(numbered_lines(text)[first_line - 1 : last_line])
     return SourceUnit(document=document, revision=revision, first_line=first_line, lines=lines)
 
@@ -208,7 +208,7 @@ def unit_of(document: str, revision: str, first_line: int, last_line: int, text:
 def stored_task(row: TaskRow) -> Task:
     """Raise on corrupt row."""
     task_id = TaskId(row.id)
-    unit = unit_of(row.document, row.revision, row.first_line, row.last_line, row.text)
+    unit = build_source_unit(row.document, row.revision, row.first_line, row.last_line, row.text)
     match row.state:
         case TaskState.pending:
             return PendingTask(task_id, row.kind, unit)
@@ -487,7 +487,9 @@ class LedgerTransaction:
 
     def extract_units(self, document: str, revision: str) -> tuple[SourceUnit, ...]:
         """Extract units of one revision."""
-        return tuple(unit_of(*row) for row in self.connection.execute(build_extract_units_select(document, revision)))
+        return tuple(
+            build_source_unit(*row) for row in self.connection.execute(build_extract_units_select(document, revision))
+        )
 
     def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
         """Never review own extract."""
