@@ -23,7 +23,7 @@ Global data sources (shared by all projects) are in the IDE configuration direct
 The `locate` command prints each IDE configuration directory and each DataGrip project that has data sources. The script finds them for the current operating system:
 
 ```powershell
-uv run (Join-Path "<skill dir>" scripts jb_db_parser.py) locate
+uv run "<skill dir>/scripts/jb_db_parser.py" locate
 ```
 
 The files exist only on the computer that runs the IDE. In a cloud session, attach that computer first.
@@ -33,7 +33,7 @@ The files exist only on the computer that runs the IDE. In a cloud session, atta
 Build the SQLite file. Each path is an `.idea` directory, an IDE configuration directory, or one model file. Pass the paths that `locate` printed, or a project's `.idea` directory:
 
 ```powershell
-uv run (Join-Path "<skill dir>" scripts jb_db_parser.py) build "<PATH>" [<PATH> ...] [--out <FILE>]
+uv run "<skill dir>/scripts/jb_db_parser.py" build "<PATH>" [<PATH> ...] [--out <FILE>]
 ```
 
 Replace `<skill dir>` with the directory that holds this SKILL.md.
@@ -43,7 +43,7 @@ The build prints the path of the file it wrote, each data source it found and a 
 Print the DDL of every table and view in the file:
 
 ```powershell
-uv run (Join-Path "<skill dir>" scripts jb_db_parser.py) schema "<FILE>"
+uv run "<skill dir>/scripts/jb_db_parser.py" schema "<FILE>"
 ```
 
 Query the file with any SQLite client, for example the `sqlite3` command. Open it read-only.

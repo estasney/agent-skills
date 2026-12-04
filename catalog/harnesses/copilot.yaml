@@ -32,4 +32,4 @@ variables:
   reconnect: 'restarts the session'
   shell: powershell
   shell_tool: 'PowerShell'
-  script: '(Join-Path "<skill dir>" scripts {name})'
+  script: '"<skill dir>/scripts/{name}"'

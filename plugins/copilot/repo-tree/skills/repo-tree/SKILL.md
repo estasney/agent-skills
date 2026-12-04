@@ -22,7 +22,7 @@ Parsing is done with tree-sitter. Supported languages: Python, JavaScript, TypeS
 Run with PowerShell:
 
 ```powershell
-uv run (Join-Path "<skill dir>" scripts parse_repo.py) "<PATH>"
+uv run "<skill dir>/scripts/parse_repo.py" "<PATH>"
 ```
 
 Replace `<skill dir>` with the directory that holds this SKILL.md.

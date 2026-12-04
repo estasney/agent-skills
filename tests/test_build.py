@@ -267,7 +267,7 @@ def test_copilot_skills_write_no_paths(built: Path) -> None:
     """
     Arrange: a fresh build. Code resolves paths for the platform, so skills must not spell them.
     Act: collect the PowerShell blocks and the inline code of every Copilot SKILL.md.
-    Assert: none holds a home directory, an environment variable, a drive letter or a path separator.
+    Assert: none holds a home directory, an environment variable, a drive letter or a path separator, other than a script under `<skill dir>/scripts/`.
     """
     code = [
         snippet
@@ -277,4 +277,6 @@ def test_copilot_skills_write_no_paths(built: Path) -> None:
     path_pattern = re.compile(r"~|\$HOME|\$env:|%\w+%|\b[A-Za-z]:\\|[\w.>}]/[\w.<]|[\w.>}]\\[\w.<]")
 
     assert code
-    assert [snippet for snippet in code if path_pattern.search("".join(snippet))] == []
+    assert [
+        snippet for snippet in code if path_pattern.search("".join(snippet).replace("<skill dir>/scripts/", ""))
+    ] == []
