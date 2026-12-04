@@ -1,19 +1,8 @@
----
-name: atlas-lookup
-description: Answer a question about data, or write a SQL query, from a data atlas. Use when asked where a column comes from, which process populates a table, which columns a service needs, which upstream systems are in use, which columns hold the same data, which filters a query must apply, or to write SQL against datasets that an atlas describes.
-argument-hint: "[question]"
-allowed-tools: mcp__plugin_data-atlas_agent-skills__atlas_locate, mcp__plugin_data-atlas_agent-skills__atlas_find, mcp__plugin_data-atlas_agent-skills__atlas_about, mcp__plugin_data-atlas_agent-skills__atlas_upstream, mcp__plugin_data-atlas_agent-skills__atlas_downstream, mcp__plugin_data-atlas_agent-skills__atlas_rules, mcp__plugin_data-atlas_agent-skills__atlas_concept, mcp__plugin_data-atlas_agent-skills__atlas_query, mcp__plugin_data-atlas_agent-skills__atlas_schema
----
+# Answer from the atlas
 
-# Use a data atlas
+An atlas holds claims about data. Each claim has a state and a citation. Answer from the claims, and show the owner what each fact rests on.
 
-An atlas holds claims about data. Each claim has a state and a citation. Answer from the claims, and show the user what each fact rests on.
-
-<optional_user_argument>
-`$ARGUMENTS`
-</optional_user_argument>
-
-Lookup tools take no project. No claims: tell the user to build with the atlas-build skill.
+Lookup tools take no project. No claims: tell the owner that nothing is built yet, and that they can add a repo or a source and ask for a build.
 
 ## Claim states
 
@@ -30,7 +19,7 @@ A state that a person decided names the person. Name the person when you use the
 
 ## Steps
 
-1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the user.
+1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the owner.
 2. Call `atlas_about` with each key. For a dataset it also lists the fields, with their types, that a query needs, and the relationships of its fields, which give the join paths.
 3. Follow the lineage with `atlas_upstream` and `atlas_downstream`. A gap means the trace stops there.
 4. For a query, call `atlas_rules` for each dataset it reads. Apply each `required` rule in the query, and name it.
@@ -45,4 +34,4 @@ A state that a person decided names the person. Name the person when you use the
 1. State the answer first.
 2. For each fact you use, give its state and its citation.
 3. A meaning match is a candidate. Answer only from claims.
-4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.
+4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the owner before you read it.

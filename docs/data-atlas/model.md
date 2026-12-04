@@ -207,7 +207,7 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 9. A submission with zero findings is valid. It completes the task.
 10. The ledger keeps the claims of the findings accepted so far in `accepted`. A new lease of a review task clears them.
 11. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
-12. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The build skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
+12. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The atlas skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
 13. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
 
 ### 10.3 Settings
@@ -321,40 +321,40 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 
 | Tool | Caller | Purpose |
 |---|---|---|
-| `atlas_track_repo` | build skill | Declare and track a codebase by its directory (section 8.1). Reads no file. |
-| `atlas_track_source` | build skill | Declare and track a system, with an optional rows file. Reads no file. |
-| `atlas_tracked` | build skill | Tracked things with path and state, declared concepts with definitions, claim counts by state. |
-| `atlas_untrack` | build skill | Stop tracking a thing. Its claims, documents and tasks stay. |
-| `atlas_estimate` | build skill | Files, lines and rough tokens that a build of the tracked repos reads. No model. Writes nothing. |
-| `atlas_read_tracked` | build skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
-| `atlas_concept_candidates` | build skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
-| `atlas_locate` | build skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
-| `atlas_declare` | build skill | Record systems, codebases, concepts and other controlled statements that a person made. |
-| `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, delete the rows file. |
-| `atlas_add_sources` | build skill | Read matching text files below a root, write readings. |
-| `atlas_add_datasets` | build skill | Render each dataset of a system, write readings. |
-| `atlas_map` | build skill | Documents that wait for a plan, with line count and what each is about. |
-| `atlas_plan` | build skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
-| `atlas_plan_reviews` | build skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
-| `atlas_record_verdicts` | build skill | Record a person's verdicts on claims. |
+| `atlas_track_repo` | atlas skill | Declare and track a codebase by its directory (section 8.1). Reads no file. |
+| `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file. Reads no file. |
+| `atlas_tracked` | atlas skill | Tracked things with path and state, declared concepts with definitions, claim counts by state. |
+| `atlas_untrack` | atlas skill | Stop tracking a thing. Its claims, documents and tasks stay. |
+| `atlas_estimate` | atlas skill | Files, lines and rough tokens that a build of the tracked repos reads. No model. Writes nothing. |
+| `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
+| `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
+| `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
+| `atlas_declare` | atlas skill | Record systems, codebases, concepts and other controlled statements that a person made. |
+| `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
+| `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
+| `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
+| `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about. |
+| `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
+| `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
+| `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
+| `atlas_record_verdicts` | atlas skill | Record a person's verdicts on claims. |
 | `atlas_claim_task` | extractor, verifier | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
-| `atlas_find` | lookup skill, build skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
-| `atlas_about` | lookup skill, build skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
-| `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
-| `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
-| `atlas_rules` | lookup skill | The rules in force for a thing, with status, declaration and deciding scopes. |
-| `atlas_concept` | lookup skill | What a query about one concept needs, in one result (section 14.1). |
-| `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
-| `atlas_schema` | lookup skill, build skill | The index tables and the view, with their comments. |
+| `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
+| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
+| `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
+| `atlas_downstream` | atlas skill | Derivations in force away from the thing, by step, and the gaps. |
+| `atlas_rules` | atlas skill | The rules in force for a thing, with status, declaration and deciding scopes. |
+| `atlas_concept` | atlas skill | What a query about one concept needs, in one result (section 14.1). |
+| `atlas_query` | atlas skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
+| `atlas_schema` | atlas skill | The index tables and the view, with their comments. |
 
 1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
-5. The lookup skill tells an agent not to use a stale claim as a fact.
+5. The atlas skill tells an agent not to use a stale claim as a fact.
 
 ### 14.1 Lookup by concept
 1. `atlas_concept` takes a concept key. An unknown key gets the answer of the other lookup tools. A key of another kind is refused with a line that names `atlas_about`.
@@ -390,6 +390,15 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 1. `uv run python -m agent_skills_mcp.atlas.evaluate candidates` prints each claim in force with a known answer key, one JSON line.
 2. Write questions as JSON Lines of `question`, `expected`, `kind`.
 3. `uv run python -m agent_skills_mcp.atlas.evaluate score <questions.jsonl>` refuses a question that holds a word of its answer. Prints top-5 share per search, overall and per kind.
+
+### 14.4 The atlas skill
+1. One skill, `atlas`, is the entry for every ask about the atlas. Its description names plain asks: add, list, untrack, estimate, build, refresh, find concepts, questions about data and SQL.
+2. `SKILL.md` maps the kind of ask to one action. `build.md` holds the build and `answer.md` the lookup. The agent reads a detail file only when the action needs it.
+3. Adding only tracks (section 8.1). A build starts only on the owner's ask in the same turn, after `atlas_estimate` and the owner's go.
+4. A repo named without a path is looked up in the working directory and one level below. Several or no matches: the agent asks for the path.
+5. A build starts with `atlas_read_tracked`. Concepts come only from the owner. The meaning round runs only when a concept is declared.
+6. Each worker takes one open batch and pulls its tasks until none is left. The orchestrator starts a worker for each next open batch when one finishes, so one worker at a time also finishes the build.
+7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a go for one small model pass, a proposal, the owner's pick, then `atlas_declare`.
 
 ## 15. How each question is answered
 
