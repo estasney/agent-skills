@@ -20,6 +20,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleScope,
 )
+from agent_skills_mcp.atlas.units import DocumentText
 
 
 def utc_text(moment: datetime) -> str:
@@ -27,9 +28,13 @@ def utc_text(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def build_document_insert(document: str, revision: str, text: str) -> Insert:
+def build_document_insert(source: DocumentText) -> Insert:
     """Known revision skipped."""
-    return sqlite_insert(orm.Document).values(document=document, revision=revision, text=text).on_conflict_do_nothing()
+    return (
+        sqlite_insert(orm.Document)
+        .values(document=source.document, revision=source.revision, text=source.text)
+        .on_conflict_do_nothing()
+    )
 
 
 def build_claim_insert(project: str, claim: Claim) -> Insert:

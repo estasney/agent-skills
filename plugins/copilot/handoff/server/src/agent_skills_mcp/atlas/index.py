@@ -40,7 +40,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
 )
 from agent_skills_mcp.atlas.submission import RuleExpression
-from agent_skills_mcp.atlas.units import Window, document_revision
+from agent_skills_mcp.atlas.units import DocumentText, Window
 
 
 @dataclass(frozen=True)
@@ -188,7 +188,7 @@ def subjects_of(claim: Claim) -> list[str]:
 
 def add_documents(connection: Connection, texts: Mapping[str, str]) -> None:
     for document, content in texts.items():
-        connection.execute(build_document_insert(document, document_revision(content), content))
+        connection.execute(build_document_insert(DocumentText(document, content)))
 
 
 def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> None:

@@ -42,6 +42,16 @@ def document_revision(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+@dataclass(frozen=True)
+class DocumentText:
+    document: str
+    text: str
+
+    @property
+    def revision(self) -> str:
+        return document_revision(self.text)
+
+
 def numbered_lines(text: str) -> list[str]:
     """LF only. Strip CR."""
     lines = text.split("\n")
