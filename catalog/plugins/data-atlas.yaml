@@ -5,6 +5,7 @@ description: Collect cited knowledge about data from catalogs, code and notes in
 skills:
   - atlas-build
   - atlas-lookup
+  - repo-tree
 agents:
   - atlas-extractor
   - atlas-verifier

@@ -24,6 +24,10 @@ def upgrade() -> None:
         sa.Column("document", sa.Text(), nullable=False),
         sa.Column("revision", sa.Text(), nullable=False),
         sa.Column("text", sa.Text(), nullable=False, comment="Empty when gone."),
+        sa.Column("about", sa.Text(), nullable=False, comment="Key of the thing the document is about."),
+        sa.Column(
+            "reader", sa.Text(), nullable=False, comment="agent, or script when a script extracts all its claims."
+        ),
         sa.PrimaryKeyConstraint("document", "revision", name=op.f("pk_document")),
         sqlite_strict=True,
     )
@@ -59,6 +63,12 @@ def upgrade() -> None:
             batch_op.f("fk_task_document_document"), "document", ["document", "revision"], ["document", "revision"]
         )
         batch_op.drop_column("lines")
+        batch_op.drop_column("about")
+        batch_op.add_column(
+            sa.Column("batch", sa.Text(), nullable=False, comment="The planner's group. One agent works one batch.")
+        )
+        batch_op.add_column(sa.Column("position", sa.Integer(), nullable=False, comment="Order in the batch."))
+        batch_op.create_index("task_by_batch", ["batch", "kind", "position"], unique=False)
 
     with op.batch_alter_table("verdict", schema=None) as batch_op:
         batch_op.create_foreign_key(batch_op.f("fk_verdict_claim_claim"), "claim", ["claim"], ["id"])
@@ -69,6 +79,12 @@ def downgrade() -> None:
         batch_op.drop_constraint(batch_op.f("fk_verdict_claim_claim"), type_="foreignkey")
 
     with op.batch_alter_table("task", schema=None) as batch_op:
+        batch_op.drop_index("task_by_batch")
+        batch_op.drop_column("position")
+        batch_op.drop_column("batch")
+        batch_op.add_column(
+            sa.Column("about", sa.Text(), nullable=False, comment="Key of the thing the unit's document is about.")
+        )
         batch_op.add_column(sa.Column("lines", sqlite.JSON(), nullable=False))
         batch_op.drop_constraint(batch_op.f("fk_task_document_document"), type_="foreignkey")
 

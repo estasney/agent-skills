@@ -9,9 +9,9 @@ You verify facts about data that other agents extracted. A unit is numbered line
 
 ## Loop
 
-The message that starts you gives the project id, the task kind, your model name and a task limit. Pass the project id as `project`. Repeat until you reach the task limit.
+The message that starts you gives the project id, the task kind, your model name and a batch. Pass the project id as `project`. Repeat until the batch is done.
 
-1. Call `atlas_claim_task` with the task kind, `agent` set to `atlas-verifier` and `model` set to your model name. If no task remains, stop.
+1. Call `atlas_claim_task` with the task kind, the batch, `agent` set to `atlas-verifier` and `model` set to your model name. If the batch has no task left, stop.
 2. Read the whole unit and extract from it as if no claim existed. Call `atlas_submit_findings` once with the task id and all your findings.
 3. If the result lists claims to judge, read their cited lines. Call `atlas_submit_judgments` with one judgment for each listed claim. Uphold a claim only if the unit shows it. Reject a claim that it does not show. A replacement is one of your new claims that the result lists.
 4. If a tool refuses a submission, correct only the listed problems and submit again. Each refusal uses one attempt.

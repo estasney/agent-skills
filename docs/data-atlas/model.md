@@ -154,12 +154,13 @@ One database holds the atlas of every project. Systems and datasets are shared b
     1. A file below the root directory of a system or codebase. The document name is the home key, `/`, and the file's relative POSIX path.
     2. A definition of a view or routine from a catalog import.
     3. A rendering of one dataset. The document name is the dataset's key.
-3. A long document becomes several units of at most `unit_lines` lines. A window ends at the last blank line in its second half, if one exists. A window of blank lines is left out. Line numbers are the document's own line numbers.
-4. A task names a document revision, whose text the `document` table keeps. A worker and its verifier read the same text, also after the file changed.
-5. A task is one unit, a kind (`extract` or `review`) and the key of the thing that the document is about.
-6. Planning is idempotent. The same document, revision, lines and kind give no second task. A superseded task is pending again when a plan finds its unit again, because its document is back at that revision.
-7. The rendering of a dataset shows its names and descriptions, the processes that write it, its dataset-level sources with the transformation, the rules in force, and one line per field with types, names and descriptions. Claims that cite the rendering itself are left out of it.
-8. A claim-task result gives the lease id, the document, the thing it is about and the unit as numbered lines. It then lists declared things by key, at most `listed_keys`:
+3. The `document` table keeps each revision with its text, the key of the thing it is about, and its reader. A script reads a catalog rows file whole, so its reader is `script` and it gets no task. Every other document's reader is `agent`.
+4. The planner decides the units. `atlas_map` lists each document whose reader is `agent`, whose latest revision has text and no extract task that is not superseded. `atlas_plan` takes named batches of slices. Each named document must be in the map, and its slices must be in range, apart, and cover each non-blank line. A batch name with open tasks is refused. Line numbers are the document's own line numbers.
+5. A task is one unit, a kind (`extract` or `review`), a batch and a position in it. One agent works one batch in position order. A review task takes the batch and position of its extract task.
+6. A task names a document revision, so a worker and its verifier read the same text, also after the file changed.
+7. The same document, revision, lines and kind give no second task. A superseded task is pending again, in the new batch, when a plan names its unit again, because its document is back at that revision.
+8. The rendering of a dataset shows its names and descriptions, the processes that write it, its dataset-level sources with the transformation, the rules in force, and one line per field with types, names and descriptions. Claims that cite the rendering itself are left out of it.
+9. A claim-task result gives the lease id, the document, the thing it is about and the unit as numbered lines. It then lists declared things by key, at most `listed_keys`:
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
     2. For a dataset rendering: all concepts, and the other declared things that the rendering names. It does not repeat the fields and rules of the rendered dataset.
     3. For a review task: also the processes and rules that the claims of the unit declared.
@@ -178,7 +179,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 Each state is a separate type. A stored row that lacks a field its state needs raises an error.
 
 ### 10.2 Leases and attempts
-1. A worker claims the oldest open task of a kind. An open task is pending, or claimed or judging with a lease older than the lease time.
+1. A worker claims the open task of a kind with the lowest position in its batch. An open task is pending, or claimed or judging with a lease older than the lease time.
 2. Each claim writes a new lease. The id that the claim result prints is the lease id.
 3. A submission under a lease that is not the latest lease of its task is refused. A submission to a superseded task is refused with a text that says that the document changed.
 4. A judging task that another worker claims starts again in state claimed. Its list of claims to judge is cleared. Verdicts and claims of the earlier lease stay.
@@ -194,7 +195,6 @@ The defaults are in `AtlasSettings` in `settings.py`.
 
 | Setting | Meaning |
 |---|---|
-| `unit_lines` | The most lines in one unit. |
 | `lease` | How long a worker holds a task. |
 | `max_attempts` | Refusals after which a task fails. |
 | `listed_keys` | The most keys in a claim-task result. |
@@ -293,13 +293,15 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 |---|---|---|
 | `atlas_locate` | build skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
 | `atlas_declare` | build skill | Record systems, codebases, concepts and other controlled statements that a person made. |
-| `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, plan extract tasks for them, delete the rows file. |
-| `atlas_add_sources` | build skill | Read matching text files below a root, write readings, plan extract tasks. |
-| `atlas_add_datasets` | build skill | Render each dataset of a system, write readings, plan extract tasks. |
+| `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, delete the rows file. |
+| `atlas_add_sources` | build skill | Read matching text files below a root, write readings. |
+| `atlas_add_datasets` | build skill | Render each dataset of a system, write readings. |
+| `atlas_map` | build skill | Documents that wait for a plan, with line count and what each is about. |
+| `atlas_plan` | build skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
 | `atlas_plan_reviews` | build skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, claim counts by state. |
+| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, open batches, claim counts by state. |
 | `atlas_record_verdicts` | build skill | Record a person's verdicts on claims. |
-| `atlas_claim_task` | extractor, verifier | Claim the next task. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 8 lists. |
+| `atlas_claim_task` | extractor, verifier | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_find` | lookup skill, build skill, subagents | Keys of things whose name, a given name or a description holds the text. Letter case is ignored, and a space, `_` and `-` match each other. |

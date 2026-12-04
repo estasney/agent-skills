@@ -23,7 +23,7 @@ from sqlalchemy.orm import aliased
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
 from agent_skills_mcp.atlas.claims import Agent
-from agent_skills_mcp.atlas.units import SourceUnit, numbered_lines
+from agent_skills_mcp.atlas.units import Reader, SourceUnit, Window, numbered_lines
 from agent_skills_mcp.settings import AtlasSettings
 
 TaskId = NewType("TaskId", int)
@@ -137,10 +137,9 @@ class EndedLease:
 
 @dataclass(frozen=True)
 class PlannedUnit:
-    """A unit to extract and the key its document is about."""
-
-    unit: SourceUnit
-    about: str
+    unit: Window
+    batch: str
+    position: int
 
 
 @dataclass(frozen=True)
@@ -159,8 +158,26 @@ class TaskCount:
 
 
 @dataclass(frozen=True)
+class Unplanned:
+    """Latest revision of a document with no extract task."""
+
+    document: str
+    revision: str
+    about: str
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class OpenBatch:
+    batch: str
+    kind: TaskKind
+    open: int
+
+
+@dataclass(frozen=True)
 class Progress:
     counts: tuple[TaskCount, ...]
+    batches: tuple[OpenBatch, ...]
     failed: tuple[FailedTask, ...]
 
 
@@ -289,6 +306,8 @@ def reopened_if_superseded(statement: Insert) -> Insert:
             "attempts": 0,
             "problems": None,
             "to_judge": None,
+            "batch": statement.excluded.batch,
+            "position": statement.excluded.position,
         },
         where=orm.Task.state == TaskState.superseded,
     )
@@ -303,7 +322,8 @@ def insert_extract(planned: PlannedUnit) -> Insert:
             revision=unit.revision,
             first_line=unit.first_line,
             last_line=unit.last_line,
-            about=planned.about,
+            batch=planned.batch,
+            position=planned.position,
             state=TaskState.pending,
         )
     )
@@ -343,10 +363,11 @@ def insert_review_of(extract_task: int) -> Insert:
         orm.Task.revision,
         orm.Task.first_line,
         orm.Task.last_line,
-        orm.Task.about,
+        orm.Task.batch,
+        orm.Task.position,
         literal(TaskState.pending, orm.Task.state.type),
     ).where(orm.Task.id == extract_task)
-    columns = ["kind", "document", "revision", "first_line", "last_line", "about", "state"]
+    columns = ["kind", "document", "revision", "first_line", "last_line", "batch", "position", "state"]
     return reopened_if_superseded(insert(orm.Task).from_select(columns, unit_of_extract))
 
 
@@ -368,8 +389,8 @@ def extracted_by(worker: Agent) -> ColumnElement[bool]:
     )
 
 
-def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[int]:
-    """Oldest pending or expired."""
+def claimable_task(kind: TaskKind, batch: str, worker: Agent, expired: datetime) -> Select[int]:
+    """First pending or expired of the batch."""
     open_task = or_(
         orm.Task.state == TaskState.pending,
         and_(
@@ -384,7 +405,12 @@ def claimable_task(kind: TaskKind, worker: Agent, expired: datetime) -> Select[i
             conditions = [open_task, ~extracted_by(worker)]
         case _:
             assert_never(kind)
-    return select(orm.Task.id).where(orm.Task.kind == kind, *conditions).order_by(orm.Task.id).limit(1)
+    return (
+        select(orm.Task.id)
+        .where(orm.Task.kind == kind, orm.Task.batch == batch, *conditions)
+        .order_by(orm.Task.position, orm.Task.id)
+        .limit(1)
+    )
 
 
 def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) -> Update:
@@ -412,7 +438,7 @@ def task_rows() -> TaskSelect:
         orm.Task.first_line,
         orm.Task.last_line,
         orm.Document.text,
-        orm.Task.about,
+        orm.Document.about,
         orm.Task.state,
         orm.Task.lease,
         orm.Task.worker_name,
@@ -422,6 +448,34 @@ def task_rows() -> TaskSelect:
         orm.Task.problems,
         orm.Task.to_judge,
     ).join(orm.Document, (orm.Document.document == orm.Task.document) & (orm.Document.revision == orm.Task.revision))
+
+
+def build_unplanned_select() -> Select[str, str, str, str]:
+    newest = (
+        func.row_number()
+        .over(partition_by=orm.Reading.document, order_by=(orm.Reading.recorded.desc(), orm.Reading.id.desc()))
+        .label("newest")
+    )
+    readings = select(orm.Reading.document, orm.Reading.revision, newest).subquery()
+    planned = (
+        select(orm.Task.id)
+        .where(
+            orm.Task.kind == TaskKind.extract,
+            orm.Task.document == readings.c.document,
+            orm.Task.revision == readings.c.revision,
+            orm.Task.state != TaskState.superseded,
+        )
+        .exists()
+    )
+    return (
+        select(orm.Document.document, orm.Document.revision, orm.Document.about, orm.Document.text)
+        .join(
+            readings,
+            (readings.c.document == orm.Document.document) & (readings.c.revision == orm.Document.revision),
+        )
+        .where(readings.c.newest == 1, orm.Document.reader == Reader.agent, orm.Document.text != "", ~planned)
+        .order_by(orm.Document.document)
+    )
 
 
 def task_and_latest_lease(lease: LeaseId) -> Select[int, int | None]:
@@ -444,6 +498,10 @@ def unchanged(task: ClaimedTask | JudgingTask) -> Update:
     )
 
 
+def open_state() -> ColumnElement[bool]:
+    return orm.Task.state.in_([TaskState.pending, TaskState.claimed, TaskState.judging])
+
+
 def supersede_other_revisions(document: str, revision: str) -> Update:
     """End unfinished tasks of other revisions of the document."""
     return (
@@ -451,7 +509,7 @@ def supersede_other_revisions(document: str, revision: str) -> Update:
         .where(
             orm.Task.document == document,
             orm.Task.revision != revision,
-            orm.Task.state.in_([TaskState.pending, TaskState.claimed, TaskState.judging]),
+            open_state(),
         )
         .values(state=TaskState.superseded, to_judge=None)
     )
@@ -473,6 +531,16 @@ class LedgerTransaction:
         """Count of new and reopened tasks."""
         return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
 
+    def unplanned(self) -> list[Unplanned]:
+        found = (
+            Unplanned(document, revision, about, tuple(numbered_lines(text)))
+            for document, revision, about, text in self.connection.execute(build_unplanned_select())
+        )
+        return [unplanned for unplanned in found if any(line.strip() for line in unplanned.lines)]
+
+    def open_batches(self) -> frozenset[str]:
+        return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))
+
     def plan_reviews(self, passages: Iterable[CitedLines]) -> ReviewsPlanned:
         """One review per unit."""
         new_tasks = 0
@@ -491,9 +559,11 @@ class LedgerTransaction:
             build_source_unit(*row) for row in self.connection.execute(build_extract_units_select(document, revision))
         )
 
-    def claim_next(self, kind: TaskKind, worker: Agent, now: datetime) -> ClaimedTask | None:
+    def claim_next(self, kind: TaskKind, batch: str, worker: Agent, now: datetime) -> ClaimedTask | None:
         """Never review own extract."""
-        found = self.connection.execute(claimable_task(kind, worker, now - self.settings.lease)).scalar_one_or_none()
+        found = self.connection.execute(
+            claimable_task(kind, batch, worker, now - self.settings.lease)
+        ).scalar_one_or_none()
         if found is None:
             return None
         task_id = TaskId(found)
@@ -584,6 +654,15 @@ class LedgerTransaction:
                 .order_by(orm.Task.kind, orm.Task.state)
             )
         )
+        batches = tuple(
+            OpenBatch(batch, TaskKind(kind), count)
+            for batch, kind, count in self.connection.execute(
+                select(orm.Task.batch, orm.Task.kind, func.count())
+                .where(open_state())
+                .group_by(orm.Task.batch, orm.Task.kind)
+                .order_by(orm.Task.kind, orm.Task.batch)
+            )
+        )
         failed: list[FailedTask] = []
         failed_rows = task_rows().where(orm.Task.state == TaskState.failed).order_by(orm.Task.id)
         for row in self.connection.execute(failed_rows):
@@ -594,7 +673,7 @@ class LedgerTransaction:
                     raise ValueError(f"task {other.id} is listed as failed but reads as {type(other).__name__}")
                 case _ as unreachable:
                     assert_never(unreachable)
-        return Progress(counts, tuple(failed))
+        return Progress(counts, batches, tuple(failed))
 
     def change(self, task: ClaimedTask | JudgingTask, statement: Update) -> None:
         """Raise on no match."""

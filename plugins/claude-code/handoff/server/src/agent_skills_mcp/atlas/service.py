@@ -32,6 +32,7 @@ from agent_skills_mcp.atlas.claims import (
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations, declared_codebases
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
+    about_of,
     add_documents,
     add_records,
     claim_counts,
@@ -69,7 +70,9 @@ from agent_skills_mcp.atlas.ledger import (
     SupersededTask,
     Task,
     TaskKind,
+    Unplanned,
 )
+from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef, key_of
 from agent_skills_mcp.atlas.render import dataset_lines
 from agent_skills_mcp.atlas.review import (
@@ -94,7 +97,7 @@ from agent_skills_mcp.atlas.submission import (
     dataset_flows,
     rule_comparison_datasets,
 )
-from agent_skills_mcp.atlas.units import SourceUnit, Window, document_revision, split_into_units
+from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision
 from agent_skills_mcp.settings import AtlasSettings
 
 
@@ -105,7 +108,6 @@ class CatalogImported:
     claims: int
     definitions: int
     gone: int
-    new_tasks: int
 
 
 @dataclass(frozen=True)
@@ -115,7 +117,6 @@ class SourcesAdded:
     files: int
     not_text: int
     gone: int
-    new_tasks: int
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,12 @@ class DatasetsAdded:
 
     datasets: int
     gone: int
-    new_tasks: int
+
+
+@dataclass(frozen=True)
+class Planned:
+    tasks: int
+    batches: int
 
 
 @dataclass(frozen=True)
@@ -297,14 +303,20 @@ class AtlasService:
         self,
         connection: Connection,
         tasks: LedgerTransaction,
-        current: Mapping[str, str],
+        current: Sequence[DocumentText],
         seen: Mapping[str, str],
         producer: Script,
         now: AwareDatetime,
     ) -> list[Reading]:
         """Store texts, read changed documents, supersede their old tasks."""
-        changed = changed_documents(current, seen)
-        add_documents(connection, {**current, **changed})
+        texts = {source.document: source.text for source in current}
+        changed = changed_documents(texts, seen)
+        gone = [
+            DocumentText(document, text, about_of(connection, document, seen[document]))
+            for document, text in changed.items()
+            if document not in texts
+        ]
+        add_documents(connection, [*current, *gone])
         readings = readings_of(connection, changed, producer, now)
         for reading in readings:
             tasks.supersede(reading.document, reading.revision)
@@ -351,16 +363,17 @@ class AtlasService:
                     pass
                 case _ as unreachable:
                     assert_never(unreachable)
-            current = {rows.document: content}
-            planned: list[PlannedUnit] = []
-            for definition in imported.definitions:
-                document = definition_document(system, definition.subject)
-                text = f"{definition.text}\n"
-                current[document] = text
-                about = key_of(definition.subject)
-                planned.extend(
-                    PlannedUnit(unit, about) for unit in split_into_units(document, text, self.settings.unit_lines)
-                )
+            current = [
+                DocumentText(rows.document, content, key_of(system), Reader.script),
+                *(
+                    DocumentText(
+                        definition_document(system, definition.subject),
+                        f"{definition.text}\n",
+                        key_of(definition.subject),
+                    )
+                    for definition in imported.definitions
+                ),
+            ]
             seen = {seen.document: seen.revision for seen in documents_below(connection, definitions_folder(system))}
             rows_seen = latest_revision(connection, rows.document)
             if rows_seen is not None:
@@ -369,13 +382,7 @@ class AtlasService:
             # After the readings, so kept rows hold their statement.
             new_claims = not_held(imported.claims, claims_of_document(connection, rows.document), content)
             add_records(connection, self.project, claims=new_claims)
-            new_tasks = tasks.plan_extracts(planned)
-        return CatalogImported(
-            claims=len(new_claims),
-            definitions=len(imported.definitions),
-            gone=gone_count(readings),
-            new_tasks=new_tasks,
-        )
+        return CatalogImported(claims=len(new_claims), definitions=len(imported.definitions), gone=gone_count(readings))
 
     def add_sources(
         self, home: SystemRef | CodebaseRef, root: Path, patterns: Sequence[str], now: AwareDatetime
@@ -410,13 +417,9 @@ class AtlasService:
                 for seen in documents_below(connection, home_key)
                 if seen.document in covered
             }
-            readings = self.read_documents(connection, tasks, texts, seen, script, now)
-            new_tasks = tasks.plan_extracts(
-                PlannedUnit(unit, home_key)
-                for document, text in texts.items()
-                for unit in split_into_units(document, text, self.settings.unit_lines)
-            )
-        return SourcesAdded(files=len(texts), not_text=len(not_text), gone=gone_count(readings), new_tasks=new_tasks)
+            current = [DocumentText(document, text, home_key) for document, text in texts.items()]
+            readings = self.read_documents(connection, tasks, current, seen, script, now)
+        return SourcesAdded(files=len(texts), not_text=len(not_text), gone=gone_count(readings))
 
     def add_datasets(self, system: SystemRef, now: AwareDatetime) -> DatasetsAdded | Refused:
         """Render datasets."""
@@ -431,13 +434,32 @@ class AtlasService:
                 for key in dataset_keys(connection, system_key)
             }
             seen = {seen.document: seen.revision for seen in documents_below(connection, f"dataset:{system.system}")}
-            readings = self.read_documents(connection, tasks, texts, seen, script, now)
-            new_tasks = tasks.plan_extracts(
-                PlannedUnit(unit, key)
-                for key, text in texts.items()
-                for unit in split_into_units(key, text, self.settings.unit_lines)
+            current = [DocumentText(key, text, key) for key, text in texts.items()]
+            readings = self.read_documents(connection, tasks, current, seen, script, now)
+        return DatasetsAdded(datasets=len(texts), gone=gone_count(readings))
+
+    def unplanned(self) -> list[Unplanned]:
+        with self.writer.begin() as connection:
+            return self.ledger.transaction(connection).unplanned()
+
+    def plan(self, batches: Sequence[Batch]) -> Planned | Refused:
+        """Extract tasks for the planner's batches."""
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            unplanned = {found.document: found for found in tasks.unplanned()}
+            problems = plan_problems(batches, unplanned, tasks.open_batches())
+            if problems:
+                return Refused(tuple(problems))
+            count = tasks.plan_extracts(
+                PlannedUnit(
+                    Window(piece.document, unplanned[piece.document].revision, piece.first_line, piece.last_line),
+                    batch.name,
+                    position,
+                )
+                for batch in batches
+                for position, piece in enumerate(batch.slices, start=1)
             )
-        return DatasetsAdded(datasets=len(texts), gone=gone_count(readings), new_tasks=new_tasks)
+        return Planned(tasks=count, batches=len(batches))
 
     def plan_reviews(self) -> ReviewsPlanned:
         with self.writer.begin() as connection:
@@ -475,11 +497,11 @@ class AtlasService:
             tasks = self.ledger.transaction(connection)
             return AtlasProgress(tasks=tasks.progress(), claims=claim_counts(connection))
 
-    def claim_task(self, kind: TaskKind, worker: Agent, now: AwareDatetime) -> Assignment | None:
-        """Claim a task with its known things."""
+    def claim_task(self, kind: TaskKind, batch: str, worker: Agent, now: AwareDatetime) -> Assignment | None:
+        """Claim the batch's next task with its known things."""
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
-            claimed = tasks.claim_next(kind, worker, now)
+            claimed = tasks.claim_next(kind, batch, worker, now)
             if claimed is None:
                 return None
             limit = self.settings.listed_keys

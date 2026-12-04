@@ -40,7 +40,6 @@ class AtlasSettings(Model):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    unit_lines: PositiveInt = Field(default=150, description="The most lines of one document in one task.")
     lease: timedelta = Field(
         default=timedelta(minutes=30), description="How long a worker holds a task before another can claim it."
     )

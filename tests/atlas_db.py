@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.claims import Claim, Passage, Reading, Rejected, Uph
 from agent_skills_mcp.atlas.db import open_engines
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.projects import Project, add_project
+from agent_skills_mcp.atlas.units import numbered_lines
 
 
 def build_test_project() -> Project:
@@ -50,8 +51,18 @@ def add_cited_revisions(connection: Connection, claims: Iterable[Claim], reading
     cited = [
         (claim.evidence.document, claim.evidence.revision) for claim in claims if isinstance(claim.evidence, Passage)
     ]
-    rows = [{"document": document, "revision": revision, "text": ""} for document, revision in cited] + [
-        {"document": reading.document, "revision": reading.revision, "text": ""} for reading in readings
+    rows = [
+        {"document": document, "revision": revision, "text": "", "about": document, "reader": "agent"}
+        for document, revision in cited
+    ] + [
+        {
+            "document": reading.document,
+            "revision": reading.revision,
+            "text": "",
+            "about": reading.document,
+            "reader": "agent",
+        }
+        for reading in readings
     ]
     if rows:
         connection.execute(insert(orm.Document).on_conflict_do_nothing(), rows)
@@ -76,3 +87,19 @@ def records_by(directory: Path, table: type[orm.Claim] | type[orm.Verdict], prod
 
 def locate_project(call_tool: Callable[[str, Mapping[str, object]], str], working_dir: Path) -> str:
     return call_tool("atlas_locate", {"working_dir": str(working_dir)})
+
+
+def whole_documents(listed: str) -> list[dict[str, object]]:
+    """A slice of each listed document, line 1 to its last."""
+    return [
+        {"document": document, "first_line": 1, "last_line": int(count)}
+        for document, count, *_ in (line.split(" ") for line in numbered_lines(listed))
+    ]
+
+
+def plan_all(
+    call_tool: Callable[[str, Mapping[str, object]], str], base: Mapping[str, object], batch: str = "all"
+) -> str:
+    """Each waiting document whole, in one batch."""
+    slices = whole_documents(call_tool("atlas_map", base))
+    return call_tool("atlas_plan", {**base, "batches": [{"name": batch, "slices": slices}]})

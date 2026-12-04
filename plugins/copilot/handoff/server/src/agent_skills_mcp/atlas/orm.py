@@ -70,6 +70,8 @@ class Document(Readable):
     document: Mapped[str] = mapped_column(Text, primary_key=True)
     revision: Mapped[str] = mapped_column(Text, primary_key=True)
     text: Mapped[str] = mapped_column(Text, comment="Empty when gone.")
+    about: Mapped[str] = mapped_column(Text, comment="Key of the thing the document is about.")
+    reader: Mapped[str] = mapped_column(Text, comment="agent, or script when a script extracts all its claims.")
 
 
 class Claim(Readable):
@@ -358,6 +360,7 @@ class Task(Base):
         UniqueConstraint("document", "revision", "first_line", "last_line", "kind"),
         ForeignKeyConstraint(["document", "revision"], ["document.document", "document.revision"]),
         Index("task_by_kind_state", "kind", "state"),
+        Index("task_by_batch", "batch", "kind", "position"),
         {"comment": "A unit of source: waiting, held by an agent, or ended."},
     )
 
@@ -367,7 +370,8 @@ class Task(Base):
     revision: Mapped[str] = mapped_column(Text)
     first_line: Mapped[int] = mapped_column(Integer)
     last_line: Mapped[int] = mapped_column(Integer)
-    about: Mapped[str] = mapped_column(Text, comment="Key of the thing the unit's document is about.")
+    batch: Mapped[str] = mapped_column(Text, comment="The planner's group. One agent works one batch.")
+    position: Mapped[int] = mapped_column(Integer, comment="Order in the batch.")
     state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done, failed or superseded.")
     lease: Mapped[int | None] = mapped_column(Integer, comment="The latest lease. Older leases cannot submit.")
     worker_name: Mapped[str | None] = mapped_column(

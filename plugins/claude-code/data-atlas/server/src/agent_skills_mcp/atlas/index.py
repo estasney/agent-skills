@@ -186,9 +186,15 @@ def subjects_of(claim: Claim) -> list[str]:
     return list(dict.fromkeys(key_of(ref) for ref in refs))
 
 
-def add_documents(connection: Connection, texts: Mapping[str, str]) -> None:
-    for document, content in texts.items():
-        connection.execute(build_document_insert(DocumentText(document, content)))
+def add_documents(connection: Connection, sources: Iterable[DocumentText]) -> None:
+    for source in sources:
+        connection.execute(build_document_insert(source))
+
+
+def about_of(connection: Connection, document: str, revision: str) -> str:
+    return connection.execute(
+        select(orm.Document.about).where(orm.Document.document == document, orm.Document.revision == revision)
+    ).scalar_one()
 
 
 def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> None:

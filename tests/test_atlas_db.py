@@ -112,10 +112,14 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
         def write() -> None:
             with other.writer.begin() as connection:
                 entered.set()
-                connection.execute(insert(orm.Document).values(document="b", revision="r1", text=""))
+                connection.execute(
+                    insert(orm.Document).values(document="b", revision="r1", text="", about="x", reader="agent")
+                )
 
         with first.open(root).writer.begin() as connection:
-            connection.execute(insert(orm.Document).values(document="a", revision="r1", text=""))
+            connection.execute(
+                insert(orm.Document).values(document="a", revision="r1", text="", about="x", reader="agent")
+            )
             thread = threading.Thread(target=write)
             thread.start()
             entered_while_held = entered.wait(0.5)
@@ -258,7 +262,10 @@ def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Pa
         with database.writer.begin() as connection:
             connection.execute(
                 insert(orm.Document),
-                [{"document": "a", "revision": revision, "text": ""} for revision in ("r1", "r2")],
+                [
+                    {"document": "a", "revision": revision, "text": "", "about": "a", "reader": "agent"}
+                    for revision in ("r1", "r2")
+                ],
             )
         with database.reader.connect() as reader:
             count = reader.execute(text(sql), {"document": "a"}).scalar_one()
@@ -372,7 +379,9 @@ def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
     with Atlases() as first, Atlases() as second:
         with first.open(root).writer.begin() as connection:
             connection.execute(
-                insert(orm.Document).values(document="codebase:dw/jobs/load.sql", revision="r1", text="")
+                insert(orm.Document).values(
+                    document="codebase:dw/jobs/load.sql", revision="r1", text="", about="x", reader="agent"
+                )
             )
             task_id = connection.execute(
                 insert(orm.Task)
@@ -382,7 +391,8 @@ def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
                     revision="r1",
                     first_line=1,
                     last_line=2,
-                    about="codebase:dw",
+                    batch="jobs",
+                    position=1,
                     state="pending",
                     problems=None,
                 )

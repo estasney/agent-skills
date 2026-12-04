@@ -25,9 +25,10 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     TaskState,
 )
-from agent_skills_mcp.atlas.units import SourceUnit, split_into_units
+from agent_skills_mcp.atlas.units import DocumentText, SourceUnit, document_revision
 from agent_skills_mcp.settings import AtlasSettings
 from tests.atlas_db import Atlases, Engines
+from tests.atlas_units import split_into_units
 
 
 def start() -> datetime:
@@ -52,8 +53,13 @@ def database(tmp_path: Path) -> Generator[Engines]:
     with Atlases() as databases:
         opened = databases.open(tmp_path)
         with opened.writer.begin() as connection:
-            add_documents(connection, {script_document(): load_script()})
-            add_documents(connection, {script_document(): load_script().replace("insert", "merge")})
+            add_documents(
+                connection,
+                [
+                    DocumentText(script_document(), load_script(), "codebase:dw"),
+                    DocumentText(script_document(), load_script().replace("insert", "merge"), "codebase:dw"),
+                ],
+            )
         yield opened
 
 
@@ -86,13 +92,13 @@ def script_units() -> tuple[SourceUnit, ...]:
 
 
 def planned(units: tuple[SourceUnit, ...]) -> list[PlannedUnit]:
-    return [PlannedUnit(unit, "codebase:dw") for unit in units]
+    return [PlannedUnit(unit.window, "jobs", position) for position, unit in enumerate(units, start=1)]
 
 
 def claimed_extract(database: Engines) -> ClaimedTask:
     with transaction(database) as tasks:
         tasks.plan_extracts(planned(script_units()))
-        claimed = tasks.claim_next(TaskKind.extract, extractor(), start())
+        claimed = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
     if claimed is None:
         pytest.fail("no extract task to claim")
     return claimed
@@ -113,51 +119,21 @@ def claimed_review(database: Engines) -> ClaimedTask:
                 )
             ]
         )
-        claimed = tasks.claim_next(TaskKind.review, verifier(), start())
+        claimed = tasks.claim_next(TaskKind.review, "jobs", verifier(), start())
     if claimed is None:
         pytest.fail("no review task to claim")
     return claimed
 
 
-def test_window_ends_at_blank_line() -> None:
-    """
-    Arrange: a script of eight lines with a blank line at line 6.
-    Act: split it into windows of at most seven lines.
-    Assert: the first window ends at the blank line and the second keeps the file's line numbers.
-    """
-    units = script_units()
-
-    assert [(unit.first_line, unit.last_line) for unit in units] == [(1, 6), (7, 8)]
-    assert units[1].lines == ("delete from sales.customers", "where region is null")
-    assert units[0].revision == units[1].revision
-
-
-def test_window_without_blank_line_ends_at_limit() -> None:
-    """
-    Arrange: ten lines with no blank line and a final line feed.
-    Act: split them into windows of at most four lines.
-    Assert: the windows hold four, four and two lines.
-    """
-    text = "".join(f"line {number}\n" for number in range(1, 11))
-
-    units = split_into_units("notes/plain.txt", text, max_lines=4)
-
-    assert [(unit.first_line, unit.last_line) for unit in units] == [(1, 4), (5, 8), (9, 10)]
-    assert units[2].lines == ("line 9", "line 10")
-
-
 def test_revision_follows_content() -> None:
     """
     Arrange: the script and the script with one changed line.
-    Act: split both.
+    Act: take the revision of each.
     Assert: the revisions differ.
     """
     changed = load_script().replace("deleted_at", "removed_at")
 
-    revisions = {
-        split_into_units("codebase:dw/jobs/load_customers.sql", text, max_lines=7)[0].revision
-        for text in (load_script(), changed)
-    }
+    revisions = {document_revision(text) for text in (load_script(), changed)}
 
     assert len(revisions) == 2
 
@@ -199,11 +175,11 @@ def test_lease_expiry(database: Engines) -> None:
     """
     with transaction(database) as tasks:
         tasks.plan_extracts(planned(script_units()[:1]))
-        first = tasks.claim_next(TaskKind.extract, extractor(), start())
+        first = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
 
     with transaction(database) as tasks:
-        early = tasks.claim_next(TaskKind.extract, verifier(), start() + timedelta(minutes=9))
-        late = tasks.claim_next(TaskKind.extract, verifier(), start() + timedelta(minutes=10))
+        early = tasks.claim_next(TaskKind.extract, "jobs", verifier(), start() + timedelta(minutes=9))
+        late = tasks.claim_next(TaskKind.extract, "jobs", verifier(), start() + timedelta(minutes=10))
 
     assert first is not None
     assert early is None
@@ -248,7 +224,7 @@ def test_stale_task_is_not_changed(database: Engines) -> None:
     """
     claimed = claimed_extract(database)
     with transaction(database) as tasks:
-        tasks.claim_next(TaskKind.extract, verifier(), start() + timedelta(hours=1))
+        tasks.claim_next(TaskKind.extract, "jobs", verifier(), start() + timedelta(hours=1))
 
     with pytest.raises(ValueError, match="changed since it was read"), transaction(database) as tasks:
         tasks.complete(claimed)
@@ -348,7 +324,7 @@ def test_two_connections_claim_different_tasks(database: Engines, tmp_path: Path
             own = databases.open(tmp_path)
             barrier.wait()
             with transaction(own) as tasks:
-                claimed = tasks.claim_next(TaskKind.extract, worker, start())
+                claimed = tasks.claim_next(TaskKind.extract, "jobs", worker, start())
         with lock:
             results.append(claimed)
 
@@ -383,7 +359,7 @@ def test_ended_lease_is_reported(database: Engines) -> None:
     """
     first = claimed_extract(database)
     with transaction(database) as tasks:
-        second = tasks.claim_next(TaskKind.extract, verifier(), start() + timedelta(hours=1))
+        second = tasks.claim_next(TaskKind.extract, "jobs", verifier(), start() + timedelta(hours=1))
         ended = tasks.task_of_lease(first.lease)
         if second is None:
             pytest.fail("the task was not claimed again")
@@ -415,8 +391,8 @@ def test_extractor_does_not_get_the_review_of_its_unit(database: Engines) -> Non
                 )
             ]
         )
-        refused = tasks.claim_next(TaskKind.review, extractor(), start())
-        review = tasks.claim_next(TaskKind.review, other_model, start())
+        refused = tasks.claim_next(TaskKind.review, "jobs", extractor(), start())
+        review = tasks.claim_next(TaskKind.review, "jobs", other_model, start())
 
     assert refused is None
     assert review is not None
@@ -452,3 +428,20 @@ def test_extract_units_of_one_revision(database: Engines) -> None:
         units = tasks.extract_units(script_units()[0].document, script_units()[0].revision)
 
     assert units == script_units()
+
+
+def test_claim_follows_batch_order(database: Engines) -> None:
+    """
+    Arrange: the script's two units in one batch, the second unit first.
+    Act: claim from another batch, then from the batch.
+    Assert: the other batch has no task, and the batch gives its first position.
+    """
+    first, second = script_units()
+    with transaction(database) as tasks:
+        tasks.plan_extracts([PlannedUnit(second.window, "jobs", 1), PlannedUnit(first.window, "jobs", 2)])
+        other = tasks.claim_next(TaskKind.extract, "views", extractor(), start())
+        claimed = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
+
+    assert other is None
+    assert claimed is not None
+    assert claimed.unit == second

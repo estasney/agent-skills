@@ -9,7 +9,7 @@ from mcp.types import Tool
 from agent_skills_mcp.atlas.units import numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings
-from tests.atlas_db import locate_project
+from tests.atlas_db import locate_project, plan_all
 from tests.atlas_payloads import Payload, dataset, field
 from tests.conftest import run
 
@@ -103,12 +103,15 @@ def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Pa
         },
     )
     call_tool("atlas_import_catalog", {**base, "rows_file": str(rows)})
+    plan_all(call_tool, base)
 
     def identity(target: object, source: object) -> Sequence[Mapping[str, object]]:
         statement = {"kind": "derivation", "target": target, "source": source, "transformation": "identity"}
         return [{"statement": statement, "first_line": 1, "last_line": 1, "quote": "select id"}]
 
-    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
     accepted = call_tool(
         "atlas_submit_findings",
         {
@@ -118,7 +121,9 @@ def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Pa
         },
     )
     call_tool("atlas_plan_reviews", base)
-    review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+    review = call_tool(
+        "atlas_claim_task", {**base, "kind": "review", "batch": "all", "agent": "atlas-verifier", "model": "opus"}
+    )
     reviewed = call_tool(
         "atlas_submit_findings",
         {

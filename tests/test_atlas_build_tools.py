@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
 from agent_skills_mcp.atlas.units import numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from tests.atlas_db import locate_project, records_by
+from tests.atlas_db import locate_project, plan_all, records_by, whole_documents
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run
 
@@ -101,7 +101,13 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     )
     imported = call_tool("atlas_import_catalog", {**base, "rows_file": str(rows)})
     added = call_tool("atlas_add_sources", {**base, "home": "codebase:etl", "root": str(root), "patterns": ["*.sql"]})
-    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    listed = call_tool("atlas_map", base)
+    planned_extracts = call_tool(
+        "atlas_plan", {**base, "batches": [{"name": "all", "slices": whole_documents(listed)}]}
+    )
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
     unparsed = refusal(
         call_tool,
         "atlas_submit_findings",
@@ -116,7 +122,9 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         },
     )
     planned = call_tool("atlas_plan_reviews", base)
-    review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+    review = call_tool(
+        "atlas_claim_task", {**base, "kind": "review", "batch": "all", "agent": "atlas-verifier", "model": "opus"}
+    )
     review_id = task_id_of(review)
     to_judge = call_tool(
         "atlas_submit_findings", {**base, "task_id": review_id, "findings": [finding(identity(), 1, "select id")]}
@@ -129,8 +137,15 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     progress = call_tool("atlas_progress", base)
 
     assert declared == "Recorded 2 claims."
-    assert imported == "Imported 5 new claims and 1 definitions. 0 definitions are gone. Planned 1 extract tasks."
-    assert added == "Read 1 files and skipped 0 that are not text. 0 files are gone. Planned 1 extract tasks."
+    assert imported == (
+        "Imported 5 new claims and 1 definitions. 0 definitions are gone. Call atlas_map, then atlas_plan."
+    )
+    assert added == "Read 1 files and skipped 0 that are not text. 0 files are gone. Call atlas_map, then atlas_plan."
+    assert listed == (
+        "catalog/shop/definitions/dataset/crm/active_customer.sql 3 lines about dataset:shop/crm/active_customer\n"
+        "codebase:etl/load.sql 1 lines about codebase:etl"
+    )
+    assert planned_extracts == "Planned 2 extract tasks in 1 batches."
     assert extract == (
         "task 1: catalog/shop/definitions/dataset/crm/active_customer.sql about dataset:shop/crm/active_customer\n"
         "1: select id\n"
@@ -160,6 +175,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "extract: done 1, pending 1",
         "review: done 1",
         "claims: unverified 7, upheld 2, rejected 0, contested 0, stale 0",
+        "open extract batch all: 1",
     ]
     assert len(records_by(tmp_path, orm.Claim, "claude")) == 2
     assert len(records_by(tmp_path, orm.Claim, "catalog-import")) == 5
@@ -222,12 +238,13 @@ def test_claim_says_when_no_task_remains(tmp_path: Path, call_tool: ToolCaller) 
         {
             "project": locate_project(call_tool, tmp_path),
             "kind": "extract",
+            "batch": "all",
             "agent": "atlas-extractor",
             "model": "haiku",
         },
     )
 
-    assert text == "No extract task remains."
+    assert text == "Batch all has no extract task left. Stop."
 
 
 def test_submission_schemas_reach_the_agent(data_dir: Path) -> None:
@@ -263,7 +280,9 @@ def declared_and_imported(working_dir: Path, rows: Path, call_tool: ToolCaller) 
             "model": "opus",
         },
     )
-    call_tool("atlas_import_catalog", {"project": locate_project(call_tool, working_dir), "rows_file": str(rows)})
+    base = {"project": locate_project(call_tool, working_dir)}
+    call_tool("atlas_import_catalog", {**base, "rows_file": str(rows)})
+    plan_all(call_tool, base)
 
 
 def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -275,13 +294,17 @@ def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool:
     """
     base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
-    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
     call_tool(
         "atlas_submit_findings",
         {**base, "task_id": task_id_of(extract), "findings": [finding(soft_delete_filter(), 3, "deleted_at is null")]},
     )
     call_tool("atlas_plan_reviews", base)
-    review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+    review = call_tool(
+        "atlas_claim_task", {**base, "kind": "review", "batch": "all", "agent": "atlas-verifier", "model": "opus"}
+    )
 
     reviewed = numbered_lines(
         call_tool(
@@ -341,8 +364,14 @@ def test_submission_under_an_ended_lease_is_refused(tmp_path: Path, data_dir: Pa
                 },
             )
             await text("atlas_import_catalog", {**base, "rows_file": str(rows)})
-            first = await text("atlas_claim_task", {**base, "kind": "extract", "agent": "worker-a", "model": "haiku"})
-            await text("atlas_claim_task", {**base, "kind": "extract", "agent": "worker-b", "model": "haiku"})
+            slices = whole_documents(await text("atlas_map", base))
+            await text("atlas_plan", {**base, "batches": [{"name": "all", "slices": slices}]})
+            first = await text(
+                "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "worker-a", "model": "haiku"}
+            )
+            await text(
+                "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "worker-b", "model": "haiku"}
+            )
             return await text("atlas_submit_findings", {**base, "task_id": task_id_of(first), "findings": []})
 
     answer = run(calls())
@@ -387,7 +416,9 @@ def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
     """
     base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
-    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
     unknown_column = {**identity(), "source": field("shop", "crm", "customer", "customer_id")}
 
     text = refusal(
@@ -411,7 +442,11 @@ def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
     [
         pytest.param("atlas_progress", {}, id="progress"),
         pytest.param("atlas_plan_reviews", {}, id="plan reviews"),
-        pytest.param("atlas_claim_task", {"kind": "extract", "agent": "atlas-extractor", "model": "haiku"}, id="claim"),
+        pytest.param(
+            "atlas_claim_task",
+            {"kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"},
+            id="claim",
+        ),
     ],
 )
 def test_build_tool_refuses_an_unknown_project(
@@ -435,13 +470,17 @@ def test_second_findings_of_a_judging_review_say_to_submit_judgments(tmp_path: P
     """
     base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
-    extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
     call_tool(
         "atlas_submit_findings",
         {**base, "task_id": task_id_of(extract), "findings": [finding(soft_delete_filter(), 3, "deleted_at is null")]},
     )
     call_tool("atlas_plan_reviews", base)
-    review = call_tool("atlas_claim_task", {**base, "kind": "review", "agent": "atlas-verifier", "model": "opus"})
+    review = call_tool(
+        "atlas_claim_task", {**base, "kind": "review", "batch": "all", "agent": "atlas-verifier", "model": "opus"}
+    )
     submission: dict[str, object] = {**base, "task_id": task_id_of(review), "findings": []}
     call_tool("atlas_submit_findings", submission)
 
@@ -466,9 +505,10 @@ def test_submission_after_the_document_changed_says_so(tmp_path: Path, call_tool
     sources = {**base, "home": "system:shop", "root": str(root), "patterns": ["*.sql"]}
     (root / "load.sql").write_text("select 1\n", encoding="utf-8")
     call_tool("atlas_add_sources", sources)
-    claimed = ""
-    while "load.sql" not in claimed:
-        claimed = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "h"})
+    plan_all(call_tool, base, "etl")
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "etl", "agent": "atlas-extractor", "model": "h"}
+    )
     (root / "load.sql").write_text("select 2\n", encoding="utf-8")
     call_tool("atlas_add_sources", sources)
 

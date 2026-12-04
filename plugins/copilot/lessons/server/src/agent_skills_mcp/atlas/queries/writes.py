@@ -32,7 +32,13 @@ def build_document_insert(source: DocumentText) -> Insert:
     """Known revision skipped."""
     return (
         sqlite_insert(orm.Document)
-        .values(document=source.document, revision=source.revision, text=source.text)
+        .values(
+            document=source.document,
+            revision=source.revision,
+            text=source.text,
+            about=source.about,
+            reader=source.reader,
+        )
         .on_conflict_do_nothing()
     )
 
