@@ -69,15 +69,17 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
     dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
 
 
-def mcp_servers(catalog: Path, harness: Harness, server: ServerUse) -> dict[str, object]:
+def mcp_servers(catalog: Path, harness: Harness, server: ServerUse, plugin: str) -> dict[str, object]:
     config = load_yaml(McpConfig, catalog / "mcp.yaml")
     return {
-        name: entry.build_manifest_entry(harness.variables.plugin_root, server.tool_groups)
+        name.replace("{plugin}", plugin): entry.build_manifest_entry(harness.variables.plugin_root, server.tool_groups)
         for name, entry in config.servers.items()
     }
 
 
-def bundle_server(catalog: Path, harness: Harness, server: ServerUse, plugin_root: Path) -> dict[str, object]:
+def bundle_server(
+    catalog: Path, harness: Harness, server: ServerUse, plugin_root: Path, plugin: str
+) -> dict[str, object]:
     """Copy the server and its hooks into the plugin and return the manifest fields that start it."""
     shutil.copytree(
         catalog / "server",
@@ -92,7 +94,7 @@ def bundle_server(catalog: Path, harness: Harness, server: ServerUse, plugin_roo
         )
         if harness.server_hooks.manifest_field is not None:
             hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"
-    return {**hook_fields, "mcpServers": mcp_servers(catalog, harness, server)}
+    return {**hook_fields, "mcpServers": mcp_servers(catalog, harness, server, plugin)}
 
 
 def build_plugin(
@@ -112,7 +114,9 @@ def build_plugin(
         render_agent(
             env, catalog, name, plugin_root / harness.agents.directory / f"{name}{harness.agents.suffix}", context
         )
-    server_fields = {} if plugin.server is None else bundle_server(catalog, harness, plugin.server, plugin_root)
+    server_fields = (
+        {} if plugin.server is None else bundle_server(catalog, harness, plugin.server, plugin_root, plugin.name)
+    )
     write_json(
         plugin_root / harness.manifest,
         {

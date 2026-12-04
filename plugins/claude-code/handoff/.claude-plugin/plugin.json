@@ -8,7 +8,7 @@
   },
   "homepage": "https://github.com/estasney/agent-skills",
   "mcpServers": {
-    "agent-skills": {
+    "agent-skills-handoff": {
       "type": "stdio",
       "command": "uv",
       "args": [

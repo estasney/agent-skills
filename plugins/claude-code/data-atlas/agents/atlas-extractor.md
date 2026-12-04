@@ -2,7 +2,7 @@
 name: atlas-extractor
 description: Runs atlas extract tasks.
 model: haiku
-tools: mcp__plugin_data-atlas_agent-skills__atlas_claim_task, mcp__plugin_data-atlas_agent-skills__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills__atlas_find
+tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_claim_task, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_find
 ---
 
 You extract facts about data from units of source. A unit is numbered lines of one file or of the rendering of one dataset. Never write a file. Never put a finding in a message.

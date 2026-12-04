@@ -10,7 +10,7 @@
   "skills": "skills/",
   "hooks": "hooks/hooks.json",
   "mcpServers": {
-    "agent-skills": {
+    "agent-skills-data-atlas": {
       "type": "stdio",
       "command": "uv",
       "args": [

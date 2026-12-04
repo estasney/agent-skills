@@ -10,7 +10,7 @@ One catalog of skills, built into one marketplace per harness that lists several
 - `catalog/server/`: the shared MCP server, copied into every plugin that has `server`. `--tool-groups` selects which tools it serves. Features that a harness does not provide go here, not into per-harness code.
 - vexicon: the shared server starts the vexicon release pinned in `[tool.agent-skills-mcp]` of `catalog/server/pyproject.toml` with `uvx` and mounts it through a FastMCP proxy with the `vexicon_` tool prefix.
 - `catalog/hooks/<harness>.json`: server hooks in that harness's own format. The build writes it to `hooks/hooks.json` in each plugin that has `server`.
-- `catalog/mcp.yaml`: MCP servers for every plugin that has `server`. `{plugin_root}` becomes the harness's `plugin_root` variable, and `{tool_groups}` becomes the plugin's tool groups.
+- `catalog/mcp.yaml`: MCP servers for every plugin that has `server`. `{plugin}` in a server name becomes the plugin name, `{plugin_root}` becomes the harness's `plugin_root` variable, and `{tool_groups}` becomes the plugin's tool groups.
 - `catalog/marketplace.yaml`: marketplace name, homepage and author shared by every plugin.
 - `src/skillbuild/models.py`: pydantic models for those YAML files. The build writes their JSON schemas to `catalog/schemas/`. A new template variable goes into `Variables` first.
 - Versions: CI bumps each plugin whose built files a merged pull request changed, by the `major` or `minor` label, else patch. A server file below a folder named after a tool group counts only for the plugins that turn that group on. Never edit `version` in `catalog/plugins/*.yaml` by hand.
