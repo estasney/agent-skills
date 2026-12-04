@@ -1,8 +1,8 @@
 # Answer from the atlas
 
-An atlas holds claims about data. Each claim has a state and a citation. Answer from the claims, and show the owner what each fact rests on.
+An atlas holds claims about data. Each claim has a state and a citation. Answer from the claims, and show the user what each fact rests on.
 
-Lookup tools take no project. No claims: tell the owner that nothing is built yet, and that they can add a repo or a source and ask for a build.
+Lookup tools take no project. No claims: tell the user that nothing is built yet, and that they can add a repo or a source and ask for a build.
 
 ## Claim states
 
@@ -19,7 +19,7 @@ A state that a person decided names the person. Name the person when you use the
 
 ## Steps
 
-1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the owner.
+1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the user.
 2. Call `atlas_about` with each key. For a dataset it also lists the fields, with their types, that a query needs, and the relationships of its fields, which give the join paths.
 3. Follow the lineage with `atlas_upstream` and `atlas_downstream`. A gap means the trace stops there.
 4. For a query, call `atlas_rules` for each dataset it reads. Apply each `required` rule in the query, and name it.
@@ -34,4 +34,4 @@ A state that a person decided names the person. Name the person when you use the
 1. State the answer first.
 2. For each fact you use, give its state and its citation.
 3. A meaning match is a candidate. Answer only from claims.
-4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the owner before you read it.
+4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.
