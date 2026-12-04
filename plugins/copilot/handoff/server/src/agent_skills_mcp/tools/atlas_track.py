@@ -1,9 +1,10 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import Field
+from pydantic import Field, PositiveInt
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
@@ -14,11 +15,13 @@ from agent_skills_mcp.atlas.service import (
     AtlasService,
     CatalogImported,
     MissingRowsFile,
+    NoPatterns,
     RepoEstimate,
+    RepoFiles,
     SourcesAdded,
     TrackedRead,
 )
-from agent_skills_mcp.atlas.tracking import FileCount, TrackedItem
+from agent_skills_mcp.atlas.tracking import FileCount, SuffixLayout, TrackedItem
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, GlobPattern, ProjectId
 from agent_skills_mcp.settings import ServerSettings
@@ -28,6 +31,9 @@ from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
 type TrackedKeys = Annotated[
     list[str] | None,
     Field(description="Keys of tracked things, such as codebase:billing. Leave out for all of them."),
+]
+type Suffixes = Annotated[
+    PositiveInt, Field(description="The most file suffixes that the layout lists, the most common first.")
 ]
 type Owner = Annotated[
     str | None,
@@ -44,20 +50,45 @@ def describe_size(count: FileCount) -> str:
     )
 
 
+def describe_no_patterns(key: str) -> str:
+    return (
+        f"{key}: its file patterns are not set, so nothing of it is read. Choose them from atlas_repo_files and "
+        "set them with atlas_track_repo."
+    )
+
+
+def count_of(files: FileCount | NoPatterns) -> FileCount:
+    """Zero for a repo without patterns."""
+    match files:
+        case FileCount():
+            return files
+        case NoPatterns():
+            return FileCount(new=0, changed=0, unchanged=0, lines=0, characters=0)
+        case _:
+            assert_never(files)
+
+
+def describe_estimate(estimate: RepoEstimate) -> str:
+    match estimate.files:
+        case FileCount(new=new, changed=changed, unchanged=unchanged) as files:
+            return f"{estimate.key}: {new} new, {changed} changed, {unchanged} unchanged files; {describe_size(files)}"
+        case NoPatterns():
+            return describe_no_patterns(estimate.key)
+        case _:
+            assert_never(estimate.files)
+
+
 def write_estimate_lines(estimates: Sequence[RepoEstimate]) -> list[str]:
+    counts = [count_of(estimate.files) for estimate in estimates]
     total = FileCount(
-        new=sum(estimate.files.new for estimate in estimates),
-        changed=sum(estimate.files.changed for estimate in estimates),
-        unchanged=sum(estimate.files.unchanged for estimate in estimates),
-        lines=sum(estimate.files.lines for estimate in estimates),
-        characters=sum(estimate.files.characters for estimate in estimates),
+        new=sum(count.new for count in counts),
+        changed=sum(count.changed for count in counts),
+        unchanged=sum(count.unchanged for count in counts),
+        lines=sum(count.lines for count in counts),
+        characters=sum(count.characters for count in counts),
     )
     return [
-        *(
-            f"{estimate.key}: {estimate.files.new} new, {estimate.files.changed} changed, "
-            f"{estimate.files.unchanged} unchanged files; {describe_size(estimate.files)}"
-            for estimate in estimates
-        ),
+        *(describe_estimate(estimate) for estimate in estimates),
         f"total: {describe_size(total)}",
         "Tool results, prompts and planning add to these tokens. The view and routine definitions of a catalog "
         "import are not counted.",
@@ -72,6 +103,8 @@ def describe_read(read: TrackedRead) -> str:
             return f"{read.key}: imported {claims} new claims and {definitions} definitions, {gone} definitions gone"
         case MissingRowsFile(path=path):
             return f"{read.key}: no rows file at {path}; export the catalog there to import it"
+        case NoPatterns():
+            return describe_no_patterns(read.key)
         case Refused(problems=problems):
             return f"{read.key}: refused: {'; '.join(problems)}"
         case _:
@@ -96,6 +129,40 @@ def describe_owner(item: TrackedItem) -> str:
             return f", owner {owner}"
 
 
+def describe_patterns(item: TrackedItem) -> str:
+    match item:
+        case TrackedItem(root=Path(), patterns=None):
+            return ", no file patterns set"
+        case _:
+            return ""
+
+
+def describe_layout(layout: Sequence[SuffixLayout]) -> list[str]:
+    """One line for each suffix: its file count and the folders that hold most of them."""
+    if not layout:
+        return ["No file below the directory."]
+    return [
+        "files by suffix, with the folders that hold most of them:",
+        *(
+            f"{suffix.suffix}: {suffix.files} files; "
+            + ", ".join(f"{folder} {count}" for folder, count in suffix.folders)
+            for suffix in layout
+        ),
+    ]
+
+
+def describe_repo_files(found: RepoFiles) -> list[str]:
+    match found.item.patterns:
+        case None:
+            patterns = [
+                "No file patterns are set: nothing of this repo is read until they are. Choose glob patterns that "
+                "fit this repo and set them with atlas_track_repo."
+            ]
+        case tuple() as chosen:
+            patterns = [f"patterns: {', '.join(chosen)}"]
+    return [*patterns, *describe_layout(found.layout)]
+
+
 def select_items(service: AtlasService, keys: list[str] | None, limit: int) -> list[TrackedItem] | ToolResult:
     match service.select_tracked(keys):
         case Refused(problems=problems):
@@ -111,16 +178,21 @@ def atlas_track_repo(
     name: Annotated[str | None, Field(description="The codebase name. Leave out to use the directory name.")] = None,
     patterns: Annotated[
         list[GlobPattern] | None,
-        Field(description="Glob patterns relative to the directory. Leave out for the default ones."),
+        Field(
+            description="Glob patterns relative to the directory, chosen for this repo. Leave out to keep the "
+            "patterns it has."
+        ),
     ] = None,
     owner: Owner = None,
+    suffixes: Suffixes = 30,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Track a repository: declare it as a codebase and record its directory and file patterns. Reads no file and
-    starts no build. Again for a tracked repository: updates its directory and patterns, and its owner when given.
+    Track a repository: declare it as a codebase and record its directory and file patterns. Reads no file
+    content and starts no build. Again for a tracked repository: updates its directory, and its patterns and owner
+    when given. Without patterns, returns the layout of the repo to choose them from.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -135,8 +207,53 @@ def atlas_track_repo(
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case codebase:
-            which = "the default patterns" if patterns is None else f"{len(patterns)} patterns"
-            return ToolResult(content=f"Tracked {key_of(codebase)} at {path} with {which}. Nothing was read.")
+            pass
+    match service.select_tracked([key_of(codebase)]):
+        case [TrackedItem(patterns=tuple() as chosen)]:
+            return ToolResult(
+                content=f"Tracked {key_of(codebase)} at {path} with {len(chosen)} patterns. Nothing was read."
+            )
+        case _:
+            pass
+    match service.summarize_repo(key_of(codebase), suffixes):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case RepoFiles() as found:
+            return ToolResult(
+                content="\n".join(
+                    (f"Tracked {key_of(codebase)} at {path}. Nothing was read.", *describe_repo_files(found))
+                )
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+@plain_tool
+def atlas_repo_files(
+    project: ProjectId,
+    key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
+    suffixes: Suffixes = 30,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    The layout of a tracked repository, to choose its file patterns: the most common file suffixes with their
+    counts and the folders that hold most of them, and its patterns if set. Reads no file content.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match service.summarize_repo(key, suffixes):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case RepoFiles() as found:
+            return ToolResult(content="\n".join((f"{key} {found.item.root}", *describe_repo_files(found))))
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @plain_tool
@@ -194,7 +311,11 @@ def atlas_tracked(
     return ToolResult(
         content="\n".join(
             (
-                *(f"{describe_tracked(thing.item)} {thing.state}{describe_owner(thing.item)}" for thing in listed.things),
+                *(
+                    f"{describe_tracked(thing.item)} {thing.state}{describe_patterns(thing.item)}"
+                    f"{describe_owner(thing.item)}"
+                    for thing in listed.things
+                ),
                 *(() if listed.things else ("Nothing is tracked.",)),
                 *(f"{concept}: {definition}" for concept, definition in listed.concepts),
                 *(() if listed.concepts else ("No concept is declared.",)),
@@ -233,8 +354,8 @@ def atlas_estimate(
 ) -> ToolResult:
     """
     Estimate a build without a model: for each tracked repository, the new, changed and unchanged files against
-    what the atlas holds, and the files, lines and rough tokens that the extract and review passes read. Writes
-    nothing.
+    what the atlas holds, and the files, lines and rough tokens that the extract and review passes read. A
+    repository without file patterns is named and not read. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -261,7 +382,8 @@ def atlas_read_tracked(
 ) -> ToolResult:
     """
     The first step of a build: read the files of each tracked repository, as atlas_add_sources does, and import
-    the rows file of each tracked source that has one, as atlas_import_catalog does. Returns counts per item.
+    the rows file of each tracked source that has one, as atlas_import_catalog does. Returns counts per item. A
+    repository without file patterns is named and not read.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -315,6 +437,7 @@ def atlas_concept_candidates(
 
 ATLAS_TRACK_TOOLS: list[Tool] = [
     atlas_track_repo,
+    atlas_repo_files,
     atlas_track_source,
     atlas_tracked,
     atlas_untrack,

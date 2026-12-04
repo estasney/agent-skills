@@ -101,8 +101,14 @@ def test_track_repo_reads_no_file(tmp_path: Path, call_tool: ToolCaller) -> None
     tracked = call_tool("atlas_track_repo", {**base, "path": str(root)})
     listed = call_tool("atlas_tracked", base)
 
-    assert tracked == f"Tracked codebase:billing-api at {root} with the default patterns. Nothing was read."
-    assert listed.splitlines()[0] == f"codebase:billing-api {root} tracked"
+    assert tracked.splitlines() == [
+        f"Tracked codebase:billing-api at {root}. Nothing was read.",
+        "No file patterns are set: nothing of this repo is read until they are. Choose glob patterns that fit this "
+        "repo and set them with atlas_track_repo.",
+        "files by suffix, with the folders that hold most of them:",
+        ".sql: 1 files; . 1",
+    ]
+    assert listed.splitlines()[0] == f"codebase:billing-api {root} tracked, no file patterns set"
     assert "unverified 1" in listed
     assert read_documents(tmp_path) == []
     assert read_producers(tmp_path) == [("script", "track")]
@@ -144,9 +150,15 @@ def test_owner_is_stored_kept_and_replaced(tmp_path: Path, call_tool: ToolCaller
     call_tool("atlas_track_repo", {**base, "path": str(root), "owner": "jane@example.com"})
     replaced = lines()
 
-    assert stored == [f"codebase:billing {root} tracked, owner payments team", "system:shop tracked"]
+    assert stored == [
+        f"codebase:billing {root} tracked, no file patterns set, owner payments team",
+        "system:shop tracked",
+    ]
     assert kept == stored
-    assert replaced == [f"codebase:billing {root} tracked, owner jane@example.com", "system:shop tracked"]
+    assert replaced == [
+        f"codebase:billing {root} tracked, no file patterns set, owner jane@example.com",
+        "system:shop tracked",
+    ]
 
 
 def test_empty_owner_is_none(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -265,7 +277,7 @@ def test_read_tracked_equals_add_sources_and_import(tmp_path: Path) -> None:
 
 def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
-    Arrange: a tracked repository with default patterns, read once, then one file changed and one added, and SQL
+    Arrange: a tracked repository with SQL and Python patterns, read once, then one file changed and one added, and SQL
     files in excluded directories.
     Act: estimate.
     Assert: one new, one changed and one unchanged file; the excluded directories and the README are not
@@ -283,7 +295,7 @@ def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_to
         },
     )
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["**/*.sql", "**/*.py"]})
     read = call_tool("atlas_read_tracked", base)
     write_files(root, {"a.sql": "select 10\nfrom one\n", "models.py": "class Customer: ...\n"})
     before = read_documents(tmp_path)
@@ -323,7 +335,7 @@ def test_tracked_shows_the_state_of_each_repo(tmp_path: Path, call_tool: ToolCal
     """
     root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["**/*.sql"]})
 
     def state() -> str:
         return call_tool("atlas_tracked", base).splitlines()[0].rsplit(" ", 1)[1]
@@ -350,7 +362,7 @@ def test_untrack_keeps_claims_and_documents(tmp_path: Path, call_tool: ToolCalle
     """
     root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["**/*.sql"]})
     call_tool("atlas_read_tracked", base)
     claims = call_tool("atlas_tracked", base).splitlines()[-1]
     documents = read_documents(tmp_path)
@@ -460,3 +472,113 @@ def test_excluded_directory_is_not_entered(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(service, "walk_files", record)
     assert service.files_below(tmp_path, "**/*.sql", excluding=True) == [tmp_path / "load.sql"]
     assert seen == ["load.sql"]
+
+
+def test_layout_counts_suffixes_and_their_folders(tmp_path: Path) -> None:
+    """
+    Arrange: a root with SQL below two folders, Java three levels deep, a Makefile and a README at the root, and
+    SQL in excluded and dot directories.
+    Act: summarize the layout with a limit of 3.
+    Assert: the 3 most common suffixes with their counts, a file without suffix under its name, folders cut to
+    two parts, the root as `.`, and the excluded and dot directories left out.
+    """
+    from agent_skills_mcp.atlas.tracking import SuffixLayout, summarize_layout
+
+    root = write_files(
+        tmp_path / "repo",
+        {
+            "etl/jobs/a.sql": "",
+            "etl/jobs/b.sql": "",
+            "etl/c.sql": "",
+            "core/x/y/M.java": "",
+            "core/x/N.java": "",
+            "Makefile": "",
+            "README.md": "",
+            "node_modules/q.sql": "",
+            ".git/h.sql": "",
+        },
+    )
+
+    layout = summarize_layout(root, 3)
+
+    assert layout == [
+        SuffixLayout(suffix=".sql", files=3, folders=(("etl/jobs", 2), ("etl", 1))),
+        SuffixLayout(suffix=".java", files=2, folders=(("core/x", 2),)),
+        SuffixLayout(suffix="Makefile", files=1, folders=((".", 1),)),
+    ]
+
+
+def test_track_repo_without_patterns_keeps_the_earlier_ones(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository tracked with a SQL pattern.
+    Act: track it again without patterns, then list its files and estimate.
+    Assert: the reply names the kept pattern, the layout shows it, and the estimate counts only the SQL file.
+    """
+    root = write_files(tmp_path / "etl", {"a.sql": "select 1\n", "job.py": "run()\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["**/*.sql"]})
+
+    again = call_tool("atlas_track_repo", {**base, "path": str(root)})
+    files = call_tool("atlas_repo_files", {**base, "key": "codebase:etl"})
+    estimate = call_tool("atlas_estimate", base)
+
+    assert again == f"Tracked codebase:etl at {root} with 1 patterns. Nothing was read."
+    assert files.splitlines()[1] == "patterns: **/*.sql"
+    assert estimate.splitlines()[0].startswith("codebase:etl: 1 new, 0 changed, 0 unchanged files; read 1 files")
+
+
+def test_estimate_and_read_skip_a_repo_without_patterns(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository with a SQL pattern, and one without patterns.
+    Act: estimate, then read the tracked things.
+    Assert: both name the repo without patterns and say that its patterns are not set, the total counts only the
+    other repo, and no document of it is read.
+    """
+    etl = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
+    notes = write_files(tmp_path / "notes", {"b.sql": "select 2\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(etl), "patterns": ["**/*.sql"]})
+    call_tool("atlas_track_repo", {**base, "path": str(notes)})
+    unset = (
+        "codebase:notes: its file patterns are not set, so nothing of it is read. Choose them from "
+        "atlas_repo_files and set them with atlas_track_repo."
+    )
+
+    estimate = call_tool("atlas_estimate", base).splitlines()
+    read = call_tool("atlas_read_tracked", base).splitlines()
+
+    assert estimate[1] == unset
+    assert estimate[2].startswith("total: read 1 files, 1 lines")
+    assert read[:2] == ["codebase:etl: read 1 files, skipped 0 that are not text, 0 gone", unset]
+    assert [document for document, _ in read_documents(tmp_path)] == ["codebase:etl/a.sql"]
+
+
+def test_repo_files_lists_the_layout_and_patterns(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository without patterns, and a source.
+    Act: list the files of the repo with a limit of 1, then set a pattern and list them again; list the files of
+    the source and of a key that is not tracked.
+    Assert: the path, the patterns or their absence, and the most common suffix with its folders; the source and
+    the unknown key are refused.
+    """
+    root = write_files(tmp_path / "etl", {"jobs/a.sql": "", "jobs/b.sql": "", "run.py": ""})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+
+    unset = call_tool("atlas_repo_files", {**base, "key": "codebase:etl", "suffixes": 1})
+    call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["jobs/*.sql", "*.py"]})
+    chosen = call_tool("atlas_repo_files", {**base, "key": "codebase:etl", "suffixes": 1})
+    source = refusal(call_tool, "atlas_repo_files", {**base, "key": "system:shop"})
+    unknown = refusal(call_tool, "atlas_repo_files", {**base, "key": "codebase:billing"})
+
+    layout = ["files by suffix, with the folders that hold most of them:", ".sql: 2 files; jobs 2"]
+    assert unset.splitlines() == [
+        f"codebase:etl {root}",
+        "No file patterns are set: nothing of this repo is read until they are. Choose glob patterns that fit this "
+        "repo and set them with atlas_track_repo.",
+        *layout,
+    ]
+    assert chosen.splitlines() == [f"codebase:etl {root}", "patterns: jobs/*.sql, *.py", *layout]
+    assert "system:shop is not a tracked repo" in source
+    assert "codebase:billing is not tracked" in unknown

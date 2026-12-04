@@ -103,6 +103,7 @@ from agent_skills_mcp.atlas.submission import (
 )
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
+    SuffixLayout,
     TrackedItem,
     compile_pattern,
     count_field_words,
@@ -113,6 +114,7 @@ from agent_skills_mcp.atlas.tracking import (
     parse_owner,
     read_concepts,
     read_tracked,
+    summarize_layout,
     track,
     untrack,
     walk_files,
@@ -238,9 +240,20 @@ class TrackedList:
 
 
 @dataclass(frozen=True)
+class NoPatterns:
+    """A tracked repo whose file patterns are not set. Nothing of it is read."""
+
+
+@dataclass(frozen=True)
 class RepoEstimate:
     key: str
-    files: FileCount
+    files: FileCount | NoPatterns
+
+
+@dataclass(frozen=True)
+class RepoFiles:
+    item: TrackedItem
+    layout: tuple[SuffixLayout, ...]
 
 
 @dataclass(frozen=True)
@@ -251,7 +264,7 @@ class MissingRowsFile:
 @dataclass(frozen=True)
 class TrackedRead:
     key: str
-    outcome: SourcesAdded | CatalogImported | MissingRowsFile | Refused
+    outcome: SourcesAdded | CatalogImported | MissingRowsFile | NoPatterns | Refused
 
 
 @dataclass(frozen=True)
@@ -553,25 +566,41 @@ class AtlasService:
             return Refused(tuple(f"{key} is not tracked" for key in unknown))
         return [item for item in tracked if item.key in keys]
 
+    def summarize_repo(self, key: str, limit: int) -> RepoFiles | Refused:
+        """The layout of a tracked repo. Reads no file content."""
+        match self.select_tracked([key]):
+            case Refused() as refused:
+                return refused
+            case [TrackedItem(root=Path() as root) as item]:
+                return RepoFiles(item, tuple(summarize_layout(root, limit)))
+            case _:
+                return Refused((f"{key} is not a tracked repo",))
+
     def estimate(self, items: Sequence[TrackedItem]) -> list[RepoEstimate]:
-        """Reads files, writes nothing."""
+        """Reads files, writes nothing. A repo without patterns is not read."""
         estimates: list[RepoEstimate] = []
         for item in items:
-            if item.root is None:
-                continue
-            with self.writer.begin() as connection:
-                seen = {found.document: found.revision for found in documents_below(connection, item.key)}
-            estimates.append(RepoEstimate(item.key, count_files(item.root, item.patterns, item.key, seen)))
+            match item:
+                case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
+                    with self.writer.begin() as connection:
+                        seen = {found.document: found.revision for found in documents_below(connection, item.key)}
+                    estimates.append(RepoEstimate(item.key, count_files(root, patterns, item.key, seen)))
+                case TrackedItem(root=Path()):
+                    estimates.append(RepoEstimate(item.key, NoPatterns()))
+                case _:
+                    pass
         return estimates
 
     def read_tracked(self, items: Sequence[TrackedItem], now: AwareDatetime) -> list[TrackedRead]:
-        """Add the sources of each repo, import the rows file of each source that has one."""
+        """Add the sources of each repo that has patterns, import the rows file of each source that has one."""
         done: list[TrackedRead] = []
         for item in items:
             match item:
-                case TrackedItem(root=Path() as root):
+                case TrackedItem(root=Path(), patterns=None):
+                    done.append(TrackedRead(item.key, NoPatterns()))
+                case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
                     home = CodebaseRef(kind="codebase", codebase=parse_bare_name(item.key.removeprefix("codebase:")))
-                    done.append(TrackedRead(item.key, self.add_sources(home, root, item.patterns, now, excluding=True)))
+                    done.append(TrackedRead(item.key, self.add_sources(home, root, patterns, now, excluding=True)))
                 case TrackedItem(catalog_path=Path() as rows_file):
                     try:
                         content = rows_file.read_bytes().decode("utf-8")
