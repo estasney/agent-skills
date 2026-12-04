@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import assert_never
 
 from pydantic import AwareDatetime
@@ -104,8 +104,8 @@ from agent_skills_mcp.atlas.submission import (
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
     TrackedItem,
+    compile_pattern,
     count_field_words,
-    is_excluded,
     is_glossary_like,
     list_document_folders,
     list_glossary_documents,
@@ -274,13 +274,14 @@ def text_of_file(path: Path) -> str | None:
 def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Path]:
     """Follows symlinks. `excluding`: none in an excluded directory."""
     resolved_root = root.resolve()
-    return sorted(
-        path
-        for path in root.glob(pattern)
-        if path.is_file()
-        and path.resolve().is_relative_to(resolved_root)
-        and not (excluding and is_excluded(PurePosixPath(path.relative_to(root).as_posix())))
+    # Excluding walks the tree itself, so an excluded directory is never entered.
+    wanted = compile_pattern(pattern)
+    found = (
+        (root / relative for relative in walk_files(root) if wanted.fullmatch(relative.as_posix()))
+        if excluding
+        else root.glob(pattern)
     )
+    return sorted(path for path in found if path.is_file() and path.resolve().is_relative_to(resolved_root))
 
 
 def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mapping[str, str]) -> FileCount:

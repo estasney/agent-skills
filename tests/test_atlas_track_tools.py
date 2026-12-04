@@ -1,6 +1,6 @@
 import json
 from collections.abc import Callable, Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from fastmcp import Client
@@ -422,3 +422,41 @@ def test_concept_candidates_list_glossaries_and_field_words(tmp_path: Path, call
         str(root / "docs" / "Glossary.md"),
         "field name words: customer 2, id 1, name 1",
     ]
+
+
+def test_pattern_matches_like_a_glob() -> None:
+    """
+    Arrange: glob patterns with `**`, `*` and `?`.
+    Act: match relative paths.
+    Assert: `**` spans directories, `*` and `?` stay inside one name.
+    """
+    from agent_skills_mcp.atlas.tracking import compile_pattern
+
+    assert compile_pattern("**/*.sql").fullmatch("a/b/load.sql")
+    assert compile_pattern("**/*.sql").fullmatch("load.sql")
+    assert not compile_pattern("*.sql").fullmatch("a/load.sql")
+    assert compile_pattern("models/**/schema.y?l").fullmatch("models/core/schema.yml")
+    assert not compile_pattern("**/*.sql").fullmatch("a/load.sql.bak")
+
+
+def test_excluded_directory_is_not_entered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: a root with one SQL file and a `node_modules` directory that holds another.
+    Act: list the files with exclusion, with a walk that records each directory it yields files from.
+    Assert: only the first file is found, and no path below `node_modules` was produced.
+    """
+    from agent_skills_mcp.atlas import service, tracking
+
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+    (tmp_path / "node_modules" / "pkg" / "x.sql").write_text("select 1")
+    (tmp_path / "load.sql").write_text("select 1")
+    seen: list[str] = []
+
+    def record(root: Path) -> list[PurePosixPath]:
+        found = list(tracking.walk_files(root))
+        seen.extend(path.as_posix() for path in found)
+        return found
+
+    monkeypatch.setattr(service, "walk_files", record)
+    assert service.files_below(tmp_path, "**/*.sql", excluding=True) == [tmp_path / "load.sql"]
+    assert seen == ["load.sql"]

@@ -89,12 +89,6 @@ def list_excluded_directories() -> frozenset[str]:
     )
 
 
-def is_excluded(relative: PurePosixPath) -> bool:
-    """A directory of the path is excluded."""
-    excluded = list_excluded_directories()
-    return any(part.startswith(".") or part in excluded for part in relative.parts[:-1])
-
-
 def name_directory(path: Path) -> BareName:
     """The directory name as a bare name."""
     return parse_bare_name(parse_slug(path.name))
@@ -102,6 +96,22 @@ def name_directory(path: Path) -> BareName:
 
 def is_glossary_like(name: str) -> bool:
     return re.search(r"glossary|dictionary|definitions|terms", name.casefold()) is not None
+
+
+def compile_pattern(pattern: str) -> re.Pattern[str]:
+    """Glob as a regex on a relative POSIX path. `**` spans directories, `*` and `?` stay in one name."""
+
+    def translate_name(name: str) -> str:
+        return "".join({"*": "[^/]*", "?": "[^/]"}.get(char, re.escape(char)) for char in name)
+
+    names = pattern.split("/")
+    parts = [
+        ("(?:.*/)?" if position < len(names) - 1 else ".*")
+        if name == "**"
+        else translate_name(name) + ("/" if position < len(names) - 1 else "")
+        for position, name in enumerate(names)
+    ]
+    return re.compile("".join(parts))
 
 
 def walk_files(root: Path) -> Iterator[PurePosixPath]:
