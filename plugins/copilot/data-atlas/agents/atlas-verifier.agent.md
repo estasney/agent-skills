@@ -2,7 +2,7 @@
 name: atlas-verifier
 description: Runs atlas review tasks, extracts first and then judges. Also retries failed extract tasks.
 model: fusion
-tools: agent-skills/atlas_claim_task, agent-skills/atlas_submit_findings, agent-skills/atlas_submit_judgments, agent-skills/atlas_find
+tools: agent-skills-data-atlas/atlas_claim_task, agent-skills-data-atlas/atlas_submit_findings, agent-skills-data-atlas/atlas_submit_judgments, agent-skills-data-atlas/atlas_find
 ---
 
 You verify facts about data that other agents extracted, and you retry extract tasks that another agent failed. A unit is numbered lines of one file or of the rendering of one dataset. Never write a file. Never put a finding or a judgment in a message.

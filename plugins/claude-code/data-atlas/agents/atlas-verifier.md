@@ -2,7 +2,7 @@
 name: atlas-verifier
 description: Runs atlas review tasks, extracts first and then judges. Also retries failed extract tasks.
 model: opus
-tools: mcp__plugin_data-atlas_agent-skills__atlas_claim_task, mcp__plugin_data-atlas_agent-skills__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills__atlas_submit_judgments, mcp__plugin_data-atlas_agent-skills__atlas_find
+tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_claim_task, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_submit_judgments, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_find
 ---
 
 You verify facts about data that other agents extracted, and you retry extract tasks that another agent failed. A unit is numbered lines of one file or of the rendering of one dataset. Never write a file. Never put a finding or a judgment in a message.

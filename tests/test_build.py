@@ -205,14 +205,17 @@ def test_server_plugin_bundles_server_hooks_and_its_tool_groups(
     """
     Arrange: a fresh build.
     Act: read a server plugin's hooks file and manifest.
-    Assert: the hooks use that harness's event name, the server is present, and it starts with the plugin's tool groups.
+    Assert: the hooks use that harness's event name, the server is named after the plugin, and it starts with the
+        plugin's tool groups.
     """
     hooks = json.loads((built / plugin_dir / "hooks/hooks.json").read_text())["hooks"]
     servers = json.loads((built / plugin_dir / manifest).read_text())["mcpServers"]
 
     assert list(hooks) == [hooks_key]
     assert (built / plugin_dir / "server" / "uv.lock").is_file()
-    assert servers["agent-skills"]["args"][-1] == f"--tool-groups={tool_groups}"
+    name = f"agent-skills-{plugin_dir.rsplit('/', maxsplit=1)[-1]}"
+    assert list(servers) == [name]
+    assert servers[name]["args"][-1] == f"--tool-groups={tool_groups}"
 
 
 @pytest.mark.parametrize(
@@ -243,7 +246,7 @@ def test_claude_code_tool_permissions_name_their_plugin(built: Path) -> None:
     """
     text = (built / "plugins/claude-code/handoff/skills/handoff/SKILL.md").read_text()
 
-    assert "allowed-tools: mcp__plugin_handoff_agent-skills__save_handoff" in text
+    assert "allowed-tools: mcp__plugin_handoff_agent-skills-handoff__save_handoff" in text
 
 
 def test_copilot_skills_use_powershell(built: Path) -> None:

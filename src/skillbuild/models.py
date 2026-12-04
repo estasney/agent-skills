@@ -137,7 +137,10 @@ class McpServer(Strict):
 class McpConfig(Strict):
     """`catalog/mcp.yaml`: MCP servers that start in every plugin that bundles the server."""
 
-    servers: dict[str, McpServer]
+    servers: dict[str, McpServer] = Field(
+        description="Server name to its entry. `{plugin}` in a name becomes the plugin name, "
+        "so that two installed plugins never register the same server name"
+    )
 
 
 def load_yaml[T: BaseModel](model: type[T], path: Path) -> T:

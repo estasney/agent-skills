@@ -44,6 +44,7 @@
       "additionalProperties": {
         "$ref": "#/$defs/McpServer"
       },
+      "description": "Server name to its entry. `{plugin}` in a name becomes the plugin name, so that two installed plugins never register the same server name",
       "title": "Servers",
       "type": "object"
     }
