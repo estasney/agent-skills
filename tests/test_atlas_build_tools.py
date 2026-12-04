@@ -10,10 +10,13 @@ from mcp.types import TextContent
 from pydantic import TypeAdapter
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
-from agent_skills_mcp.atlas.units import numbered_lines
+from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
+from agent_skills_mcp.atlas.ledger import FailedTask, OpenBatch, Progress, TaskCount, TaskId, TaskKind, TaskState
+from agent_skills_mcp.atlas.service import AtlasProgress
+from agent_skills_mcp.atlas.units import SourceUnit, numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
+from agent_skills_mcp.tools.atlas_build import progress_text
 from tests.atlas_db import locate_project, plan_all, records_by, whole_documents
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run
@@ -520,3 +523,33 @@ def test_submission_after_the_document_changed_says_so(tmp_path: Path, call_tool
         "a result. Claim the next task."
     )
     assert "superseded 1" in progress.splitlines()[0]
+
+
+def test_progress_shows_failed_tasks_with_a_retry_apart() -> None:
+    """
+    Arrange: two failed extract tasks of one batch, one with its retry left and one failed for good.
+    Act: write the progress text.
+    Assert: the batch is listed for a retry by the verifier, and only the retryable task says it has a retry left.
+    """
+    unit = SourceUnit(document="codebase:etl/load.sql", revision="0", first_line=1, lines=("select 1",))
+    progress = AtlasProgress(
+        tasks=Progress(
+            counts=(TaskCount(TaskKind.extract, TaskState.failed, 2),),
+            batches=(),
+            retry_batches=(OpenBatch("etl", TaskKind.extract, 1),),
+            failed=(
+                FailedTask(TaskId(1), TaskKind.extract, unit, ("findings.0: bad quote",), retryable=True),
+                FailedTask(TaskId(2), TaskKind.extract, unit, ("findings.0: bad quote",), retryable=False),
+            ),
+        ),
+        claims=dict.fromkeys(State, 0),
+    )
+
+    assert numbered_lines(progress_text(progress, 20)) == [
+        "extract: failed 2",
+        "review: none",
+        "claims: unverified 0, upheld 0, rejected 0, contested 0, stale 0",
+        "retry extract batch etl with the verifier: 1",
+        "failed extract codebase:etl/load.sql L1-L1 (one retry left): findings.0: bad quote",
+        "failed extract codebase:etl/load.sql L1-L1: findings.0: bad quote",
+    ]

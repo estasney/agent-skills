@@ -173,13 +173,13 @@ One database holds the atlas of every project. Systems and datasets are shared b
 | claimed | extract, review | A worker holds a lease and must submit findings. |
 | judging | review | The verifier must judge the claims it did not reproduce. |
 | done | extract, review | The task ended with records. It keeps its worker. |
-| failed | extract, review | The last refusal used the last attempt. It keeps its problems. |
+| failed | extract, review | The last refusal used the last attempt. It keeps its problems. A failed extract task has one retry left until another agent claims it (section 10.2). |
 | superseded | extract, review | The document was seen at another revision before the task ended. The task ended without a result. Progress counts it apart from failed tasks. |
 
 Each state is a separate type. A stored row that lacks a field its state needs raises an error.
 
 ### 10.2 Leases and attempts
-1. A worker claims the open task of a kind with the lowest position in its batch. An open task is pending, or claimed or judging with a lease older than the lease time.
+1. A worker claims the open task of a kind with the lowest position in its batch. An open task is pending, or claimed or judging with a lease older than the lease time. For an extract claim, a failed extract task with its retry left is open too, for a worker whose agent name differs from the worker that failed it.
 2. Each claim writes a new lease. The id that the claim result prints is the lease id.
 3. A submission under a lease that is not the latest lease of its task is refused. A submission to a superseded task is refused with a text that says that the document changed.
 4. A judging task that another worker claims starts again in state claimed. Its list of claims to judge is cleared. Verdicts and claims of the earlier lease stay.
@@ -188,6 +188,8 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 7. A submission whose arguments do not parse also costs an attempt if its task id parses.
 8. A submission with zero findings is valid. It completes the task.
 9. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
+10. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The build skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
+11. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
 
 ### 10.3 Settings
 
@@ -301,7 +303,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_map` | build skill | Documents that wait for a plan, with line count and what each is about. |
 | `atlas_plan` | build skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
 | `atlas_plan_reviews` | build skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, open batches, claim counts by state. |
+| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
 | `atlas_record_verdicts` | build skill | Record a person's verdicts on claims. |
 | `atlas_claim_task` | extractor, verifier | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |

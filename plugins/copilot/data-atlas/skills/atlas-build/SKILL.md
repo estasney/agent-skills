@@ -28,7 +28,7 @@ Pass the `atlas_locate` project id as `project` to every build tool.
 5. Add sources. For each declared system or codebase with files, call `atlas_add_sources` with its key, its root directory and the patterns of files that hold logic about data: SQL, transformation code, job definitions, data access code, schema definitions, and notes such as glossaries and data dictionaries. Leave out tests, generated files and vendored code unless the user asks for them.
 6. Declare the concepts that the glossaries and notes define. Read those notes, propose each concept with its definition as the note writes it, ask the user to confirm, and declare the confirmed concepts with `atlas_declare`, with the user's words as `content`.
 7. Plan. See Planning.
-8. Extract. Start one extractor subagent per batch with task kind `extract` (see Subagents). When they finish, call `atlas_progress`. Repeat until no extract batch is open.
+8. Extract. Start one extractor subagent per batch with task kind `extract` (see Subagents). When they finish, call `atlas_progress`. Repeat until no extract batch is open. Then, for each batch that `atlas_progress` lists under `retry extract batch`, start one verifier subagent with task kind `extract`. The verifier retries each failed extract task of the batch once.
 9. Review. Call `atlas_plan_reviews`. A review task keeps the batch of its extract task. Start one verifier subagent per open review batch, until no review batch is open.
 10. Give fields a meaning.
    1. List the datasets and field names with `atlas_find`, `atlas_about`, `atlas_schema` and `atlas_query`. `atlas_about` on a system lists its datasets, and on a dataset its fields.
@@ -66,4 +66,4 @@ Start a subagent with the task tool. The extractor is `atlas-extractor`. The ver
 2. Start one subagent per open batch, at most eight at a time. A subagent stops when its batch has no task left.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. Claimed or judging tasks left after every subagent finished were abandoned. Tell the user. Start a subagent for that batch after the `lease` time.
-5. A refused submission uses one attempt. After the attempt limit the task fails. Report it. Do not retry it.
+5. A refused submission uses one attempt. After the attempt limit the task fails. A failed extract task gets one retry by the verifier (step 8). A task that fails again, or a failed review task, stays failed: report it, and do not retry it.

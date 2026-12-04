@@ -177,7 +177,8 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
     claims = ", ".join(f"{state} {progress.claims[state]}" for state in State)
     failed = progress.tasks.failed
     failed_lines = (
-        f"failed {task.kind} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}: "
+        f"failed {task.kind} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}"
+        f"{' (one retry left)' if task.retryable else ''}: "
         + "; ".join(task.problems[:1])
         + (f" (and {len(task.problems) - 1} more problems)" if len(task.problems) > 1 else "")
         for task in failed[:limit]
@@ -188,6 +189,10 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
             *(f"{kind}: {text or 'none'}" for kind, text in by_kind.items()),
             f"claims: {claims}",
             *(f"open {batch.kind} batch {batch.batch}: {batch.open}" for batch in progress.tasks.batches),
+            *(
+                f"retry {batch.kind} batch {batch.batch} with the verifier: {batch.open}"
+                for batch in progress.tasks.retry_batches
+            ),
             *failed_lines,
             *more,
         )
@@ -502,8 +507,8 @@ def atlas_progress(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Return the task counts by kind and state, the open batches, the failed tasks with their last problems, and
-    claim counts by state.
+    Return the task counts by kind and state, the open batches, the batches whose failed extract tasks the
+    verifier can retry, the failed tasks with their last problems, and claim counts by state.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -525,7 +530,8 @@ def atlas_claim_task(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Claim the next task of the kind in your batch. You never get the review of a unit that you extracted. Returns the task id,
+    Claim the next task of the kind in your batch. You never get the review of a unit that you extracted. An
+    extract task that another agent failed comes back to you once, with fresh attempts. Returns the task id,
     the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
     mention: a line of keys (the systems, codebases and the concepts that the unit names, or every concept for a
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the

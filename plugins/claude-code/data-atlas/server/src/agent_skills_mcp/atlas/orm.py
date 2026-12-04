@@ -383,6 +383,9 @@ class Task(Base):
         comment="Lease start, in whole microseconds since the epoch, so stored and read times compare equal.",
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0, comment="Refused submissions.")
+    retries: Mapped[int] = mapped_column(
+        Integer, default=0, comment="Times another agent took the task again after it failed. An extract task gets one."
+    )
     problems: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Problems of the latest refused submission."
     )

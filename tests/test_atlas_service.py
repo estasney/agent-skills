@@ -457,7 +457,7 @@ def test_refused_extractions_use_up_the_attempts(tmp_path: Path, atlas_databases
     problem = "findings.0: the quote is not in lines 1-1: 'select name'"
     assert first == Refusal(problems=(problem,), attempts_left=1)
     assert second == Refusal(problems=(problem,), attempts_left=0)
-    assert progress.tasks.failed == (FailedTask(task.id, TaskKind.extract, task.unit, (problem,)),)
+    assert progress.tasks.failed == (FailedTask(task.id, TaskKind.extract, task.unit, (problem,), retryable=True),)
     assert not claims_by(service, "atlas-extractor")
 
 

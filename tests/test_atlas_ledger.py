@@ -211,7 +211,7 @@ def test_attempt_limit(database: Engines) -> None:
         progress = tasks.progress()
 
     assert failed == FailedTask(
-        claimed.id, TaskKind.extract, claimed.unit, ("dataset:dw/sales/orders is not declared",)
+        claimed.id, TaskKind.extract, claimed.unit, ("dataset:dw/sales/orders is not declared",), retryable=True
     )
     assert progress.failed == (failed,)
 
@@ -445,3 +445,62 @@ def test_claim_follows_batch_order(database: Engines) -> None:
     assert other is None
     assert claimed is not None
     assert claimed.unit == second
+
+
+def failed_by_refusals(tasks: LedgerTransaction, task: ClaimedTask) -> FailedTask:
+    """Refuse until the attempts run out."""
+    match tasks.refuse(task, ("findings.0: the quote is not in lines 3-3",)):
+        case ClaimedTask() as again:
+            return failed_by_refusals(tasks, again)
+        case FailedTask() as failed:
+            return failed
+        case JudgingTask() as other:
+            pytest.fail(f"expected a claimed or failed task, got {other}")
+
+
+def test_failed_extract_is_retried_once_by_another_agent(database: Engines) -> None:
+    """
+    Arrange: an extract task that the extractor failed.
+    Act: claim it as the extractor, then as the verifier; fail it again and claim it as a third agent.
+    Assert: only the verifier gets it, with fresh attempts; after the second failure nobody gets it, and progress
+    lists its batch for a retry only before.
+    """
+    claimed = claimed_extract(database)
+    third = Agent(kind="agent", name="other", model="top")
+    with transaction(database) as tasks:
+        failed = failed_by_refusals(tasks, claimed)
+        progress = tasks.progress()
+        same = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
+        retried = tasks.claim_next(TaskKind.extract, "jobs", verifier(), start())
+    if retried is None:
+        pytest.fail("the verifier got no retry")
+    with transaction(database) as tasks:
+        failed_again = failed_by_refusals(tasks, retried)
+        none_left = tasks.claim_next(TaskKind.extract, "jobs", third, start())
+        final = tasks.progress()
+
+    assert failed.retryable
+    assert [(batch.batch, batch.open) for batch in progress.retry_batches] == [("jobs", 1)]
+    assert same is not None
+    assert same.id != claimed.id
+    assert (retried.id, retried.worker, retried.attempts) == (claimed.id, verifier(), 0)
+    assert not failed_again.retryable
+    assert none_left is None or none_left.id != claimed.id
+    assert final.retry_batches == ()
+    assert final.failed == (failed_again,)
+
+
+def test_failed_review_is_not_retried(database: Engines) -> None:
+    """
+    Arrange: a review task that the verifier failed.
+    Act: claim reviews as another agent.
+    Assert: the failed review is not retryable and nobody gets it.
+    """
+    review = claimed_review(database)
+    other = Agent(kind="agent", name="other", model="top")
+    with transaction(database) as tasks:
+        failed = failed_by_refusals(tasks, review)
+        again = tasks.claim_next(TaskKind.review, "jobs", other, start())
+
+    assert not failed.retryable
+    assert again is None
