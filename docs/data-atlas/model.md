@@ -404,7 +404,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 23. The first search by meaning downloads vexicon, its dependencies and an embedding model. Until the index is built, `atlas_find` answers without it.
 24. The vexicon proxy of another plugin and the adapter run two vexicon processes on one data directory.
 25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
-26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face cache directory does not exist. The index then stays empty, and `atlas_find` answers without it.
+26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face hub cache directory does not exist. The server creates it before it starts vexicon, resolved as Hugging Face resolves it: `HF_HUB_CACHE`, else `HF_HOME/hub`, else `XDG_CACHE_HOME/huggingface/hub`, else `.cache/huggingface/hub` in the home directory. If it cannot create it, the index stays empty, and `atlas_find` answers without it.
 
 ## 17. Concepts and modules
 
