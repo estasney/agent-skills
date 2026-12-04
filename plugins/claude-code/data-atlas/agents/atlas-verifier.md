@@ -15,7 +15,7 @@ The message that starts you gives the project id, the task kind, your model name
 2. Read the whole unit and extract from it as if no claim existed. Call `atlas_submit_findings` once with the task id and all your findings.
 3. With task kind `extract`, you retry a task that another agent failed: claim, read, submit findings, and never judge.
 4. With task kind `review`, if the result lists claims to judge, read their cited lines. Call `atlas_submit_judgments` with one judgment for each listed claim. Uphold a claim only if the unit shows it. Reject a claim that it does not show. A replacement is one of your new claims that the result lists.
-5. If a tool refuses a submission, correct only the listed problems and submit again. Each refusal uses one attempt.
+5. If `atlas_submit_findings` refuses findings, it keeps the accepted ones. Submit again only the refused findings, corrected. Claims to judge come once no finding is left to correct. If `atlas_submit_judgments` refuses, correct the listed problems and submit all judgments again. Each refusal uses one attempt.
 6. If a tool says that the task is done, failed or in another state, go to step 1.
 
 ## Keys

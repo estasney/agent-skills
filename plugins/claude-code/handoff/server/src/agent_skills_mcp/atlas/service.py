@@ -92,12 +92,10 @@ from agent_skills_mcp.atlas.review import (
 from agent_skills_mcp.atlas.search import Stamp, read_database_stamp
 from agent_skills_mcp.atlas.statements import RuleScope
 from agent_skills_mcp.atlas.submission import (
-    Extraction,
     Finding,
     Grounding,
     RuleExpression,
     accept_extraction,
-    boundary_problems,
     dataset_flows,
     rule_comparison_datasets,
 )
@@ -170,8 +168,20 @@ class Refusal:
 
 
 @dataclass(frozen=True)
+class FindingsRefused:
+    """The accepted findings entered the atlas. With no attempt left and nothing accepted, the task failed."""
+
+    accepted: int
+    problems: tuple[str, ...]
+    attempts_left: int
+
+
+@dataclass(frozen=True)
 class Extracted:
+    """`dropped`: refused findings left out when the attempts ran out."""
+
     claims: int
+    dropped: int = 0
 
 
 @dataclass(frozen=True)
@@ -179,6 +189,7 @@ class Reviewed:
     """Non-empty `comparison.to_judge`: waiting for judgments."""
 
     comparison: Comparison
+    dropped: int = 0
 
 
 @dataclass(frozen=True)
@@ -551,54 +562,80 @@ class AtlasService:
 
     def submit_findings(
         self, lease: LeaseId, findings: Sequence[Finding], now: AwareDatetime
-    ) -> Extracted | Reviewed | Refusal | WrongTask | EndedLease:
+    ) -> Extracted | Reviewed | FindingsRefused | WrongTask | EndedLease:
         """Extract ends. Review compares."""
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
-                    pass
+                    return self.take_findings(connection, tasks, task, dict(enumerate(findings)), (), 0, now)
                 case EndedLease() as ended:
                     return ended
                 case PendingTask() | JudgingTask() | DoneTask() | FailedTask() | SupersededTask() | None as other:
                     return WrongTask(lease, other)
                 case _ as unreachable:
                     assert_never(unreachable)
-            result = accept_extraction(
-                Extraction(findings=tuple(findings)), task.unit, grounding_of(connection, findings), task.worker, now
-            )
-            match result:
-                case Refused(problems=problems):
-                    return self.refusal(tasks, task, problems)
-                case Accepted():
-                    pass
-                case _:
-                    assert_never(result)
-            match task.kind:
-                case TaskKind.extract:
-                    new_claims = not_held(
-                        result.claims, claims_of_document(connection, task.unit.document), task.unit.text
-                    )
-                    self.add(connection, claims=new_claims)
-                    tasks.complete(task)
-                    return Extracted(claims=len(new_claims))
-                case TaskKind.review:
-                    comparison = compare_extractions(
-                        [found for found in claims_of_unit(connection, tasks, task.unit) if reviewed_by_model(found)],
-                        claims_of_document(connection, task.unit.document),
-                        task.unit.text,
-                        result,
-                        task.worker,
-                        now,
-                    )
-                    self.add(connection, claims=comparison.new_claims, verdicts=comparison.upheld)
-                    if comparison.to_judge:
-                        tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now)
-                    else:
-                        tasks.complete(task)
-                    return Reviewed(comparison)
-                case _:
-                    assert_never(task.kind)
+
+    def take_findings(
+        self,
+        connection: Connection,
+        tasks: LedgerTransaction,
+        task: ClaimedTask,
+        findings: Mapping[int, Finding],
+        unparsed: tuple[str, ...],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | Reviewed | FindingsRefused:
+        """Keep good findings. A refusal costs an attempt."""
+        checked = accept_extraction(
+            findings, task.unit, grounding_of(connection, list(findings.values())), task.worker, now
+        )
+        problems = (*unparsed, *checked.problems)
+        match task.kind:
+            case TaskKind.extract:
+                new_claims = not_held(
+                    checked.claims, claims_of_document(connection, task.unit.document), task.unit.text
+                )
+                self.add(connection, claims=new_claims)
+            case TaskKind.review:
+                new_claims = ()
+            case _:
+                assert_never(task.kind)
+        accepted = (*task.accepted, *checked.claims)
+        if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
+            match tasks.refuse(task, problems, checked.claims):
+                case ClaimedTask(attempts=attempts):
+                    left = self.settings.max_attempts - attempts
+                case FailedTask():
+                    left = 0
+                case JudgingTask() as other:
+                    raise ValueError(f"task {other.id} was refused findings but reads as judging")
+                case _ as unreachable:
+                    assert_never(unreachable)
+            return FindingsRefused(accepted=len(checked.claims), problems=problems, attempts_left=left)
+        dropped = len(checked.refused) + unparsable if problems else 0
+        dropped_lines = (f"{dropped} findings were dropped when the attempts ran out", *problems) if problems else ()
+        match task.kind:
+            case TaskKind.extract:
+                tasks.complete(task, dropped_lines)
+                return Extracted(claims=len(new_claims), dropped=dropped)
+            case TaskKind.review:
+                comparison = compare_extractions(
+                    [found for found in claims_of_unit(connection, tasks, task.unit) if reviewed_by_model(found)],
+                    claims_of_document(connection, task.unit.document),
+                    task.unit.text,
+                    Accepted(tuple({claim.id: claim for claim in accepted}.values())),
+                    task.worker,
+                    now,
+                )
+                self.add(connection, claims=comparison.new_claims, verdicts=comparison.upheld)
+                if comparison.to_judge:
+                    tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now, dropped_lines)
+                else:
+                    tasks.complete(task, dropped_lines)
+                return Reviewed(comparison, dropped=dropped)
+            case _:
+                assert_never(task.kind)
 
     def submit_judgments(
         self, lease: LeaseId, judgments: Sequence[Judgment], now: AwareDatetime
@@ -652,15 +689,19 @@ class AtlasService:
         return result
 
     def refuse(
-        self, lease: LeaseId, problems: tuple[str, ...], parsed: Mapping[int, Finding]
-    ) -> Refusal | WrongTask | EndedLease:
-        """Refused. Costs attempt."""
+        self,
+        lease: LeaseId,
+        problems: tuple[str, ...],
+        parsed: Mapping[int, Finding],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease:
+        """Arguments that do not parse. Takes the findings that parse. Costs attempt."""
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
-                    grounding = grounding_of(connection, list(parsed.values()))
-                    return self.refusal(tasks, task, (*problems, *boundary_problems(parsed, task.unit, grounding)))
+                    return self.take_findings(connection, tasks, task, parsed, problems, unparsable, now)
                 case JudgingTask() as task:
                     return self.refusal(tasks, task, problems)
                 case EndedLease() as ended:

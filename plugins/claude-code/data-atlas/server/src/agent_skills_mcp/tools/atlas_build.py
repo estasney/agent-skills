@@ -40,6 +40,7 @@ from agent_skills_mcp.atlas.service import (
     CatalogImported,
     DatasetsAdded,
     Extracted,
+    FindingsRefused,
     JudgmentsRecorded,
     Planned,
     Refusal,
@@ -53,6 +54,7 @@ from agent_skills_mcp.deps import (
     GetThingIndexDep,
     GetWriterDep,
     borrow_server_settings,
+    borrow_thing_index,
     borrow_writer,
 )
 from agent_skills_mcp.models.atlas import (
@@ -121,12 +123,17 @@ def wrong_task_text(wrong: WrongTask) -> str:
             assert_never(wrong.task)
 
 
-def refusal_result(outcome: Refusal | WrongTask | EndedLease, limit: int) -> ToolResult:
+def refusal_result(outcome: Refusal | FindingsRefused | WrongTask | EndedLease, limit: int) -> ToolResult:
     match outcome:
-        case Refusal(problems=problems, attempts_left=0):
+        case Refusal(problems=problems, attempts_left=0) | FindingsRefused(problems=problems, attempts_left=0):
             head = "Refused, and the task failed. Go to the next task."
         case Refusal(problems=problems, attempts_left=left):
             head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
+        case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left):
+            head = (
+                f"Accepted {accepted} findings and refused the findings below. Submit again only the refused "
+                f"findings, corrected. Attempts left: {left}."
+            )
         case WrongTask():
             return ToolResult(content=wrong_task_text(outcome), is_error=True)
         case EndedLease(lease=lease):
@@ -199,26 +206,62 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
     )
 
 
-def findings_that_parse(findings: object) -> dict[int, Finding]:
+def findings_that_parse(findings: object) -> tuple[dict[int, Finding], int]:
     """
-    The findings of a submission that parse on their own, by position. The validation of the whole call already
-    named the problems of the others.
+    The findings of a submission that parse on their own, by position, and the count of the others. The validation
+    of the whole call already named their problems.
     """
     try:
         items = TypeAdapter(list[object]).validate_python(findings)
     except PydanticValidationError:
-        return {}
+        return {}, 0
     parsed: dict[int, Finding] = {}
     for position, item in enumerate(items):
         try:
             parsed[position] = Finding.model_validate(item)
         except PydanticValidationError:
             continue
-    return parsed
+    return parsed, len(items) - len(parsed)
+
+
+def dropped_text(dropped: int) -> str:
+    return f"The attempts ran out, so {dropped} refused findings were dropped. " if dropped else ""
+
+
+def findings_result(
+    outcome: Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease, limit: int
+) -> ToolResult:
+    match outcome:
+        case Extracted(claims=claims, dropped=dropped):
+            return ToolResult(content=f"Accepted {claims} claims. {dropped_text(dropped)}Task done.")
+        case Reviewed(comparison=comparison, dropped=dropped):
+            head = (
+                f"{dropped_text(dropped)}Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
+            )
+            if not comparison.to_judge:
+                return ToolResult(content=f"{head} Task done.")
+            new = (
+                ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
+                if comparison.new_claims
+                else ()
+            )
+            return ToolResult(
+                content="\n".join(
+                    (f"{head} Judge each claim below:", *(judging_line(claim) for claim in comparison.to_judge), *new)
+                )
+            )
+        case FindingsRefused() | Refusal() | WrongTask() | EndedLease():
+            return refusal_result(outcome, limit)
+        case _:
+            assert_never(outcome)
 
 
 def refuse_arguments(
-    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings, writer: Engine
+    arguments: Mapping[str, object],
+    problems: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
 ) -> ToolResult:
     limit = settings.atlas.listed_problems
     try:
@@ -230,9 +273,10 @@ def refuse_arguments(
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
-            return refusal_result(
-                service.refuse(lease, problems, findings_that_parse(arguments.get("findings"))), limit
-            )
+            parsed, unparsable = findings_that_parse(arguments.get("findings"))
+            outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
+            follow(index, service)
+            return findings_result(outcome, limit)
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -252,8 +296,8 @@ class SubmissionTool(FunctionTool):
                     problems = validation_problems(cause)
                 case _:
                     raise
-        with borrow_server_settings() as settings, borrow_writer() as writer:
-            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, writer)
+        with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, writer, index)
 
 
 @SubmissionTool.from_function
@@ -564,8 +608,10 @@ def atlas_submit_findings(
 ) -> ToolResult:
     """
     Submit findings for a claimed task. Write each thing as its key, as the tools print it; in a name, write '%'
-    as %25 and '/' as %2F. Returns the count of accepted claims, or the problems to correct. For a review task,
-    the claims that the findings did not reproduce, which then need judgments, and your new claims with their ids.
+    as %25 and '/' as %2F. Each finding without a problem is accepted at once. Returns the count of accepted
+    claims, or the count of accepted findings and the problems of the refused ones: submit only those again,
+    corrected. For a review task, once no finding is left to correct, the claims that the findings did not
+    reproduce, which then need judgments, and your new claims with their ids.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -576,27 +622,7 @@ def atlas_submit_findings(
             assert_never(unreachable)
     outcome = service.submit_findings(task_id, findings, datetime.now(UTC))
     follow(index, service)
-    match outcome:
-        case Extracted(claims=claims):
-            return ToolResult(content=f"Accepted {claims} claims. Task done.")
-        case Reviewed(comparison=comparison):
-            head = f"Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
-            if not comparison.to_judge:
-                return ToolResult(content=f"{head} Task done.")
-            new = (
-                ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
-                if comparison.new_claims
-                else ()
-            )
-            return ToolResult(
-                content="\n".join(
-                    (f"{head} Judge each claim below:", *(judging_line(claim) for claim in comparison.to_judge), *new)
-                )
-            )
-        case Refusal() | WrongTask() | EndedLease():
-            return refusal_result(outcome, settings.atlas.listed_problems)
-        case _:
-            assert_never(outcome)
+    return findings_result(outcome, settings.atlas.listed_problems)
 
 
 @SubmissionTool.from_function

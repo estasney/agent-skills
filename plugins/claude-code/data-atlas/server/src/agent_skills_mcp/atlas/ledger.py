@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -23,7 +23,7 @@ from sqlalchemy.orm import aliased
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
-from agent_skills_mcp.atlas.claims import Agent
+from agent_skills_mcp.atlas.claims import Agent, Claim
 from agent_skills_mcp.atlas.units import Reader, SourceUnit, Window, numbered_lines
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -49,6 +49,7 @@ type TaskSelect = Select[
     int,
     list[str] | None,
     list[str] | None,
+    list[dict[str, object]] | None,
 ]
 """The columns of `TaskRow`, in its order."""
 
@@ -88,6 +89,8 @@ class ClaimedTask:
     worker: Agent
     leased: datetime
     attempts: int
+    accepted: tuple[Claim, ...]
+    """Claims of findings accepted under earlier refusals."""
 
 
 @dataclass(frozen=True)
@@ -220,6 +223,7 @@ class TaskRow(BaseModel):
     retries: int
     problems: tuple[str, ...] | None
     to_judge: tuple[ParsedClaimId, ...] | None
+    accepted: tuple[Claim, ...] | None
 
 
 def build_source_unit(document: str, revision: str, first_line: int, last_line: int, text: str) -> SourceUnit:
@@ -244,6 +248,7 @@ def stored_task(row: TaskRow) -> Task:
                 stored_worker(row),
                 stored_lease(row),
                 row.attempts,
+                row.accepted or (),
             )
         case TaskState.judging:
             if row.to_judge is None:
@@ -312,6 +317,7 @@ def reopened_if_superseded(statement: Insert) -> Insert:
             "retries": 0,
             "problems": None,
             "to_judge": None,
+            "accepted": None,
             "batch": statement.excluded.batch,
             "position": statement.excluded.position,
         },
@@ -435,6 +441,7 @@ def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) ->
             retries=case((failed, orm.Task.retries + 1), else_=orm.Task.retries),
             problems=case((failed, None), else_=orm.Task.problems),
             to_judge=None,
+            accepted=case((orm.Task.kind == TaskKind.review, None), else_=orm.Task.accepted),
         )
     )
 
@@ -458,6 +465,7 @@ def task_rows() -> TaskSelect:
         orm.Task.retries,
         orm.Task.problems,
         orm.Task.to_judge,
+        orm.Task.accepted,
     ).join(orm.Document, (orm.Document.document == orm.Task.document) & (orm.Document.revision == orm.Task.revision))
 
 
@@ -529,6 +537,11 @@ def supersede_other_revisions(document: str, revision: str) -> Update:
         )
         .values(state=TaskState.superseded, to_judge=None)
     )
+
+
+def dropped_problems(dropped: Sequence[str]) -> dict[str, list[str]]:
+    """Keep earlier problems when nothing dropped."""
+    return {"problems": list(dropped)} if dropped else {}
 
 
 def insert_match(home: str, pattern: str, document: str) -> Insert:
@@ -613,12 +626,19 @@ class LedgerTransaction:
         return self.task(TaskId(task_id))
 
     def refuse(
-        self, task: ClaimedTask | JudgingTask, problems: tuple[str, ...]
+        self, task: ClaimedTask | JudgingTask, problems: tuple[str, ...], accepted: Sequence[Claim] = ()
     ) -> ClaimedTask | JudgingTask | FailedTask:
-        """Record a refusal. The last attempt fails the task."""
+        """Record a refusal and the claims accepted beside it. The last attempt fails the task."""
         attempts = task.attempts + 1
         state = TaskState.failed if attempts >= self.settings.max_attempts else held_state(task)
-        self.change(task, unchanged(task).values(state=state, attempts=attempts, problems=list(problems)))
+        match task:
+            case ClaimedTask():
+                kept = {"accepted": [claim.model_dump(mode="json") for claim in (*task.accepted, *accepted)]}
+            case JudgingTask():
+                kept = {}
+            case _:
+                assert_never(task)
+        self.change(task, unchanged(task).values(state=state, attempts=attempts, problems=list(problems), **kept))
         match self.task(task.id):
             case ClaimedTask() | JudgingTask() | FailedTask() as refused:
                 return refused
@@ -627,21 +647,32 @@ class LedgerTransaction:
             case _ as unreachable:
                 assert_never(unreachable)
 
-    def start_judging(self, task: ClaimedTask, to_judge: tuple[ClaimId, ...], now: datetime) -> JudgingTask:
-        """Restarts the lease."""
+    def start_judging(
+        self, task: ClaimedTask, to_judge: tuple[ClaimId, ...], now: datetime, dropped: Sequence[str] = ()
+    ) -> JudgingTask:
+        """Restarts the lease. `dropped`: problems of findings left out."""
         if task.kind is not TaskKind.review:
             raise ValueError(f"task {task.id} is an {task.kind} task; only a review task judges claims")
         if not to_judge:
             raise ValueError(f"task {task.id} has no claims to judge; complete it instead")
         self.change(
             task,
-            unchanged(task).values(state=TaskState.judging, leased_at=microseconds(now), to_judge=list(to_judge)),
+            unchanged(task).values(
+                state=TaskState.judging,
+                leased_at=microseconds(now),
+                to_judge=list(to_judge),
+                accepted=None,
+                **dropped_problems(dropped),
+            ),
         )
         return JudgingTask(task.id, task.unit, task.lease, task.worker, now, task.attempts, to_judge)
 
-    def complete(self, task: ClaimedTask | JudgingTask) -> None:
-        """Keep worker."""
-        self.change(task, unchanged(task).values(state=TaskState.done, to_judge=None))
+    def complete(self, task: ClaimedTask | JudgingTask, dropped: Sequence[str] = ()) -> None:
+        """Keep worker. `dropped`: problems of findings left out."""
+        self.change(
+            task,
+            unchanged(task).values(state=TaskState.done, to_judge=None, accepted=None, **dropped_problems(dropped)),
+        )
 
     def supersede(self, document: str, revision: str) -> int:
         """End tasks of other revisions."""

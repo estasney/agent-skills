@@ -69,4 +69,4 @@ Start a subagent with {{ subagent_tool }}. The extractor is `{{ subagent | repla
 2. Start one subagent per open batch, at most eight at a time. A subagent stops when its batch has no task left.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. Claimed or judging tasks left after every subagent finished were abandoned. Tell the user. Start a subagent for that batch after the `lease` time.
-5. A refused submission uses one attempt. After the attempt limit the task fails. A failed extract task gets one retry by the verifier (step 8). A task that fails again, or a failed review task, stays failed: report it, and do not retry it.
+5. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 8). A task that fails again, or a failed review task, stays failed: report it, and do not retry it.

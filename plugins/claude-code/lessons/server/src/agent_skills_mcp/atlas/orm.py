@@ -392,6 +392,10 @@ class Task(Base):
     to_judge: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Claim ids a judging verifier must judge."
     )
+    accepted: Mapped[list[dict[str, object]] | None] = mapped_column(
+        JSON(none_as_null=True),
+        comment="Claims of the findings accepted so far. A review compares them once no finding is left to correct.",
+    )
 
 
 class Lease(Base):

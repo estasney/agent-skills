@@ -7,7 +7,6 @@ from typing import Annotated, Self, assert_never
 from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
-from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
 from agent_skills_mcp.atlas.refs import (
     CodebaseRef,
@@ -90,6 +89,27 @@ class RuleExpression:
 
 
 @dataclass(frozen=True)
+class Problem:
+    """A problem of the findings at `positions`."""
+
+    positions: tuple[int, ...]
+    text: str
+
+    @property
+    def line(self) -> str:
+        return f"{', '.join(f'findings.{position}' for position in self.positions)}: {self.text}"
+
+
+@dataclass(frozen=True)
+class Checked:
+    """Claims of the accepted findings, and the problems of the refused ones."""
+
+    claims: tuple[Claim, ...]
+    refused: tuple[int, ...]
+    problems: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class DatasetFlow:
     """Source to target dataset."""
 
@@ -122,7 +142,7 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
     return None
 
 
-def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[str]:
+def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[Problem]:
     """Suggest same-name things."""
     known = declared | {
         key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
@@ -140,9 +160,28 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
         )
         return f"; declared with that name: {', '.join(similar[:3])}" if similar else ""
 
+    return [Problem(tuple(found), f"{key} is not declared{suggestion(key)}") for key, found in mentioned_in.items()]
+
+
+def dependency_problems(
+    findings: Mapping[int, Finding], refused: Mapping[int, Finding], declared: AbstractSet[str]
+) -> list[Problem]:
+    """Mentions of things that only refused findings declare."""
+    known = declared | {
+        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
+    }
+    declarers: defaultdict[str, list[int]] = defaultdict(list)
+    for position, finding in refused.items():
+        if (ref := declared_by(finding.statement)) is not None:
+            declarers[key_of(ref)].append(position)
     return [
-        f"{', '.join(f'findings.{position}' for position in found)}: {key} is not declared{suggestion(key)}"
-        for key, found in mentioned_in.items()
+        Problem(
+            (position,),
+            f"{key} is declared only by the refused {', '.join(f'findings.{other}' for other in declarers[key])}",
+        )
+        for position, finding in findings.items()
+        for key in undeclared([finding.statement], known)
+        if key in declarers
     ]
 
 
@@ -174,27 +213,30 @@ def rule_scopes(findings: Mapping[int, Finding]) -> list[tuple[int, RuleScope]]:
     ]
 
 
-def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
-    """Required rule needs downstream scope."""
+def rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[Problem]:
+    """Required rule needs downstream scope. Names each derivation of the flow."""
     scoped = {
         (key_of(scope.rule), key_of(scope.scope))
         for scope in (*grounding.held_scopes, *(scope for _, scope in rule_scopes(findings)))
     }
-    first_positions: dict[DatasetFlow, int] = {}
+    positions: defaultdict[DatasetFlow, list[int]] = defaultdict(list)
     for position, finding in findings.items():
         for flow in dataset_flows([finding.statement]):
-            first_positions.setdefault(flow, position)
-    problems: list[str] = []
-    for flow, position in first_positions.items():
+            positions[flow].append(position)
+    problems: list[Problem] = []
+    for flow, found in positions.items():
         source, target = key_of(flow.source), key_of(flow.target)
         for required in grounding.required_rules.get(source, ()):
             if (required.rule, target) in scoped:
                 continue
             expression = "" if required.expression is None else f" [{required.expression}]"
             problems.append(
-                f"findings.{position}: {required.rule}{expression} is required on {source}, and {target} derives "
-                f"from it: add a rule_scope of this rule on {target}, with status holds if the process applies "
-                "the rule and required if it does not"
+                Problem(
+                    tuple(found),
+                    f"{required.rule}{expression} is required on {source}, and {target} derives from it: add a "
+                    f"rule_scope of this rule on {target}, with status holds if the process applies the rule and "
+                    "required if it does not",
+                )
             )
     return problems
 
@@ -231,14 +273,14 @@ def comparable_expression(expression: str) -> str:
     return " ".join(expression.casefold().split())
 
 
-def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[str]:
+def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding) -> list[Problem]:
     """Same expression, same rule."""
     in_scope: dict[str, tuple[str, str]] = {}
     for dataset, rules in grounding.rules_in_scope.items():
         for existing in rules:
             if existing.expression is not None:
                 in_scope.setdefault(existing.rule, (comparable_expression(existing.expression), dataset))
-    problems: list[str] = []
+    problems: list[Problem] = []
     for position, finding in findings.items():
         statement = finding.statement
         if not isinstance(statement, RuleDeclaration) or statement.expression is None:
@@ -248,17 +290,20 @@ def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding
             continue
         expression = comparable_expression(statement.expression)
         problems.extend(
-            f"findings.{position}: {rule} has the expression of {existing}, which is in scope on {dataset}: "
-            f"use {existing} instead of declaring a new rule"
+            Problem(
+                (position,),
+                f"{rule} has the expression of {existing}, which is in scope on {dataset}: "
+                f"use {existing} instead of declaring a new rule",
+            )
             for existing, (other, dataset) in in_scope.items()
             if existing != rule and other == expression
         )
     return problems
 
 
-def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[str]:
+def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[Problem]:
     """Process names start with file path."""
-    problems: list[str] = []
+    problems: list[Problem] = []
     for position, finding in findings.items():
         if not isinstance(finding.statement, ProcessDeclaration):
             continue
@@ -275,18 +320,21 @@ def process_path_problems(findings: Mapping[int, Finding], document: str) -> lis
         expected = tuple(document.removeprefix(prefix).split("/"))
         if ref.path[: len(expected)] != expected:
             problems.append(
-                f"findings.{position}: {key_of(ref)} must start with the parts of its file's path: "
-                f"{key_of(ProcessRef(kind='process', home=home, path=expected))}, then the qualified name of the "
-                "function or class; a routine that the file creates in a database has the system as home"
+                Problem(
+                    (position,),
+                    f"{key_of(ref)} must start with the parts of its file's path: "
+                    f"{key_of(ProcessRef(kind='process', home=home, path=expected))}, then the qualified name of the "
+                    "function or class; a routine that the file creates in a database has the system as home",
+                )
             )
     return problems
 
 
-def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding) -> list[str]:
-    """Problems by position."""
+def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding) -> list[Problem]:
+    """Each finding's own problems."""
     return [
         *(
-            f"findings.{position}: {problem}"
+            Problem((position,), problem)
             for position, finding in findings.items()
             if (problem := citation_problem(finding, unit)) is not None
         ),
@@ -298,13 +346,23 @@ def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, groundi
 
 
 def accept_extraction(
-    extraction: Extraction, unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
-) -> Accepted | Refused:
-    problems = boundary_problems(dict(enumerate(extraction.findings)), unit, grounding)
-    if problems:
-        return Refused(tuple(problems))
-    return Accepted(
-        tuple(
+    findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
+) -> Checked:
+    """Refuse findings with problems and those that need them. Accept the rest."""
+    problems = boundary_problems(findings, unit, grounding)
+    refused = {position for problem in problems for position in problem.positions}
+    while True:
+        kept = {position: finding for position, finding in findings.items() if position not in refused}
+        more = [
+            *dependency_problems(kept, {position: findings[position] for position in refused}, grounding.declared),
+            *rule_problems(kept, grounding),
+        ]
+        if not more:
+            break
+        problems.extend(more)
+        refused |= {position for problem in more for position in problem.positions}
+    return Checked(
+        claims=tuple(
             Claim.record(
                 finding.statement,
                 Passage(
@@ -318,6 +376,8 @@ def accept_extraction(
                 producer,
                 recorded,
             )
-            for finding in extraction.findings
-        )
+            for finding in kept.values()
+        ),
+        refused=tuple(sorted(refused)),
+        problems=tuple(problem.line for problem in problems),
     )

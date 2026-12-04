@@ -172,8 +172,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
 | pending | extract, review | Waits for a worker. |
 | claimed | extract, review | A worker holds a lease and must submit findings. |
 | judging | review | The verifier must judge the claims it did not reproduce. |
-| done | extract, review | The task ended with records. It keeps its worker. |
-| failed | extract, review | The last refusal used the last attempt. It keeps its problems. A failed extract task has one retry left until another agent claims it (section 10.2). |
+| done | extract, review | The task ended with records. It keeps its worker. A task whose attempts ran out after it kept findings records the count of dropped findings in its problems. |
+| failed | extract, review | The last refusal used the last attempt, and no finding of the task was accepted. It keeps its problems. A failed extract task has one retry left until another agent claims it (section 10.2). |
 | superseded | extract, review | The document was seen at another revision before the task ended. The task ended without a result. Progress counts it apart from failed tasks. |
 
 Each state is a separate type. A stored row that lacks a field its state needs raises an error.
@@ -184,12 +184,14 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 3. A submission under a lease that is not the latest lease of its task is refused. A submission to a superseded task is refused with a text that says that the document changed.
 4. A judging task that another worker claims starts again in state claimed. Its list of claims to judge is cleared. Verdicts and claims of the earlier lease stay.
 5. A worker never gets the review task of a unit whose extract task it held last, by agent name and model.
-6. A refused submission adds one attempt. The refusal that reaches the attempt limit fails the task.
-7. A submission whose arguments do not parse also costs an attempt if its task id parses.
-8. A submission with zero findings is valid. It completes the task.
-9. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
-10. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The build skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
-11. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
+6. A submission with a refused finding or judgment adds one attempt. A submission whose findings are all accepted adds none.
+7. The refusal that reaches the attempt limit ends the task: done when the task kept at least one finding, failed when it kept none. Dropped findings are counted in the task's problems.
+8. A submission whose arguments do not parse also costs an attempt if its task id parses. Its findings that parse on their own are checked and accepted as in any submission.
+9. A submission with zero findings is valid. It completes the task.
+10. The ledger keeps the claims of the findings accepted so far in `accepted`. A new lease of a review task clears them.
+11. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
+12. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The build skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
+13. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
 
 ### 10.3 Settings
 
@@ -213,7 +215,7 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `search_time` | The longest wait for the search index, in `atlas_find` or after a build tool. |
 
 ## 11. Boundaries
-Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. All problems come back in one pass.
+Each boundary parses its input and checks it before a record is written. One problem refuses the whole input, apart from the findings of an extraction (section 11.4). A refusal lists every problem, each with its position. All problems come back in one pass.
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
@@ -235,7 +237,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 2. Review tasks are planned for the extract units that hold unverified passage claims of agents or people. A kept claim is reviewed in the one unit that it belongs to. A script's claims are not reviewed.
 3. A unit gets one review task. The claims that its verifier adds stay unverified.
 4. The verifier gets the unit text and the declared things that the unit names. It also gets the keys of the processes and rules that the claims of the unit declared. It sees no derivation, access, meaning or rule scope of a claim.
-5. The verifier extracts again. Its findings pass the extraction boundary. All its findings go into its first accepted submission. After that submission, the task is done or waits for judgments, and it takes no more findings.
+5. The verifier extracts again. Its findings pass the extraction boundary. The ledger keeps its accepted findings until none is left to correct or the attempts run out. Only then does the script compare. After that, the task is done or waits for judgments, and it takes no more findings.
 6. The script compares the verifier's statements with the claims of the unit that the verifier did not produce. A verifier never upholds its own claim.
 7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
@@ -273,11 +275,17 @@ Each boundary parses its input and checks it before a record is written. One pro
 2. A file that creates a database routine declares a database process. Its home is the system, and its path is the qualified name, split at the dots.
 3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. The comparison ignores whitespace and letter case. The problem names the existing rule.
 
+### 11.4 Findings one by one
+1. The extraction boundary checks each finding. A finding with no problem of its own is accepted. A finding with a problem is refused with its problem lines.
+2. A finding that mentions a thing that only refused findings of the same submission declare is refused too. Its line names those findings. The check repeats until no finding is refused anew, together with the rule check (section 12) on the findings that are left.
+3. An extract task writes the accepted findings as claims at once, in the same transaction. A review task keeps them until the comparison (section 11.1).
+4. The result counts the accepted findings and lists the problems of the refused ones. The worker submits again only the refused findings, corrected. A repeated finding that the atlas already holds adds nothing (section 7.1).
+
 ## 12. Rule check for derivations
 1. A submission that derives a dataset, or one of its fields, from another dataset forms a dataset flow. A field stands for its dataset.
 2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out.
 3. For each such rule, a rule scope on the target dataset must exist, in the atlas or in the same submission. Any status answers.
-4. If it is missing, the submission is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
+4. If it is missing, each derivation of the flow is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
 5. The check is a pure function. The caller passes in the required rules of each source.
 
 ## 13. How rules propagate

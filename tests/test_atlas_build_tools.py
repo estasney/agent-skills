@@ -158,7 +158,8 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "dataset:shop/crm/customer fields deleted_at, id"
     )
     assert numbered_lines(unparsed) == [
-        "Refused. Correct each problem and submit again. Attempts left: 2.",
+        "Accepted 0 findings and refused the findings below. Submit again only the refused findings, corrected. "
+        "Attempts left: 2.",
         "- findings.0.statement.derivation.transformation: Input should be 'identity', 'transformation', "
         "'aggregation', 'join', 'group_by', 'filter', 'sort', 'window' or 'conditional'",
     ]
@@ -435,7 +436,7 @@ def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
     )
 
     lines = numbered_lines(text)
-    assert lines[0].startswith("Refused. Correct each problem and submit again.")
+    assert lines[0].startswith("Accepted 0 findings and refused the findings below.")
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement", "- findings.1"]
     assert lines[2].startswith("- findings.1: field:shop/crm/customer/customer_id is not declared")
 
@@ -553,3 +554,34 @@ def test_progress_shows_failed_tasks_with_a_retry_apart() -> None:
         "failed extract codebase:etl/load.sql L1-L1 (one retry left): findings.0: bad quote",
         "failed extract codebase:etl/load.sql L1-L1: findings.0: bad quote",
     ]
+
+
+def test_finding_that_parses_beside_one_that_does_not_is_accepted(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported, and the extract task of the view's SQL claimed.
+    Act: submit a finding of an unknown kind beside a good finding, then the good finding again.
+    Assert: the good finding is a claim at once, the refusal lists only the other, and the resubmission adds no
+    second claim and completes the task.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    submission = {**base, "task_id": task_id_of(extract)}
+
+    text = refusal(
+        call_tool,
+        "atlas_submit_findings",
+        {**submission, "findings": [finding({"kind": "copy"}, 1, "select id"), finding(identity(), 1, "select id")]},
+    )
+    again = call_tool("atlas_submit_findings", {**submission, "findings": [finding(identity(), 1, "select id")]})
+
+    lines = numbered_lines(text)
+    assert lines[0] == (
+        "Accepted 1 findings and refused the findings below. Submit again only the refused findings, corrected. "
+        "Attempts left: 2."
+    )
+    assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement"]
+    assert again == "Accepted 0 claims. Task done."
+    assert len(records_by(tmp_path, orm.Claim, "atlas-extractor")) == 1

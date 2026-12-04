@@ -43,6 +43,7 @@ from agent_skills_mcp.atlas.service import (
     CatalogImported,
     DatasetsAdded,
     Extracted,
+    FindingsRefused,
     JudgmentsRecorded,
     Planned,
     Refusal,
@@ -455,8 +456,8 @@ def test_refused_extractions_use_up_the_attempts(tmp_path: Path, atlas_databases
     progress = service.progress()
 
     problem = "findings.0: the quote is not in lines 1-1: 'select name'"
-    assert first == Refusal(problems=(problem,), attempts_left=1)
-    assert second == Refusal(problems=(problem,), attempts_left=0)
+    assert first == FindingsRefused(accepted=0, problems=(problem,), attempts_left=1)
+    assert second == FindingsRefused(accepted=0, problems=(problem,), attempts_left=0)
     assert progress.tasks.failed == (FailedTask(task.id, TaskKind.extract, task.unit, (problem,), retryable=True),)
     assert not claims_by(service, "atlas-extractor")
 
@@ -470,9 +471,9 @@ def test_unparsed_submission_costs_an_attempt(tmp_path: Path, atlas_databases: A
     service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
 
-    result = service.refuse(task.lease, ("findings: Input should be a valid list",), {})
+    result = service.refuse(task.lease, ("findings: Input should be a valid list",), {}, 0, now())
 
-    assert result == Refusal(problems=("findings: Input should be a valid list",), attempts_left=1)
+    assert result == FindingsRefused(accepted=0, problems=("findings: Input should be a valid list",), attempts_left=1)
 
 
 def test_accepted_extraction_writes_claims_and_no_reading(tmp_path: Path, atlas_databases: Atlases) -> None:
@@ -566,7 +567,8 @@ def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(
     with service.writer.begin() as index:
         in_force = rules_in_force(index, "dataset:shop/crm/active_customer")
 
-    assert refused == Refusal(
+    assert refused == FindingsRefused(
+        accepted=0,
         problems=(
             "findings.0: rule:soft-delete [deleted_at is null] is required on dataset:shop/crm/customer, and "
             "dataset:shop/crm/active_customer derives from it: add a rule_scope of this rule on "
@@ -1094,10 +1096,10 @@ def test_refusal_of_a_partly_parsed_submission_checks_the_findings_that_parse(
     task = claimed(service, TaskKind.extract, extractor())
     unparsed = "findings.0.statement: Input tag 'copy' does not match any of the expected tags"
 
-    result = service.refuse(task.lease, (unparsed,), {1: finding(view_id_from_table(), 1, "select name")})
+    result = service.refuse(task.lease, (unparsed,), {1: finding(view_id_from_table(), 1, "select name")}, 1, now())
 
-    assert result == Refusal(
-        problems=(unparsed, "findings.1: the quote is not in lines 1-1: 'select name'"), attempts_left=1
+    assert result == FindingsRefused(
+        accepted=0, problems=(unparsed, "findings.1: the quote is not in lines 1-1: 'select name'"), attempts_left=1
     )
 
 
@@ -1319,7 +1321,8 @@ def test_new_rule_with_the_expression_of_a_rule_held_on_the_target_is_refused(
     view's SQL.
     Act: submit a new rule with the same expression, required on the table customer, and the derivation of the
     view from the table.
-    Assert: the submission is refused, and the problem names the rule live.
+    Assert: the new rule is refused with a problem that names the rule live, its scope because only the refused
+    rule declares it, and the derivation is accepted.
     """
     service = imported_atlas(tmp_path, atlas_databases)
     declare(
@@ -1345,10 +1348,12 @@ def test_new_rule_with_the_expression_of_a_rule_held_on_the_target_is_refused(
         now(),
     )
 
-    assert result == Refusal(
+    assert result == FindingsRefused(
+        accepted=1,
         problems=(
             "findings.0: rule:soft-delete has the expression of rule:live, which is in scope on "
             "dataset:shop/crm/active_customer: use rule:live instead of declaring a new rule",
+            "findings.1: rule:soft-delete is declared only by the refused findings.0",
         ),
         attempts_left=1,
     )
@@ -1478,3 +1483,137 @@ def test_open_batch_name_is_refused(tmp_path: Path, atlas_databases: Atlases) ->
     )
 
     assert result == Refused(("batch etl has open tasks",))
+
+
+def stored_problems(service: AtlasService, task: ClaimedTask) -> list[str] | None:
+    with service.writer.connect() as connection:
+        return connection.scalar(select(orm.Task.problems).where(orm.Task.id == task.id))
+
+
+def bad_quote() -> Finding:
+    return finding(view_filter(), 3, "where removed_at is null")
+
+
+def test_good_findings_enter_the_atlas_beside_a_bad_one(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: a claimed extract task on the view's SQL, and two attempts per task.
+    Act: submit a good finding and one whose quote is not in its line, then the corrected finding with the good
+    one repeated.
+    Assert: the good finding is a claim at once and the refusal costs one attempt; the second submission adds only
+    the corrected claim and completes the task.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = claimed(service, TaskKind.extract, extractor())
+    good = finding(view_id_from_table(), 1, "select id")
+
+    first = service.submit_findings(task.lease, [good, bad_quote()], now())
+    after_first = claims_by(service, "atlas-extractor")
+    second = service.submit_findings(task.lease, [good, finding(view_filter(), 3, "where deleted_at is null")], now())
+
+    assert first == FindingsRefused(
+        accepted=1,
+        problems=("findings.1: the quote is not in lines 3-3: 'where removed_at is null'",),
+        attempts_left=1,
+    )
+    assert [claim.statement for claim in after_first] == [parse(view_id_from_table())]
+    assert second == Extracted(claims=1)
+    assert len(claims_by(service, "atlas-extractor")) == 2
+    assert TaskCount(TaskKind.extract, TaskState.done, 1) in service.progress().tasks.counts
+
+
+def test_task_with_accepted_findings_is_done_when_the_attempts_run_out(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a claimed extract task, and two attempts per task.
+    Act: submit a good finding beside a bad one, then the bad one again.
+    Assert: the task is done, the bad finding is dropped, and the task's problems count it.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = claimed(service, TaskKind.extract, extractor())
+
+    service.submit_findings(task.lease, [finding(view_id_from_table(), 1, "select id"), bad_quote()], now())
+    last = service.submit_findings(task.lease, [bad_quote()], now())
+
+    assert last == Extracted(claims=0, dropped=1)
+    assert stored_problems(service, task) == [
+        "1 findings were dropped when the attempts ran out",
+        "findings.0: the quote is not in lines 3-3: 'where removed_at is null'",
+    ]
+    assert len(claims_by(service, "atlas-extractor")) == 1
+    assert service.progress().tasks.failed == ()
+
+
+def test_findings_that_parse_are_accepted_beside_one_that_does_not(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: a claimed extract task, a problem of a finding that did not parse, and a good finding that parsed.
+    Act: refuse the submission.
+    Assert: the good finding becomes a claim, and the refusal lists the other's problem and costs one attempt.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = claimed(service, TaskKind.extract, extractor())
+    unparsed = "findings.0.statement: Input tag 'copy' does not match any of the expected tags"
+
+    result = service.refuse(task.lease, (unparsed,), {1: finding(view_id_from_table(), 1, "select id")}, 1, now())
+
+    assert result == FindingsRefused(accepted=1, problems=(unparsed,), attempts_left=1)
+    assert [claim.statement for claim in claims_by(service, "atlas-extractor")] == [parse(view_id_from_table())]
+
+
+def test_review_compares_once_every_finding_is_accepted(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: an extraction of the view's SQL with two claims, and a claimed review.
+    Act: the verifier reproduces one claim beside a bad finding, then submits the corrected finding alone.
+    Assert: the first submission records no verdict and no claim; the second upholds both claims, the first one
+    from the earlier submission.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    extracted(
+        service, [finding(view_id_from_table(), 1, "select id"), finding(view_filter(), 3, "where deleted_at is null")]
+    )
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+
+    first = service.submit_findings(review.lease, [finding(view_id_from_table(), 1, "select id"), bad_quote()], now())
+    verdicts_before = verdicts_by(service, "atlas-verifier")
+    second = service.submit_findings(review.lease, [finding(view_filter(), 3, "where deleted_at is null")], now())
+
+    assert first == FindingsRefused(
+        accepted=1,
+        problems=("findings.1: the quote is not in lines 3-3: 'where removed_at is null'",),
+        attempts_left=1,
+    )
+    assert verdicts_before == []
+    assert not claims_by(service, "atlas-verifier")
+    match second:
+        case Reviewed(comparison=comparison, dropped=0):
+            assert len(comparison.upheld) == 2
+            assert comparison.to_judge == ()
+        case other:
+            pytest.fail(f"expected a review, got {other}")
+    assert TaskCount(TaskKind.review, TaskState.done, 1) in service.progress().tasks.counts
+
+
+def test_review_compares_when_the_attempts_run_out(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: an extraction of the view's SQL with two claims, a claimed review, and two attempts per task.
+    Act: the verifier reproduces one claim beside a bad finding twice.
+    Assert: the second submission compares: it upholds the reproduced claim, lists the other for judgment, and
+    counts the dropped finding.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    extracted(
+        service, [finding(view_id_from_table(), 1, "select id"), finding(view_filter(), 3, "where deleted_at is null")]
+    )
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+
+    service.submit_findings(review.lease, [finding(view_id_from_table(), 1, "select id"), bad_quote()], now())
+    last = service.submit_findings(review.lease, [bad_quote()], now())
+
+    match last:
+        case Reviewed(comparison=comparison, dropped=1):
+            assert len(comparison.upheld) == 1
+            assert [claim.statement for claim in comparison.to_judge] == [parse(view_filter())]
+        case other:
+            pytest.fail(f"expected a review with a dropped finding, got {other}")
