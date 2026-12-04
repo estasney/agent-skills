@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -37,6 +38,7 @@ from agent_skills_mcp.atlas.ledger import (
 from agent_skills_mcp.atlas.plan import Batch, Slice
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef
 from agent_skills_mcp.atlas.review import Judged, Judgment
+from agent_skills_mcp.atlas.search import ThingIndex, build_paused_stamp, read_database_stamp
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasService,
@@ -55,8 +57,10 @@ from agent_skills_mcp.atlas.statements import RuleStatus
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.atlas.units import DocumentText, document_revision
 from agent_skills_mcp.settings import AtlasSettings
+from agent_skills_mcp.tools.atlas_build import follow
 from tests.atlas_db import Atlases, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
+from tests.atlas_search import FakeThingSearch
 from tests.atlas_units import batches_of
 
 
@@ -1617,3 +1621,64 @@ def test_review_compares_when_the_attempts_run_out(tmp_path: Path, atlas_databas
             assert [claim.statement for claim in comparison.to_judge] == [parse(view_filter())]
         case other:
             pytest.fail(f"expected a review with a dropped finding, got {other}")
+
+
+class GatedSearch(FakeThingSearch):
+    """Counts rebuilds. A rebuild waits at `clear` until the gate opens."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = asyncio.Event()
+        self.clears = 0
+
+    async def clear(self) -> None:
+        self.clears += 1
+        await self.gate.wait()
+        await super().clear()
+
+
+def test_index_waits_while_tasks_are_open_and_rebuilds_once_when_the_last_ends(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: an atlas with two planned extract tasks, and a search index.
+    Act: complete the first task and follow; then complete the second task and follow.
+    Assert: the first follow pauses the index and changes no entry; the second starts one rebuild and returns
+    before the rebuild ends, which then brings the index to the database's stamp.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    (root := tmp_path / "etl").mkdir()
+    (root / "load.sql").write_text("select 1\n", encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now())
+    plan_all(service)
+    search = GatedSearch()
+    batches = [batch.batch for batch in service.progress().tasks.batches]
+
+    def complete(batch: str) -> AtlasService:
+        worker = AtlasService(service.writer, service_settings(), service.project)
+        assignment = worker.claim_task(TaskKind.extract, batch, extractor(), now())
+        if assignment is None:
+            pytest.fail(f"no task in batch {batch}")
+        worker.submit_findings(assignment.task.lease, [], now())
+        return worker
+
+    async def run() -> tuple[str | None, str | None, int, bool]:
+        index = ThingIndex(search, atlas_databases.open(tmp_path).reader, timedelta(seconds=5))
+        await asyncio.to_thread(follow, index, complete(batches[0]))
+        paused = search.stamp if not search.entries else None
+        await asyncio.to_thread(follow, index, complete(batches[1]))
+        waiting = search.stamp
+        search.gate.set()
+        await asyncio.gather(*index.running)
+        with atlas_databases.open(tmp_path).reader.begin() as connection:
+            current = search.stamp == read_database_stamp(connection).text
+        return paused, waiting, search.clears, current
+
+    paused, waiting, clears, current = asyncio.run(run())
+
+    assert len(batches) == 2
+    assert paused == build_paused_stamp()
+    assert waiting == build_paused_stamp()
+    assert clears == 1
+    assert current
+    assert "concept:customer" in search.entries

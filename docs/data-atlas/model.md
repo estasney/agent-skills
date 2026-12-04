@@ -352,12 +352,13 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 4. Port `ThingSearch`. The adapter runs the pinned vexicon with `uvx` as an MCP client. Tests use an in-memory adapter.
 5. The adapter exists when the user settings allow vexicon and the server pins a release. The `atlas` tool group does not serve the `vexicon_` tools.
 6. Stamp in space metadata: claim, verdict and reading counts, newest time.
-7. After a build commits, the index replaces the entries of touched keys and the assets that store them. Stamp mismatch: rebuild whole.
-8. Lookup with missing or other stamp: rebuild whole first.
-9. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
-10. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
-11. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
-12. Index missing, failed or slow: substring matches, then a note.
+7. After a build tool commits, the index replaces the entries of touched keys and the assets that store them. Stamp mismatch: rebuild whole.
+8. While the ledger holds an open task (pending, claimed or judging), a build tool does not sync. It writes the paused stamp instead. A commit that ends the last open task starts one whole rebuild and does not wait for it.
+9. Lookup with missing or other stamp: rebuild whole first. Lookup with the paused stamp: search the index as it is, and say in the last line that it is behind while a build runs.
+10. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
+11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
+12. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
+13. Index missing, failed or slow: substring matches, then a note.
 
 ### 14.3 Question set
 `atlas/evaluate.py` compares the substring search with `atlas_find`. In `catalog/server`:
@@ -402,7 +403,8 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
 23. The first search by meaning downloads vexicon, its dependencies and an embedding model. Until the index is built, `atlas_find` answers without it.
 24. The vexicon proxy of another plugin and the adapter run two vexicon processes on one data directory.
-25. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face cache directory does not exist. The index then stays empty, and `atlas_find` answers without it.
+25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
+26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face cache directory does not exist. The index then stays empty, and `atlas_find` answers without it.
 
 ## 17. Concepts and modules
 

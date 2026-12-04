@@ -95,6 +95,18 @@ class Stamp:
         return f"{self.claims} claims, {self.verdicts} verdicts, {self.readings} readings, newest {self.newest}"
 
 
+def build_paused_stamp() -> str:
+    """Stamp while a build runs."""
+    return "paused while a build runs"
+
+
+@dataclass(frozen=True)
+class Matches:
+    keys: list[str]
+    behind: bool
+    """The index waits for a build to end."""
+
+
 class ThingSearch(Protocol):
     """Search by meaning. Cache of the database."""
 
@@ -345,15 +357,44 @@ class ThingIndex:
     def update_from_thread(self, before: Stamp, keys: frozenset[str]) -> None:
         asyncio.run_coroutine_threadsafe(self.update(before, keys), self.loop).result()
 
-    async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
-        """Rebuild first if stale."""
+    async def pause(self) -> None:
+        """Never raises. Lookups search the index as it is."""
 
-        async def search_current() -> list[str]:
+        async def write_paused() -> None:
             async with self.lock:
-                stamp = await asyncio.to_thread(self.compute_stamp)
-                if await self.port.read_stamp() != stamp.text:
+                await self.port.write_stamp(build_paused_stamp())
+
+        try:
+            await self.run_bounded(write_paused())
+        except Exception:
+            logging.getLogger(__name__).warning("The search index of things was not paused.", exc_info=True)
+
+    def pause_from_thread(self) -> None:
+        asyncio.run_coroutine_threadsafe(self.pause(), self.loop).result()
+
+    async def rebuild_locked(self) -> None:
+        async with self.lock:
+            await self.rebuild()
+
+    async def start_rebuild(self) -> None:
+        """Does not wait for the rebuild."""
+        task = asyncio.create_task(self.rebuild_locked())
+        self.running.add(task)
+        task.add_done_callback(self.forget_finished)
+
+    def start_rebuild_from_thread(self) -> None:
+        asyncio.run_coroutine_threadsafe(self.start_rebuild(), self.loop).result()
+
+    async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> Matches:
+        """Rebuild first if stale, unless paused."""
+
+        async def search_current() -> Matches:
+            async with self.lock:
+                stored = await self.port.read_stamp()
+                behind = stored == build_paused_stamp()
+                if not behind and stored != (await asyncio.to_thread(self.compute_stamp)).text:
                     await self.rebuild()
-            return await self.port.search(queries, kinds, limit)
+            return Matches(await self.port.search(queries, kinds, limit), behind)
 
         return await self.run_bounded(search_current())
 
@@ -400,6 +441,7 @@ class FoundKeys:
     substring: tuple[str, ...]
     meaning: tuple[str, ...]
     available: bool
+    behind: bool
 
 
 def find_order(found: FoundKeys) -> list[tuple[str, bool]]:
@@ -451,10 +493,15 @@ async def find_keys(
     """Index missing, failed or slow: no meaning matches."""
     substring = tuple(await asyncio.to_thread(find_substring_keys, reader, text, kinds))
     if index is None:
-        return FoundKeys(substring=substring, meaning=(), available=False)
+        return FoundKeys(substring=substring, meaning=(), available=False, behind=False)
     try:
-        meaning = await index.search(build_query_texts(text), kinds, limit)
+        matches = await index.search(build_query_texts(text), kinds, limit)
     except Exception:
         logging.getLogger(__name__).warning("Search by meaning failed.", exc_info=True)
-        return FoundKeys(substring=substring, meaning=(), available=False)
-    return FoundKeys(substring=substring, meaning=tuple(filter_kinds(meaning, kinds)), available=True)
+        return FoundKeys(substring=substring, meaning=(), available=False, behind=False)
+    return FoundKeys(
+        substring=substring,
+        meaning=tuple(filter_kinds(matches.keys, kinds)),
+        available=True,
+        behind=matches.behind,
+    )

@@ -567,6 +567,10 @@ class LedgerTransaction:
         )
         return [unplanned for unplanned in found if any(line.strip() for line in unplanned.lines)]
 
+    def has_open_tasks(self) -> bool:
+        """Pending, claimed or judging."""
+        return bool(self.connection.scalar(select(select(orm.Task.id).where(open_state()).exists())))
+
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))
 

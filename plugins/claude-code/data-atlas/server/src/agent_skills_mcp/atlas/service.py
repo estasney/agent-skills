@@ -315,6 +315,8 @@ class AtlasService:
         self.ledger = Ledger(settings)
         self.before: Stamp | None = None
         self.touched: set[str] = set()
+        self.ended = False
+        """A task left the open states."""
 
     def add(
         self,
@@ -348,7 +350,7 @@ class AtlasService:
         add_documents(connection, [*current, *gone])
         readings = readings_of(connection, changed, producer, now)
         for reading in readings:
-            tasks.supersede(reading.document, reading.revision)
+            self.ended |= tasks.supersede(reading.document, reading.revision) > 0
         self.add(connection, readings=readings)
         return readings
 
@@ -521,6 +523,11 @@ class AtlasService:
             planned = tasks.plan_reviews(dict.fromkeys(windows))
             return ReviewsPlanned(planned.new_tasks, planned.unknown_units + unplaced)
 
+    def build_running(self) -> bool:
+        """A task is open."""
+        with self.writer.begin() as connection:
+            return self.ledger.transaction(connection).has_open_tasks()
+
     def progress(self) -> AtlasProgress:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
@@ -608,6 +615,7 @@ class AtlasService:
                     left = self.settings.max_attempts - attempts
                 case FailedTask():
                     left = 0
+                    self.ended = True
                 case JudgingTask() as other:
                     raise ValueError(f"task {other.id} was refused findings but reads as judging")
                 case _ as unreachable:
@@ -618,6 +626,7 @@ class AtlasService:
         match task.kind:
             case TaskKind.extract:
                 tasks.complete(task, dropped_lines)
+                self.ended = True
                 return Extracted(claims=len(new_claims), dropped=dropped)
             case TaskKind.review:
                 comparison = compare_extractions(
@@ -633,6 +642,7 @@ class AtlasService:
                     tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now, dropped_lines)
                 else:
                     tasks.complete(task, dropped_lines)
+                    self.ended = True
                 return Reviewed(comparison, dropped=dropped)
             case _:
                 assert_never(task.kind)
@@ -671,6 +681,7 @@ class AtlasService:
                 case Judged(verdicts=verdicts):
                     self.add(connection, verdicts=verdicts)
                     tasks.complete(task)
+                    self.ended = True
                     return JudgmentsRecorded(verdicts=len(verdicts))
                 case _:
                     assert_never(result)
@@ -716,6 +727,7 @@ class AtlasService:
             case ClaimedTask(attempts=attempts) | JudgingTask(attempts=attempts):
                 return Refusal(problems=problems, attempts_left=self.settings.max_attempts - attempts)
             case FailedTask():
+                self.ended = True
                 return Refusal(problems=problems, attempts_left=0)
             case _ as unreachable:
                 assert_never(unreachable)

@@ -703,11 +703,16 @@ async def atlas_find(
             return build_find_lines(connection, found, text, settings.atlas.listed_matches)
 
     lines = await asyncio.to_thread(read)
-    unavailable = plain(
-        []
-        if found.available
-        else ["Search by meaning was not available: only names and descriptions that hold the text were searched."]
-    )
+    match found:
+        case FoundKeys(behind=True):
+            note = ["The search index is behind while a build runs: meaning matches can miss what the build added."]
+        case FoundKeys(available=False):
+            note = [
+                "Search by meaning was not available: only names and descriptions that hold the text were searched."
+            ]
+        case _:
+            note = []
+    unavailable = plain(note)
     if not lines:
         return ToolResult(
             content="\n".join(

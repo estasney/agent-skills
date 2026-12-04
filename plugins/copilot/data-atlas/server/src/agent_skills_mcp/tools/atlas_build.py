@@ -32,7 +32,7 @@ from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
-from agent_skills_mcp.atlas.search import ThingIndex
+from agent_skills_mcp.atlas.search import Stamp, ThingIndex
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasProgress,
@@ -72,9 +72,17 @@ from agent_skills_mcp.text_tools import plain_tool
 
 
 def follow(index: ThingIndex | None, service: AtlasService) -> None:
-    """Never fails the tool."""
-    if index is not None and service.before is not None:
-        index.update_from_thread(service.before, frozenset(service.touched))
+    """Never fails the tool. No sync while a build runs; one rebuild, not waited for, when it ends."""
+    if index is None or (service.before is None and not service.ended):
+        return
+    if service.build_running():
+        index.pause_from_thread()
+        return
+    match service.before:
+        case Stamp() as before if not service.ended:
+            index.update_from_thread(before, frozenset(service.touched))
+        case _:
+            index.start_rebuild_from_thread()
 
 
 def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
