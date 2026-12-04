@@ -9,9 +9,9 @@ from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 
 from agent_skills_mcp.atlas.search import SearchEntry, ThingKind, entry_id
-from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.models.settings import UserSettings, VexiconPaths
 from agent_skills_mcp.settings import ServerSettings
-from agent_skills_mcp.vexicon import VexiconCommand, vexicon_command, vexicon_paths
+from agent_skills_mcp.vexicon import VexiconCommand, vexicon_command
 
 
 def metadata_lines(text: str) -> list[dict[str, object]]:
@@ -115,5 +115,10 @@ def vexicon_thing_search(settings: ServerSettings, user_settings: UserSettings) 
     """A vexicon process, if the user allows vexicon and the server pins a release. It starts on first use."""
     if not (user_settings.vexicon and settings.vexicon_requirement):
         return None
-    command = vexicon_command(settings.vexicon_requirement, vexicon_paths(settings), user_settings)
+    # Its own store: the proxy of the vexicon tool group can run another process on the shared store.
+    store = settings.data_dir / "atlas-search"
+    paths = VexiconPaths(
+        requirement=settings.vexicon_requirement, chroma=str(store / "chroma"), index_db=str(store / "hybrid.db")
+    )
+    command = vexicon_command(settings.vexicon_requirement, paths, user_settings)
     return VexiconThingSearch(command, user_settings.embedding_repo_id)

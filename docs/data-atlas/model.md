@@ -336,7 +336,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 5. One reader transaction.
 
 ### 14.2 Search by meaning
-1. The index is one vexicon space, `atlas-things`. It holds one entry per declared thing. The database is the record. The index is a cache of it.
+1. The index is one vexicon space, `atlas-things`. It holds one entry per declared thing. The database is the record. The index is a cache of it. Its store is `<data_dir>/atlas-search/`, apart from the store of the vexicon tool group.
 2. The id of an entry is `t-` and 16 hexadecimal digits of a SHA-256 hash of the key. Its metadata: `key`, `kind`, and `system` where the key has one.
 3. One pure function writes the text of an entry from claims in force only: the kind, the words of the names of the key, split at `_`, `-`, `/` and camel case, each name (SKOS altLabel), each description, a concept's definition and formula expressions, a rule's description and expression, a field's data type, and the concepts it stores, a field with their definitions. A rejected or stale claim adds nothing.
 4. The atlas code knows only the port `ThingSearch`: `replace`, `remove`, `clear`, `search`, and a stamp to read and write. The adapter starts the pinned vexicon process with `uvx` on its first call, with the same command as the vexicon proxy, and calls its tools as an MCP client: `create_space`, `describe_space`, `update_space`, `delete_space`, `download_embedding_model`, `add_entries`, `delete_entries` and `search`. Tests use an adapter in memory.
