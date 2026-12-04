@@ -50,10 +50,12 @@ from agent_skills_mcp.atlas.index import (
     declared_keys,
     describe_dataset,
     documents_below,
+    has_system,
     held_claim_ids,
     kept_claims,
     latest_revision,
     processes_and_rules_declared_by,
+    remove_extracted_claims,
     required_rules,
     rules_in_scope,
     things_named_in,
@@ -154,6 +156,15 @@ class DatasetsAdded:
 class Planned:
     tasks: int
     batches: int
+
+
+@dataclass(frozen=True)
+class BuildReset:
+    """Counts of what a reset deleted."""
+
+    tasks: int
+    claims: int
+    verdicts: int
 
 
 @dataclass(frozen=True)
@@ -750,6 +761,13 @@ class AtlasService:
             tasks = self.ledger.transaction(connection)
             unplanned = {found.document: found for found in tasks.unplanned()}
             problems = plan_problems(batches, unplanned, tasks.open_batches())
+            if not has_system(connection) and any(
+                piece.document.startswith("codebase:") for batch in batches for piece in batch.slices
+            ):
+                problems.append(
+                    "No system is declared. Every dataset lives in a system, and workers cannot declare one: track "
+                    "each database that the repos read or write with atlas_track_source, then plan again."
+                )
             if problems:
                 return Refused(tuple(problems))
             count = tasks.plan_extracts(
@@ -793,6 +811,27 @@ class AtlasService:
                     windows.append(holding.window)
             planned = tasks.plan_reviews(dict.fromkeys(windows))
             return ReviewsPlanned(planned.new_tasks, planned.unknown_units + unplaced)
+
+    def systems_declared(self) -> bool:
+        with self.writer.begin() as connection:
+            return has_system(connection)
+
+    def reset_build(self) -> BuildReset:
+        """
+        Delete the tasks on the documents of what this project tracks, the claims that agents extracted from
+        passages, and the verdicts of agents. Keeps documents, readings, tracking and the declarations of people
+        and scripts. Every document of those tasks waits for a plan again.
+        """
+        with self.writer.begin() as connection:
+            if self.before is None:
+                self.before = read_database_stamp(connection)
+            folders = [
+                folder for item in read_tracked(connection, self.project) for folder in list_document_folders(item.key)
+            ]
+            deleted_tasks = self.ledger.transaction(connection).delete_tasks_below(folders)
+            removed = remove_extracted_claims(connection, self.project)
+        self.ended = True
+        return BuildReset(tasks=deleted_tasks, claims=removed.claims, verdicts=removed.verdicts)
 
     def build_running(self) -> bool:
         """A task is open."""

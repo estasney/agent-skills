@@ -23,6 +23,7 @@ variables:
   plugin_root: '${CLAUDE_PLUGIN_ROOT}'
   skill_dir_note: ''
   tool_prefix: 'mcp__plugin_{plugin}_agent-skills-{plugin}__'
+  allowed_tool: 'mcp__plugin_{plugin}_agent-skills-{plugin}__{name}'
   subagent: '{plugin}:{name}'
   subagent_tool: 'the Agent tool'
   agent_name: 'Claude'

@@ -102,6 +102,11 @@
           "title": "Tool Prefix",
           "type": "string"
         },
+        "allowed_tool": {
+          "description": "How a skill's `allowed-tools` names one of its plugin's MCP tools. `{plugin}` becomes the plugin name, and `{name}` the tool name",
+          "title": "Allowed Tool",
+          "type": "string"
+        },
         "subagent": {
           "description": "How a skill names one of its plugin's subagents. `{plugin}` becomes the plugin name, and `{name}` the subagent name",
           "title": "Subagent",
@@ -147,6 +152,7 @@
         "plugin_root",
         "skill_dir_note",
         "tool_prefix",
+        "allowed_tool",
         "subagent",
         "subagent_tool",
         "agent_name",

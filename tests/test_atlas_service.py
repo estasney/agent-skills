@@ -42,6 +42,7 @@ from agent_skills_mcp.atlas.search import ThingIndex, build_paused_stamp, read_d
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasService,
+    BuildReset,
     CatalogImported,
     DatasetsAdded,
     Extracted,
@@ -1682,3 +1683,52 @@ def test_index_waits_while_tasks_are_open_and_rebuilds_once_when_the_last_ends(
     assert clears == 1
     assert current
     assert "concept:customer" in search.entries
+
+
+def test_plan_of_a_repo_file_without_a_system_is_refused(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: an atlas that declares only the codebase etl, with one source file read.
+    Act: plan the file.
+    Assert: the plan is refused because no system is declared, and no task is planned.
+    """
+    service = open_service(tmp_path / "atlas", atlas_databases)
+    declare(service, {"kind": "codebase", "ref": {"kind": "codebase", "codebase": "etl"}})
+    (tmp_path / "etl").mkdir()
+    (tmp_path / "etl/load.sql").write_text("select 1\n", encoding="utf-8")
+    service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now())
+
+    result = service.plan(batches_of(service.unplanned(), max_lines=40))
+
+    match result:
+        case Refused(problems=problems):
+            assert [problem.split(".")[0] for problem in problems] == ["No system is declared"]
+        case other:
+            pytest.fail(f"expected a refusal, got {other}")
+    assert not service.build_running()
+
+
+def test_reset_deletes_tasks_and_worker_claims_and_keeps_declarations(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: a tracked source file with extracted claims, reviewed by a verifier.
+    Act: reset the build.
+    Assert: the tasks, the worker claims and the worker verdicts are gone; the system, codebase and concept stay
+    declared; the file waits for a plan again and plans again.
+    """
+    service, _ = sourced_atlas(tmp_path, atlas_databases)
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+    service.submit_findings(review.lease, load_findings(), now())
+    service.track_repo(tmp_path / "etl", "etl", ["*.sql"], None, now())
+
+    result = service.reset_build()
+
+    assert result == BuildReset(tasks=2, claims=4, verdicts=4)
+    assert claims_by(service, "atlas-extractor") == []
+    assert verdicts_by(service, "atlas-verifier") == []
+    with service.writer.connect() as connection:
+        assert connection.scalar(select(orm.Task.id)) is None
+        things = set(connection.scalars(select(orm.Thing.key)))
+    assert {"system:shop", "codebase:etl", "concept:customer"} <= things
+    assert "field:shop/crm/customer/id" not in things
+    assert [found.document for found in service.unplanned()] == ["codebase:etl/load.sql"]
+    assert plan_all(service) == 1

@@ -106,6 +106,7 @@ def build_plugin(
         **harness.variables.model_dump(),
         "tool_prefix": harness.variables.tool_prefix.replace("{plugin}", plugin.name),
         "subagent": harness.variables.subagent.replace("{plugin}", plugin.name),
+        "allowed_tool": harness.variables.allowed_tool.replace("{plugin}", plugin.name),
         "models": harness.agents.models.model_dump(),
     }
     for name in plugin.skills:

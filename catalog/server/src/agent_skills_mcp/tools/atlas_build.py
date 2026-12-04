@@ -37,6 +37,7 @@ from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasProgress,
     AtlasService,
+    BuildReset,
     CatalogImported,
     DatasetsAdded,
     Extracted,
@@ -701,6 +702,35 @@ def atlas_record_verdicts(
             assert_never(result)
 
 
+@plain_tool
+def atlas_reset(
+    project: ProjectId,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    Only when the person asks to reset or clear a build, and no worker runs. Deletes every task on the documents of
+    what this project tracks, the claims that workers extracted from passages with their verdicts, and the
+    verdicts of workers on other claims. Keeps what is tracked, the files read, catalog imports, concepts and
+    other declarations of people. Every document of those tasks waits for a plan again. Cannot be undone.
+    Returns the counts of deleted tasks, claims and verdicts.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result: BuildReset = service.reset_build()
+    follow(index, service)
+    return ToolResult(
+        content=f"Deleted {result.tasks} tasks, {result.claims} claims and {result.verdicts} verdicts. "
+        "Call atlas_map, then atlas_plan."
+    )
+
+
 ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_declare,
     atlas_import_catalog,
@@ -714,4 +744,5 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_submit_findings,
     atlas_submit_judgments,
     atlas_record_verdicts,
+    atlas_reset,
 ]

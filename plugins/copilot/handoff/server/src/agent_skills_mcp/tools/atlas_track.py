@@ -369,7 +369,16 @@ def atlas_estimate(
             return refusal
         case items:
             pass
-    return ToolResult(content="\n".join(write_estimate_lines(service.estimate(items))))
+    estimates = service.estimate(items)
+    warning = (
+        ()
+        if not estimates or service.systems_declared()
+        else (
+            "Warning: no source is tracked. Every dataset lives in a source system, and workers cannot add one, so "
+            "a build now is refused. Track each database that the repos read or write first.",
+        )
+    )
+    return ToolResult(content="\n".join((*write_estimate_lines(estimates), *warning)))
 
 
 @plain_tool
