@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import AfterValidator, Field
+from pydantic import Field
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
@@ -21,15 +21,10 @@ from agent_skills_mcp.atlas.service import (
 from agent_skills_mcp.atlas.tracking import FileCount, TrackedItem
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, GlobPattern, ProjectId
-from agent_skills_mcp.models.base import parse_slug
-from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
 
-type PersonName = Annotated[
-    Slug, AfterValidator(parse_slug), Field(description="The bare name of the person who asked, such as jane-doe.")
-]
 type TrackedKeys = Annotated[
     list[str] | None,
     Field(description="Keys of tracked things, such as codebase:billing. Leave out for all of them."),
@@ -101,7 +96,6 @@ def select_items(service: AtlasService, keys: list[str] | None, limit: int) -> l
 def atlas_track_repo(
     project: ProjectId,
     path: Annotated[AbsolutePath, Field(description="Absolute path of the repository's directory.")],
-    person: PersonName,
     name: Annotated[str | None, Field(description="The codebase name. Leave out to use the directory name.")] = None,
     patterns: Annotated[
         list[GlobPattern] | None,
@@ -122,7 +116,7 @@ def atlas_track_repo(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_repo(path, name, patterns, Person(kind="person", name=person), datetime.now(UTC))
+    result = service.track_repo(path, name, patterns, Person(kind="person", name="owner"), datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):
@@ -136,7 +130,6 @@ def atlas_track_repo(
 def atlas_track_source(
     project: ProjectId,
     name: Annotated[str, Field(description="The source name, such as warehouse.")],
-    person: PersonName,
     catalog_path: Annotated[
         AbsolutePath | None,
         Field(description="Absolute path of a catalog rows file to import at build time, if there is one."),
@@ -156,7 +149,7 @@ def atlas_track_source(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_source(name, catalog_path, Person(kind="person", name=person), datetime.now(UTC))
+    result = service.track_source(name, catalog_path, Person(kind="person", name="owner"), datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):

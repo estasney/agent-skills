@@ -21,15 +21,14 @@ An atlas holds cited claims about data. The owner speaks plainly and never names
 4. An unclear ask: ask one short question. Never guess a build.
 5. Never ask the owner to run a command, edit a file or restart.
 6. Build tools take `project`: call `atlas_locate` once with your working directory's absolute path. Never ask for the id.
-7. `person` is the owner's bare name, such as `jane-doe`. If you do not know it, ask once.
 
 ## Routing
 
 | The owner asks | Action |
 |---|---|
-| Add a repo ("add my billing repo") | Resolve the path (Repos), then `atlas_track_repo` with `path` and `person`. Pass `name` only if the owner gives one, `patterns` only if they name files. |
-| Add a source or database ("add source warehouse") | `atlas_track_source` with `name` and `person`. Pass `catalog_path` only if the owner gives a catalog rows file. |
-| Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the owner's words, `origin` the owner's name, `agent` Claude, `model` your model name. |
+| Add a repo ("add my billing repo") | Resolve the path (Repos), then `atlas_track_repo` with `path`. Pass `name` only if the owner gives one, `patterns` only if they name files. |
+| Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the owner gives a catalog rows file. |
+| Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the owner's words, `origin` `owner`, `agent` Claude, `model` your model name. |
 | A name the owner uses for a tracked thing | `atlas_declare` with a name statement. |
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims stay. |

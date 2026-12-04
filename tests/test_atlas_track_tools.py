@@ -87,7 +87,7 @@ def test_track_repo_reads_no_file(tmp_path: Path, call_tool: ToolCaller) -> None
     (root / "load.sql").write_bytes(b"\x00\xff")
     base = {"project": locate_project(call_tool, tmp_path)}
 
-    tracked = call_tool("atlas_track_repo", {**base, "path": str(root), "person": "Jane Doe"})
+    tracked = call_tool("atlas_track_repo", {**base, "path": str(root)})
     listed = call_tool("atlas_tracked", base)
 
     assert tracked == f"Tracked codebase:billing-api at {root} with the default patterns. Nothing was read."
@@ -105,7 +105,7 @@ def test_track_repo_refuses_a_path_that_is_not_a_directory(tmp_path: Path, call_
     file = write_files(tmp_path / "repo", {"a.sql": "select 1\n"}) / "a.sql"
     base = {"project": locate_project(call_tool, tmp_path)}
 
-    text = refusal(call_tool, "atlas_track_repo", {**base, "path": str(file), "person": "jane"})
+    text = refusal(call_tool, "atlas_track_repo", {**base, "path": str(file)})
 
     assert "is not a directory" in text
     assert call_tool("atlas_tracked", base).splitlines()[0] == "Nothing is tracked."
@@ -120,11 +120,9 @@ def test_track_repo_again_updates_its_path_and_patterns(tmp_path: Path, call_too
     first = write_files(tmp_path / "old" / "etl", {"a.sql": "select 1\n"})
     second = write_files(tmp_path / "new" / "etl", {"a.sql": "select 1\n", "job.py": "run()\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(first), "person": "jane"})
+    call_tool("atlas_track_repo", {**base, "path": str(first)})
 
-    again = call_tool(
-        "atlas_track_repo", {**base, "path": str(second), "name": "etl", "patterns": ["*.py"], "person": "jane"}
-    )
+    again = call_tool("atlas_track_repo", {**base, "path": str(second), "name": "etl", "patterns": ["*.py"]})
     listed = call_tool("atlas_tracked", base)
     estimate = call_tool("atlas_estimate", base)
 
@@ -145,7 +143,7 @@ def test_track_source_records_its_rows_file_without_reading_it(tmp_path: Path, c
     rows = tmp_path / "shop.jsonl"
     base = {"project": locate_project(call_tool, tmp_path)}
 
-    tracked = call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(rows), "person": "jane"})
+    tracked = call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(rows)})
     missing = call_tool("atlas_read_tracked", base)
     rows.write_text(shop_rows(), encoding="utf-8")
     imported = call_tool("atlas_read_tracked", base)
@@ -173,8 +171,8 @@ def test_read_tracked_equals_add_sources_and_import(tmp_path: Path) -> None:
     rows = tmp_path / "shop.jsonl"
 
     rows.write_text(shop_rows(), encoding="utf-8")
-    tracking("atlas_track_repo", {**tracked, "path": str(root), "patterns": ["**/*.sql"], "person": "jane"})
-    tracking("atlas_track_source", {**tracked, "name": "shop", "catalog_path": str(rows), "person": "jane"})
+    tracking("atlas_track_repo", {**tracked, "path": str(root), "patterns": ["**/*.sql"]})
+    tracking("atlas_track_source", {**tracked, "name": "shop", "catalog_path": str(rows)})
     tracking("atlas_read_tracked", tracked)
     rows.write_text(shop_rows(), encoding="utf-8")
     adding(
@@ -219,7 +217,7 @@ def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_to
         },
     )
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root), "person": "jane"})
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
     read = call_tool("atlas_read_tracked", base)
     write_files(root, {"a.sql": "select 10\nfrom one\n", "models.py": "class Customer: ...\n"})
     before = read_documents(tmp_path)
@@ -259,7 +257,7 @@ def test_tracked_shows_the_state_of_each_repo(tmp_path: Path, call_tool: ToolCal
     """
     root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root), "person": "jane"})
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
 
     def state() -> str:
         return call_tool("atlas_tracked", base).splitlines()[0].rsplit(" ", 1)[1]
@@ -286,7 +284,7 @@ def test_untrack_keeps_claims_and_documents(tmp_path: Path, call_tool: ToolCalle
     """
     root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root), "person": "jane"})
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
     call_tool("atlas_read_tracked", base)
     claims = call_tool("atlas_tracked", base).splitlines()[-1]
     documents = read_documents(tmp_path)
@@ -347,8 +345,8 @@ def test_concept_candidates_list_glossaries_and_field_words(tmp_path: Path, call
     rows = tmp_path / "shop.jsonl"
     rows.write_text(shop_rows(), encoding="utf-8")
     base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root), "person": "jane"})
-    call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(rows), "person": "jane"})
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(rows)})
     call_tool("atlas_read_tracked", base)
 
     found = call_tool("atlas_concept_candidates", base)

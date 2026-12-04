@@ -131,12 +131,12 @@ One database holds the atlas of every project. Systems and datasets are shared b
 ### 8.1 Tracked things
 1. The owner tracks repositories and sources. Tracking writes a declaration and a row of the `tracked` table in one transaction. It reads no file and starts no build.
 2. A row has the project, the key (`codebase:<name>` or `system:<name>`), the root directory of a codebase, the optional rows file of a system, the patterns of a codebase as JSON, the time added and the time untracked (null while tracked).
-3. `atlas_track_repo` takes an absolute directory path, an optional name, optional patterns and the person. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
-4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The origin and the producer are the person.
+3. `atlas_track_repo` takes an absolute directory path, an optional name and optional patterns. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
+4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The origin and the producer are the person `owner`. The tools take no name.
 5. No patterns: the default patterns. One function lists them: SQL, YAML, ORM models, migrations, job and pipeline code, schema definitions, glossaries and data dictionaries. The row stores null, so a later default applies.
 6. Files in an excluded directory are never counted or read for a tracked repo. One function lists the names: tests, fixtures, vendored and generated code, `node_modules`, virtual environments, build output. Each directory whose name starts with `.` is excluded too.
 7. Tracking a tracked repo again updates its root and patterns. Tracking an untracked thing again tracks it again.
-8. `atlas_track_source` takes a name, an optional rows file path and the person. Tracking it again without a path keeps the earlier path.
+8. `atlas_track_source` takes a name, and an optional rows file path. Tracking it again without a path keeps the earlier path.
 9. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
 10. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
 11. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
