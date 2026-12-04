@@ -39,6 +39,10 @@ make build  # render plugins/, the marketplace files and catalog/schemas/
 make check  # what CI runs: stale output, schema validation and tests
 ```
 
+## Versions
+
+CI bumps a plugin's version when a merged pull request changes its built files under `plugins/`. Label the pull request `major` or `minor`; without a label the bump is a patch. Never change a version by hand.
+
 ## Settings
 
 The MCP server reads `settings.yaml` from the same data directory. Every key is optional:

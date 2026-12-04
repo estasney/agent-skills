@@ -1,0 +1,73 @@
+name: Version
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: ${{ github.event.pull_request.merged }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: '3.12'
+      - run: uv sync --locked
+      - name: Select bump from PR labels
+        id: part
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          part=$(jq -r 'if index("major") then "major" elif index("minor") then "minor" else "patch" end' <<< "$LABELS")
+          echo "value=$part" >> "$GITHUB_OUTPUT"
+      - name: Bump changed plugins
+        env:
+          PART: ${{ steps.part.outputs.value }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          # Paths the merge changed, leaving out files whose only change is a version value.
+          git diff --numstat --no-renames -I '"version": "[0-9]+\.[0-9]+\.[0-9]+"' "$MERGE_SHA^" "$MERGE_SHA" \
+            | cut -f3 \
+            | uv run skillbump "$PART" > "$RUNNER_TEMP/bumped.txt"
+          cat "$RUNNER_TEMP/bumped.txt"
+      - name: Build
+        run: make build
+      - name: Commit
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bumped="$RUNNER_TEMP/bumped.txt"
+          count=$(wc -l < "$bumped")
+          if [ "$count" -eq 0 ]; then
+            echo "No plugin changed."
+            exit 0
+          fi
+          if [ "$count" -eq 1 ]; then
+            read -r name old new < "$bumped"
+            printf 'Bump %s to %s (#%s)\n' "$name" "$new" "$PR_NUMBER" > "$RUNNER_TEMP/message.txt"
+          else
+            {
+              printf 'Bump %s plugins (#%s)\n\n' "$count" "$PR_NUMBER"
+              while read -r name old new; do
+                printf '%s %s -> %s\n' "$name" "$old" "$new"
+              done < "$bumped"
+            } > "$RUNNER_TEMP/message.txt"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog/plugins plugins .claude-plugin/marketplace.json .github/plugin/marketplace.json
+          git commit -F "$RUNNER_TEMP/message.txt"
+          git push origin main

@@ -13,6 +13,7 @@ One catalog of skills, built into one marketplace per harness that lists several
 - `catalog/mcp.yaml`: MCP servers for every plugin that has `server`. `{plugin_root}` becomes the harness's `plugin_root` variable, and `{tool_groups}` becomes the plugin's tool groups.
 - `catalog/marketplace.yaml`: marketplace name, homepage and author shared by every plugin.
 - `src/skillbuild/models.py`: pydantic models for those YAML files. The build writes their JSON schemas to `catalog/schemas/`. A new template variable goes into `Variables` first.
+- Versions: CI bumps each plugin whose built files a merged pull request changed, by the `major` or `minor` label, else patch. Never edit `version` in `catalog/plugins/*.yaml` by hand.
 - `make build` after a change, `make check` before a commit, and commit the generated files. CI runs `make check`.
 - `make check` fails when the committed output or a schema differs from a fresh build.
 - `make validate` checks the catalog YAML against `catalog/schemas/`. A new YAML file needs a line in the `validate` target.
