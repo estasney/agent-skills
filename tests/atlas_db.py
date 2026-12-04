@@ -1,14 +1,14 @@
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from pathlib import Path
-from typing import Self
+from typing import NamedTuple, Self
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, Engine, select
 from sqlalchemy.dialects.sqlite import insert
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, Passage, Reading, Rejected, Upheld
-from agent_skills_mcp.atlas.db import Atlas, AtlasDatabase
+from agent_skills_mcp.atlas.db import open_engines
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.projects import Project, add_project
 
@@ -17,12 +17,17 @@ def build_test_project() -> Project:
     return Project(id="shop-0000", origin="example.com/acme/shop")
 
 
+class Engines(NamedTuple):
+    writer: Engine
+    reader: Engine
+
+
 class Atlases:
     """One atlas per directory, each with the test project."""
 
     def __init__(self) -> None:
         self.stack = ExitStack()
-        self.opened: dict[Path, Atlas] = {}
+        self.opened: dict[Path, Engines] = {}
 
     def __enter__(self) -> Self:
         return self
@@ -31,11 +36,11 @@ class Atlases:
         self.stack.close()
         self.opened.clear()
 
-    def open(self, directory: Path) -> AtlasDatabase:
+    def open(self, directory: Path) -> Engines:
         key = directory.resolve()
         if key not in self.opened:
-            self.opened[key] = self.stack.enter_context(Atlas(key / "atlas.sqlite"))
-        database = self.opened[key].open()
+            self.opened[key] = Engines(*self.stack.enter_context(open_engines(key / "atlas.sqlite")))
+        database = self.opened[key]
         with database.writer.begin() as connection:
             add_project(connection, build_test_project())
         return database

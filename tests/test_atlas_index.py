@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
 )
 from agent_skills_mcp.atlas.datasets import RuleInScope
-from agent_skills_mcp.atlas.db import AtlasDatabase, time_bound
+from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
     RuleGraph,
@@ -55,7 +55,7 @@ from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_l
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
 from agent_skills_mcp.atlas.units import Window
-from tests.atlas_db import Atlases, add_cited_revisions, build_test_project
+from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, rule_scope, system
 
 
@@ -223,7 +223,7 @@ def indexed(
     claims: Iterable[Claim],
     verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
-) -> AtlasDatabase:
+) -> Engines:
     """Cited revisions stored without text."""
     database = databases.open(root)
     claims, readings = list(claims), list(readings)
@@ -234,7 +234,7 @@ def indexed(
 
 
 @pytest.fixture
-def company_database(databases: Atlases, tmp_path: Path) -> AtlasDatabase:
+def company_database(databases: Atlases, tmp_path: Path) -> Engines:
     verifier = Agent(kind="agent", name="verifier", model="top")
     verdicts = [
         Rejected(
@@ -256,7 +256,7 @@ def company_database(databases: Atlases, tmp_path: Path) -> AtlasDatabase:
 
 
 @pytest.fixture
-def company(company_database: AtlasDatabase) -> Iterator[Connection]:
+def company(company_database: Engines) -> Iterator[Connection]:
     with company_database.reader.connect() as connection:
         yield connection
 
@@ -677,7 +677,7 @@ def test_read_only_query_reads_the_index_tables_and_the_view(company: Connection
     ],
 )
 def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
-    company_database: AtlasDatabase, company: Connection, sql: str, parameters: dict[str, str]
+    company_database: Engines, company: Connection, sql: str, parameters: dict[str, str]
 ) -> None:
     """
     Arrange: an index with claims.
@@ -737,7 +737,7 @@ def test_read_only_query_binds_a_key_and_a_pattern_with_colons(company: Connecti
     ],
 )
 def test_read_only_query_reads_a_parameter_as_plain_data(
-    company_database: AtlasDatabase, company: Connection, value: str
+    company_database: Engines, company: Connection, value: str
 ) -> None:
     """
     Arrange: an index with claims.

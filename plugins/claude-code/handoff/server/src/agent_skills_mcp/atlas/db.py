@@ -6,9 +6,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from threading import Lock
 from time import monotonic
-from typing import Self
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -32,14 +30,6 @@ class StoredSchema:
     """Tables and views in the database."""
     at_head: bool
     """At the newest migration."""
-
-
-@dataclass(frozen=True)
-class AtlasDatabase:
-    """Writer immediate. Reader snapshot, read only."""
-
-    writer: Engine
-    reader: Engine
 
 
 def create_in_wal_mode(path: Path) -> None:
@@ -210,39 +200,19 @@ def upgrade(engine: Engine) -> None:
         command.upgrade(config, "head")
 
 
-class Atlas:
-    """Lazy atlas database."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self.lock = Lock()
-        self.opened: AtlasDatabase | None = None
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        with self.lock:
-            if self.opened is not None:
-                self.opened.writer.dispose()
-                self.opened.reader.dispose()
-                self.opened = None
-
-    def open(self) -> AtlasDatabase:
-        """Create if missing. Migrate if behind."""
-        with self.lock:
-            if self.opened is None:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                create_in_wal_mode(self.path)
-                remove_leftover_drafts(self.path)
-                writer = writer_engine(self.path)
-                with ExitStack() as on_failure:
-                    on_failure.callback(writer.dispose)
-                    stored = stored_schema(self.path)
-                    if not stored.at_head:
-                        upgrade(writer)
-                        stored = stored_schema(self.path)
-                    on_failure.pop_all()
-                unreadable = stored.names - {table.name for table in index_tables()}
-                self.opened = AtlasDatabase(writer=writer, reader=build_reader_engine(self.path, unreadable))
-            return self.opened
+@contextmanager
+def open_engines(path: Path) -> Generator[tuple[Engine, Engine]]:
+    """Writer and reader. Create if missing. Migrate if behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    create_in_wal_mode(path)
+    remove_leftover_drafts(path)
+    with ExitStack() as stack:
+        writer = writer_engine(path)
+        stack.callback(writer.dispose)
+        stored = stored_schema(path)
+        if not stored.at_head:
+            upgrade(writer)
+            stored = stored_schema(path)
+        reader = build_reader_engine(path, stored.names - {table.name for table in index_tables()})
+        stack.callback(reader.dispose)
+        yield writer, reader

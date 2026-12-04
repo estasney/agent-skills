@@ -8,11 +8,11 @@ from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
 from pydantic import Field
-from sqlalchemy import Connection
+from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
 from agent_skills_mcp.atlas.claims import Claim, Found, Passage, Report, State
-from agent_skills_mcp.atlas.db import Atlas, AtlasDatabase, time_bound
+from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
     claim_counts,
     claims_about,
@@ -56,7 +56,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     declared_by,
 )
-from agent_skills_mcp.deps import GetAtlasDep, GetServerSettingsDep
+from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
@@ -401,39 +401,31 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
     )
 
 
-def filled_atlas(atlas: Atlas) -> AtlasDatabase | ToolResult:
-    """Refuse an atlas without claims."""
-    database = atlas.open()
-    with database.reader.connect() as index:
+def empty_atlas_refusal(reader: Engine) -> ToolResult | None:
+    with reader.connect() as index:
         claims = sum(claim_counts(index).values())
-    if claims == 0:
-        return ToolResult(content="The atlas has no claims. Build it first.", is_error=True)
-    return database
+    return None if claims else ToolResult(content="The atlas has no claims. Build it first.", is_error=True)
 
 
-def look_up(atlas: Atlas, read: Callable[[Connection], ToolResult]) -> ToolResult:
+def look_up(reader: Engine, read: Callable[[Connection], ToolResult]) -> ToolResult:
     """Snapshot read."""
-    match filled_atlas(atlas):
-        case ToolResult() as refusal:
-            return refusal
-        case AtlasDatabase() as database:
-            with database.reader.begin() as index:
-                return read(index)
-        case _ as unreachable:
-            assert_never(unreachable)
+    if refusal := empty_atlas_refusal(reader):
+        return refusal
+    with reader.begin() as index:
+        return read(index)
 
 
 @plain_tool
 def atlas_locate(
     working_dir: Annotated[AbsolutePath, Field(description="Absolute path of your working directory.")],
-    atlas: Atlas = GetAtlasDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Find the project that holds your working directory, and add it when it is new. Returns the project id, to pass
     as project to the build tools.
     """
     project = project_of(working_dir)
-    with atlas.open().writer.begin() as connection:
+    with writer.begin() as connection:
         add_project(connection, project)
     return ToolResult(content=project.id)
 
@@ -448,7 +440,7 @@ def atlas_find(
         ),
     ],
     settings: ServerSettings = GetServerSettingsDep,
-    atlas: Atlas = GetAtlasDep,
+    reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """Find the keys of things whose own name, or a name that a claim gives them, holds the text. Returns one key per line."""
 
@@ -458,14 +450,14 @@ def atlas_find(
             return ToolResult(content=f"No thing has a name that holds {text!r}. Try a shorter part or another name.")
         return answer(index, bounded(plain(keys), settings.atlas.listed_matches, "Give a longer part of the name."))
 
-    return look_up(atlas, read)
+    return look_up(reader, read)
 
 
 @plain_tool
 def atlas_about(
     key: ThingKey,
     settings: ServerSettings = GetServerSettingsDep,
-    atlas: Atlas = GetAtlasDep,
+    reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """
     List every claim about the thing with this key that is not rejected: declaration, names, descriptions, meanings,
@@ -508,14 +500,14 @@ def atlas_about(
             ],
         )
 
-    return look_up(atlas, read)
+    return look_up(reader, read)
 
 
 @plain_tool
 def atlas_upstream(
     key: ThingKey,
     settings: ServerSettings = GetServerSettingsDep,
-    atlas: Atlas = GetAtlasDep,
+    reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """
     Trace where the data of a dataset or field key comes from; a field also follows the derivations of its dataset.
@@ -526,14 +518,14 @@ def atlas_upstream(
     identity is an unchanged copy or a rename, transformation and aggregation compute the value, and the other
     transformations only decide which rows or values pass.
     """
-    return look_up(atlas, lambda index: trace_lines(index, key, Direction.upstream, settings.atlas))
+    return look_up(reader, lambda index: trace_lines(index, key, Direction.upstream, settings.atlas))
 
 
 @plain_tool
 def atlas_downstream(
     key: ThingKey,
     settings: ServerSettings = GetServerSettingsDep,
-    atlas: Atlas = GetAtlasDep,
+    reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """
     Trace what is derived from a dataset or field key; a dataset includes its fields.
@@ -544,14 +536,14 @@ def atlas_downstream(
     rename, transformation and aggregation compute the value, and the other transformations only decide which rows
     or values pass.
     """
-    return look_up(atlas, lambda index: trace_lines(index, key, Direction.downstream, settings.atlas))
+    return look_up(reader, lambda index: trace_lines(index, key, Direction.downstream, settings.atlas))
 
 
 @plain_tool
 def atlas_rules(
     key: ThingKey,
     settings: ServerSettings = GetServerSettingsDep,
-    atlas: Atlas = GetAtlasDep,
+    reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """
     List the rules in force for the thing with this key, from its own scopes, its containers and the things its data
@@ -584,7 +576,7 @@ def atlas_rules(
             index, bounded(lines, settings.atlas.listed_facts, "Ask for a field or a dataset instead of a system.")
         )
 
-    return look_up(atlas, read)
+    return look_up(reader, read)
 
 
 @plain_tool
@@ -598,22 +590,17 @@ def atlas_query(
     ],
     parameters: QueryParameters,
     settings: ServerSettings = GetServerSettingsDep,
-    atlas: Atlas = GetAtlasDep,
+    reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """
     Run one select statement on the atlas index, with each value in parameters. Returns a header line and one line
     per row, with values separated by ' | '. A statement that runs too long is stopped.
     """
-    match filled_atlas(atlas):
-        case ToolResult() as refusal:
-            return refusal
-        case AtlasDatabase() as database:
-            pass
-        case _ as unreachable:
-            assert_never(unreachable)
+    if refusal := empty_atlas_refusal(reader):
+        return refusal
     bound = settings.atlas.query_time
     try:
-        with database.reader.connect() as connection, time_bound(connection, bound):
+        with reader.connect() as connection, time_bound(connection, bound):
             result = query_read_only(connection, sql, parameters, settings.atlas.query_rows)
     except ValueError as error:
         return ToolResult(content=str(error), is_error=True)
@@ -640,22 +627,18 @@ def atlas_query(
 
 
 @plain_tool
-def atlas_schema(atlas: Atlas = GetAtlasDep) -> ToolResult:
+def atlas_schema(reader: Engine = GetReaderDep) -> ToolResult:
     """
     List the tables of the atlas index with their columns, for atlas_query. Returns one line per table, followed by
     indented lines with the comments of the table and of its columns.
     """
-    match filled_atlas(atlas):
-        case ToolResult() as refusal:
-            return refusal
-        case AtlasDatabase():
-            note = (
-                "Tables other than project, document, claim, mention, reading, kept and verdict hold only claims that "
-                "are neither rejected nor stale. Join claim on claim.id = <table>.claim for the state and the citation."
-            )
-            return ToolResult(content="\n".join([*schema_lines(index_tables()), note]))
-        case _ as unreachable:
-            assert_never(unreachable)
+    if refusal := empty_atlas_refusal(reader):
+        return refusal
+    note = (
+        "Tables other than project, document, claim, mention, reading, kept and verdict hold only claims that "
+        "are neither rejected nor stale. Join claim on claim.id = <table>.claim for the state and the citation."
+    )
+    return ToolResult(content="\n".join([*schema_lines(index_tables()), note]))
 
 
 ATLAS_LOOKUP_TOOLS: list[Tool] = [

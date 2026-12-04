@@ -65,7 +65,7 @@ def service_settings() -> AtlasSettings:
 
 
 def open_service(atlas: Path, databases: Atlases) -> AtlasService:
-    return AtlasService(databases.open(atlas), service_settings(), build_test_project().id)
+    return AtlasService(databases.open(atlas).writer, service_settings(), build_test_project().id)
 
 
 def person() -> Agent:
@@ -172,7 +172,7 @@ def view_filter() -> Payload:
 
 
 def claims_by(service: AtlasService, producer: str) -> list[Claim]:
-    with service.database.reader.connect() as connection:
+    with service.writer.connect() as connection:
         rows = connection.scalars(
             select(orm.Claim.record).where(orm.Claim.producer_name == producer).order_by(literal_column("claim.rowid"))
         )
@@ -181,7 +181,7 @@ def claims_by(service: AtlasService, producer: str) -> list[Claim]:
 
 def verdicts_by(service: AtlasService, producer: str) -> list[Upheld | Rejected]:
     adapter = TypeAdapter[Upheld | Rejected](Verdict)
-    with service.database.reader.connect() as connection:
+    with service.writer.connect() as connection:
         rows = connection.scalars(
             select(orm.Verdict.record).where(orm.Verdict.producer_name == producer).order_by(orm.Verdict.id)
         )
@@ -189,7 +189,7 @@ def verdicts_by(service: AtlasService, producer: str) -> list[Upheld | Rejected]
 
 
 def readings_by(service: AtlasService, producer: str) -> list[Reading]:
-    with service.database.reader.connect() as connection:
+    with service.writer.connect() as connection:
         rows = connection.execute(
             select(orm.Reading.id, orm.Reading.document, orm.Reading.revision, orm.Reading.recorded)
             .where(orm.Reading.producer_name == producer)
@@ -542,7 +542,7 @@ def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(
 
     refused = service.submit_findings(task.lease, [derivation], now())
     accepted = service.submit_findings(task.lease, [derivation, holds], now())
-    with service.database.writer.begin() as index:
+    with service.writer.begin() as index:
         in_force = rules_in_force(index, "dataset:shop/crm/active_customer")
 
     assert refused == Refusal(
@@ -721,7 +721,7 @@ def test_the_list_of_declared_things_is_bounded(tmp_path: Path, atlas_databases:
     """
     imported_atlas(tmp_path, atlas_databases)
     service = AtlasService(
-        atlas_databases.open(tmp_path),
+        atlas_databases.open(tmp_path).writer,
         service_settings().model_copy(update={"listed_keys": 2}),
         build_test_project().id,
     )
@@ -741,7 +741,7 @@ def view_declaration() -> Payload:
 
 
 def stored_text(service: AtlasService, document: str) -> str:
-    with service.database.reader.connect() as connection:
+    with service.writer.connect() as connection:
         return (
             connection.scalars(
                 select(orm.Document.text)
@@ -763,7 +763,7 @@ def only_claim(service: AtlasService, producer: str) -> Claim:
 
 def claim_states(service: AtlasService) -> dict[str, State]:
     """The state of each claim that the index holds, by id."""
-    with service.database.writer.begin() as index:
+    with service.writer.begin() as index:
         return {claim_id: State(state) for claim_id, state in index.execute(select(orm.Claim.id, orm.Claim.state))}
 
 
@@ -822,7 +822,7 @@ def line_two_changed(service: AtlasService, tmp_path: Path) -> SourcesAdded | Re
 
 def statement_rows(service: AtlasService) -> tuple[list[tuple[str, str]], list[str]]:
     """The declared things with the claim of each, and the claims of the rule scopes."""
-    with service.database.writer.begin() as index:
+    with service.writer.begin() as index:
         things = [
             (key, claim) for key, claim in index.execute(select(orm.Thing.key, orm.Thing.claim).order_by(orm.Thing.key))
         ]
@@ -872,7 +872,7 @@ def test_required_rule_stays_in_force_after_an_unrelated_edit(tmp_path: Path, at
     service, _ = sourced_atlas(tmp_path, atlas_databases)
 
     line_two_changed(service, tmp_path)
-    with service.database.writer.begin() as index:
+    with service.writer.begin() as index:
         in_force = rules_in_force(index, "dataset:shop/crm/customer")
 
     assert [(rule.rule, rule.status) for rule in in_force] == [("rule:soft-delete", RuleStatus.required)]
@@ -1261,7 +1261,7 @@ def test_judgments_are_recorded_after_a_reading_from_another_clone(tmp_path: Pat
     service.plan_reviews()
     review = claimed(service, TaskKind.review, verifier())
     service.submit_findings(review.lease, [], now())
-    with service.database.writer.begin() as connection:
+    with service.writer.begin() as connection:
         add_documents(connection, {"codebase:etl/load.sql": "-- another text\n"})
         add_records(
             connection,

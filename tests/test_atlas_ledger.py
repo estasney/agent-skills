@@ -8,7 +8,6 @@ import pytest
 
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Passage
-from agent_skills_mcp.atlas.db import AtlasDatabase
 from agent_skills_mcp.atlas.index import add_documents
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
@@ -28,7 +27,7 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.units import SourceUnit, split_into_units
 from agent_skills_mcp.settings import AtlasSettings
-from tests.atlas_db import Atlases
+from tests.atlas_db import Atlases, Engines
 
 
 def start() -> datetime:
@@ -48,7 +47,7 @@ def ledger() -> Ledger:
 
 
 @pytest.fixture
-def database(tmp_path: Path) -> Generator[AtlasDatabase]:
+def database(tmp_path: Path) -> Generator[Engines]:
     """Holds the script and its changed revision."""
     with Atlases() as databases:
         opened = databases.open(tmp_path)
@@ -59,7 +58,7 @@ def database(tmp_path: Path) -> Generator[AtlasDatabase]:
 
 
 @contextmanager
-def transaction(database: AtlasDatabase) -> Generator[LedgerTransaction]:
+def transaction(database: Engines) -> Generator[LedgerTransaction]:
     """One immediate write transaction, as the service holds it. It commits when the block ends."""
     with database.writer.begin() as connection:
         yield ledger().transaction(connection)
@@ -90,7 +89,7 @@ def planned(units: tuple[SourceUnit, ...]) -> list[PlannedUnit]:
     return [PlannedUnit(unit, "codebase:dw") for unit in units]
 
 
-def claimed_extract(database: AtlasDatabase) -> ClaimedTask:
+def claimed_extract(database: Engines) -> ClaimedTask:
     with transaction(database) as tasks:
         tasks.plan_extracts(planned(script_units()))
         claimed = tasks.claim_next(TaskKind.extract, extractor(), start())
@@ -99,7 +98,7 @@ def claimed_extract(database: AtlasDatabase) -> ClaimedTask:
     return claimed
 
 
-def claimed_review(database: AtlasDatabase) -> ClaimedTask:
+def claimed_review(database: Engines) -> ClaimedTask:
     unit = claimed_extract(database).unit
     with transaction(database) as tasks:
         tasks.plan_reviews(
@@ -163,7 +162,7 @@ def test_revision_follows_content() -> None:
     assert len(revisions) == 2
 
 
-def test_planning_is_idempotent(database: AtlasDatabase) -> None:
+def test_planning_is_idempotent(database: Engines) -> None:
     """
     Arrange: an empty ledger.
     Act: plan the script's units twice.
@@ -179,7 +178,7 @@ def test_planning_is_idempotent(database: AtlasDatabase) -> None:
     assert progress.counts == (TaskCount(TaskKind.extract, TaskState.pending, 2),)
 
 
-def test_claim_gives_stored_unit(database: AtlasDatabase) -> None:
+def test_claim_gives_stored_unit(database: Engines) -> None:
     """
     Arrange: planned units.
     Act: claim an extract task.
@@ -192,7 +191,7 @@ def test_claim_gives_stored_unit(database: AtlasDatabase) -> None:
     assert (claimed.worker, claimed.leased, claimed.attempts) == (extractor(), start(), 0)
 
 
-def test_lease_expiry(database: AtlasDatabase) -> None:
+def test_lease_expiry(database: Engines) -> None:
     """
     Arrange: a ledger with one task, claimed by one worker.
     Act: claim again before and after the lease ends.
@@ -213,7 +212,7 @@ def test_lease_expiry(database: AtlasDatabase) -> None:
     assert late.lease != first.lease
 
 
-def test_attempt_limit(database: AtlasDatabase) -> None:
+def test_attempt_limit(database: Engines) -> None:
     """
     Arrange: a claimed extract task in a ledger that allows three attempts.
     Act: refuse three submissions.
@@ -241,7 +240,7 @@ def test_attempt_limit(database: AtlasDatabase) -> None:
     assert progress.failed == (failed,)
 
 
-def test_stale_task_is_not_changed(database: AtlasDatabase) -> None:
+def test_stale_task_is_not_changed(database: Engines) -> None:
     """
     Arrange: a claimed task that a second worker claimed after the lease ended.
     Act: complete the task as the first worker read it.
@@ -255,7 +254,7 @@ def test_stale_task_is_not_changed(database: AtlasDatabase) -> None:
         tasks.complete(claimed)
 
 
-def test_review_reaches_judging_then_done(database: AtlasDatabase) -> None:
+def test_review_reaches_judging_then_done(database: Engines) -> None:
     """
     Arrange: an extract unit with a cited passage, planned for review twice.
     Act: claim the review, move it to judging, then complete it.
@@ -278,7 +277,7 @@ def test_review_reaches_judging_then_done(database: AtlasDatabase) -> None:
     assert done == DoneTask(review.id, TaskKind.review, review.unit)
 
 
-def test_reviews_count_passages_without_unit(database: AtlasDatabase) -> None:
+def test_reviews_count_passages_without_unit(database: Engines) -> None:
     """
     Arrange: an empty ledger.
     Act: plan a review for a passage of a document the ledger does not hold.
@@ -292,7 +291,7 @@ def test_reviews_count_passages_without_unit(database: AtlasDatabase) -> None:
     assert planned == ReviewsPlanned(new_tasks=0, unknown_units=1)
 
 
-def test_extract_task_cannot_judge(database: AtlasDatabase) -> None:
+def test_extract_task_cannot_judge(database: Engines) -> None:
     """
     Arrange: a claimed extract task.
     Act: move it to judging.
@@ -304,7 +303,7 @@ def test_extract_task_cannot_judge(database: AtlasDatabase) -> None:
         tasks.start_judging(claimed, (ClaimId("c-0123456789abcdef"),), start())
 
 
-def test_failed_block_rolls_back(database: AtlasDatabase) -> None:
+def test_failed_block_rolls_back(database: Engines) -> None:
     """
     Arrange: a claimed task.
     Act: complete it in a transaction whose block then raises, as a failed file append would.
@@ -321,7 +320,7 @@ def test_failed_block_rolls_back(database: AtlasDatabase) -> None:
     assert stored == claimed
 
 
-def test_unknown_task(database: AtlasDatabase) -> None:
+def test_unknown_task(database: Engines) -> None:
     """
     Arrange: an empty ledger.
     Act: read a task id it does not hold.
@@ -332,7 +331,7 @@ def test_unknown_task(database: AtlasDatabase) -> None:
         tasks.task(TaskId(7))
 
 
-def test_two_connections_claim_different_tasks(database: AtlasDatabase, tmp_path: Path) -> None:
+def test_two_connections_claim_different_tasks(database: Engines, tmp_path: Path) -> None:
     """
     Arrange: one pending task, and two registries on the same atlas directory, as two server processes have.
     Act: claim from both at the same time in two threads.
@@ -362,7 +361,7 @@ def test_two_connections_claim_different_tasks(database: AtlasDatabase, tmp_path
     assert sorted(result is None for result in results) == [False, True]
 
 
-def test_unclaimed_task_reads_as_pending(database: AtlasDatabase) -> None:
+def test_unclaimed_task_reads_as_pending(database: Engines) -> None:
     """
     Arrange: two planned units, the first one claimed.
     Act: read the task after the claimed one.
@@ -376,7 +375,7 @@ def test_unclaimed_task_reads_as_pending(database: AtlasDatabase) -> None:
     assert pending == PendingTask(TaskId(claimed.id + 1), TaskKind.extract, script_units()[1])
 
 
-def test_ended_lease_is_reported(database: AtlasDatabase) -> None:
+def test_ended_lease_is_reported(database: Engines) -> None:
     """
     Arrange: a task that a second worker claimed after the lease of the first worker ended.
     Act: read the task under each lease.
@@ -394,7 +393,7 @@ def test_ended_lease_is_reported(database: AtlasDatabase) -> None:
     assert current == second
 
 
-def test_extractor_does_not_get_the_review_of_its_unit(database: AtlasDatabase) -> None:
+def test_extractor_does_not_get_the_review_of_its_unit(database: Engines) -> None:
     """
     Arrange: a unit that the extractor extracted, planned for review.
     Act: claim the review as the extractor, then as the same agent on another model.
@@ -424,7 +423,7 @@ def test_extractor_does_not_get_the_review_of_its_unit(database: AtlasDatabase) 
     assert (review.kind, review.unit, review.worker) == (TaskKind.review, extract.unit, other_model)
 
 
-def test_earlier_matches_follow_the_pattern(database: AtlasDatabase) -> None:
+def test_earlier_matches_follow_the_pattern(database: Engines) -> None:
     """
     Arrange: a ledger that recorded one document found by *.sql and one found by *.md.
     Act: ask for the earlier matches of *.sql, then of a pattern that no call used.
@@ -441,7 +440,7 @@ def test_earlier_matches_follow_the_pattern(database: AtlasDatabase) -> None:
     assert by_other == frozenset()
 
 
-def test_extract_units_of_one_revision(database: AtlasDatabase) -> None:
+def test_extract_units_of_one_revision(database: Engines) -> None:
     """
     Arrange: the units of the script planned at one revision, and the units of a changed script.
     Act: read the extract units of the first revision.

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import assert_never
 
 from pydantic import AwareDatetime
-from sqlalchemy import Connection
+from sqlalchemy import Connection, Engine
 
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.catalog import (
@@ -29,7 +29,6 @@ from agent_skills_mcp.atlas.claims import (
     holding_unit,
     reading_of,
 )
-from agent_skills_mcp.atlas.db import AtlasDatabase
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations, declared_codebases
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
@@ -288,8 +287,8 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
 class AtlasService:
     """Build operations of one project."""
 
-    def __init__(self, database: AtlasDatabase, settings: AtlasSettings, project: str) -> None:
-        self.database = database
+    def __init__(self, writer: Engine, settings: AtlasSettings, project: str) -> None:
+        self.writer = writer
         self.settings = settings
         self.project = project
         self.ledger = Ledger(settings)
@@ -315,7 +314,7 @@ class AtlasService:
     def declare(
         self, statements: Sequence[ControlledStatement], report: Report, producer: Agent, now: AwareDatetime
     ) -> Accepted | Refused:
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             taken = codebases_of_others(connection, self.project)
             claimed = [key for key in declared_codebases(statements) if key in taken]
             if claimed:
@@ -343,7 +342,7 @@ class AtlasService:
             document=f"catalog/{system.system}/rows.jsonl", revision=document_revision(content), system=system
         )
         script = Script(kind="script", name="catalog-import")
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match parse_catalog(content, rows, declared_keys(connection), script, now):
                 case Refused() as refused:
@@ -399,7 +398,7 @@ class AtlasService:
                     texts[document] = text
                     found[pattern].append(document)
         script = Script(kind="script", name="add-sources")
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             if home_key not in declared_keys(connection):
                 return Refused((f"{home_key} is not declared",))
@@ -422,7 +421,7 @@ class AtlasService:
     def add_datasets(self, system: SystemRef, now: AwareDatetime) -> DatasetsAdded | Refused:
         """Render datasets."""
         script = Script(kind="script", name="add-datasets")
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             system_key = key_of(system)
             if system_key not in declared_keys(connection):
@@ -441,7 +440,7 @@ class AtlasService:
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings), new_tasks=new_tasks)
 
     def plan_reviews(self) -> ReviewsPlanned:
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             read: dict[str, str | None] = {}
             latest_units: dict[str, tuple[SourceUnit, ...]] = {}
@@ -472,13 +471,13 @@ class AtlasService:
             return ReviewsPlanned(planned.new_tasks, planned.unknown_units + unplaced)
 
     def progress(self) -> AtlasProgress:
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             return AtlasProgress(tasks=tasks.progress(), claims=claim_counts(connection))
 
     def claim_task(self, kind: TaskKind, worker: Agent, now: AwareDatetime) -> Assignment | None:
         """Claim a task with its known things."""
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             claimed = tasks.claim_next(kind, worker, now)
             if claimed is None:
@@ -514,7 +513,7 @@ class AtlasService:
         self, lease: LeaseId, findings: Sequence[Finding], now: AwareDatetime
     ) -> Extracted | Reviewed | Refusal | WrongTask | EndedLease:
         """Extract ends. Review compares."""
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
@@ -564,7 +563,7 @@ class AtlasService:
     def submit_judgments(
         self, lease: LeaseId, judgments: Sequence[Judgment], now: AwareDatetime
     ) -> JudgmentsRecorded | Refusal | WrongTask | EndedLease:
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case JudgingTask() as task:
@@ -601,7 +600,7 @@ class AtlasService:
 
     def record_verdicts(self, judgments: Sequence[Judgment], person: Person, now: AwareDatetime) -> Judged | Refused:
         """A person's verdicts."""
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             result = record_verdicts(judgments, held_claim_ids(connection, named_claims(judgments)), person, now)
             match result:
                 case Judged(verdicts=verdicts):
@@ -616,7 +615,7 @@ class AtlasService:
         self, lease: LeaseId, problems: tuple[str, ...], parsed: Mapping[int, Finding]
     ) -> Refusal | WrongTask | EndedLease:
         """Refused. Costs attempt."""
-        with self.database.writer.begin() as connection:
+        with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
