@@ -202,6 +202,7 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `listed_matches` | The most keys in an `atlas_find` result. |
 | `listed_facts` | The most lines of facts in an `atlas_about` or `atlas_rules` result. |
 | `listed_contents` | The most contained things in an `atlas_about` result. |
+| `listed_assets` | The most datasets and fields that store the concept in an `atlas_concept` result. |
 | `listed_steps` | The most derivation lines in a trace. |
 | `listed_gaps` | The most gap lines in a trace. |
 | `query_rows` | The most rows of one SQL statement from an agent. |
@@ -309,6 +310,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | lookup skill | The rules in force for a thing, with status, declaration and deciding scopes. |
+| `atlas_concept` | lookup skill | What a query about one concept needs, in one result (section 14.1). |
 | `atlas_query` | lookup skill, build skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
 | `atlas_schema` | lookup skill, build skill | The index tables and the view, with their comments. |
 
@@ -317,6 +319,20 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
 5. The lookup skill tells an agent not to use a stale claim as a fact.
+
+### 14.1 Lookup by concept
+1. `atlas_concept` takes a concept key. An unknown key gets the answer of the other lookup tools. A key of another kind is refused with a line that names `atlas_about`.
+2. The result has these parts, in this order. Each part starts with a header line. A part with nothing to show is left out.
+    1. `definition:` the declaration and the names.
+    2. `relations:` each concept relation that names the concept, both ways, one hop. A concept that is `narrower_than` it gets the count of assets that store it.
+    3. `formula:` each formula, with its expression and input fields.
+    4. `stored in:` each meaning, by match: exact, narrower, broader, related. A field shows its data type. A narrower match shows its restriction. At most `listed_assets` lines.
+    5. `rules:` the required rules in force (section 13) of each dataset of a listed asset or a formula input, with the expression. Rules that hold are left out and counted in one line.
+    6. `joins:` each relationship in force between two of those datasets. Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
+    7. `not known:` no asset, no formula, and each gap of meaning on one of those datasets or its fields.
+3. Only claims in force are shown. The last line counts the rejected claims about the concept.
+4. Parts 5 and 6 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
+5. One reader transaction.
 
 ## 15. How each question is answered
 

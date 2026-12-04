@@ -22,6 +22,12 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDescription
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
+from agent_skills_mcp.atlas.queries.concepts import (
+    asset_counts_select,
+    field_data_types_select,
+    meaning_gaps_select,
+    relationships_between_select,
+)
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
 from agent_skills_mcp.atlas.queries.writes import (
     build_claim_insert,
@@ -487,6 +493,29 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
     for contained, data_type in rows:
         data_types[contained].extend(() if data_type is None else (data_type,))
     return [Contained(key=contained, data_types=tuple(dict.fromkeys(types))) for contained, types in data_types.items()]
+
+
+def field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """Data types of each declared field among the keys."""
+    data_types: defaultdict[str, list[str]] = defaultdict(list)
+    for field, data_type in connection.execute(field_data_types_select(sorted(set(keys)))):
+        data_types[field].extend(() if data_type is None else (data_type,))
+    return {field: tuple(dict.fromkeys(types)) for field, types in data_types.items()}
+
+
+def asset_counts(connection: Connection, concepts: Iterable[str]) -> dict[str, int]:
+    """Assets that store each concept. A concept that no asset stores is absent."""
+    return dict(connection.execute(asset_counts_select(sorted(set(concepts)))).all())
+
+
+def relationships_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    """Relationships in force whose two sides are both among the datasets."""
+    return read_found(connection.execute(relationships_between_select(sorted(set(datasets)))))
+
+
+def meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    """Gaps in force of meaning on the datasets or their fields."""
+    return read_found(connection.execute(meaning_gaps_select(sorted(set(datasets)))))
 
 
 def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:

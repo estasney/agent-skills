@@ -55,6 +55,9 @@ class AtlasSettings(Model):
     listed_contents: PositiveInt = Field(
         default=200, description="The most contained things, such as the fields of a dataset, that atlas_about lists."
     )
+    listed_assets: PositiveInt = Field(
+        default=20, description="The most datasets and fields that store a concept that atlas_concept lists."
+    )
     listed_steps: PositiveInt = Field(default=40, description="The most derivation lines that a trace lists.")
     listed_gaps: PositiveInt = Field(default=20, description="The most gap lines that a trace lists.")
     query_rows: PositiveInt = Field(default=50, description="The most rows of one SQL statement of an agent.")

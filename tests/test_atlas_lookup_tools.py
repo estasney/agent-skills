@@ -17,15 +17,17 @@ from agent_skills_mcp.atlas.claims import (
     Method,
     Passage,
     Person,
+    Reading,
     Reason,
     Rejected,
     Report,
     Script,
     Upheld,
 )
+from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from tests.atlas_db import Atlases, fill
+from tests.atlas_db import Atlases, add_cited_revisions, build_test_project, fill
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
@@ -557,7 +559,7 @@ def test_find_gives_one_key_per_line(call_tool: ToolCaller, atlas: Path) -> None
     ]
 
 
-@pytest.mark.parametrize("tool", ["atlas_about", "atlas_upstream", "atlas_downstream", "atlas_rules"])
+@pytest.mark.parametrize("tool", ["atlas_about", "atlas_upstream", "atlas_downstream", "atlas_rules", "atlas_concept"])
 def test_unknown_key_names_the_find_tool(call_tool: ToolCaller, atlas: Path, tool: str) -> None:
     """
     Arrange: an atlas without the key.
@@ -1075,3 +1077,318 @@ def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCa
     assert [lines_with(text, expected) for text in answers] == [
         [f"{expected} | {joined.id} unverified by script test, reported by the data team"]
     ] * 2
+
+
+def churn() -> Payload:
+    return concept("churn")
+
+
+def meaning(asset: Payload, match: str, **details: object) -> Payload:
+    return {"kind": "meaning", "asset": asset, "concept": churn(), "match": match, **details}
+
+
+def joined(left: Payload, right: Payload, cardinality: str) -> Claim:
+    return reported({"kind": "relationship", "left": [left], "right": [right], "cardinality": cardinality})
+
+
+def rejected_churn_meaning() -> Claim:
+    return reported(meaning(field("crm", "public", "customer", "postal_code"), "related"))
+
+
+def stale_churn_meaning() -> Claim:
+    return read_in_code(
+        meaning(field("crm", "public", "customer", "deleted_at"), "related"), "crm:notes.md", 3, "deleted means churned"
+    )
+
+
+def churn_claims() -> list[Claim]:
+    """
+    A churn concept stored, in recorded order, by a related, a broader, a narrower and an exact asset, with a formula
+    over warehouse fields. The customer table requires a soft-delete rule, the warehouse table inherits a required
+    rule from its system and holds the soft-delete rule. Two joins link the listed tables and one leads elsewhere.
+    """
+    churned_at = field("dw", "sales", "customers", "churned_at")
+    status = field("crm", "public", "customer", "status")
+    return [
+        *declarations(),
+        reported({"kind": "field", "ref": churned_at, "data_type": "timestamp"}),
+        reported({"kind": "field", "ref": status, "data_type": "varchar(10)"}),
+        reported({"kind": "concept", "ref": churn(), "definition": "A customer who stopped buying."}),
+        reported({"kind": "concept", "ref": concept("voluntary-churn"), "definition": "Churn the customer chose."}),
+        reported({"kind": "name", "subject": churn(), "name": "attrition"}),
+        reported(
+            {
+                "kind": "concept_relation",
+                "subject": concept("voluntary-churn"),
+                "relation": "narrower_than",
+                "other": churn(),
+            }
+        ),
+        reported(
+            {"kind": "concept_relation", "subject": churn(), "relation": "attribute_of", "other": concept("customer")}
+        ),
+        reported(
+            {
+                "kind": "meaning",
+                "asset": field("bi", "marts", "customer_regions", "value_band"),
+                "concept": concept("voluntary-churn"),
+                "match": "exact",
+            }
+        ),
+        reported({"kind": "meaning", "asset": churned_at, "concept": concept("voluntary-churn"), "match": "broader"}),
+        reported(meaning(field("erp", "main", "clients", "client_no"), "related")),
+        reported(meaning(dataset("bi", "marts", "customer_regions"), "broader")),
+        reported(meaning(status, "narrower", restriction="status = 2")),
+        reported(meaning(churned_at, "exact")),
+        rejected_churn_meaning(),
+        reported(
+            {
+                "kind": "formula",
+                "concept": churn(),
+                "expression": "count(churned_at) / count(customer_key)",
+                "inputs": [churned_at, field("dw", "sales", "customers", "customer_key")],
+            }
+        ),
+        reported(
+            {
+                "kind": "rule",
+                "ref": rule("current-rows-only"),
+                "description": "Old versions of a row stay in the warehouse.",
+                "expression": "is_current = 1",
+            }
+        ),
+        reported(
+            {
+                "kind": "rule_scope",
+                "rule": rule("exclude-deleted-records"),
+                "scope": dataset("crm", "public", "customer"),
+                "status": "required",
+            }
+        ),
+        reported(
+            {
+                "kind": "rule_scope",
+                "rule": rule("exclude-deleted-records"),
+                "scope": dataset("dw", "sales", "customers"),
+                "status": "holds",
+            }
+        ),
+        reported(
+            {"kind": "rule_scope", "rule": rule("current-rows-only"), "scope": system("dw"), "status": "required"}
+        ),
+        joined(
+            field("bi", "marts", "customer_regions", "customer_key"),
+            field("dw", "sales", "customers", "customer_key"),
+            "many_to_one",
+        ),
+        joined(
+            field("crm", "public", "customer", "id"), field("dw", "sales", "customers", "customer_key"), "one_to_many"
+        ),
+        joined(field("dw", "staging", "customer_raw", "id"), field("crm", "public", "customer", "id"), "one_to_one"),
+        reported(
+            {
+                "kind": "gap",
+                "subject": field("bi", "marts", "customer_regions", "region_code"),
+                "missing": "meaning",
+                "cause": "not_parsed",
+            }
+        ),
+        reported(
+            {
+                "kind": "gap",
+                "subject": field("dw", "staging", "customer_raw", "id"),
+                "missing": "meaning",
+                "cause": "not_parsed",
+            }
+        ),
+        stale_churn_meaning(),
+    ]
+
+
+@pytest.fixture
+def churn_atlas(data_dir: Path) -> Path:
+    claims = churn_claims()
+    rejection = Rejected(
+        outcome="rejected",
+        claim=rejected_churn_meaning().id,
+        producer=verifier(),
+        recorded=recorded(),
+        reason=Reason.wrong_thing,
+    )
+    later = Reading(
+        document="crm:notes.md",
+        revision="00000000000000ff",
+        producer=Script(kind="script", name="add-sources"),
+        recorded=recorded() + timedelta(hours=1),
+    )
+    with Atlases() as atlases, atlases.open(data_dir).writer.begin() as connection:
+        add_cited_revisions(connection, claims, [later])
+        add_records(connection, build_test_project().id, claims, [rejection], [later])
+    return data_dir
+
+
+def facts_under(text: str, header: str) -> list[str]:
+    """The fact of each indented line after a header line, up to the next header."""
+    lines = text.splitlines()
+    start = lines.index(header) + 1
+    end = next((position for position in range(start, len(lines)) if not lines[position].startswith("  ")), len(lines))
+    return [line.split(" | ", 1)[0] for line in lines[start:end]]
+
+
+def call_with_settings(data_dir: Path, settings: AtlasSettings, name: str, arguments: Mapping[str, object]) -> str:
+    server = ServerSettings(data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", atlas=settings)
+
+    async def call() -> CallToolResult:
+        async with Client(build_server(server)) as client:
+            return await client.call_tool(name, dict(arguments))
+
+    match asyncio.run(call()).content:
+        case [TextContent(text=text)]:
+            return text
+        case other:
+            pytest.fail(f"expected one text, got {other}")
+
+
+def test_concept_shows_its_parts_in_order(call_tool: ToolCaller, churn_atlas: Path) -> None:
+    """
+    Arrange: a concept with a name, relations, a formula, stored assets, rules, joins and a gap.
+    Act: ask for the concept.
+    Assert: the header lines come in the fixed order, the definition first with the declaration, and the count of
+    rejected claims last.
+    """
+    text = call_tool("atlas_concept", {"key": "concept:churn"})
+
+    lines = text.splitlines()
+    assert [line for line in lines if not line.startswith(("  ", "("))] == [
+        "definition:",
+        "relations:",
+        "formula:",
+        "stored in:",
+        "rules:",
+        "joins:",
+        "not known:",
+    ]
+    assert facts_under(text, "definition:") == [
+        "  declared concept:churn: A customer who stopped buying.",
+        "  concept:churn is named 'attrition'",
+    ]
+    assert facts_under(text, "relations:") == [
+        "  concept:voluntary-churn narrower_than concept:churn (2 assets store concept:voluntary-churn)",
+        "  concept:churn attribute_of concept:customer",
+    ]
+    assert facts_under(text, "formula:") == [
+        "  concept:churn = count(churned_at) / count(customer_key) over field:dw/sales/customers/churned_at, "
+        "field:dw/sales/customers/customer_key"
+    ]
+    assert all(" unverified by script test, reported by the data team" in line for line in lines[1:3])
+
+
+def test_concept_groups_its_assets_by_match_with_type_and_restriction(call_tool: ToolCaller, churn_atlas: Path) -> None:
+    """
+    Arrange: a concept stored by a related, a broader, a narrower and an exact asset, recorded in that order.
+    Act: ask for the concept.
+    Assert: the assets come exact, narrower, broader, related, each field with its data type and the narrower
+    match with its restriction.
+    """
+    text = call_tool("atlas_concept", {"key": "concept:churn"})
+
+    assert facts_under(text, "stored in:") == [
+        "  exact field:dw/sales/customers/churned_at type timestamp",
+        "  narrower field:crm/public/customer/status type varchar(10) where status = 2",
+        "  broader dataset:bi/marts/customer_regions",
+        "  related field:erp/main/clients/client_no type text",
+    ]
+
+
+def test_concept_lists_required_rules_and_counts_those_that_hold(call_tool: ToolCaller, churn_atlas: Path) -> None:
+    """
+    Arrange: a soft-delete rule required on a customer table and holding on a warehouse table, and a rule that the
+    warehouse table inherits from its system.
+    Act: ask for a concept that both tables store.
+    Assert: the own and the inherited required rules with their expressions, and one line that counts the rule
+    that holds.
+    """
+    text = call_tool("atlas_concept", {"key": "concept:churn"})
+
+    assert facts_under(text, "rules:") == [
+        "  dataset:dw/sales/customers requires rule:current-rows-only [is_current = 1]",
+        "  dataset:crm/public/customer requires rule:exclude-deleted-records [deleted_at is null]",
+        "  (1 rules that hold left out)",
+    ]
+
+
+def test_concept_lists_direct_joins_among_its_datasets_from_the_many_side(
+    call_tool: ToolCaller, churn_atlas: Path
+) -> None:
+    """
+    Arrange: a many_to_one join from a mart to the warehouse, a one_to_many join from the customer table to the
+    warehouse, and a join from the customer table to a raw copy that stores nothing of the concept.
+    Act: ask for the concept.
+    Assert: the two joins among its datasets, each from the many side, and not the join to the raw copy.
+    """
+    text = call_tool("atlas_concept", {"key": "concept:churn"})
+
+    assert facts_under(text, "joins:") == [
+        "  join field:dw/sales/customers/customer_key = field:crm/public/customer/id (many_to_one)",
+        "  join field:bi/marts/customer_regions/customer_key = field:dw/sales/customers/customer_key (many_to_one)",
+    ]
+    assert lines_with(text, "customer_raw") == []
+
+
+def test_concept_names_what_is_not_known(call_tool: ToolCaller, churn_atlas: Path) -> None:
+    """
+    Arrange: a gap of meaning on a mart column, one on a raw copy, and a concept that nothing stores.
+    Act: ask for the stored concept and for the concept that nothing stores.
+    Assert: the gap on the mart that stores the concept, not the raw copy; for the other, no asset and no formula.
+    """
+    stored = call_tool("atlas_concept", {"key": "concept:churn"})
+    unstored = call_tool("atlas_concept", {"key": "concept:customer"})
+
+    assert facts_under(stored, "not known:") == [
+        "  field:bi/marts/customer_regions/region_code has no known meaning (not_parsed)"
+    ]
+    assert facts_under(unstored, "not known:") == ["  no field or dataset stores this concept", "  no formula"]
+    assert "stored in:" not in unstored.splitlines()
+
+
+def test_concept_leaves_out_rejected_and_stale_claims(call_tool: ToolCaller, churn_atlas: Path) -> None:
+    """
+    Arrange: a rejected meaning of the concept, and a meaning from a note that a later revision dropped.
+    Act: ask for the concept.
+    Assert: neither asset is listed, the stale claim is stale, and the last line counts the one rejected claim.
+    """
+    text = call_tool("atlas_concept", {"key": "concept:churn"})
+    state = call_tool(
+        "atlas_query", {"sql": "select state from claim where id = :id", "parameters": {"id": stale_churn_meaning().id}}
+    )
+
+    assert lines_with(text, "postal_code") == []
+    assert lines_with(text, "field:crm/public/customer/deleted_at") == []
+    assert state.splitlines() == ["state", "stale"]
+    assert text.splitlines()[-1] == "(1 rejected claims left out)"
+
+
+def test_concept_refuses_a_key_of_another_kind(call_tool: ToolCaller, churn_atlas: Path) -> None:
+    """
+    Arrange: an atlas with a declared dataset.
+    Act: ask for the dataset as a concept.
+    Assert: the error says to call atlas_about.
+    """
+    with pytest.raises(ToolError, match=r"is not a concept\. Call atlas_about"):
+        call_tool("atlas_concept", {"key": "dataset:dw/sales/customers"})
+
+
+def test_concept_assets_are_cut_and_say_how_to_narrow(data_dir: Path, churn_atlas: Path) -> None:
+    """
+    Arrange: a concept stored by four assets, and a server whose concept results list one asset.
+    Act: ask for the concept.
+    Assert: the exact asset, a line that says how to select the rest from the meaning table, and rules only for the
+    dataset of the listed asset.
+    """
+    text = call_with_settings(data_dir, AtlasSettings(listed_assets=1), "atlas_concept", {"key": "concept:churn"})
+
+    assert facts_under(text, "stored in:") == ["  exact field:dw/sales/customers/churned_at type timestamp"]
+    cut = text.splitlines()[text.splitlines().index("rules:") - 1]
+    assert cut.startswith("(3 more lines cut. Select from the meaning table with atlas_query where concept = :concept")
+    assert '{"concept": "concept:churn"}' in cut
+    assert lines_with(text, "requires rule:exclude-deleted-records") == []
