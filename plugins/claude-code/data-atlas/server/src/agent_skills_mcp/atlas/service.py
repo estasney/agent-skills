@@ -17,13 +17,16 @@ from agent_skills_mcp.atlas.catalog import (
 )
 from agent_skills_mcp.atlas.claims import (
     Agent,
+    Claim,
     Found,
     Passage,
     Person,
     Reading,
+    Rejected,
     Report,
     Script,
     State,
+    Upheld,
     changed_documents,
     gone_count,
     holding_unit,
@@ -86,6 +89,7 @@ from agent_skills_mcp.atlas.review import (
     not_held,
     record_verdicts,
 )
+from agent_skills_mcp.atlas.search import Stamp, read_database_stamp
 from agent_skills_mcp.atlas.statements import RuleScope
 from agent_skills_mcp.atlas.submission import (
     Extraction,
@@ -298,6 +302,20 @@ class AtlasService:
         self.settings = settings
         self.project = project
         self.ledger = Ledger(settings)
+        self.before: Stamp | None = None
+        self.touched: set[str] = set()
+
+    def add(
+        self,
+        connection: Connection,
+        claims: Iterable[Claim] = (),
+        verdicts: Iterable[Upheld | Rejected] = (),
+        readings: Iterable[Reading] = (),
+    ) -> None:
+        """Keep stamp and touched keys for the search index."""
+        if self.before is None:
+            self.before = read_database_stamp(connection)
+        self.touched |= add_records(connection, self.project, claims, verdicts, readings)
 
     def read_documents(
         self,
@@ -320,7 +338,7 @@ class AtlasService:
         readings = readings_of(connection, changed, producer, now)
         for reading in readings:
             tasks.supersede(reading.document, reading.revision)
-        add_records(connection, self.project, readings=readings)
+        self.add(connection, readings=readings)
         return readings
 
     def declare(
@@ -334,7 +352,7 @@ class AtlasService:
             result = accept_declarations(statements, report, declared_keys(connection), producer, now)
             match result:
                 case Accepted(claims=claims):
-                    add_records(connection, self.project, claims=claims)
+                    self.add(connection, claims=claims)
                 case Refused():
                     pass
                 case _:
@@ -381,7 +399,7 @@ class AtlasService:
             readings = self.read_documents(connection, tasks, current, seen, script, now)
             # After the readings, so kept rows hold their statement.
             new_claims = not_held(imported.claims, claims_of_document(connection, rows.document), content)
-            add_records(connection, self.project, claims=new_claims)
+            self.add(connection, claims=new_claims)
         return CatalogImported(claims=len(new_claims), definitions=len(imported.definitions), gone=gone_count(readings))
 
     def add_sources(
@@ -561,7 +579,7 @@ class AtlasService:
                     new_claims = not_held(
                         result.claims, claims_of_document(connection, task.unit.document), task.unit.text
                     )
-                    add_records(connection, self.project, claims=new_claims)
+                    self.add(connection, claims=new_claims)
                     tasks.complete(task)
                     return Extracted(claims=len(new_claims))
                 case TaskKind.review:
@@ -573,7 +591,7 @@ class AtlasService:
                         task.worker,
                         now,
                     )
-                    add_records(connection, self.project, claims=comparison.new_claims, verdicts=comparison.upheld)
+                    self.add(connection, claims=comparison.new_claims, verdicts=comparison.upheld)
                     if comparison.to_judge:
                         tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now)
                     else:
@@ -614,7 +632,7 @@ class AtlasService:
                 case Refused(problems=problems):
                     return self.refusal(tasks, task, problems)
                 case Judged(verdicts=verdicts):
-                    add_records(connection, self.project, verdicts=verdicts)
+                    self.add(connection, verdicts=verdicts)
                     tasks.complete(task)
                     return JudgmentsRecorded(verdicts=len(verdicts))
                 case _:
@@ -626,7 +644,7 @@ class AtlasService:
             result = record_verdicts(judgments, held_claim_ids(connection, named_claims(judgments)), person, now)
             match result:
                 case Judged(verdicts=verdicts):
-                    add_records(connection, self.project, verdicts=verdicts)
+                    self.add(connection, verdicts=verdicts)
                 case Refused():
                     pass
                 case _:

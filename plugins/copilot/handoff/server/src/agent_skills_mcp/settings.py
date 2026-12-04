@@ -32,12 +32,6 @@ class ToolGroup(StrEnum):
 
 
 class AtlasSettings(Model):
-    """
-    How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, how long
-    the lists in the results of the build and lookup tools may be, and how long and how large the result of SQL
-    from an agent may be.
-    """
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     lease: timedelta = Field(
@@ -55,6 +49,9 @@ class AtlasSettings(Model):
     listed_contents: PositiveInt = Field(
         default=200, description="The most contained things, such as the fields of a dataset, that atlas_about lists."
     )
+    listed_assets: PositiveInt = Field(
+        default=20, description="The most datasets and fields that store a concept that atlas_concept lists."
+    )
     listed_steps: PositiveInt = Field(default=40, description="The most derivation lines that a trace lists.")
     listed_gaps: PositiveInt = Field(default=20, description="The most gap lines that a trace lists.")
     query_rows: PositiveInt = Field(default=50, description="The most rows of one SQL statement of an agent.")
@@ -63,6 +60,11 @@ class AtlasSettings(Model):
     )
     query_time: timedelta = Field(
         default=timedelta(seconds=10), gt=timedelta(0), description="How long one SQL statement of an agent may run."
+    )
+    search_time: timedelta = Field(
+        default=timedelta(seconds=5),
+        gt=timedelta(0),
+        description="How long atlas_find, or a build tool after it records, waits for the search index of things.",
     )
 
 

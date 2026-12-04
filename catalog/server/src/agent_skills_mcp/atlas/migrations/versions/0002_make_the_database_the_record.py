@@ -64,9 +64,7 @@ def upgrade() -> None:
         )
         batch_op.drop_column("lines")
         batch_op.drop_column("about")
-        batch_op.add_column(
-            sa.Column("batch", sa.Text(), nullable=False, comment="One agent per batch.")
-        )
+        batch_op.add_column(sa.Column("batch", sa.Text(), nullable=False, comment="One agent per batch."))
         batch_op.add_column(sa.Column("position", sa.Integer(), nullable=False, comment="Order in the batch."))
         batch_op.create_index("task_by_batch", ["batch", "kind", "position"], unique=False)
 

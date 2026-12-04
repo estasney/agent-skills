@@ -28,7 +28,7 @@ A state that a person decided names the person. Name the person when you use the
 
 ## Steps
 
-1. Find the things. Call `atlas_find` with each name in the question. A space, `_` and `-` match each other. If a name matches several keys, choose by system and path, or ask the user.
+1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the user.
 2. Call `atlas_about` with each key. For a dataset it also lists the fields, with their types, that a query needs, and the relationships of its fields, which give the join paths.
 3. Follow the lineage with `atlas_upstream` and `atlas_downstream`. A gap means the trace stops there.
 4. For a query, call `atlas_rules` for each dataset it reads. Apply each `required` rule in the query, and name it.
@@ -42,4 +42,5 @@ A state that a person decided names the person. Name the person when you use the
 
 1. State the answer first.
 2. For each fact you use, give its state and its citation.
-3. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.
+3. A meaning match is a candidate. Answer only from claims.
+4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.

@@ -1,4 +1,6 @@
 import os
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastmcp.server import create_proxy
@@ -16,24 +18,32 @@ def vexicon_paths(settings: ServerSettings) -> VexiconPaths:
     )
 
 
-def vexicon_proxy(requirement: str, paths: VexiconPaths, settings: UserSettings) -> FastMCPProxy:
-    """Proxy to a vexicon process. The process starts when a client first lists or calls its tools."""
+@dataclass(frozen=True)
+class VexiconCommand:
+    command: str
+    args: tuple[str, ...]
+    env: Mapping[str, str]
+
+
+def build_vexicon_command(requirement: str, paths: VexiconPaths, settings: UserSettings) -> VexiconCommand:
+    """Creates the data directory."""
     Path(paths.index_db).parent.mkdir(parents=True, exist_ok=True)
-    return create_proxy(
-        {
-            "mcpServers": {
-                "vexicon": {
-                    "command": "uvx",
-                    "args": ["--from", requirement, "vexicon"],
-                    "env": {
-                        **os.environ,
-                        "ORT_DISABLE_TELEMETRY": "1",
-                        "VEXICON_PERSISTENT_PATH": paths.chroma,
-                        "VEXICON_INDEX_DB_PATH": paths.index_db,
-                        "VEXICON_DEVICE": settings.device,
-                    },
-                }
-            }
+    return VexiconCommand(
+        command="uvx",
+        args=("--from", requirement, "vexicon"),
+        env={
+            **os.environ,
+            "ORT_DISABLE_TELEMETRY": "1",
+            "VEXICON_PERSISTENT_PATH": paths.chroma,
+            "VEXICON_INDEX_DB_PATH": paths.index_db,
+            "VEXICON_DEVICE": settings.device,
         },
+    )
+
+
+def build_vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
+    """Starts on first list or call."""
+    return create_proxy(
+        {"mcpServers": {"vexicon": {"command": command.command, "args": list(command.args), "env": dict(command.env)}}},
         name="vexicon",
     )

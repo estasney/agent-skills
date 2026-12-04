@@ -22,7 +22,14 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDescription
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
+from agent_skills_mcp.atlas.queries.concepts import (
+    build_asset_counts_select,
+    build_field_data_types_select,
+    build_meaning_gaps_select,
+    build_relationships_between_select,
+)
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
+from agent_skills_mcp.atlas.queries.search import build_mentioned_keys_select
 from agent_skills_mcp.atlas.queries.writes import (
     build_claim_insert,
     build_document_insert,
@@ -197,14 +204,20 @@ def about_of(connection: Connection, document: str, revision: str) -> str:
     ).scalar_one()
 
 
-def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> None:
+def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> list[str]:
+    """Ids of new claims."""
+    added: list[str] = []
     for claim in claims:
         if connection.execute(build_claim_insert(project, claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
             refresh_state(connection, claim.id)
+            added.append(claim.id)
+    return added
 
 
-def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) -> None:
+def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) -> list[str]:
+    """Ids of the judged claims."""
+    judged: list[str] = []
     for verdict in verdicts:
         connection.execute(
             insert(orm.Verdict).values(
@@ -217,10 +230,12 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
             )
         )
         refresh_state(connection, verdict.claim)
+        judged.append(verdict.claim)
+    return judged
 
 
-def add_readings(connection: Connection, project: str, readings: Iterable[Reading]) -> None:
-    """Recompute states of read documents."""
+def add_readings(connection: Connection, project: str, readings: Iterable[Reading]) -> list[str]:
+    """Ids of claims of read documents."""
     documents: set[str] = set()
     for reading in readings:
         reading_id = connection.execute(
@@ -237,9 +252,12 @@ def add_readings(connection: Connection, project: str, readings: Iterable[Readin
         if reading.kept:
             connection.execute(insert(orm.Kept), [{"reading": reading_id, "claim": claim} for claim in reading.kept])
         documents.add(reading.document)
+    refreshed: list[str] = []
     for document in sorted(documents):
         for claim_id in connection.scalars(select(orm.Claim.id).where(orm.Claim.document == document)).all():
             refresh_state(connection, claim_id)
+            refreshed.append(claim_id)
+    return refreshed
 
 
 def add_records(
@@ -248,11 +266,14 @@ def add_records(
     claims: Iterable[Claim] = (),
     verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
-) -> None:
-    """Claims first."""
-    add_claims(connection, project, claims)
-    add_verdicts(connection, verdicts)
-    add_readings(connection, project, readings)
+) -> frozenset[str]:
+    """Keys mentioned by changed claims."""
+    touched = [
+        *add_claims(connection, project, claims),
+        *add_verdicts(connection, verdicts),
+        *add_readings(connection, project, readings),
+    ]
+    return frozenset(connection.scalars(build_mentioned_keys_select(touched)))
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
@@ -487,6 +508,26 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
     for contained, data_type in rows:
         data_types[contained].extend(() if data_type is None else (data_type,))
     return [Contained(key=contained, data_types=tuple(dict.fromkeys(types))) for contained, types in data_types.items()]
+
+
+def read_field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    data_types: defaultdict[str, list[str]] = defaultdict(list)
+    for field, data_type in connection.execute(build_field_data_types_select(sorted(set(keys)))):
+        data_types[field].extend(() if data_type is None else (data_type,))
+    return {field: tuple(dict.fromkeys(types)) for field, types in data_types.items()}
+
+
+def count_assets(connection: Connection, concepts: Iterable[str]) -> dict[str, int]:
+    """Unstored concept absent."""
+    return dict(connection.execute(build_asset_counts_select(sorted(set(concepts)))).all())
+
+
+def read_relationships_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    return read_found(connection.execute(build_relationships_between_select(sorted(set(datasets)))))
+
+
+def read_meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    return read_found(connection.execute(build_meaning_gaps_select(sorted(set(datasets)))))
 
 
 def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:

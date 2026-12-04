@@ -32,6 +32,7 @@ from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
+from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasProgress,
@@ -49,6 +50,7 @@ from agent_skills_mcp.atlas.service import (
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
+    GetThingIndexDep,
     GetWriterDep,
     borrow_server_settings,
     borrow_writer,
@@ -65,6 +67,12 @@ from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
+
+
+def follow(index: ThingIndex | None, service: AtlasService) -> None:
+    """Never fails the tool."""
+    if index is not None and service.before is not None:
+        index.update_from_thread(service.before, frozenset(service.touched))
 
 
 def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
@@ -256,6 +264,7 @@ def atlas_declare(
     model: ModelName,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Record statements that a person made: systems, codebases, concepts and other declarations, names,
@@ -275,6 +284,7 @@ def atlas_declare(
         Agent(kind="agent", name=agent, model=model),
         datetime.now(UTC),
     )
+    follow(index, service)
     match result:
         case Accepted(claims=claims):
             return ToolResult(content=f"Recorded {len(claims)} claims.")
@@ -290,6 +300,7 @@ def atlas_import_catalog(
     rows_file: Annotated[AbsolutePath, Field(description="Absolute path of the rows file of one system.")],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Import the catalog metadata of one declared system from a rows file: JSON Lines, one object per line, whose
@@ -314,6 +325,7 @@ def atlas_import_catalog(
     except (OSError, UnicodeDecodeError) as error:
         return ToolResult(content=f"Could not read {rows_file}: {error}", is_error=True)
     result = service.import_catalog(content, datetime.now(UTC))
+    follow(index, service)
     match result:
         case CatalogImported(claims=claims, definitions=definitions, gone=gone):
             rows_file.unlink(missing_ok=True)
@@ -338,6 +350,7 @@ def atlas_add_sources(
     ],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Read the text files below the root that match a pattern. Call it again after files change: the claims on a
@@ -355,6 +368,7 @@ def atlas_add_sources(
         result = service.add_sources(home, root, patterns, datetime.now(UTC))
     except OSError as error:
         return ToolResult(content=f"Could not read the sources: {error}", is_error=True)
+    follow(index, service)
     match result:
         case SourcesAdded(files=files, not_text=not_text, gone=gone):
             return ToolResult(
@@ -373,6 +387,7 @@ def atlas_add_datasets(
     system: Annotated[SystemRef, Field(description="The key of a declared system, such as system:shop.")],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Render what the atlas knows of each dataset of the system: its names and descriptions, the processes that
@@ -387,6 +402,7 @@ def atlas_add_datasets(
         case _ as unreachable:
             assert_never(unreachable)
     result = service.add_datasets(system, datetime.now(UTC))
+    follow(index, service)
     match result:
         case DatasetsAdded(datasets=datasets, gone=gone):
             return ToolResult(
@@ -538,6 +554,7 @@ def atlas_submit_findings(
     ],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Submit findings for a claimed task. Write each thing as its key, as the tools print it; in a name, write '%'
@@ -552,6 +569,7 @@ def atlas_submit_findings(
         case _ as unreachable:
             assert_never(unreachable)
     outcome = service.submit_findings(task_id, findings, datetime.now(UTC))
+    follow(index, service)
     match outcome:
         case Extracted(claims=claims):
             return ToolResult(content=f"Accepted {claims} claims. Task done.")
@@ -584,6 +602,7 @@ def atlas_submit_judgments(
     ],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems.
@@ -597,6 +616,7 @@ def atlas_submit_judgments(
         case _ as unreachable:
             assert_never(unreachable)
     outcome = service.submit_judgments(task_id, judgments, datetime.now(UTC))
+    follow(index, service)
     match outcome:
         case JudgmentsRecorded(verdicts=verdicts):
             return ToolResult(content=f"Recorded {verdicts} verdicts. Task done.")
@@ -617,6 +637,7 @@ def atlas_record_verdicts(
     ],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Record a person's decisions on claims of the atlas, such as contested ones. Any claim id is accepted, and a
@@ -630,6 +651,7 @@ def atlas_record_verdicts(
         case _ as unreachable:
             assert_never(unreachable)
     result = service.record_verdicts(judgments, Person(kind="person", name=person), datetime.now(UTC))
+    follow(index, service)
     match result:
         case Judged(verdicts=verdicts):
             return ToolResult(content=f"Recorded {len(verdicts)} verdicts.")
