@@ -1,5 +1,3 @@
-"""Verifier boundary."""
-
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet

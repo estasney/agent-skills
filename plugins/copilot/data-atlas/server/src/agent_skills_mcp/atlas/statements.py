@@ -1,5 +1,3 @@
-"""Domain model. Only way in."""
-
 import json
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet

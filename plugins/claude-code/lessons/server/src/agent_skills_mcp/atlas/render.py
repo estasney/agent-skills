@@ -1,5 +1,3 @@
-"""One line per statement, for few tokens."""
-
 from collections.abc import Sequence
 from typing import assert_never
 

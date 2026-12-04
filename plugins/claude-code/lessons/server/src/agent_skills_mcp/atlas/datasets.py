@@ -1,5 +1,3 @@
-"""Dataset description types."""
-
 from dataclasses import dataclass
 
 from agent_skills_mcp.atlas.statements import RuleStatus, Transformation

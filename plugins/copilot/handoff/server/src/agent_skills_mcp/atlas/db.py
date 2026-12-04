@@ -1,5 +1,3 @@
-"""Atlas database."""
-
 import errno
 import re
 import sqlite3

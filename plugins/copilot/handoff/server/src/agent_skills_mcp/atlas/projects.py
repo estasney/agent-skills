@@ -1,5 +1,3 @@
-"""Project is git repo. Clones are one."""
-
 import hashlib
 import re
 import subprocess

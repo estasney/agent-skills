@@ -1,5 +1,3 @@
-"""Units of a document."""
-
 import hashlib
 from dataclasses import dataclass
 

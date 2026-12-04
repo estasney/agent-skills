@@ -1,5 +1,3 @@
-"""Atlas reads and writes. Runs in the caller's transaction."""
-
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence

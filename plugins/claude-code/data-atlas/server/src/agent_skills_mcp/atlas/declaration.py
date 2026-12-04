@@ -1,5 +1,3 @@
-"""Direct submissions. Report evidence only."""
-
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from typing import Annotated

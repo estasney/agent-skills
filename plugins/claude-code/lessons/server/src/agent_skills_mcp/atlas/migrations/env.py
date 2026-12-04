@@ -1,5 +1,3 @@
-"""Runs only from `db.upgrade`, which passes the connection of its transaction."""
-
 from alembic import context
 from sqlalchemy import Connection, text
 

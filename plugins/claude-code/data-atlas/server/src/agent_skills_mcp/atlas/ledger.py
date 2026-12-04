@@ -1,5 +1,3 @@
-"""Task ledger. Pure builders. LedgerTransaction runs them."""
-
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta

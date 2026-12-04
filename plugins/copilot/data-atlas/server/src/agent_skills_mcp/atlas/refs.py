@@ -1,5 +1,3 @@
-"""Typed refs. Key is text form."""
-
 import re
 from typing import Annotated, ClassVar, Literal, Self, assert_never
 

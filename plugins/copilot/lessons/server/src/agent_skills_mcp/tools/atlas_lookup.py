@@ -1,10 +1,3 @@
-"""
-The lookup tools of an atlas. Each tool reads the atlas and returns short lines of text.
-
-An agent that reads these results pays for each token, so a result has one line per claim or row, and a
-result that is longer than its bound is cut with a line that says how to ask a narrower question.
-"""
-
 import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence

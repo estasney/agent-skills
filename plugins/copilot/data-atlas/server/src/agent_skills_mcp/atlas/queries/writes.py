@@ -1,5 +1,3 @@
-"""Claim row writes."""
-
 from datetime import UTC, datetime
 from typing import assert_never
 
@@ -31,11 +29,7 @@ def utc_text(moment: datetime) -> str:
 
 def build_document_insert(document: str, revision: str, text: str) -> Insert:
     """Known revision skipped."""
-    return (
-        sqlite_insert(orm.Document)
-        .values(document=document, revision=revision, text=text)
-        .on_conflict_do_nothing()
-    )
+    return sqlite_insert(orm.Document).values(document=document, revision=revision, text=text).on_conflict_do_nothing()
 
 
 def build_claim_insert(project: str, claim: Claim) -> Insert:

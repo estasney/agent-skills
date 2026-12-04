@@ -1,5 +1,3 @@
-"""Extractor boundary. All or nothing."""
-
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet

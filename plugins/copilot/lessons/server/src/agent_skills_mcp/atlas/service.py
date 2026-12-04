@@ -1,5 +1,3 @@
-"""Atlas I/O."""
-
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path

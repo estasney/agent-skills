@@ -1,5 +1,3 @@
-"""Atlas tables."""
-
 from collections.abc import Iterable
 
 from sqlalchemy import (

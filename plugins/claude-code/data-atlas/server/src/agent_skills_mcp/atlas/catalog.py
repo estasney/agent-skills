@@ -1,5 +1,3 @@
-"""Catalog rows become claims."""
-
 import json
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet

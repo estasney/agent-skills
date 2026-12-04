@@ -1,5 +1,3 @@
-"""Recursive walks."""
-
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass
