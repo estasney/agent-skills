@@ -19,7 +19,7 @@ class TrackedItem:
     key: str
     root: Path | None
     catalog_path: Path | None
-    patterns: tuple[str, ...]
+    patterns: tuple[str, ...] | None
     owner: str | None
 
 
@@ -34,35 +34,13 @@ class FileCount:
     characters: int
 
 
-def list_default_patterns() -> tuple[str, ...]:
-    """Files that hold logic about data."""
-    return (
-        "**/*.sql",
-        "**/*.yml",
-        "**/*.yaml",
-        "**/models.py",
-        "**/models/**/*.py",
-        "**/models/**/*.rb",
-        "**/models/**/*.ts",
-        "**/models/**/*.java",
-        "**/models/**/*.go",
-        "**/entities/**/*.java",
-        "**/entities/**/*.ts",
-        "**/migrations/**/*.py",
-        "**/db/migrate/**/*.rb",
-        "**/db/schema.rb",
-        "**/*.prisma",
-        "**/dags/**/*.py",
-        "**/jobs/**/*.py",
-        "**/pipelines/**/*.py",
-        "**/*.avsc",
-        "**/*.proto",
-        "**/*.graphql",
-        "**/*.schema.json",
-        "**/schemas/**/*.json",
-        "**/*[Gg]lossary*",
-        "**/*[Dd]ictionary*",
-    )
+@dataclass(frozen=True)
+class SuffixLayout:
+    """Files of one suffix, and the folders that hold most of them."""
+
+    suffix: str
+    files: int
+    folders: tuple[tuple[str, int], ...]
 
 
 def list_excluded_directories() -> frozenset[str]:
@@ -122,6 +100,23 @@ def walk_files(root: Path) -> Iterator[PurePosixPath]:
         yield from (PurePosixPath((directory / name).relative_to(root).as_posix()) for name in sorted(files))
 
 
+def summarize_layout(root: Path, limit: int) -> list[SuffixLayout]:
+    """The most common suffixes below the root. A file without one counts under its name. Reads no file."""
+    paths = list(walk_files(root))
+    by_suffix = Counter(path.suffix or path.name for path in paths)
+    folders = Counter((path.suffix or path.name, str(PurePosixPath(*path.parent.parts[:2]))) for path in paths)
+    return [
+        SuffixLayout(
+            suffix=suffix,
+            files=files,
+            folders=tuple(
+                Counter({folder: count for (held, folder), count in folders.items() if held == suffix}).most_common(5)
+            ),
+        )
+        for suffix, files in by_suffix.most_common(limit)
+    ]
+
+
 def split_name_words(name: str) -> list[str]:
     """Lowercase words of a name in snake, kebab or camel case."""
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
@@ -144,8 +139,8 @@ def track(
     now: AwareDatetime,
 ) -> None:
     """
-    Add or update. No patterns: the default ones. A source keeps its earlier rows file, and any item its earlier
-    owner, when none is given.
+    Add or update. Any item keeps its earlier patterns, rows file and owner when none is given. An empty pattern
+    list clears the patterns.
     """
     added = insert(orm.Tracked).values(
         project=project,
@@ -163,7 +158,7 @@ def track(
             set_={
                 "root": added.excluded.root,
                 "catalog_path": func.coalesce(added.excluded.catalog_path, orm.Tracked.catalog_path),
-                "patterns": added.excluded.patterns,
+                "patterns": func.coalesce(added.excluded.patterns, orm.Tracked.patterns),
                 "owner": func.coalesce(added.excluded.owner, orm.Tracked.owner),
                 "untracked": None,
             },
@@ -182,7 +177,7 @@ def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
             key=key,
             root=None if root is None else Path(root),
             catalog_path=None if catalog_path is None else Path(catalog_path),
-            patterns=list_default_patterns() if patterns is None else tuple(patterns),
+            patterns=tuple(patterns or ()) or None,
             owner=owner,
         )
         for key, root, catalog_path, patterns, owner in rows
