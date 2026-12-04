@@ -34,8 +34,8 @@ class ToolGroup(StrEnum):
 class AtlasSettings(Model):
     """
     How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, how long
-    the lists in the results of the build and lookup tools may be, and how long and how large the result of SQL
-    from an agent may be.
+    the lists in the results of the build and lookup tools may be, how long and how large the result of SQL
+    from an agent may be, and how long a tool waits for the search index.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -66,6 +66,11 @@ class AtlasSettings(Model):
     )
     query_time: timedelta = Field(
         default=timedelta(seconds=10), gt=timedelta(0), description="How long one SQL statement of an agent may run."
+    )
+    search_time: timedelta = Field(
+        default=timedelta(seconds=5),
+        gt=timedelta(0),
+        description="How long atlas_find, or a build tool after it records, waits for the search index of things.",
     )
 
 

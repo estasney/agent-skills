@@ -29,6 +29,7 @@ from agent_skills_mcp.atlas.queries.concepts import (
     relationships_between_select,
 )
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
+from agent_skills_mcp.atlas.queries.search import mentioned_keys_select
 from agent_skills_mcp.atlas.queries.writes import (
     build_claim_insert,
     build_document_insert,
@@ -203,14 +204,20 @@ def about_of(connection: Connection, document: str, revision: str) -> str:
     ).scalar_one()
 
 
-def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> None:
+def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> list[str]:
+    """Ids of the claims that the database did not hold."""
+    added: list[str] = []
     for claim in claims:
         if connection.execute(build_claim_insert(project, claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
             refresh_state(connection, claim.id)
+            added.append(claim.id)
+    return added
 
 
-def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) -> None:
+def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) -> list[str]:
+    """Ids of the judged claims."""
+    judged: list[str] = []
     for verdict in verdicts:
         connection.execute(
             insert(orm.Verdict).values(
@@ -223,10 +230,12 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
             )
         )
         refresh_state(connection, verdict.claim)
+        judged.append(verdict.claim)
+    return judged
 
 
-def add_readings(connection: Connection, project: str, readings: Iterable[Reading]) -> None:
-    """Recompute states of read documents."""
+def add_readings(connection: Connection, project: str, readings: Iterable[Reading]) -> list[str]:
+    """Recompute states of read documents. Ids of their claims."""
     documents: set[str] = set()
     for reading in readings:
         reading_id = connection.execute(
@@ -243,9 +252,12 @@ def add_readings(connection: Connection, project: str, readings: Iterable[Readin
         if reading.kept:
             connection.execute(insert(orm.Kept), [{"reading": reading_id, "claim": claim} for claim in reading.kept])
         documents.add(reading.document)
+    refreshed: list[str] = []
     for document in sorted(documents):
         for claim_id in connection.scalars(select(orm.Claim.id).where(orm.Claim.document == document)).all():
             refresh_state(connection, claim_id)
+            refreshed.append(claim_id)
+    return refreshed
 
 
 def add_records(
@@ -254,11 +266,14 @@ def add_records(
     claims: Iterable[Claim] = (),
     verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
-) -> None:
-    """Claims first."""
-    add_claims(connection, project, claims)
-    add_verdicts(connection, verdicts)
-    add_readings(connection, project, readings)
+) -> frozenset[str]:
+    """Claims first. Returns the keys that the new claims, the judged claims and the claims of read documents mention."""
+    touched = [
+        *add_claims(connection, project, claims),
+        *add_verdicts(connection, verdicts),
+        *add_readings(connection, project, readings),
+    ]
+    return frozenset(connection.scalars(mentioned_keys_select(touched)))
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:

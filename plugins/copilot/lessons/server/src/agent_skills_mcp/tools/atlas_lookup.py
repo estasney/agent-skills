@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -21,7 +22,6 @@ from agent_skills_mcp.atlas.index import (
     deciding_people,
     downstream_of,
     field_data_types,
-    find_things,
     index_tables,
     meaning_gaps,
     query_read_only,
@@ -43,6 +43,15 @@ from agent_skills_mcp.atlas.refs import (
     key_of,
 )
 from agent_skills_mcp.atlas.render import bracketed, cite, describe, labelled, one_line, query_lines, schema_lines
+from agent_skills_mcp.atlas.search import (
+    FoundKeys,
+    ThingIndex,
+    ThingKind,
+    find_keys,
+    find_order,
+    reason,
+    statements_about,
+)
 from agent_skills_mcp.atlas.statements import (
     Access,
     AccessMode,
@@ -65,7 +74,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleStatus,
     declared_by,
 )
-from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetWriterDep
+from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
@@ -655,27 +664,66 @@ def atlas_locate(
     return ToolResult(content=project.id)
 
 
+def find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
+    """`key | reason` per key, at most `limit`, then a note if the list was cut or search by meaning was not available."""
+    ordered = find_order(found)
+    shown = ordered[:limit]
+    about = statements_about(index, [key for key, _ in shown])
+    return [
+        *plain(f"{key} | {reason(key, about.get(key, ()), text, by_meaning=by_meaning)}" for key, by_meaning in shown),
+        *plain(
+            [f"({len(ordered) - limit} more keys cut. Give more words, or a kind.)"] if len(ordered) > limit else []
+        ),
+    ]
+
+
 @plain_tool
-def atlas_find(
+async def atlas_find(
     text: Annotated[
         str,
         Field(
             min_length=1,
-            description="Part of a name. Letter case is ignored, and a space, '_' and '-' match each other.",
+            description="Words or a phrase from the question, such as a name or what the data means: "
+            "'customer email' or 'customers who left'. Letter case is ignored, and a space, '_' and '-' match each "
+            "other.",
         ),
     ],
+    kind: Annotated[ThingKind | None, Field(description="Only things of this kind.")] = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
-    """Find the keys of things whose own name, or a name that a claim gives them, holds the text. Returns one key per line."""
+    """
+    Find the keys of things for words of a question. First the things whose own name, a name that a claim gives
+    them, or a description holds the whole text, then the things that match by meaning, concepts first. Returns
+    one line per key, `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)` or the start of a
+    description. A match by meaning is a candidate: check it with atlas_concept or atlas_about.
+    """
+    if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
+        return refusal
+    kinds = [] if kind is None else [kind]
+    found = await find_keys(reader, index, text, kinds, settings.atlas.listed_matches)
 
-    def read(index: Connection) -> ToolResult:
-        keys = find_things(index, text)
-        if not keys:
-            return ToolResult(content=f"No thing has a name that holds {text!r}. Try a shorter part or another name.")
-        return answer(index, bounded(plain(keys), settings.atlas.listed_matches, "Give a longer part of the name."))
+    def read() -> list[Line]:
+        with reader.begin() as connection:
+            return find_lines(connection, found, text, settings.atlas.listed_matches)
 
-    return look_up(reader, read)
+    lines = await asyncio.to_thread(read)
+    unavailable = plain(
+        []
+        if found.available
+        else ["Search by meaning was not available: only names and descriptions that hold the text were searched."]
+    )
+    if not lines:
+        return ToolResult(
+            content="\n".join(
+                [
+                    f"No thing has a name that holds {text!r}. Try a shorter part or another name.",
+                    *(line.text for line in unavailable),
+                ]
+            )
+        )
+    return ToolResult(content=rendered([*lines, *unavailable], {}))
 
 
 @plain_tool

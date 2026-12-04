@@ -546,17 +546,19 @@ def test_about_a_process_shows_its_gap(call_tool: ToolCaller, atlas: Path) -> No
 
 def test_find_gives_one_key_per_line(call_tool: ToolCaller, atlas: Path) -> None:
     """
-    Arrange: a warehouse column and a reporting column whose names hold one word.
+    Arrange: a warehouse column and a reporting column whose names hold one word, and no search by meaning.
     Act: find things by the word.
-    Assert: both keys are listed, one per line.
+    Assert: both keys are listed, one per line with the reason, then a line that says search by meaning was not
+    available.
     """
     text = call_tool("atlas_find", {"text": "REGION"})
 
-    assert text.splitlines() == [
-        "dataset:bi/marts/customer_regions",
-        "field:bi/marts/customer_regions/region_code",
-        "field:dw/sales/customers/region",
+    assert text.splitlines()[:-1] == [
+        "dataset:bi/marts/customer_regions | name",
+        "field:bi/marts/customer_regions/region_code | name",
+        "field:dw/sales/customers/region | name",
     ]
+    assert text.splitlines()[-1].startswith("Search by meaning was not available")
 
 
 @pytest.mark.parametrize("tool", ["atlas_about", "atlas_upstream", "atlas_downstream", "atlas_rules", "atlas_concept"])
@@ -772,7 +774,7 @@ def test_find_matches_a_description(call_tool: ToolCaller, atlas: Path) -> None:
     """
     text = call_tool("atlas_find", {"text": "sales AREA"})
 
-    assert text.splitlines() == ["field:dw/sales/customers/region"]
+    assert text.splitlines()[:-1] == ["field:dw/sales/customers/region | Two-letter sales area."]
 
 
 @pytest.mark.parametrize(
@@ -1048,7 +1050,7 @@ def test_find_counts_a_space_an_underscore_and_a_hyphen_as_one(
     """
     found = call_tool("atlas_find", {"text": text})
 
-    assert found.splitlines() == expected
+    assert [line.split(" | ")[0] for line in found.splitlines()[:-1]] == expected
 
 
 def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCaller, tmp_path: Path) -> None:

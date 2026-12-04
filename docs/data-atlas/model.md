@@ -208,6 +208,7 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `query_rows` | The most rows of one SQL statement from an agent. |
 | `query_line_width` | The most characters of one row of an agent's SQL result before the row is cut. |
 | `query_time` | The longest run of one SQL statement from an agent. |
+| `search_time` | The longest wait for the search index, in `atlas_find` or after a build tool. |
 
 ## 11. Boundaries
 Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. All problems come back in one pass.
@@ -305,7 +306,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_claim_task` | extractor, verifier | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
-| `atlas_find` | lookup skill, build skill, subagents | Keys of things whose name, a given name or a description holds the text. Letter case is ignored, and a space, `_` and `-` match each other. |
+| `atlas_find` | lookup skill, build skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
 | `atlas_about` | lookup skill, build skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
 | `atlas_upstream` | lookup skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | lookup skill | Derivations in force away from the thing, by step, and the gaps. |
@@ -333,6 +334,27 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 3. Only claims in force are shown. The last line counts the rejected claims about the concept.
 4. Parts 5 and 6 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
 5. One reader transaction.
+
+### 14.2 Search by meaning
+1. The index is one vexicon space, `atlas-things`. It holds one entry per declared thing. The database is the record. The index is a cache of it.
+2. The id of an entry is `t-` and 16 hexadecimal digits of a SHA-256 hash of the key. Its metadata: `key`, `kind`, and `system` where the key has one.
+3. One pure function writes the text of an entry from claims in force only: the kind, the words of the names of the key, split at `_`, `-`, `/` and camel case, each name (SKOS altLabel), each description, a concept's definition and formula expressions, a rule's description and expression, a field's data type, and the concepts it stores, a field with their definitions. A rejected or stale claim adds nothing.
+4. The atlas code knows only the port `ThingSearch`: `replace`, `remove`, `clear`, `search`, and a stamp to read and write. The adapter starts the pinned vexicon process with `uvx` on its first call, with the same command as the vexicon proxy, and calls its tools as an MCP client: `create_space`, `describe_space`, `update_space`, `delete_space`, `download_embedding_model`, `add_entries`, `delete_entries` and `search`. Tests use an adapter in memory.
+5. The adapter exists when the user settings allow vexicon and the server pins a release. The `atlas` tool group does not serve the `vexicon_` tools.
+6. The stamp is in the space metadata: the counts of claims, verdicts and readings, and the newest recorded time.
+7. Sync. A build tool keeps the stamp before its first record and the keys that its claims, verdicts and readings mention. After the transaction commits, the index deletes and adds the entries of those keys and of the datasets and fields that store a concept among them. A thing that is no longer declared loses its entry. If the stamp of the index is not the stamp before, the index is rebuilt whole.
+8. A lookup whose index has no space, no stamp or another stamp than the database rebuilds it whole first.
+9. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
+10. `atlas_find(text, kind)` lists the things whose own name, a given name or a description holds the whole text, in key order, as section 14 used to. Then the things by meaning, concepts first, in rank order otherwise. The queries are the whole text and each distinct word of 3 or more letters, so the index fuses a vector and a keyword rank for each. No key twice, at most `listed_matches`.
+11. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
+12. Without an index, or when it fails or does not answer in time, the result is the substring matches and a last line that says search by meaning was not available.
+13. A match by meaning is a candidate. An answer rests only on claims.
+
+### 14.3 Question set
+`atlas/evaluate.py` compares the substring search with `atlas_find`. In `catalog/server`:
+1. `uv run python -m agent_skills_mcp.atlas.evaluate candidates` prints each claim in force with a known answer as one JSON line: claim id, statement kind, statement, expected key. Meaning: the asset. Formula: the concept. Required rule scope: the rule. Relationship: the left dataset. Derivation: the target.
+2. A person or an agent writes questions about the concepts, as JSON Lines of `question`, `expected` and `kind`.
+3. `uv run python -m agent_skills_mcp.atlas.evaluate score <questions.jsonl>` refuses the file if a question holds a word of 3 or more letters of its expected key or of a name of that thing. Otherwise it prints the share of questions with the expected key in the top 5 of each search, overall and per statement kind.
 
 ## 15. How each question is answered
 
@@ -369,6 +391,9 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 20. A glossary formula that names no field cannot be stated. A formula needs fields as its inputs.
 21. The model cannot hold these kinds of knowledge yet: the definition of a view or routine as a statement (it is kept only as a document), owners, schedules and the order in which processes run, value domains and units of measure, data volume and quality, and access rights. Knowledge that fits no statement type is not stored.
 22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
+23. The first search by meaning downloads vexicon, its dependencies and an embedding model. Until the index is built, `atlas_find` answers without it.
+24. The vexicon proxy of another plugin and the adapter run two vexicon processes on one data directory.
+25. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face cache directory does not exist. The index then stays empty, and `atlas_find` answers without it.
 
 ## 17. Concepts and modules
 
@@ -394,4 +419,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | Text lines of results and renderings | `atlas/render.py` |
 | Projects | `atlas/projects.py` |
 | Build operations of one project | `atlas/service.py` |
+| Search index of things: entries, stamp, port, sync, `atlas_find` order and reasons | `atlas/search.py`, `atlas/queries/search.py` |
+| Vexicon adapter of the search index | `vexicon_search.py` |
+| Question set | `atlas/evaluate.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py` |
