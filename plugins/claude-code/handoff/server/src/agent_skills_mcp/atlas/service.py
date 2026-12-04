@@ -1,11 +1,13 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from enum import StrEnum
+from pathlib import Path, PurePosixPath
 from typing import assert_never
 
 from pydantic import AwareDatetime
 from sqlalchemy import Connection, Engine
 
+from agent_skills_mcp.atlas.base import parse_bare_name
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.catalog import (
     Imported,
@@ -90,7 +92,7 @@ from agent_skills_mcp.atlas.review import (
     record_verdicts,
 )
 from agent_skills_mcp.atlas.search import Stamp, read_database_stamp
-from agent_skills_mcp.atlas.statements import RuleScope
+from agent_skills_mcp.atlas.statements import CodebaseDeclaration, RuleScope, SystemDeclaration
 from agent_skills_mcp.atlas.submission import (
     Finding,
     Grounding,
@@ -99,7 +101,23 @@ from agent_skills_mcp.atlas.submission import (
     dataset_flows,
     rule_comparison_datasets,
 )
-from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision
+from agent_skills_mcp.atlas.tracking import (
+    FileCount,
+    TrackedItem,
+    count_field_words,
+    is_excluded,
+    is_glossary_like,
+    list_document_folders,
+    list_glossary_documents,
+    name_directory,
+    read_concepts,
+    read_tracked,
+    track,
+    untrack,
+    walk_files,
+)
+from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision, numbered_lines
+from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
 
 
@@ -197,6 +215,50 @@ class JudgmentsRecorded:
     verdicts: int
 
 
+class TrackState(StrEnum):
+    """From the database alone."""
+
+    tracked = "tracked"
+    building = "building"
+    built = "built"
+
+
+@dataclass(frozen=True)
+class TrackedThing:
+    item: TrackedItem
+    state: TrackState
+
+
+@dataclass(frozen=True)
+class TrackedList:
+    things: tuple[TrackedThing, ...]
+    concepts: tuple[tuple[str, str], ...]
+    claims: dict[State, int]
+
+
+@dataclass(frozen=True)
+class RepoEstimate:
+    key: str
+    files: FileCount
+
+
+@dataclass(frozen=True)
+class MissingRowsFile:
+    path: Path
+
+
+@dataclass(frozen=True)
+class TrackedRead:
+    key: str
+    outcome: SourcesAdded | CatalogImported | MissingRowsFile | Refused
+
+
+@dataclass(frozen=True)
+class ConceptCandidates:
+    files: tuple[str, ...]
+    words: tuple[tuple[str, int], ...]
+
+
 def text_of_file(path: Path) -> str | None:
     """None if not UTF-8."""
     data = path.read_bytes()
@@ -208,11 +270,37 @@ def text_of_file(path: Path) -> str | None:
         return None
 
 
-def files_below(root: Path, pattern: str) -> list[Path]:
-    """Follows symlinks."""
+def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Path]:
+    """Follows symlinks. `excluding`: none in an excluded directory."""
     resolved_root = root.resolve()
     return sorted(
-        path for path in root.glob(pattern) if path.is_file() and path.resolve().is_relative_to(resolved_root)
+        path
+        for path in root.glob(pattern)
+        if path.is_file()
+        and path.resolve().is_relative_to(resolved_root)
+        and not (excluding and is_excluded(PurePosixPath(path.relative_to(root).as_posix())))
+    )
+
+
+def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mapping[str, str]) -> FileCount:
+    """New, changed and unchanged files, and the size of the new and changed."""
+    paths = {path for pattern in patterns for path in files_below(root, pattern, excluding=True)}
+    texts = {
+        f"{home_key}/{path.relative_to(root).as_posix()}": text
+        for path in sorted(paths)
+        if (text := text_of_file(path)) is not None
+    }
+    new = [text for document, text in texts.items() if document not in seen]
+    changed = [
+        text for document, text in texts.items() if document in seen and seen[document] != document_revision(text)
+    ]
+    to_read = [*new, *changed]
+    return FileCount(
+        new=len(new),
+        changed=len(changed),
+        unchanged=len(texts) - len(to_read),
+        lines=sum(len(numbered_lines(text)) for text in to_read),
+        characters=sum(len(text) for text in to_read),
     )
 
 
@@ -355,22 +443,166 @@ class AtlasService:
         return readings
 
     def declare(
-        self, statements: Sequence[ControlledStatement], report: Report, producer: Agent, now: AwareDatetime
+        self, statements: Sequence[ControlledStatement], report: Report, producer: Agent | Person, now: AwareDatetime
     ) -> Accepted | Refused:
         with self.writer.begin() as connection:
-            taken = codebases_of_others(connection, self.project)
-            claimed = [key for key in declared_codebases(statements) if key in taken]
-            if claimed:
-                return Refused(tuple(f"{key} belongs to another project" for key in claimed))
-            result = accept_declarations(statements, report, declared_keys(connection), producer, now)
-            match result:
-                case Accepted(claims=claims):
-                    self.add(connection, claims=claims)
-                case Refused():
-                    pass
-                case _:
-                    assert_never(result)
+            return self.declare_in(connection, statements, report, producer, now)
+
+    def declare_in(
+        self,
+        connection: Connection,
+        statements: Sequence[ControlledStatement],
+        report: Report,
+        producer: Agent | Person,
+        now: AwareDatetime,
+    ) -> Accepted | Refused:
+        taken = codebases_of_others(connection, self.project)
+        claimed = [key for key in declared_codebases(statements) if key in taken]
+        if claimed:
+            return Refused(tuple(f"{key} belongs to another project" for key in claimed))
+        result = accept_declarations(statements, report, declared_keys(connection), producer, now)
+        match result:
+            case Accepted(claims=claims):
+                self.add(connection, claims=claims)
+            case Refused():
+                pass
+            case _:
+                assert_never(result)
         return result
+
+    def track_repo(
+        self, root: Path, name: str | None, patterns: Sequence[str] | None, person: Person, now: AwareDatetime
+    ) -> CodebaseRef | Refused:
+        """Declare and track a codebase. Reads no file below the root."""
+        if not root.is_dir():
+            return Refused((f"{root} is not a directory",))
+        try:
+            bare = name_directory(root) if name is None else parse_bare_name(parse_slug(name))
+        except ValueError:
+            return Refused((f"{root} gives no name: pass one",))
+        codebase = CodebaseRef(kind="codebase", codebase=bare)
+        key = key_of(codebase)
+        report = Report(kind="report", origin=person.name, content=f"Track the repository at {root} as {key}.")
+        with self.writer.begin() as connection:
+            match self.declare_in(
+                connection, [CodebaseDeclaration(kind="codebase", ref=codebase)], report, person, now
+            ):
+                case Refused() as refused:
+                    return refused
+                case Accepted():
+                    track(connection, self.project, key, root, None, patterns, now)
+                case _ as unreachable:
+                    assert_never(unreachable)
+        return codebase
+
+    def track_source(
+        self, name: str, catalog_path: Path | None, person: Person, now: AwareDatetime
+    ) -> SystemRef | Refused:
+        """Declare and track a system. Reads no file."""
+        try:
+            system = SystemRef(kind="system", system=parse_bare_name(parse_slug(name)))
+        except ValueError:
+            return Refused((f"{name} holds no letter or digit",))
+        key = key_of(system)
+        report = Report(kind="report", origin=person.name, content=f"Track the source {key}.")
+        with self.writer.begin() as connection:
+            match self.declare_in(connection, [SystemDeclaration(kind="system", ref=system)], report, person, now):
+                case Refused() as refused:
+                    return refused
+                case Accepted():
+                    track(connection, self.project, key, None, catalog_path, None, now)
+                case _ as unreachable:
+                    assert_never(unreachable)
+        return system
+
+    def untrack(self, key: str, now: AwareDatetime) -> bool:
+        with self.writer.begin() as connection:
+            return untrack(connection, self.project, key, now)
+
+    def list_tracked(self) -> TrackedList:
+        """From the database alone."""
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+
+            def state_of(item: TrackedItem) -> TrackState:
+                folders = list_document_folders(item.key)
+                if tasks.has_open_tasks_below(folders):
+                    return TrackState.building
+                if any(documents_below(connection, folder) for folder in folders):
+                    return TrackState.built
+                return TrackState.tracked
+
+            return TrackedList(
+                things=tuple(TrackedThing(item, state_of(item)) for item in read_tracked(connection, self.project)),
+                concepts=tuple(read_concepts(connection)),
+                claims=claim_counts(connection),
+            )
+
+    def select_tracked(self, keys: Sequence[str] | None) -> list[TrackedItem] | Refused:
+        """All tracked, or the given keys."""
+        with self.writer.begin() as connection:
+            tracked = read_tracked(connection, self.project)
+        if keys is None:
+            return tracked
+        unknown = sorted(set(keys) - {item.key for item in tracked})
+        if unknown:
+            return Refused(tuple(f"{key} is not tracked" for key in unknown))
+        return [item for item in tracked if item.key in keys]
+
+    def estimate(self, items: Sequence[TrackedItem]) -> list[RepoEstimate]:
+        """Reads files, writes nothing."""
+        estimates: list[RepoEstimate] = []
+        for item in items:
+            if item.root is None:
+                continue
+            with self.writer.begin() as connection:
+                seen = {found.document: found.revision for found in documents_below(connection, item.key)}
+            estimates.append(RepoEstimate(item.key, count_files(item.root, item.patterns, item.key, seen)))
+        return estimates
+
+    def read_tracked(self, items: Sequence[TrackedItem], now: AwareDatetime) -> list[TrackedRead]:
+        """Add the sources of each repo, import the rows file of each source that has one."""
+        done: list[TrackedRead] = []
+        for item in items:
+            match item:
+                case TrackedItem(root=Path() as root):
+                    home = CodebaseRef(kind="codebase", codebase=parse_bare_name(item.key.removeprefix("codebase:")))
+                    done.append(TrackedRead(item.key, self.add_sources(home, root, item.patterns, now, excluding=True)))
+                case TrackedItem(catalog_path=Path() as rows_file):
+                    try:
+                        content = rows_file.read_bytes().decode("utf-8")
+                    except (OSError, UnicodeDecodeError):
+                        done.append(TrackedRead(item.key, MissingRowsFile(rows_file)))
+                        continue
+                    outcome = self.import_catalog(content, now)
+                    match outcome:
+                        case CatalogImported():
+                            rows_file.unlink(missing_ok=True)
+                        case Refused():
+                            pass
+                        case _:
+                            assert_never(outcome)
+                    done.append(TrackedRead(item.key, outcome))
+                case TrackedItem():
+                    pass
+        return done
+
+    def find_concept_candidates(self, limit: int) -> ConceptCandidates:
+        """Glossary-like files and common field words. Writes nothing."""
+        with self.writer.begin() as connection:
+            documents = list_glossary_documents(connection)
+            tracked = read_tracked(connection, self.project)
+            words = count_field_words(connection, limit)
+        files = [
+            str(item.root / relative)
+            for item in tracked
+            if item.root is not None and item.root.is_dir()
+            for relative in walk_files(item.root)
+            if is_glossary_like(relative.name)
+        ]
+        walked = tuple(f"{item.key}/" for item in tracked if item.root is not None)
+        held = [document for document in documents if not document.startswith(walked)]
+        return ConceptCandidates(files=tuple(dict.fromkeys((*files, *held))), words=tuple(words))
 
     def import_catalog(self, content: str, now: AwareDatetime) -> CatalogImported | Refused:
         """Import catalog rows."""
@@ -416,9 +648,15 @@ class AtlasService:
         return CatalogImported(claims=len(new_claims), definitions=len(imported.definitions), gone=gone_count(readings))
 
     def add_sources(
-        self, home: SystemRef | CodebaseRef, root: Path, patterns: Sequence[str], now: AwareDatetime
+        self,
+        home: SystemRef | CodebaseRef,
+        root: Path,
+        patterns: Sequence[str],
+        now: AwareDatetime,
+        *,
+        excluding: bool = False,
     ) -> SourcesAdded | Refused:
-        """Read files matching patterns."""
+        """Read files matching patterns. `excluding`: skip excluded directories."""
         if not root.is_dir():
             return Refused((f"{root} is not a directory",))
         home_key = key_of(home)
@@ -427,7 +665,7 @@ class AtlasService:
         not_text: set[Path] = set()
         for pattern in patterns:
             found[pattern] = []
-            for path in files_below(root, pattern):
+            for path in files_below(root, pattern, excluding=excluding):
                 document = f"{home_key}/{path.relative_to(root).as_posix()}"
                 text = text_of_file(path)
                 if text is None:

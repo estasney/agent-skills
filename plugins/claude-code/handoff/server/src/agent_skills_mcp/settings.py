@@ -54,6 +54,9 @@ class AtlasSettings(Model):
     )
     listed_steps: PositiveInt = Field(default=40, description="The most derivation lines that a trace lists.")
     listed_gaps: PositiveInt = Field(default=20, description="The most gap lines that a trace lists.")
+    listed_words: PositiveInt = Field(
+        default=50, description="The most words of field names that atlas_concept_candidates lists."
+    )
     query_rows: PositiveInt = Field(default=50, description="The most rows of one SQL statement of an agent.")
     query_line_width: PositiveInt = Field(
         default=300, description="The most characters of one row of an agent's SQL result before the row is cut."

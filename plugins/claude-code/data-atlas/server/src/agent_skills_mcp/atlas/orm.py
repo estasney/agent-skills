@@ -417,6 +417,23 @@ class SourceMatch(Base):
     document: Mapped[str] = mapped_column(Text, primary_key=True)
 
 
+class Tracked(Base):
+    __tablename__ = "tracked"
+    __table_args__ = ({"comment": "A repository or system that the owner asked the atlas to track."},)
+
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name> or system:<name>.")
+    root: Mapped[str | None] = mapped_column(Text, comment="Absolute path of the directory of a codebase.")
+    catalog_path: Mapped[str | None] = mapped_column(
+        Text, comment="Absolute path of the catalog rows file of a system, imported at build time."
+    )
+    patterns: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), comment="Glob patterns of the files of a codebase, relative to its root."
+    )
+    added: Mapped[str] = mapped_column(Text)
+    untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
+
+
 def readable_tables() -> list[Table]:
     """FK order."""
     readable = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Readable)}

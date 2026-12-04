@@ -571,6 +571,11 @@ class LedgerTransaction:
         """Pending, claimed or judging."""
         return bool(self.connection.scalar(select(select(orm.Task.id).where(open_state()).exists())))
 
+    def has_open_tasks_below(self, folders: Sequence[str]) -> bool:
+        """Open tasks on documents in the folders."""
+        below = or_(*(func.substr(orm.Task.document, 1, len(folder) + 1) == f"{folder}/" for folder in folders))
+        return bool(self.connection.scalar(select(select(orm.Task.id).where(open_state(), below).exists())))
+
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))
 

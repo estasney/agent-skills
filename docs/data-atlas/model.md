@@ -128,11 +128,28 @@ One database holds the atlas of every project. Systems and datasets are shared b
 6. A rows file is a staging file. `atlas_import_catalog` deletes it after the import commits.
 7. One line splitter is used everywhere. It splits only at line feeds and removes the carriage return of a CRLF ending.
 
+### 8.1 Tracked things
+1. The owner tracks repositories and sources. Tracking writes a declaration and a row of the `tracked` table in one transaction. It reads no file and starts no build.
+2. A row has the project, the key (`codebase:<name>` or `system:<name>`), the root directory of a codebase, the optional rows file of a system, the patterns of a codebase as JSON, the time added and the time untracked (null while tracked).
+3. `atlas_track_repo` takes an absolute directory path, an optional name, optional patterns and the person. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
+4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The origin and the producer are the person.
+5. No patterns: the default patterns. One function lists them: SQL, YAML, ORM models, migrations, job and pipeline code, schema definitions, glossaries and data dictionaries. The row stores null, so a later default applies.
+6. Files in an excluded directory are never counted or read for a tracked repo. One function lists the names: tests, fixtures, vendored and generated code, `node_modules`, virtual environments, build output. Each directory whose name starts with `.` is excluded too.
+7. Tracking a tracked repo again updates its root and patterns. Tracking an untracked thing again tracks it again.
+8. `atlas_track_source` takes a name, an optional rows file path and the person. Tracking it again without a path keeps the earlier path.
+9. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
+10. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
+11. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
+12. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files, and the lines and characters of the new and changed ones. Tokens: characters divided by 4, once for the extract pass and once for the review pass. No price.
+13. `atlas_read_tracked` is the first step of a build. For each tracked repo it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure.
+14. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
+
 ## 9. Database
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
     1. The records: `project`, `document`, `claim`, `reading`, `kept` and `verdict`.
     2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records.
     3. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
+    4. The tracking: the table `tracked` (section 8.1). No record points at it.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
@@ -209,6 +226,7 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `listed_assets` | The most datasets and fields that store the concept in an `atlas_concept` result. |
 | `listed_steps` | The most derivation lines in a trace. |
 | `listed_gaps` | The most gap lines in a trace. |
+| `listed_words` | The most words of field names in an `atlas_concept_candidates` result. |
 | `query_rows` | The most rows of one SQL statement from an agent. |
 | `query_line_width` | The most characters of one row of an agent's SQL result before the row is cut. |
 | `query_time` | The longest run of one SQL statement from an agent. |
@@ -303,6 +321,13 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 
 | Tool | Caller | Purpose |
 |---|---|---|
+| `atlas_track_repo` | build skill | Declare and track a codebase by its directory (section 8.1). Reads no file. |
+| `atlas_track_source` | build skill | Declare and track a system, with an optional rows file. Reads no file. |
+| `atlas_tracked` | build skill | Tracked things with path and state, declared concepts with definitions, claim counts by state. |
+| `atlas_untrack` | build skill | Stop tracking a thing. Its claims, documents and tasks stay. |
+| `atlas_estimate` | build skill | Files, lines and rough tokens that a build of the tracked repos reads. No model. Writes nothing. |
+| `atlas_read_tracked` | build skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
+| `atlas_concept_candidates` | build skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | build skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
 | `atlas_declare` | build skill | Record systems, codebases, concepts and other controlled statements that a person made. |
 | `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, delete the rows file. |
@@ -405,6 +430,10 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 24. The vexicon proxy of another plugin and the adapter run two vexicon processes on one data directory.
 25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
 26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face hub cache directory does not exist. The server creates it before it starts vexicon, resolved as Hugging Face resolves it: `HF_HUB_CACHE`, else `HF_HOME/hub`, else `XDG_CACHE_HOME/huggingface/hub`, else `.cache/huggingface/hub` in the home directory. If it cannot create it, the index stays empty, and `atlas_find` answers without it.
+27. Excluded directories are skipped after the glob. The glob of a pattern with `**` still walks them, so a large `node_modules` makes `atlas_estimate` and `atlas_read_tracked` slow, not costly.
+28. The token estimate counts only the text of files. Prompts, tool definitions, tool results, planning and retries add to it. The definitions of a catalog import are not counted.
+29. `atlas_read_tracked` deletes an imported rows file, as `atlas_import_catalog` does. The next build needs a new export at the same path.
+30. The state in `atlas_tracked` comes from documents and tasks. A repo whose files changed on disk still shows `built` until a build reads them. `atlas_estimate` shows the change.
 
 ## 17. Concepts and modules
 
@@ -430,7 +459,8 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | Text lines of results and renderings | `atlas/render.py` |
 | Projects | `atlas/projects.py` |
 | Build operations of one project | `atlas/service.py` |
+| Tracked things, default patterns, excluded directories | `atlas/tracking.py` |
 | Search index of things: entries, stamp, port, sync, `atlas_find` order and reasons | `atlas/search.py`, `atlas/queries/search.py` |
 | Vexicon adapter of the search index | `vexicon_search.py` |
 | Question set | `atlas/evaluate.py` |
-| Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py` |
+| Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py` |
