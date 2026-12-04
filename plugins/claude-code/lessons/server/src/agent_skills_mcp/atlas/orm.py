@@ -430,6 +430,9 @@ class Tracked(Base):
     patterns: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Glob patterns of the files of a codebase, relative to its root."
     )
+    owner: Mapped[str | None] = mapped_column(
+        Text, comment="Who is responsible for it: a person, a team or any text. Null when not given."
+    )
     added: Mapped[str] = mapped_column(Text)
     untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
 

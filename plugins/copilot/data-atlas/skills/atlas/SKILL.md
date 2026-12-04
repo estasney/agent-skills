@@ -19,14 +19,15 @@ The text the user wrote with the request, if any.
 4. An unclear ask: ask one short question. Never guess a build.
 5. Never ask the owner to run a command, edit a file or restart.
 6. Build tools take `project`: call `atlas_locate` once with your working directory's absolute path. Never ask for the id.
+7. Never ask who is responsible for a repo or source. Pass `owner`, free text, only when they say it.
 
 ## Routing
 
 | The owner asks | Action |
 |---|---|
-| Add a repo ("add my billing repo") | Resolve the path (Repos), then `atlas_track_repo` with `path`. Pass `name` only if the owner gives one, `patterns` only if they name files. |
-| Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the owner gives a catalog rows file. |
-| Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the owner's words, `origin` `owner`, `agent` Copilot, `model` your model name. |
+| Add a repo ("add my billing repo") | Resolve the path (Repos), then `atlas_track_repo` with `path`. Pass `name` only if the owner gives one, `patterns` only if they name files, `owner` only if they say who is responsible ("add billing repo, owner payments team"). |
+| Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the owner gives a catalog rows file, `owner` only if they say who is responsible. |
+| Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the owner's words, `origin` `user`, `agent` Copilot, `model` your model name. |
 | A name the owner uses for a tracked thing | `atlas_declare` with a name statement. |
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims stay. |

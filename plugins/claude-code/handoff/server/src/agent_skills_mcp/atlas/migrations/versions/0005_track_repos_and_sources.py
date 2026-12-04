@@ -35,6 +35,12 @@ def upgrade() -> None:
             nullable=True,
             comment="Glob patterns of the files of a codebase, relative to its root.",
         ),
+        sa.Column(
+            "owner",
+            sa.Text(),
+            nullable=True,
+            comment="Who is responsible for it: a person, a team or any text. Null when not given.",
+        ),
         sa.Column("added", sa.Text(), nullable=False),
         sa.Column("untracked", sa.Text(), nullable=True, comment="Null while tracked."),
         sa.ForeignKeyConstraint(["project"], ["project.id"], name=op.f("fk_tracked_project_project")),

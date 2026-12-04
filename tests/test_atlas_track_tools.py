@@ -61,10 +61,21 @@ def read_documents(data_dir: Path) -> list[tuple[str, str]]:
 
 
 def read_script_claims(data_dir: Path) -> list[str]:
+    """Claims of scripts other than track."""
     with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
         return list(
-            connection.scalars(select(orm.Claim.id).where(orm.Claim.producer_kind == "script").order_by(orm.Claim.id))
+            connection.scalars(
+                select(orm.Claim.id)
+                .where(orm.Claim.producer_kind == "script", orm.Claim.producer_name != "track")
+                .order_by(orm.Claim.id)
+            )
         )
+
+
+def read_producers(data_dir: Path) -> list[tuple[str, str]]:
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        rows = connection.execute(select(orm.Claim.producer_kind, orm.Claim.producer_name).order_by(orm.Claim.id))
+        return [(kind, name) for kind, name in rows]
 
 
 def shop_rows() -> str:
@@ -94,6 +105,61 @@ def test_track_repo_reads_no_file(tmp_path: Path, call_tool: ToolCaller) -> None
     assert listed.splitlines()[0] == f"codebase:billing-api {root} tracked"
     assert "unverified 1" in listed
     assert read_documents(tmp_path) == []
+    assert read_producers(tmp_path) == [("script", "track")]
+
+
+def test_tracking_claim_is_unverified_by_script_track(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked source.
+    Act: look it up.
+    Assert: its declaration is unverified by the script track.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+
+    about = call_tool("atlas_about", {"key": "system:shop"})
+
+    assert "unverified by script track" in about
+
+
+def test_owner_is_stored_kept_and_replaced(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository and a source.
+    Act: track the repo with a padded owner and the source without one; track the repo again without an owner,
+    then again with another owner; list after each step.
+    Assert: the stripped owner is listed, the source line shows none, a re-track without owner keeps it, and one
+    with owner replaces it.
+    """
+    root = write_files(tmp_path / "billing", {"a.sql": "select 1\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    def lines() -> list[str]:
+        return call_tool("atlas_tracked", base).splitlines()[:2]
+
+    call_tool("atlas_track_repo", {**base, "path": str(root), "owner": "  payments team "})
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+    stored = lines()
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+    kept = lines()
+    call_tool("atlas_track_repo", {**base, "path": str(root), "owner": "jane@example.com"})
+    replaced = lines()
+
+    assert stored == [f"codebase:billing {root} tracked, owner payments team", "system:shop tracked"]
+    assert kept == stored
+    assert replaced == [f"codebase:billing {root} tracked, owner jane@example.com", "system:shop tracked"]
+
+
+def test_empty_owner_is_none(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a source.
+    Act: track it with a blank owner.
+    Assert: its line shows no owner.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    call_tool("atlas_track_source", {**base, "name": "shop", "owner": "  "})
+
+    assert call_tool("atlas_tracked", base).splitlines()[0] == "system:shop tracked"
 
 
 def test_track_repo_refuses_a_path_that_is_not_a_directory(tmp_path: Path, call_tool: ToolCaller) -> None:

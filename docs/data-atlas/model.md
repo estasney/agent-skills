@@ -130,19 +130,20 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 ### 8.1 Tracked things
 1. The owner tracks repositories and sources. Tracking writes a declaration and a row of the `tracked` table in one transaction. It reads no file and starts no build.
-2. A row has the project, the key (`codebase:<name>` or `system:<name>`), the root directory of a codebase, the optional rows file of a system, the patterns of a codebase as JSON, the time added and the time untracked (null while tracked).
+2. A row has the project, the key (`codebase:<name>` or `system:<name>`), the root directory of a codebase, the optional rows file of a system, the patterns of a codebase as JSON, the optional owner, the time added and the time untracked (null while tracked).
 3. `atlas_track_repo` takes an absolute directory path, an optional name and optional patterns. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
-4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The origin and the producer are the person `owner`. The tools take no name.
+4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The producer is the script `track`, and the report's origin is the text `user`. The tools take no person name.
 5. No patterns: the default patterns. One function lists them: SQL, YAML, ORM models, migrations, job and pipeline code, schema definitions, glossaries and data dictionaries. The row stores null, so a later default applies.
 6. Files in an excluded directory are never counted or read for a tracked repo. One function lists the names: tests, fixtures, vendored and generated code, `node_modules`, virtual environments, build output. Each directory whose name starts with `.` is excluded too.
 7. Tracking a tracked repo again updates its root and patterns. Tracking an untracked thing again tracks it again.
 8. `atlas_track_source` takes a name, and an optional rows file path. Tracking it again without a path keeps the earlier path.
-9. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
-10. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
-11. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
-12. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files, and the lines and characters of the new and changed ones. Tokens: characters divided by 4, once for the extract pass and once for the review pass. No price.
-13. `atlas_read_tracked` is the first step of a build. For each tracked repo it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure.
-14. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
+9. `owner` is optional free text on both tracking tools: who is responsible for the repo or source, a person, a team or any string. It is stripped, and empty means none. The agent never asks for it and passes it only when the user says it. Tracking again without `owner` keeps the earlier owner; with `owner` it replaces it. `atlas_tracked` shows it on the item's line when one is set.
+10. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
+11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
+12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
+13. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files, and the lines and characters of the new and changed ones. Tokens: characters divided by 4, once for the extract pass and once for the review pass. No price.
+14. `atlas_read_tracked` is the first step of a build. For each tracked repo it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure.
+15. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
 
 ## 9. Database
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
@@ -323,7 +324,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 |---|---|---|
 | `atlas_track_repo` | atlas skill | Declare and track a codebase by its directory (section 8.1). Reads no file. |
 | `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file. Reads no file. |
-| `atlas_tracked` | atlas skill | Tracked things with path and state, declared concepts with definitions, claim counts by state. |
+| `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
 | `atlas_untrack` | atlas skill | Stop tracking a thing. Its claims, documents and tasks stay. |
 | `atlas_estimate` | atlas skill | Files, lines and rough tokens that a build of the tracked repos reads. No model. Writes nothing. |
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |

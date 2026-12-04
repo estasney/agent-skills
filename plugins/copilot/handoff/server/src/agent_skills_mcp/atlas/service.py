@@ -110,6 +110,7 @@ from agent_skills_mcp.atlas.tracking import (
     list_document_folders,
     list_glossary_documents,
     name_directory,
+    parse_owner,
     read_concepts,
     read_tracked,
     track,
@@ -453,7 +454,7 @@ class AtlasService:
         connection: Connection,
         statements: Sequence[ControlledStatement],
         report: Report,
-        producer: Agent | Person,
+        producer: Script | Agent | Person,
         now: AwareDatetime,
     ) -> Accepted | Refused:
         taken = codebases_of_others(connection, self.project)
@@ -471,7 +472,7 @@ class AtlasService:
         return result
 
     def track_repo(
-        self, root: Path, name: str | None, patterns: Sequence[str] | None, person: Person, now: AwareDatetime
+        self, root: Path, name: str | None, patterns: Sequence[str] | None, owner: str | None, now: AwareDatetime
     ) -> CodebaseRef | Refused:
         """Declare and track a codebase. Reads no file below the root."""
         if not root.is_dir():
@@ -482,21 +483,22 @@ class AtlasService:
             return Refused((f"{root} gives no name: pass one",))
         codebase = CodebaseRef(kind="codebase", codebase=bare)
         key = key_of(codebase)
-        report = Report(kind="report", origin=person.name, content=f"Track the repository at {root} as {key}.")
+        report = Report(kind="report", origin="user", content=f"Track the repository at {root} as {key}.")
+        script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
             match self.declare_in(
-                connection, [CodebaseDeclaration(kind="codebase", ref=codebase)], report, person, now
+                connection, [CodebaseDeclaration(kind="codebase", ref=codebase)], report, script, now
             ):
                 case Refused() as refused:
                     return refused
                 case Accepted():
-                    track(connection, self.project, key, root, None, patterns, now)
+                    track(connection, self.project, key, root, None, patterns, parse_owner(owner), now)
                 case _ as unreachable:
                     assert_never(unreachable)
         return codebase
 
     def track_source(
-        self, name: str, catalog_path: Path | None, person: Person, now: AwareDatetime
+        self, name: str, catalog_path: Path | None, owner: str | None, now: AwareDatetime
     ) -> SystemRef | Refused:
         """Declare and track a system. Reads no file."""
         try:
@@ -504,13 +506,14 @@ class AtlasService:
         except ValueError:
             return Refused((f"{name} holds no letter or digit",))
         key = key_of(system)
-        report = Report(kind="report", origin=person.name, content=f"Track the source {key}.")
+        report = Report(kind="report", origin="user", content=f"Track the source {key}.")
+        script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
-            match self.declare_in(connection, [SystemDeclaration(kind="system", ref=system)], report, person, now):
+            match self.declare_in(connection, [SystemDeclaration(kind="system", ref=system)], report, script, now):
                 case Refused() as refused:
                     return refused
                 case Accepted():
-                    track(connection, self.project, key, None, catalog_path, None, now)
+                    track(connection, self.project, key, None, catalog_path, None, parse_owner(owner), now)
                 case _ as unreachable:
                     assert_never(unreachable)
         return system

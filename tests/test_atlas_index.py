@@ -541,7 +541,7 @@ def test_thing_stays_declared_while_another_declaration_lives(databases: Atlases
     first = claim({"kind": "system", "ref": system("crm")})
     second = Claim.record(
         parse({"kind": "system", "ref": system("crm")}),
-        Report(kind="report", origin="owner", content="crm is ours"),
+        Report(kind="report", origin="user", content="crm is ours"),
         Script(kind="script", name="test"),
         recorded(),
     )

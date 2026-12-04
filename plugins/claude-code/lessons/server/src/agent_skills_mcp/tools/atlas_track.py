@@ -7,7 +7,7 @@ from pydantic import Field
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
-from agent_skills_mcp.atlas.claims import Person, State
+from agent_skills_mcp.atlas.claims import State
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
@@ -28,6 +28,10 @@ from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
 type TrackedKeys = Annotated[
     list[str] | None,
     Field(description="Keys of tracked things, such as codebase:billing. Leave out for all of them."),
+]
+type Owner = Annotated[
+    str | None,
+    Field(description="Who is responsible for it: a person, a team or any text. Leave out unless the user says it."),
 ]
 
 
@@ -84,6 +88,14 @@ def describe_tracked(item: TrackedItem) -> str:
             return f"{item.key} {root}"
 
 
+def describe_owner(item: TrackedItem) -> str:
+    match item.owner:
+        case None:
+            return ""
+        case owner:
+            return f", owner {owner}"
+
+
 def select_items(service: AtlasService, keys: list[str] | None, limit: int) -> list[TrackedItem] | ToolResult:
     match service.select_tracked(keys):
         case Refused(problems=problems):
@@ -101,13 +113,14 @@ def atlas_track_repo(
         list[GlobPattern] | None,
         Field(description="Glob patterns relative to the directory. Leave out for the default ones."),
     ] = None,
+    owner: Owner = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Track a repository: declare it as a codebase and record its directory and file patterns. Reads no file and
-    starts no build. Again for a tracked repository: updates its directory and patterns.
+    starts no build. Again for a tracked repository: updates its directory and patterns, and its owner when given.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -116,7 +129,7 @@ def atlas_track_repo(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_repo(path, name, patterns, Person(kind="person", name="owner"), datetime.now(UTC))
+    result = service.track_repo(path, name, patterns, owner, datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):
@@ -134,6 +147,7 @@ def atlas_track_source(
         AbsolutePath | None,
         Field(description="Absolute path of a catalog rows file to import at build time, if there is one."),
     ] = None,
+    owner: Owner = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -149,7 +163,7 @@ def atlas_track_source(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_source(name, catalog_path, Person(kind="person", name="owner"), datetime.now(UTC))
+    result = service.track_source(name, catalog_path, owner, datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):
@@ -166,9 +180,9 @@ def atlas_tracked(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    List what the atlas tracks, from the database alone: each repository and source with its path and state
-    (tracked: nothing read yet, building: open tasks, built), the declared concepts with their definitions, and
-    the claim counts by state.
+    List what the atlas tracks, from the database alone: each repository and source with its path, state
+    (tracked: nothing read yet, building: open tasks, built) and owner if any, the declared concepts with their
+    definitions, and the claim counts by state.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -180,7 +194,7 @@ def atlas_tracked(
     return ToolResult(
         content="\n".join(
             (
-                *(f"{describe_tracked(thing.item)} {thing.state}" for thing in listed.things),
+                *(f"{describe_tracked(thing.item)} {thing.state}{describe_owner(thing.item)}" for thing in listed.things),
                 *(() if listed.things else ("Nothing is tracked.",)),
                 *(f"{concept}: {definition}" for concept, definition in listed.concepts),
                 *(() if listed.concepts else ("No concept is declared.",)),

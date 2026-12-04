@@ -20,6 +20,7 @@ class TrackedItem:
     root: Path | None
     catalog_path: Path | None
     patterns: tuple[str, ...]
+    owner: str | None
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,11 @@ def split_name_words(name: str) -> list[str]:
     return [word for word in re.split(r"[^a-z0-9]+", spaced.casefold()) if len(word) > 1 and not word.isdigit()]
 
 
+def parse_owner(text: str | None) -> str | None:
+    """Stripped; empty is none."""
+    return (text or "").strip() or None
+
+
 def track(
     connection: Connection,
     project: str,
@@ -124,15 +130,20 @@ def track(
     root: Path | None,
     catalog_path: Path | None,
     patterns: Sequence[str] | None,
+    owner: str | None,
     now: AwareDatetime,
 ) -> None:
-    """Add or update. No patterns: the default ones. A source keeps its earlier rows file when none is given."""
+    """
+    Add or update. No patterns: the default ones. A source keeps its earlier rows file, and any item its earlier
+    owner, when none is given.
+    """
     added = insert(orm.Tracked).values(
         project=project,
         key=key,
         root=None if root is None else str(root),
         catalog_path=None if catalog_path is None else str(catalog_path),
         patterns=None if patterns is None else list(patterns),
+        owner=owner,
         added=utc_text(now),
         untracked=None,
     )
@@ -143,6 +154,7 @@ def track(
                 "root": added.excluded.root,
                 "catalog_path": func.coalesce(added.excluded.catalog_path, orm.Tracked.catalog_path),
                 "patterns": added.excluded.patterns,
+                "owner": func.coalesce(added.excluded.owner, orm.Tracked.owner),
                 "untracked": None,
             },
         )
@@ -151,7 +163,7 @@ def track(
 
 def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
     rows = connection.execute(
-        select(orm.Tracked.key, orm.Tracked.root, orm.Tracked.catalog_path, orm.Tracked.patterns)
+        select(orm.Tracked.key, orm.Tracked.root, orm.Tracked.catalog_path, orm.Tracked.patterns, orm.Tracked.owner)
         .where(orm.Tracked.project == project, orm.Tracked.untracked.is_(None))
         .order_by(orm.Tracked.key)
     )
@@ -161,8 +173,9 @@ def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
             root=None if root is None else Path(root),
             catalog_path=None if catalog_path is None else Path(catalog_path),
             patterns=list_default_patterns() if patterns is None else tuple(patterns),
+            owner=owner,
         )
-        for key, root, catalog_path, patterns in rows
+        for key, root, catalog_path, patterns, owner in rows
     ]
 
 
