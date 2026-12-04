@@ -89,7 +89,7 @@ from agent_skills_mcp.atlas.review import (
     not_held,
     record_verdicts,
 )
-from agent_skills_mcp.atlas.search import Stamp, database_stamp
+from agent_skills_mcp.atlas.search import Stamp, read_database_stamp
 from agent_skills_mcp.atlas.statements import RuleScope
 from agent_skills_mcp.atlas.submission import (
     Extraction,
@@ -314,7 +314,7 @@ class AtlasService:
     ) -> None:
         """Keep stamp and touched keys for the search index."""
         if self.before is None:
-            self.before = database_stamp(connection)
+            self.before = read_database_stamp(connection)
         self.touched |= add_records(connection, self.project, claims, verdicts, readings)
 
     def read_documents(

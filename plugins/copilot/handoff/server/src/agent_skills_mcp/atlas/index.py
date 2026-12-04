@@ -23,13 +23,13 @@ from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDes
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.queries.concepts import (
-    asset_counts_select,
-    field_data_types_select,
-    meaning_gaps_select,
-    relationships_between_select,
+    build_asset_counts_select,
+    build_field_data_types_select,
+    build_meaning_gaps_select,
+    build_relationships_between_select,
 )
 from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
-from agent_skills_mcp.atlas.queries.search import mentioned_keys_select
+from agent_skills_mcp.atlas.queries.search import build_mentioned_keys_select
 from agent_skills_mcp.atlas.queries.writes import (
     build_claim_insert,
     build_document_insert,
@@ -273,7 +273,7 @@ def add_records(
         *add_verdicts(connection, verdicts),
         *add_readings(connection, project, readings),
     ]
-    return frozenset(connection.scalars(mentioned_keys_select(touched)))
+    return frozenset(connection.scalars(build_mentioned_keys_select(touched)))
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
@@ -510,24 +510,24 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
     return [Contained(key=contained, data_types=tuple(dict.fromkeys(types))) for contained, types in data_types.items()]
 
 
-def field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
+def read_field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
     data_types: defaultdict[str, list[str]] = defaultdict(list)
-    for field, data_type in connection.execute(field_data_types_select(sorted(set(keys)))):
+    for field, data_type in connection.execute(build_field_data_types_select(sorted(set(keys)))):
         data_types[field].extend(() if data_type is None else (data_type,))
     return {field: tuple(dict.fromkeys(types)) for field, types in data_types.items()}
 
 
-def asset_counts(connection: Connection, concepts: Iterable[str]) -> dict[str, int]:
+def count_assets(connection: Connection, concepts: Iterable[str]) -> dict[str, int]:
     """Unstored concept absent."""
-    return dict(connection.execute(asset_counts_select(sorted(set(concepts)))).all())
+    return dict(connection.execute(build_asset_counts_select(sorted(set(concepts)))).all())
 
 
-def relationships_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
-    return read_found(connection.execute(relationships_between_select(sorted(set(datasets)))))
+def read_relationships_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    return read_found(connection.execute(build_relationships_between_select(sorted(set(datasets)))))
 
 
-def meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:
-    return read_found(connection.execute(meaning_gaps_select(sorted(set(datasets)))))
+def read_meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    return read_found(connection.execute(build_meaning_gaps_select(sorted(set(datasets)))))
 
 
 def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:

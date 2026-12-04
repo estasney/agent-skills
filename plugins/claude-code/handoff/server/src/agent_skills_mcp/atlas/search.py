@@ -14,10 +14,10 @@ from sqlalchemy import Connection, Engine
 from agent_skills_mcp.atlas.claims import Claim
 from agent_skills_mcp.atlas.index import find_things
 from agent_skills_mcp.atlas.queries.search import (
-    claims_in_force_select,
-    stamp_select,
-    storing_assets_select,
-    things_select,
+    build_claims_in_force_select,
+    build_stamp_select,
+    build_storing_assets_select,
+    build_things_select,
 )
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
@@ -66,7 +66,7 @@ class ThingKind(StrEnum):
     rule = "rule"
 
 
-def entry_id(key: str) -> str:
+def hash_entry_id(key: str) -> str:
     """Hash id the search index accepts."""
     return f"t-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
 
@@ -98,8 +98,7 @@ class Stamp:
 class ThingSearch(Protocol):
     """Search by meaning. Cache of the database."""
 
-    async def replace(self, entries: Sequence[SearchEntry]) -> None:
-        ...
+    async def replace(self, entries: Sequence[SearchEntry]) -> None: ...
 
     async def remove(self, keys: Sequence[str]) -> None: ...
 
@@ -118,13 +117,13 @@ class ThingSearch(Protocol):
     async def aclose(self) -> None: ...
 
 
-def name_words(name: str) -> list[str]:
+def split_name_words(name: str) -> list[str]:
     """Split at `_`, `-`, `/`, space, camel case."""
-    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
-    return [word.lower() for word in re.split(r"[\s_/-]+", spaced) if word]
+    space_text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
+    return [word.lower() for word in re.split(r"[\s_/-]+", space_text) if word]
 
 
-def own_names(ref: AnyRef) -> tuple[str, ...]:
+def list_own_names(ref: AnyRef) -> tuple[str, ...]:
     """Names below the home."""
     match ref:
         case DatasetRef() | ProcessRef():
@@ -137,7 +136,7 @@ def own_names(ref: AnyRef) -> tuple[str, ...]:
             assert_never(ref)
 
 
-def system_of(ref: AnyRef) -> str | None:
+def find_system(ref: AnyRef) -> str | None:
     match ref:
         case SystemRef() | DatasetRef() | FieldRef():
             return ref.system
@@ -157,7 +156,7 @@ class OwnTexts:
     stored: tuple[tuple[str, Match], ...]
 
 
-def own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
+def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
     names: list[str] = []
     descriptions: list[str] = []
     details: list[str] = []
@@ -209,12 +208,12 @@ def own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
     )
 
 
-def entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definitions: Mapping[str, str]) -> str:
+def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definitions: Mapping[str, str]) -> str:
     """Claims in force only. Field gets stored concept definitions."""
-    own = own_texts(key_of(ref), statements)
+    own = collect_own_texts(key_of(ref), statements)
 
-    def concept_parts(concept: str) -> list[str]:
-        words = " ".join(name_words(name_of(parse_key(concept))))
+    def list_concept_parts(concept: str) -> list[str]:
+        words = " ".join(split_name_words(name_of(parse_key(concept))))
         match ref:
             case FieldRef():
                 return [words, *([definitions[concept]] if concept in definitions else [])]
@@ -227,27 +226,27 @@ def entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definitions: Map
 
     parts = [
         ref.kind,
-        " ".join(word for name in own_names(ref) for word in name_words(name)),
+        " ".join(word for name in list_own_names(ref) for word in split_name_words(name)),
         *own.names,
         *own.descriptions,
         *own.details,
-        *(part for concept, _ in own.stored for part in concept_parts(concept)),
+        *(part for concept, _ in own.stored for part in list_concept_parts(concept)),
     ]
     return ". ".join(dict.fromkeys(one_line(part).rstrip(".") for part in parts if part.strip(" .")))
 
 
-def statements_about(connection: Connection, keys: Sequence[str] | None) -> dict[str, list[AnyStatement]]:
+def read_statements_about(connection: Connection, keys: Sequence[str] | None) -> dict[str, list[AnyStatement]]:
     """No keys, every thing. Oldest first."""
     about: defaultdict[str, list[AnyStatement]] = defaultdict(list)
-    for key, record in connection.execute(claims_in_force_select(keys)):
+    for key, record in connection.execute(build_claims_in_force_select(keys)):
         about[key].append(Claim.model_validate_json(record).statement)
     return about
 
 
-def concept_definitions(connection: Connection, concepts: Iterable[str]) -> dict[str, str]:
+def read_concept_definitions(connection: Connection, concepts: Iterable[str]) -> dict[str, str]:
     """Oldest declaration wins."""
     definitions: dict[str, str] = {}
-    for key, statements in statements_about(connection, sorted(set(concepts))).items():
+    for key, statements in read_statements_about(connection, sorted(set(concepts))).items():
         for statement in statements:
             match statement:
                 case ConceptDeclaration(definition=definition):
@@ -257,14 +256,14 @@ def concept_definitions(connection: Connection, concepts: Iterable[str]) -> dict
     return definitions
 
 
-def affected_keys(connection: Connection, keys: Iterable[str]) -> list[str]:
+def find_affected_keys(connection: Connection, keys: Iterable[str]) -> list[str]:
     """Keys and assets whose text names them."""
     concepts = sorted({key for key in keys if key.startswith("concept:")})
-    return sorted({*keys, *connection.scalars(storing_assets_select(concepts))})
+    return sorted({*keys, *connection.scalars(build_storing_assets_select(concepts))})
 
 
-def database_stamp(connection: Connection) -> Stamp:
-    claims, verdicts, readings, newest = connection.execute(stamp_select()).one()
+def read_database_stamp(connection: Connection) -> Stamp:
+    claims, verdicts, readings, newest = connection.execute(build_stamp_select()).one()
     return Stamp(claims=claims, verdicts=verdicts, readings=readings, newest=newest)
 
 
@@ -277,22 +276,25 @@ class Snapshot:
 
 def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapshot:
     """No keys, every thing."""
-    wanted = None if keys is None else affected_keys(connection, keys)
-    things = dict(connection.execute(things_select(wanted)).all())
-    about = statements_about(connection, sorted(things))
-    stored = {concept for key in things for concept, _ in own_texts(key, about.get(key, ())).stored}
-    definitions = concept_definitions(connection, stored)
+    wanted = None if keys is None else find_affected_keys(connection, keys)
+    things = dict(connection.execute(build_things_select(wanted)).all())
+    about = read_statements_about(connection, sorted(things))
+    stored = {concept for key in things for concept, _ in collect_own_texts(key, about.get(key, ())).stored}
+    definitions = read_concept_definitions(connection, stored)
 
-    def entry(key: str, kind: str) -> SearchEntry:
+    def build_entry(key: str, kind: str) -> SearchEntry:
         ref = parse_key(key)
         return SearchEntry(
-            key=key, kind=ThingKind(kind), system=system_of(ref), text=entry_text(ref, about.get(key, ()), definitions)
+            key=key,
+            kind=ThingKind(kind),
+            system=find_system(ref),
+            text=write_entry_text(ref, about.get(key, ()), definitions),
         )
 
     return Snapshot(
-        entries=tuple(entry(key, kind) for key, kind in things.items()),
+        entries=tuple(build_entry(key, kind) for key, kind in things.items()),
         gone=tuple(key for key in wanted or () if key not in things),
-        stamp=database_stamp(connection),
+        stamp=read_database_stamp(connection),
     )
 
 
@@ -307,17 +309,17 @@ class ThingIndex:
         self.running: set[asyncio.Task[object]] = set()
         self.loop = asyncio.get_running_loop()
 
-    def snapshot(self, keys: Iterable[str] | None) -> Snapshot:
+    def take_snapshot(self, keys: Iterable[str] | None) -> Snapshot:
         with self.reader.begin() as connection:
             return read_snapshot(connection, keys)
 
-    def stamp(self) -> Stamp:
+    def compute_stamp(self) -> Stamp:
         with self.reader.begin() as connection:
-            return database_stamp(connection)
+            return read_database_stamp(connection)
 
     async def rebuild(self) -> None:
         """The caller holds the lock."""
-        snapshot = await asyncio.to_thread(self.snapshot, None)
+        snapshot = await asyncio.to_thread(self.take_snapshot, None)
         await self.port.clear()
         await self.port.replace(snapshot.entries)
         await self.port.write_stamp(snapshot.stamp.text)
@@ -328,7 +330,7 @@ class ThingIndex:
             if await self.port.read_stamp() != before.text:
                 await self.rebuild()
                 return
-            snapshot = await asyncio.to_thread(self.snapshot, keys)
+            snapshot = await asyncio.to_thread(self.take_snapshot, keys)
             await self.port.remove(snapshot.gone)
             await self.port.replace(snapshot.entries)
             await self.port.write_stamp(snapshot.stamp.text)
@@ -336,7 +338,7 @@ class ThingIndex:
     async def update(self, before: Stamp, keys: frozenset[str]) -> None:
         """Never raises."""
         try:
-            await self.bounded(self.refresh(before, keys))
+            await self.run_bounded(self.refresh(before, keys))
         except Exception:
             logging.getLogger(__name__).warning("The search index of things was not updated.", exc_info=True)
 
@@ -346,22 +348,22 @@ class ThingIndex:
     async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
         """Rebuild first if stale."""
 
-        async def current() -> list[str]:
+        async def search_current() -> list[str]:
             async with self.lock:
-                stamp = await asyncio.to_thread(self.stamp)
+                stamp = await asyncio.to_thread(self.compute_stamp)
                 if await self.port.read_stamp() != stamp.text:
                     await self.rebuild()
             return await self.port.search(queries, kinds, limit)
 
-        return await self.bounded(current())
+        return await self.run_bounded(search_current())
 
-    async def bounded[T](self, work: Coroutine[object, object, T]) -> T:
+    async def run_bounded[T](self, work: Coroutine[object, object, T]) -> T:
         task = asyncio.create_task(work)
         self.running.add(task)
-        task.add_done_callback(self.finished)
+        task.add_done_callback(self.forget_finished)
         return await asyncio.wait_for(asyncio.shield(task), self.wait.total_seconds())
 
-    def finished(self, task: asyncio.Task[object]) -> None:
+    def forget_finished(self, task: asyncio.Task[object]) -> None:
         self.running.discard(task)
         if not task.cancelled() and task.exception() is not None:
             logging.getLogger(__name__).warning("Work on the search index of things failed.", exc_info=task.exception())
@@ -373,18 +375,18 @@ class ThingIndex:
         await self.port.aclose()
 
 
-def query_texts(text: str) -> list[str]:
+def build_query_texts(text: str) -> list[str]:
     """Whole text, then each word of 3+ letters."""
     words = [word for word in re.findall(r"[^\W_]+", text.casefold()) if len(word) >= 3]
     return list(dict.fromkeys([text, *words]))
 
 
-def spaced(text: str) -> str:
+def space_text(text: str) -> str:
     """As find_things compares names."""
     return text.lower().replace("_", " ").replace("-", " ")
 
 
-def of_kinds(keys: Iterable[str], kinds: Sequence[ThingKind]) -> list[str]:
+def filter_kinds(keys: Iterable[str], kinds: Sequence[ThingKind]) -> list[str]:
     return [key for key in keys if not kinds or key.split(":", 1)[0] in kinds]
 
 
@@ -404,50 +406,50 @@ def find_order(found: FoundKeys) -> list[tuple[str, bool]]:
     return [*((key, False) for key in found.substring), *((key, True) for key in by_meaning)]
 
 
-def reason(key: str, statements: Iterable[AnyStatement], text: str, *, by_meaning: bool) -> str:
-    own = own_texts(key, statements)
+def explain_match(key: str, statements: Iterable[AnyStatement], text: str, *, by_meaning: bool) -> str:
+    own = collect_own_texts(key, statements)
     name = name_of(parse_key(key))
 
-    def short(description: str) -> str:
+    def shorten(description: str) -> str:
         return one_line(description)[:80]
 
     if not by_meaning:
-        wanted = spaced(text)
-        if wanted in spaced(name):
+        wanted = space_text(text)
+        if wanted in space_text(name):
             return "name"
-        given = [given for given in own.names if wanted in spaced(given)]
-        described = [short(description) for description in own.descriptions if wanted in spaced(description)]
+        given = [given for given in own.names if wanted in space_text(given)]
+        described = [shorten(description) for description in own.descriptions if wanted in space_text(description)]
         return next(iter([*(f"also named {given}" for given in given), *described]), "name")
-    words = set(query_texts(text)[1:]) or {text.casefold()}
+    words = set(build_query_texts(text)[1:]) or {text.casefold()}
 
-    def shares(name: str) -> bool:
-        return bool(words & set(name_words(name)))
+    def shares_word(name: str) -> bool:
+        return bool(words & set(split_name_words(name)))
 
     candidates = [
-        *(["name"] if shares(name) else []),
-        *(f"also named {given}" for given in own.names if shares(given)),
-        *(f"stores {concept} ({match})" for concept, match in own.stored if shares(name_of(parse_key(concept)))),
-        *(short(description) for description in own.descriptions),
+        *(["name"] if shares_word(name) else []),
+        *(f"also named {given}" for given in own.names if shares_word(given)),
+        *(f"stores {concept} ({match})" for concept, match in own.stored if shares_word(name_of(parse_key(concept)))),
+        *(shorten(description) for description in own.descriptions),
         *(f"stores {concept} ({match})" for concept, match in own.stored),
     ]
     return next(iter(candidates), "name")
 
 
-def substring_keys(reader: Engine, text: str, kinds: Sequence[ThingKind]) -> list[str]:
+def find_substring_keys(reader: Engine, text: str, kinds: Sequence[ThingKind]) -> list[str]:
     with reader.begin() as connection:
-        return of_kinds(find_things(connection, text), kinds)
+        return filter_kinds(find_things(connection, text), kinds)
 
 
 async def find_keys(
     reader: Engine, index: ThingIndex | None, text: str, kinds: Sequence[ThingKind], limit: int
 ) -> FoundKeys:
     """Index missing, failed or slow: no meaning matches."""
-    substring = tuple(await asyncio.to_thread(substring_keys, reader, text, kinds))
+    substring = tuple(await asyncio.to_thread(find_substring_keys, reader, text, kinds))
     if index is None:
         return FoundKeys(substring=substring, meaning=(), available=False)
     try:
-        meaning = await index.search(query_texts(text), kinds, limit)
+        meaning = await index.search(build_query_texts(text), kinds, limit)
     except Exception:
         logging.getLogger(__name__).warning("Search by meaning failed.", exc_info=True)
         return FoundKeys(substring=substring, meaning=(), available=False)
-    return FoundKeys(substring=substring, meaning=tuple(of_kinds(meaning, kinds)), available=True)
+    return FoundKeys(substring=substring, meaning=tuple(filter_kinds(meaning, kinds)), available=True)

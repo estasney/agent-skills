@@ -15,17 +15,17 @@ from sqlalchemy.exc import DBAPIError
 from agent_skills_mcp.atlas.claims import Claim, Found, Passage, Report, State
 from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
-    asset_counts,
     claim_counts,
     claims_about,
     contents_of,
+    count_assets,
     deciding_people,
     downstream_of,
-    field_data_types,
     index_tables,
-    meaning_gaps,
     query_read_only,
-    relationships_between,
+    read_field_data_types,
+    read_meaning_gaps,
+    read_relationships_between,
     relationships_of_fields,
     rules_in_force,
     upstream_of,
@@ -47,10 +47,10 @@ from agent_skills_mcp.atlas.search import (
     FoundKeys,
     ThingIndex,
     ThingKind,
+    explain_match,
     find_keys,
     find_order,
-    reason,
-    statements_about,
+    read_statements_about,
 )
 from agent_skills_mcp.atlas.statements import (
     Access,
@@ -141,7 +141,7 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             assert_never(statement)
 
 
-def grouped(stated: Iterable[tuple[str, Stated]]) -> list[Line]:
+def group_lines(stated: Iterable[tuple[str, Stated]]) -> list[Line]:
     """First-claim order."""
     lines: dict[str, list[Stated]] = {}
     for text, item in stated:
@@ -156,7 +156,7 @@ def facts(found: Iterable[tuple[str, Found]]) -> list[Line]:
         fact, detail = fact_and_detail(item.claim.statement)
         return f"{prefix}{fact}", Stated(found=item, detail=detail)
 
-    return grouped(stated(prefix, item) for prefix, item in found)
+    return group_lines(stated(prefix, item) for prefix, item in found)
 
 
 def plain(texts: Iterable[str]) -> list[Line]:
@@ -439,7 +439,7 @@ class ConceptClaims:
     meanings: tuple[tuple[Found, Meaning], ...]
 
 
-def concept_claims(found: Iterable[Found]) -> ConceptClaims:
+def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
     declarations: list[Found] = []
     names: list[Found] = []
     relations: list[tuple[Found, ConceptRelation]] = []
@@ -471,7 +471,7 @@ def concept_claims(found: Iterable[Found]) -> ConceptClaims:
     )
 
 
-def dataset_of(asset: DatasetRef | FieldRef) -> str:
+def find_dataset(asset: DatasetRef | FieldRef) -> str:
     match asset:
         case FieldRef():
             return key_of(asset.container)
@@ -481,34 +481,34 @@ def dataset_of(asset: DatasetRef | FieldRef) -> str:
             assert_never(asset)
 
 
-def part(header: str, lines: Sequence[Line]) -> list[Line]:
+def build_part(header: str, lines: Sequence[Line]) -> list[Line]:
     return [*plain([header]), *lines] if lines else []
 
 
-def relation_lines(index: Connection, key: str, relations: Sequence[tuple[Found, ConceptRelation]]) -> list[Line]:
+def build_relation_lines(index: Connection, key: str, relations: Sequence[tuple[Found, ConceptRelation]]) -> list[Line]:
     """With count of assets storing a narrower concept."""
     narrower = [
         key_of(relation.subject)
         for _, relation in relations
         if relation.relation is ConceptRelationKind.narrower_than and key_of(relation.other) == key
     ]
-    counts = asset_counts(index, narrower)
+    counts = count_assets(index, narrower)
 
-    def text(relation: ConceptRelation) -> str:
+    def describe_relation(relation: ConceptRelation) -> str:
         subject = key_of(relation.subject)
         stored = f" ({counts.get(subject, 0)} assets store {subject})" if subject in narrower else ""
         return f"  {describe(relation)}{stored}"
 
-    return grouped((text(relation), Stated(found=found, detail="")) for found, relation in relations)
+    return group_lines((describe_relation(relation), Stated(found=found, detail="")) for found, relation in relations)
 
 
-def meaning_text(meaning: Meaning, data_types: Mapping[str, tuple[str, ...]]) -> str:
+def describe_meaning(meaning: Meaning, data_types: Mapping[str, tuple[str, ...]]) -> str:
     asset = key_of(meaning.asset)
     where = "" if meaning.restriction is None else f" where {one_line(meaning.restriction)}"
     return f"  {meaning.match} {labelled(asset, data_types.get(asset, ()), (), ())}{where}"
 
 
-def rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | None]]:
+def find_rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | None]]:
     declared: list[tuple[Found, str | None]] = []
     for item in found:
         match item.claim.statement:
@@ -533,7 +533,7 @@ def rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | None]]:
     return declared
 
 
-def required_rule_lines(index: Connection, datasets: Sequence[str]) -> tuple[list[Line], int]:
+def build_required_rule_lines(index: Connection, datasets: Sequence[str]) -> tuple[list[Line], int]:
     """With count of rules that hold."""
     lines: list[Line] = []
     holding = 0
@@ -543,9 +543,9 @@ def required_rule_lines(index: Connection, datasets: Sequence[str]) -> tuple[lis
                 case RuleStatus.holds:
                     holding += 1
                 case RuleStatus.required:
-                    declared = rule_declarations(live_claims_about(index, in_force.rule))
+                    declared = find_rule_declarations(live_claims_about(index, in_force.rule))
                     lines.extend(
-                        grouped(
+                        group_lines(
                             (
                                 f"  {dataset} requires {in_force.rule}{bracketed(expression)}",
                                 Stated(found=found, detail=""),
@@ -559,7 +559,7 @@ def required_rule_lines(index: Connection, datasets: Sequence[str]) -> tuple[lis
     return lines, holding
 
 
-def join_text(relationship: Relationship) -> str:
+def describe_join(relationship: Relationship) -> str:
     """Many side first."""
     match relationship.cardinality:
         case Cardinality.one_to_many:
@@ -576,58 +576,58 @@ def join_text(relationship: Relationship) -> str:
             assert_never(relationship.cardinality)
 
 
-def join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
+def build_join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
     joins: list[tuple[str, Stated]] = []
-    for found in relationships_between(index, datasets):
+    for found in read_relationships_between(index, datasets):
         match found.claim.statement:
             case Relationship() as relationship:
-                joins.append((join_text(relationship), Stated(found=found, detail="")))
+                joins.append((describe_join(relationship), Stated(found=found, detail="")))
             case other:
                 raise TypeError(f"expected a relationship, got {other.kind}")
-    return [line for line in grouped(joins) if all(stated.found.state.in_force for stated in line.stated)]
+    return [line for line in group_lines(joins) if all(stated.found.state.in_force for stated in line.stated)]
 
 
-def concept_lines(index: Connection, key: str, settings: AtlasSettings) -> list[Line]:
+def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) -> list[Line]:
     about = claims_about(index, key)
-    claims = concept_claims(found for found in about if found.state.in_force)
+    claims = group_concept_claims(found for found in about if found.state.in_force)
     rejected = sum(found.state is State.rejected for found in about)
     narrow = (
         "Select from the meaning table with atlas_query where concept = :concept, "
         f"with parameters {json.dumps({'concept': key})}."
     )
-    data_types = field_data_types(index, (key_of(meaning.asset) for _, meaning in claims.meanings))
-    stored = [(meaning_text(meaning, data_types), found, meaning) for found, meaning in claims.meanings]
-    stored_lines = grouped((text, Stated(found=found, detail="")) for text, found, _ in stored)
+    data_types = read_field_data_types(index, (key_of(meaning.asset) for _, meaning in claims.meanings))
+    stored = [(describe_meaning(meaning, data_types), found, meaning) for found, meaning in claims.meanings]
+    stored_lines = group_lines((text, Stated(found=found, detail="")) for text, found, _ in stored)
     shown = {line.text for line in stored_lines[: settings.listed_assets]}
     datasets = list(
         dict.fromkeys(
             [
                 *(key_of(field.container) for _, formula in claims.formulas for field in formula.inputs),
-                *(dataset_of(meaning.asset) for text, _, meaning in stored if text in shown),
+                *(find_dataset(meaning.asset) for text, _, meaning in stored if text in shown),
             ]
         )
     )
-    rules, holding = required_rule_lines(index, datasets)
-    gaps = [found for found in meaning_gaps(index, datasets) if found.state.in_force]
+    rules, holding = build_required_rule_lines(index, datasets)
+    gaps = [found for found in read_meaning_gaps(index, datasets) if found.state.in_force]
     not_known = [
         *plain(["  no field or dataset stores this concept"] if not claims.meanings else []),
         *plain(["  no formula"] if not claims.formulas else []),
         *facts(("  ", found) for found in gaps),
     ]
     return [
-        *part("definition:", facts(("  ", found) for found in [*claims.declarations, *claims.names])),
-        *part("relations:", relation_lines(index, key, claims.relations)),
-        *part("formula:", facts(("  ", found) for found, _ in claims.formulas)),
-        *part("stored in:", bounded(stored_lines, settings.listed_assets, narrow)),
-        *part(
+        *build_part("definition:", facts(("  ", found) for found in [*claims.declarations, *claims.names])),
+        *build_part("relations:", build_relation_lines(index, key, claims.relations)),
+        *build_part("formula:", facts(("  ", found) for found, _ in claims.formulas)),
+        *build_part("stored in:", bounded(stored_lines, settings.listed_assets, narrow)),
+        *build_part(
             "rules:",
             [
                 *bounded(rules, settings.listed_facts, narrow),
                 *plain([f"  ({holding} rules that hold left out)"] if holding else []),
             ],
         ),
-        *part("joins:", bounded(join_lines(index, datasets), settings.listed_facts, narrow)),
-        *part("not known:", not_known),
+        *build_part("joins:", bounded(build_join_lines(index, datasets), settings.listed_facts, narrow)),
+        *build_part("not known:", not_known),
         *plain([f"({rejected} rejected claims left out)"] if rejected else []),
     ]
 
@@ -661,12 +661,15 @@ def atlas_locate(
     return ToolResult(content=project.id)
 
 
-def find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
+def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
     ordered = find_order(found)
     shown = ordered[:limit]
-    about = statements_about(index, [key for key, _ in shown])
+    about = read_statements_about(index, [key for key, _ in shown])
     return [
-        *plain(f"{key} | {reason(key, about.get(key, ()), text, by_meaning=by_meaning)}" for key, by_meaning in shown),
+        *plain(
+            f"{key} | {explain_match(key, about.get(key, ()), text, by_meaning=by_meaning)}"
+            for key, by_meaning in shown
+        ),
         *plain(
             [f"({len(ordered) - limit} more keys cut. Give more words, or a kind.)"] if len(ordered) > limit else []
         ),
@@ -697,7 +700,7 @@ async def atlas_find(
 
     def read() -> list[Line]:
         with reader.begin() as connection:
-            return find_lines(connection, found, text, settings.atlas.listed_matches)
+            return build_find_lines(connection, found, text, settings.atlas.listed_matches)
 
     lines = await asyncio.to_thread(read)
     unavailable = plain(
@@ -857,7 +860,7 @@ def atlas_concept(
             case None:
                 return unknown_key(key)
             case ConceptRef():
-                return answer(index, concept_lines(index, key, settings.atlas))
+                return answer(index, build_concept_lines(index, key, settings.atlas))
             case SystemRef() | CodebaseRef() | DatasetRef() | FieldRef() | ProcessRef() | RuleRef():
                 return ToolResult(content=f"{key} is not a concept. Call atlas_about with it.", is_error=True)
             case _:

@@ -8,13 +8,13 @@ from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 
-from agent_skills_mcp.atlas.search import SearchEntry, ThingKind, entry_id
+from agent_skills_mcp.atlas.search import SearchEntry, ThingKind, hash_entry_id
 from agent_skills_mcp.models.settings import UserSettings, VexiconPaths
 from agent_skills_mcp.settings import ServerSettings
-from agent_skills_mcp.vexicon import VexiconCommand, vexicon_command
+from agent_skills_mcp.vexicon import VexiconCommand, build_vexicon_command
 
 
-def metadata_lines(text: str) -> list[dict[str, object]]:
+def parse_metadata_lines(text: str) -> list[dict[str, object]]:
     """Metadata JSON of each record."""
     return [json.loads(line.removeprefix("metadata: ")) for line in text.splitlines() if line.startswith("metadata: {")]
 
@@ -50,7 +50,7 @@ class VexiconThingSearch:
                     "space": self.space,
                     "entries": [
                         {
-                            "id": entry_id(entry.key),
+                            "id": hash_entry_id(entry.key),
                             "text": entry.text,
                             "meta": {
                                 "key": entry.key,
@@ -65,7 +65,7 @@ class VexiconThingSearch:
 
     async def remove(self, keys: Sequence[str]) -> None:
         for chunk in batched(keys, 200):
-            await self.call("delete_entries", {"space": self.space, "ids": [entry_id(key) for key in chunk]})
+            await self.call("delete_entries", {"space": self.space, "ids": [hash_entry_id(key) for key in chunk]})
 
     async def clear(self) -> None:
         with suppress(ToolError):
@@ -86,7 +86,7 @@ class VexiconThingSearch:
     async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
         where = {"where": {"kind": {"$in": [kind.value for kind in kinds]}}} if kinds else {}
         found = await self.call("search", {"space": self.space, "queries": list(queries), "limit": limit, **where})
-        return [str(metadata["key"]) for metadata in metadata_lines(found) if "key" in metadata]
+        return [str(metadata["key"]) for metadata in parse_metadata_lines(found) if "key" in metadata]
 
     async def read_stamp(self) -> str | None:
         """None if no space or stamp."""
@@ -94,7 +94,7 @@ class VexiconThingSearch:
             described = await self.call("describe_space", {"space": self.space, "sample_size": 1})
         except ToolError:
             return None
-        stamps = [metadata["atlas_stamp"] for metadata in metadata_lines(described) if "atlas_stamp" in metadata]
+        stamps = [metadata["atlas_stamp"] for metadata in parse_metadata_lines(described) if "atlas_stamp" in metadata]
         return next((str(stamp) for stamp in stamps), None)
 
     async def write_stamp(self, stamp: str) -> None:
@@ -104,7 +104,7 @@ class VexiconThingSearch:
         await self.client.close()
 
 
-def vexicon_thing_search(settings: ServerSettings, user_settings: UserSettings) -> VexiconThingSearch | None:
+def build_vexicon_thing_search(settings: ServerSettings, user_settings: UserSettings) -> VexiconThingSearch | None:
     """None unless allowed and pinned."""
     if not (user_settings.vexicon and settings.vexicon_requirement):
         return None
@@ -113,5 +113,5 @@ def vexicon_thing_search(settings: ServerSettings, user_settings: UserSettings) 
     paths = VexiconPaths(
         requirement=settings.vexicon_requirement, chroma=str(store / "chroma"), index_db=str(store / "hybrid.db")
     )
-    command = vexicon_command(settings.vexicon_requirement, paths, user_settings)
+    command = build_vexicon_command(settings.vexicon_requirement, paths, user_settings)
     return VexiconThingSearch(command, user_settings.embedding_repo_id)

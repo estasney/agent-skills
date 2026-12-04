@@ -7,7 +7,7 @@ from agent_skills_mcp.atlas.claims import State
 from agent_skills_mcp.atlas.statements import Missing
 
 
-def field_data_types_select(keys: Sequence[str]) -> Select[str, str | None]:
+def build_field_data_types_select(keys: Sequence[str]) -> Select[str, str | None]:
     return (
         select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
         .select_from(orm.Thing)
@@ -23,7 +23,7 @@ def field_data_types_select(keys: Sequence[str]) -> Select[str, str | None]:
     )
 
 
-def asset_counts_select(concepts: Sequence[str]) -> Select[str, int]:
+def build_asset_counts_select(concepts: Sequence[str]) -> Select[str, int]:
     """Assets that store each concept, by any match."""
     return (
         select(orm.Meaning.concept, func.count(orm.Meaning.asset.distinct()))
@@ -32,7 +32,7 @@ def asset_counts_select(concepts: Sequence[str]) -> Select[str, int]:
     )
 
 
-def relationships_between_select(datasets: Sequence[str]) -> Select[str, str | None]:
+def build_relationships_between_select(datasets: Sequence[str]) -> Select[str, str | None]:
     return (
         select(orm.Claim.record, orm.Claim.state)
         .join(orm.Relationship, orm.Relationship.claim == orm.Claim.id)
@@ -41,7 +41,7 @@ def relationships_between_select(datasets: Sequence[str]) -> Select[str, str | N
     )
 
 
-def meaning_gaps_select(datasets: Sequence[str]) -> Select[str, str | None]:
+def build_meaning_gaps_select(datasets: Sequence[str]) -> Select[str, str | None]:
     fields = select(orm.Thing.key).where(orm.Thing.container.in_(datasets), orm.Thing.kind == "field")
     return (
         select(orm.Claim.record, orm.Claim.state)

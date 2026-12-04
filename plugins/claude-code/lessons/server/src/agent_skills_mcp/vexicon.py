@@ -25,7 +25,7 @@ class VexiconCommand:
     env: Mapping[str, str]
 
 
-def vexicon_command(requirement: str, paths: VexiconPaths, settings: UserSettings) -> VexiconCommand:
+def build_vexicon_command(requirement: str, paths: VexiconPaths, settings: UserSettings) -> VexiconCommand:
     """Creates the data directory."""
     Path(paths.index_db).parent.mkdir(parents=True, exist_ok=True)
     return VexiconCommand(
@@ -41,7 +41,7 @@ def vexicon_command(requirement: str, paths: VexiconPaths, settings: UserSetting
     )
 
 
-def vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
+def build_vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
     """Starts on first list or call."""
     return create_proxy(
         {"mcpServers": {"vexicon": {"command": command.command, "args": list(command.args), "env": dict(command.env)}}},

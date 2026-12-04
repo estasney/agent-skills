@@ -13,41 +13,41 @@ from agent_skills_mcp.atlas.evaluate import (
     Outcome,
     Question,
     Share,
-    candidates_of,
-    in_top,
-    key_words,
-    refusals,
-    shares,
+    compute_shares,
+    is_in_top,
+    list_candidates,
+    list_key_words,
+    list_refusals,
 )
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.refs import parse_key
 from agent_skills_mcp.atlas.search import (
     SearchEntry,
     ThingIndex,
-    database_stamp,
-    entry_text,
-    name_words,
-    query_texts,
+    build_query_texts,
+    read_database_stamp,
     read_snapshot,
+    split_name_words,
+    write_entry_text,
 )
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from agent_skills_mcp.vexicon_search import metadata_lines
+from agent_skills_mcp.vexicon_search import parse_metadata_lines
 from tests.atlas_db import Atlases, add_cited_revisions, build_test_project, fill, records_by
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, system
 from tests.atlas_search import FakeThingSearch
 
 
-def recorded() -> datetime:
+def build_recorded_time() -> datetime:
     return datetime(2026, 12, 1, tzinfo=UTC)
 
 
-def reported(payload: Payload) -> Claim:
+def build_reported_claim(payload: Payload) -> Claim:
     return Claim.record(
         parse(payload),
         Report(kind="report", origin="the billing team", content="stated in a meeting"),
         Script(kind="script", name="test"),
-        recorded(),
+        build_recorded_time(),
     )
 
 
@@ -58,43 +58,49 @@ def read_in_notes(payload: Payload, quote: str) -> Claim:
             kind="passage", document="crm:notes.md", revision="00000000000000aa", first_line=1, last_line=1, quote=quote
         ),
         Script(kind="script", name="test"),
-        recorded(),
+        build_recorded_time(),
     )
 
 
-def ended_at() -> Payload:
+def build_ended_at() -> Payload:
     return field("crm", "billing", "subscription", "ended_at")
 
 
-def plan_code() -> Payload:
+def build_plan_code() -> Payload:
     return field("crm", "billing", "subscription", "plan_code")
 
 
-def contact_email() -> Payload:
+def build_contact_email() -> Payload:
     return field("crm", "billing", "subscription", "contactEmail")
 
 
-def churn_meaning() -> Claim:
-    return reported({"kind": "meaning", "asset": ended_at(), "concept": concept("churn"), "match": "exact"})
+def build_churn_meaning() -> Claim:
+    return build_reported_claim(
+        {"kind": "meaning", "asset": build_ended_at(), "concept": concept("churn"), "match": "exact"}
+    )
 
 
-def rejected_description() -> Claim:
-    return reported({"kind": "description", "subject": plan_code(), "text": "The tariff that the customer pays."})
+def build_rejected_description() -> Claim:
+    return build_reported_claim(
+        {"kind": "description", "subject": build_plan_code(), "text": "The tariff that the customer pays."}
+    )
 
 
-def stale_name() -> Claim:
-    return read_in_notes({"kind": "name", "subject": plan_code(), "name": "price tier"}, "price tier")
+def build_stale_name() -> Claim:
+    return read_in_notes({"kind": "name", "subject": build_plan_code(), "name": "price tier"}, "price tier")
 
 
-def billing_claims() -> list[Claim]:
+def build_billing_claims() -> list[Claim]:
     return [
-        reported({"kind": "system", "ref": system("crm")}),
-        reported({"kind": "dataset", "ref": dataset("crm", "billing", "subscription")}),
-        reported({"kind": "field", "ref": ended_at(), "data_type": "timestamp"}),
-        reported({"kind": "field", "ref": plan_code()}),
-        reported({"kind": "field", "ref": contact_email()}),
-        reported({"kind": "concept", "ref": concept("churn"), "definition": "A customer who ends their subscription."}),
-        reported(
+        build_reported_claim({"kind": "system", "ref": system("crm")}),
+        build_reported_claim({"kind": "dataset", "ref": dataset("crm", "billing", "subscription")}),
+        build_reported_claim({"kind": "field", "ref": build_ended_at(), "data_type": "timestamp"}),
+        build_reported_claim({"kind": "field", "ref": build_plan_code()}),
+        build_reported_claim({"kind": "field", "ref": build_contact_email()}),
+        build_reported_claim(
+            {"kind": "concept", "ref": concept("churn"), "definition": "A customer who ends their subscription."}
+        ),
+        build_reported_claim(
             {
                 "kind": "rule",
                 "ref": rule("live-rows"),
@@ -102,30 +108,32 @@ def billing_claims() -> list[Claim]:
                 "expression": "deleted_at is null",
             }
         ),
-        reported({"kind": "name", "subject": contact_email(), "name": "e-mail address"}),
-        reported({"kind": "description", "subject": ended_at(), "text": "When the customer cancelled."}),
-        churn_meaning(),
-        rejected_description(),
-        stale_name(),
+        build_reported_claim({"kind": "name", "subject": build_contact_email(), "name": "e-mail address"}),
+        build_reported_claim(
+            {"kind": "description", "subject": build_ended_at(), "text": "When the customer cancelled."}
+        ),
+        build_churn_meaning(),
+        build_rejected_description(),
+        build_stale_name(),
     ]
 
 
 @pytest.fixture
-def billing_atlas(data_dir: Path) -> Path:
+def build_billing_atlas(data_dir: Path) -> Path:
     """An atlas with a rejected description and a stale name of plan_code."""
-    claims = billing_claims()
+    claims = build_billing_claims()
     rejection = Rejected(
         outcome="rejected",
-        claim=rejected_description().id,
+        claim=build_rejected_description().id,
         producer=Script(kind="script", name="test"),
-        recorded=recorded(),
+        recorded=build_recorded_time(),
         reason=Reason.wrong_thing,
     )
     later = Reading(
         document="crm:notes.md",
         revision="00000000000000ff",
         producer=Script(kind="script", name="add-sources"),
-        recorded=recorded() + timedelta(hours=1),
+        recorded=build_recorded_time() + timedelta(hours=1),
     )
     with Atlases() as atlases, atlases.open(data_dir).writer.begin() as connection:
         add_cited_revisions(connection, claims, [later])
@@ -133,7 +141,7 @@ def billing_atlas(data_dir: Path) -> Path:
     return data_dir
 
 
-def entries_of(directory: Path) -> dict[str, SearchEntry]:
+def read_entries(directory: Path) -> dict[str, SearchEntry]:
     with Atlases() as atlases, atlases.open(directory).reader.begin() as connection:
         return {entry.key: entry for entry in read_snapshot(connection, None).entries}
 
@@ -162,7 +170,7 @@ def call_with(
     return asyncio.run(call())
 
 
-def keys_and_reasons(text: str) -> list[tuple[str, str]]:
+def parse_keys_and_reasons(text: str) -> list[tuple[str, str]]:
     return [(key, reason) for key, _, reason in (line.partition(" | ") for line in text.splitlines()) if reason]
 
 
@@ -172,16 +180,16 @@ def test_name_is_split_at_separators_and_camel_case() -> None:
     Act: split it.
     Assert: the words are lower case, in order.
     """
-    assert name_words("contactEmail_v2-raw/HTTPServer") == ["contact", "email", "v2", "raw", "http", "server"]
+    assert split_name_words("contactEmail_v2-raw/HTTPServer") == ["contact", "email", "v2", "raw", "http", "server"]
 
 
-def test_entry_text_holds_the_claims_in_force(billing_atlas: Path) -> None:
+def test_entry_text_holds_the_claims_in_force(build_billing_atlas: Path) -> None:
     """
     Arrange: a field with a data type, a description and a meaning; a field with a name; a concept and a rule.
     Act: read the entries.
     Assert: each entry holds its kind, the words of its names and what its claims in force say.
     """
-    entries = entries_of(billing_atlas)
+    entries = read_entries(build_billing_atlas)
 
     assert entries["field:crm/billing/subscription/ended_at"].text == (
         "field. billing subscription ended at. When the customer cancelled. timestamp. churn. "
@@ -195,13 +203,13 @@ def test_entry_text_holds_the_claims_in_force(billing_atlas: Path) -> None:
     assert entries["dataset:crm/billing/subscription"].system == "crm"
 
 
-def test_rejected_and_stale_claims_add_no_text(billing_atlas: Path) -> None:
+def test_rejected_and_stale_claims_add_no_text(build_billing_atlas: Path) -> None:
     """
     Arrange: a field with a rejected description and a stale name.
     Act: read its entry.
     Assert: the entry holds neither.
     """
-    entries = entries_of(billing_atlas)
+    entries = read_entries(build_billing_atlas)
 
     assert entries["field:crm/billing/subscription/plan_code"].text == "field. billing subscription plan code"
 
@@ -222,7 +230,7 @@ def test_entry_of_a_dataset_names_the_concepts_it_stores() -> None:
         }
     )
 
-    text = entry_text(ref, [meaning], {"concept:churn-rate": "Share of customers who leave."})
+    text = write_entry_text(ref, [meaning], {"concept:churn-rate": "Share of customers who leave."})
 
     assert text == "dataset. billing subscription. churn rate"
 
@@ -240,15 +248,17 @@ def test_new_claim_adds_an_entry(data_dir: Path, tmp_path: Path) -> None:
         data_dir,
         search,
         "atlas_declare",
-        declaration(project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who leaves."}]),
+        build_declaration(
+            project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who leaves."}]
+        ),
     )
 
     assert sorted(search.entries) == ["concept:churn"]
     with Atlases() as atlases, atlases.open(data_dir).reader.begin() as connection:
-        assert search.stamp == database_stamp(connection).text
+        assert search.stamp == read_database_stamp(connection).text
 
 
-def declaration(project: str, statements: list[Payload]) -> dict[str, object]:
+def build_declaration(project: str, statements: list[Payload]) -> dict[str, object]:
     return {
         "project": project,
         "statements": statements,
@@ -271,7 +281,9 @@ def test_rejecting_the_only_claim_of_a_thing_removes_its_entry(data_dir: Path, t
         data_dir,
         search,
         "atlas_declare",
-        declaration(project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who leaves."}]),
+        build_declaration(
+            project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who leaves."}]
+        ),
     )
     claim_id = Claim.model_validate_json(records_by(data_dir, orm.Claim, "claude")[0]).id
 
@@ -289,7 +301,7 @@ def test_rejecting_the_only_claim_of_a_thing_removes_its_entry(data_dir: Path, t
     assert search.entries == {}
 
 
-def test_full_rebuild_equals_incremental_updates(billing_atlas: Path) -> None:
+def test_full_rebuild_equals_incremental_updates(build_billing_atlas: Path) -> None:
     """
     Arrange: an index built from an atlas, then new claims: a new definition of a stored concept, a name, and the
     rejection of a meaning.
@@ -297,28 +309,28 @@ def test_full_rebuild_equals_incremental_updates(billing_atlas: Path) -> None:
     Assert: the index holds the same entries as a full rebuild.
     """
     search = FakeThingSearch()
-    redefined = reported({"kind": "concept", "ref": concept("churn"), "definition": "Leaving the service."})
-    named = reported({"kind": "name", "subject": plan_code(), "name": "tariff"})
+    redefined = build_reported_claim({"kind": "concept", "ref": concept("churn"), "definition": "Leaving the service."})
+    named = build_reported_claim({"kind": "name", "subject": build_plan_code(), "name": "tariff"})
     rejection = Rejected(
         outcome="rejected",
-        claim=churn_meaning().id,
+        claim=build_churn_meaning().id,
         producer=Script(kind="script", name="test"),
-        recorded=recorded() + timedelta(hours=2),
+        recorded=build_recorded_time() + timedelta(hours=2),
         reason=Reason.wrong_detail,
     )
 
     async def run() -> list[bool]:
         equal: list[bool] = []
         with Atlases() as atlases:
-            engines = atlases.open(billing_atlas)
+            engines = atlases.open(build_billing_atlas)
             index = ThingIndex(search, engines.reader, timedelta(seconds=5))
             await index.search(["churn"], [], 10)
             for claims, verdicts in [([redefined, named], []), ([], [rejection])]:
                 with engines.writer.begin() as connection:
-                    before = database_stamp(connection)
+                    before = read_database_stamp(connection)
                     touched = add_records(connection, build_test_project().id, claims, verdicts)
                 await index.update(before, touched)
-                equal.append(search.entries == entries_of(billing_atlas))
+                equal.append(search.entries == read_entries(build_billing_atlas))
         return equal
 
     assert asyncio.run(run()) == [True, True]
@@ -338,13 +350,17 @@ def test_failing_index_does_not_fail_a_build_tool(data_dir: Path, tmp_path: Path
         data_dir,
         search,
         "atlas_declare",
-        declaration(project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who leaves."}]),
+        build_declaration(
+            project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who leaves."}]
+        ),
     )
 
     assert text == "Recorded 1 claims."
 
 
-def test_find_lists_substring_matches_first_then_matches_by_meaning_with_concepts_first(billing_atlas: Path) -> None:
+def test_find_lists_substring_matches_first_then_matches_by_meaning_with_concepts_first(
+    build_billing_atlas: Path,
+) -> None:
     """
     Arrange: an index that ranks a field that the substring search also finds, then a field, then a concept.
     Act: find by a word.
@@ -358,16 +374,16 @@ def test_find_lists_substring_matches_first_then_matches_by_meaning_with_concept
         ]
     )
 
-    text = call_with(billing_atlas, search, "atlas_find", {"text": "cancelled"})
+    text = call_with(build_billing_atlas, search, "atlas_find", {"text": "cancelled"})
 
-    assert keys_and_reasons(text) == [
+    assert parse_keys_and_reasons(text) == [
         ("field:crm/billing/subscription/ended_at", "When the customer cancelled."),
         ("concept:churn", "A customer who ends their subscription."),
         ("field:crm/billing/subscription/contactEmail", "name"),
     ]
 
 
-def test_find_gives_a_reason_from_the_atlas(billing_atlas: Path) -> None:
+def test_find_gives_a_reason_from_the_atlas(build_billing_atlas: Path) -> None:
     """
     Arrange: an index that ranks a field with a name that shares a word, and a field that stores a concept.
     Act: find by words of a question.
@@ -377,15 +393,15 @@ def test_find_gives_a_reason_from_the_atlas(billing_atlas: Path) -> None:
         ranked=["field:crm/billing/subscription/contactEmail", "field:crm/billing/subscription/ended_at"]
     )
 
-    text = call_with(billing_atlas, search, "atlas_find", {"text": "churn by mail address"})
+    text = call_with(build_billing_atlas, search, "atlas_find", {"text": "churn by mail address"})
 
-    assert keys_and_reasons(text) == [
+    assert parse_keys_and_reasons(text) == [
         ("field:crm/billing/subscription/contactEmail", "also named e-mail address"),
         ("field:crm/billing/subscription/ended_at", "stores concept:churn (exact)"),
     ]
 
 
-def test_find_searches_the_whole_text_and_each_word(billing_atlas: Path) -> None:
+def test_find_searches_the_whole_text_and_each_word(build_billing_atlas: Path) -> None:
     """
     Arrange: an index.
     Act: find by a phrase.
@@ -393,12 +409,12 @@ def test_find_searches_the_whole_text_and_each_word(billing_atlas: Path) -> None
     """
     search = FakeThingSearch()
 
-    call_with(billing_atlas, search, "atlas_find", {"text": "Customers who left us, customers"})
+    call_with(build_billing_atlas, search, "atlas_find", {"text": "Customers who left us, customers"})
 
     assert search.queries == [["Customers who left us, customers", "customers", "who", "left"]]
 
 
-def test_find_keeps_only_the_kind(billing_atlas: Path) -> None:
+def test_find_keeps_only_the_kind(build_billing_atlas: Path) -> None:
     """
     Arrange: an index that ranks a field and a concept.
     Act: find concepts by a word that a field's description also holds.
@@ -406,9 +422,9 @@ def test_find_keeps_only_the_kind(billing_atlas: Path) -> None:
     """
     search = FakeThingSearch(ranked=["field:crm/billing/subscription/ended_at", "concept:churn"])
 
-    text = call_with(billing_atlas, search, "atlas_find", {"text": "customer", "kind": "concept"})
+    text = call_with(build_billing_atlas, search, "atlas_find", {"text": "customer", "kind": "concept"})
 
-    assert keys_and_reasons(text) == [("concept:churn", "A customer who ends their subscription.")]
+    assert parse_keys_and_reasons(text) == [("concept:churn", "A customer who ends their subscription.")]
 
 
 @pytest.mark.parametrize(
@@ -422,27 +438,27 @@ def test_find_keeps_only_the_kind(billing_atlas: Path) -> None:
     ],
 )
 def test_find_without_search_by_meaning_gives_substring_matches_and_says_so(
-    billing_atlas: Path, search: FakeThingSearch | None, settings: AtlasSettings
+    build_billing_atlas: Path, search: FakeThingSearch | None, settings: AtlasSettings
 ) -> None:
     """
     Arrange: an index that raises, that does not answer in time, or none.
     Act: find by a word.
     Assert: the substring matches, then a line that says search by meaning was not available.
     """
-    text = call_with(billing_atlas, search, "atlas_find", {"text": "cancelled"}, settings)
+    text = call_with(build_billing_atlas, search, "atlas_find", {"text": "cancelled"}, settings)
 
     assert text.splitlines()[0] == "field:crm/billing/subscription/ended_at | When the customer cancelled."
     assert text.splitlines()[1].startswith("Search by meaning was not available")
     assert len(text.splitlines()) == 2
 
 
-def test_find_without_any_match_keeps_the_old_answer(billing_atlas: Path) -> None:
+def test_find_without_any_match_keeps_the_old_answer(build_billing_atlas: Path) -> None:
     """
     Arrange: no search by meaning.
     Act: find by a word that no name holds.
     Assert: the answer says that no thing has such a name, and that search by meaning was not available.
     """
-    text = call_with(billing_atlas, None, "atlas_find", {"text": "invoice"})
+    text = call_with(build_billing_atlas, None, "atlas_find", {"text": "invoice"})
 
     assert text.splitlines()[0] == "No thing has a name that holds 'invoice'. Try a shorter part or another name."
     assert text.splitlines()[1].startswith("Search by meaning was not available")
@@ -456,13 +472,13 @@ def test_candidates_are_the_claims_with_a_known_answer() -> None:
     """
     scope = {"kind": "rule_scope", "rule": rule("live-rows"), "scope": dataset("crm", "billing", "subscription")}
     claims = [
-        churn_meaning(),
-        reported({**scope, "status": "required"}),
-        reported({**scope, "status": "holds"}),
-        reported({"kind": "name", "subject": plan_code(), "name": "tier"}),
+        build_churn_meaning(),
+        build_reported_claim({**scope, "status": "required"}),
+        build_reported_claim({**scope, "status": "holds"}),
+        build_reported_claim({"kind": "name", "subject": build_plan_code(), "name": "tier"}),
     ]
 
-    found = candidates_of(claims)
+    found = list_candidates(claims)
 
     assert [(item.kind, item.expected) for item in found] == [
         ("meaning", "field:crm/billing/subscription/ended_at"),
@@ -485,12 +501,12 @@ def test_question_with_a_word_of_its_key_or_names_is_refused() -> None:
         Question(question="How do I reach a customer?", expected=expected, kind="meaning"),
     ]
 
-    problems = refusals(questions, {expected: ["e-mail address"]})
+    problems = list_refusals(questions, {expected: ["e-mail address"]})
 
     assert [problem.split(":")[0] for problem in problems] == ["line 1", "line 2"]
     assert "holds email," in problems[0]
     assert "holds address," in problems[1]
-    assert key_words(expected, []) == {"crm", "billing", "subscription", "contact", "email"}
+    assert list_key_words(expected, []) == {"crm", "billing", "subscription", "contact", "email"}
 
 
 def test_scores_are_shares_in_the_top_overall_and_per_kind() -> None:
@@ -505,13 +521,13 @@ def test_scores_are_shares_in_the_top_overall_and_per_kind() -> None:
         Outcome(kind="formula", old=False, new=False),
     ]
 
-    assert shares(outcomes) == [
+    assert compute_shares(outcomes) == [
         Share(kind="all", questions=3, old=1 / 3, new=2 / 3),
         Share(kind="formula", questions=1, old=0.0, new=0.0),
         Share(kind="meaning", questions=2, old=0.5, new=1.0),
     ]
-    assert in_top(["a", "b", "c"], "c", 3)
-    assert not in_top(["a", "b", "c"], "c", 2)
+    assert is_in_top(["a", "b", "c"], "c", 3)
+    assert not is_in_top(["a", "b", "c"], "c", 2)
 
 
 def test_query_texts_keep_one_copy_of_each_word() -> None:
@@ -520,7 +536,7 @@ def test_query_texts_keep_one_copy_of_each_word() -> None:
     Act: build the queries.
     Assert: the whole text, then each distinct word of 3 or more letters.
     """
-    assert query_texts("Top 10 orders by order date, orders") == [
+    assert build_query_texts("Top 10 orders by order date, orders") == [
         "Top 10 orders by order date, orders",
         "top",
         "orders",
@@ -535,9 +551,9 @@ def test_system_entry_names_its_system(data_dir: Path) -> None:
     Act: read the entries.
     Assert: the system has an entry with its own name as system.
     """
-    fill(data_dir, claims=[reported({"kind": "system", "ref": system("crm")})])
+    fill(data_dir, claims=[build_reported_claim({"kind": "system", "ref": system("crm")})])
 
-    assert entries_of(data_dir)["system:crm"].system == "crm"
+    assert read_entries(data_dir)["system:crm"].system == "crm"
 
 
 def test_vexicon_records_give_the_metadata_of_each_record() -> None:
@@ -552,8 +568,8 @@ def test_vexicon_records_give_the_metadata_of_each_record() -> None:
     )
     described = 'name: atlas-things\nsample:\n  id: t-1\n  metadata: {"key":"x"}\nmetadata: {"atlas_stamp":"1 claims"}'
 
-    assert metadata_lines(found) == [
+    assert parse_metadata_lines(found) == [
         {"key": "field:crm/a/email", "kind": "field"},
         {"key": "concept:churn", "kind": "concept"},
     ]
-    assert metadata_lines(described) == [{"atlas_stamp": "1 claims"}]
+    assert parse_metadata_lines(described) == [{"atlas_stamp": "1 claims"}]

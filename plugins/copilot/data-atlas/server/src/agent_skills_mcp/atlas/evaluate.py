@@ -1,5 +1,3 @@
-"""Score atlas_find on questions. `evaluate candidates`, write questions.jsonl, then `evaluate score questions.jsonl`."""
-
 import argparse
 import asyncio
 import json
@@ -21,13 +19,13 @@ from agent_skills_mcp.atlas.refs import CodebaseRef, ProcessRef, SystemRef, key_
 from agent_skills_mcp.atlas.render import describe
 from agent_skills_mcp.atlas.search import (
     ThingIndex,
+    collect_own_texts,
     find_keys,
     find_order,
-    name_words,
-    own_names,
-    own_texts,
-    statements_about,
-    system_of,
+    find_system,
+    list_own_names,
+    read_statements_about,
+    split_name_words,
 )
 from agent_skills_mcp.atlas.statements import (
     Access,
@@ -46,7 +44,7 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.models.base import Model
 from agent_skills_mcp.settings import ServerSettings, load_user_settings
-from agent_skills_mcp.vexicon_search import vexicon_thing_search
+from agent_skills_mcp.vexicon_search import build_vexicon_thing_search
 
 
 @dataclass(frozen=True)
@@ -84,7 +82,7 @@ class Share:
     new: float
 
 
-def expected_key(statement: AnyStatement) -> str | None:
+def find_expected_key(statement: AnyStatement) -> str | None:
     """Answer key. None for other statements."""
     match statement:
         case Meaning(asset=asset):
@@ -103,48 +101,53 @@ def expected_key(statement: AnyStatement) -> str | None:
             assert_never(statement)
 
 
-def candidates_of(claims: Iterable[Claim]) -> list[Candidate]:
+def list_candidates(claims: Iterable[Claim]) -> list[Candidate]:
     return [
         Candidate(claim=claim.id, kind=claim.statement.kind, statement=describe(claim.statement), expected=expected)
         for claim in claims
-        if (expected := expected_key(claim.statement)) is not None
+        if (expected := find_expected_key(claim.statement)) is not None
     ]
 
 
-def words_of(text: str) -> set[str]:
+def split_words(text: str) -> set[str]:
     """Lower-case words of 3 or more letters."""
     return {word for word in re.findall(r"[^\W_]+", text.casefold()) if len(word) >= 3}
 
 
-def key_words(key: str, names: Iterable[str]) -> set[str]:
+def list_key_words(key: str, names: Iterable[str]) -> set[str]:
     """Words of 3+ letters."""
     ref = parse_key(key)
     match ref:
         case ProcessRef(home=SystemRef(system=home) | CodebaseRef(codebase=home)):
             container = [home]
         case _:
-            container = [system] if (system := system_of(ref)) is not None else []
-    return {word for name in [*container, *own_names(ref), *names] for word in name_words(name) if len(word) >= 3}
+            container = [system] if (system := find_system(ref)) is not None else []
+    return {
+        word for name in [*container, *list_own_names(ref), *names] for word in split_name_words(name) if len(word) >= 3
+    }
 
 
-def refusals(questions: Sequence[Question], names: Mapping[str, Sequence[str]]) -> list[str]:
+def list_refusals(questions: Sequence[Question], names: Mapping[str, Sequence[str]]) -> list[str]:
     """Question must not hold a word of its answer."""
     return [
         f"line {number}: {question.question!r} holds {', '.join(sorted(shared))}, "
         f"a word of {question.expected} or of its names. Ask about the concept, not the name."
         for number, question in enumerate(questions, start=1)
-        if (shared := words_of(question.question) & key_words(question.expected, names.get(question.expected, ())))
+        if (
+            shared := split_words(question.question)
+            & list_key_words(question.expected, names.get(question.expected, ()))
+        )
     ]
 
 
-def in_top(ranked: Sequence[str], expected: str, top: int) -> bool:
+def is_in_top(ranked: Sequence[str], expected: str, top: int) -> bool:
     return expected in ranked[:top]
 
 
-def shares(outcomes: Sequence[Outcome]) -> list[Share]:
+def compute_shares(outcomes: Sequence[Outcome]) -> list[Share]:
     """All first, then by kind."""
 
-    def share(kind: str, chosen: Sequence[Outcome]) -> Share:
+    def compute_share(kind: str, chosen: Sequence[Outcome]) -> Share:
         count = len(chosen)
         return Share(
             kind=kind,
@@ -155,19 +158,19 @@ def shares(outcomes: Sequence[Outcome]) -> list[Share]:
 
     kinds = sorted({outcome.kind for outcome in outcomes})
     return [
-        share("all", outcomes),
-        *(share(kind, [outcome for outcome in outcomes if outcome.kind == kind]) for kind in kinds),
+        compute_share("all", outcomes),
+        *(compute_share(kind, [outcome for outcome in outcomes if outcome.kind == kind]) for kind in kinds),
     ]
 
 
-def share_lines(found: Sequence[Share], top: int) -> list[str]:
+def render_share_lines(found: Sequence[Share], top: int) -> list[str]:
     return [
         f"top {top}: kind | questions | substring search | atlas_find",
         *(f"{share.kind} | {share.questions} | {share.old:.0%} | {share.new:.0%}" for share in found),
     ]
 
 
-def claims_in_force(connection: Connection) -> list[Claim]:
+def read_claims_in_force(connection: Connection) -> list[Claim]:
     rows = connection.scalars(
         select(orm.Claim.record)
         .where(orm.Claim.state.in_(State.in_force_values))
@@ -176,17 +179,17 @@ def claims_in_force(connection: Connection) -> list[Claim]:
     return [Claim.model_validate_json(record) for record in rows]
 
 
-def names_of(connection: Connection, keys: Iterable[str]) -> dict[str, list[str]]:
-    about = statements_about(connection, sorted(set(keys)))
-    return {key: list(own_texts(key, statements).names) for key, statements in about.items()}
+def read_names(connection: Connection, keys: Iterable[str]) -> dict[str, list[str]]:
+    about = read_statements_about(connection, sorted(set(keys)))
+    return {key: list(collect_own_texts(key, statements).names) for key, statements in about.items()}
 
 
-async def outcomes_of(
+async def compute_outcomes(
     reader: Engine, index: ThingIndex | None, questions: Sequence[Question], top: int, limit: int
 ) -> list[Outcome]:
-    def old(question: Question) -> bool:
+    def is_found_by_substring(question: Question) -> bool:
         with reader.begin() as connection:
-            return in_top(find_things(connection, question.question), question.expected, top)
+            return is_in_top(find_things(connection, question.question), question.expected, top)
 
     outcomes: list[Outcome] = []
     for question in questions:
@@ -195,44 +198,44 @@ async def outcomes_of(
         outcomes.append(
             Outcome(
                 kind=question.kind,
-                old=await asyncio.to_thread(old, question),
-                new=in_top(ranked, question.expected, top),
+                old=await asyncio.to_thread(is_found_by_substring, question),
+                new=is_in_top(ranked, question.expected, top),
             )
         )
     return outcomes
 
 
-async def scored(
+async def score_questions(
     reader: Engine, settings: ServerSettings, questions: Sequence[Question], wait: timedelta, top: int
 ) -> list[str]:
-    port = vexicon_thing_search(settings, load_user_settings(settings.settings_file))
+    port = build_vexicon_thing_search(settings, load_user_settings(settings.settings_file))
     index = None if port is None else ThingIndex(port, reader, wait)
     try:
-        outcomes = await outcomes_of(reader, index, questions, top, settings.atlas.listed_matches)
+        outcomes = await compute_outcomes(reader, index, questions, top, settings.atlas.listed_matches)
     finally:
         if index is not None:
             await index.aclose()
     note = [] if index is not None else ["Search by meaning is off: atlas_find gave the substring matches only."]
-    return [*share_lines(shares(outcomes), top), *note]
+    return [*render_share_lines(compute_shares(outcomes), top), *note]
 
 
-def score(path: Path, wait: timedelta, top: int) -> list[str]:
+def score_file(path: Path, wait: timedelta, top: int) -> list[str]:
     questions = [
         Question.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
     settings = ServerSettings()
     with open_engines(settings.atlas_path) as (_, reader):
         with reader.begin() as connection:
-            problems = refusals(questions, names_of(connection, (question.expected for question in questions)))
+            problems = list_refusals(questions, read_names(connection, (question.expected for question in questions)))
         if problems:
             return ["Refused:", *problems]
-        return asyncio.run(scored(reader, settings, questions, wait, top))
+        return asyncio.run(score_questions(reader, settings, questions, wait, top))
 
 
-def candidates() -> list[str]:
+def print_candidates() -> list[str]:
     settings = ServerSettings()
     with open_engines(settings.atlas_path) as (_, reader), reader.begin() as connection:
-        found = candidates_of(claims_in_force(connection))
+        found = list_candidates(read_claims_in_force(connection))
     return [
         json.dumps(
             {"claim": item.claim, "kind": item.kind, "statement": item.statement, "expected": item.expected},
@@ -255,9 +258,9 @@ def main() -> None:
     arguments = parser.parse_args()
     match arguments.command:
         case "candidates":
-            lines = candidates()
+            lines = print_candidates()
         case "score":
-            lines = score(arguments.questions, timedelta(seconds=arguments.wait), arguments.top)
+            lines = score_file(arguments.questions, timedelta(seconds=arguments.wait), arguments.top)
         case _:
             parser.error(f"unknown command {arguments.command}")
     print("\n".join(lines))

@@ -6,18 +6,18 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import State
 
 
-def mentioned_keys_select(claim_ids: Sequence[str]) -> Select[str]:
+def build_mentioned_keys_select(claim_ids: Sequence[str]) -> Select[str]:
     """The keys that the claims mention."""
     return select(orm.Mention.key).distinct().where(orm.Mention.claim.in_(sorted(set(claim_ids))))
 
 
-def things_select(keys: Sequence[str] | None) -> Select[str, str]:
+def build_things_select(keys: Sequence[str] | None) -> Select[str, str]:
     """No keys, every thing."""
     things = select(orm.Thing.key, orm.Thing.kind).order_by(orm.Thing.key)
     return things if keys is None else things.where(orm.Thing.key.in_(keys))
 
 
-def claims_in_force_select(keys: Sequence[str] | None) -> Select[str, str]:
+def build_claims_in_force_select(keys: Sequence[str] | None) -> Select[str, str]:
     """No keys, every thing. Oldest first."""
     claims = (
         select(orm.Mention.key, orm.Claim.record)
@@ -28,11 +28,11 @@ def claims_in_force_select(keys: Sequence[str] | None) -> Select[str, str]:
     return claims if keys is None else claims.where(orm.Mention.key.in_(keys))
 
 
-def storing_assets_select(concepts: Sequence[str]) -> Select[str]:
+def build_storing_assets_select(concepts: Sequence[str]) -> Select[str]:
     return select(orm.Meaning.asset).distinct().where(orm.Meaning.concept.in_(concepts))
 
 
-def stamp_select() -> Select[int, int, int, str | None]:
+def build_stamp_select() -> Select[int, int, int, str | None]:
     times = union_all(
         select(orm.Claim.recorded.label("recorded")),
         select(orm.Verdict.recorded),

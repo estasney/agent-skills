@@ -12,7 +12,7 @@ from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 
 
-def server_lifespan(settings: ServerSettings, store: HandoffStore, thing_search: ThingSearch | None) -> Lifespan:
+def build_server_lifespan(settings: ServerSettings, store: HandoffStore, thing_search: ThingSearch | None) -> Lifespan:
 
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:
