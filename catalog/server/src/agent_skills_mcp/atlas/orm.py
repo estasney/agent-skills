@@ -70,7 +70,7 @@ class Document(Readable):
     document: Mapped[str] = mapped_column(Text, primary_key=True)
     revision: Mapped[str] = mapped_column(Text, primary_key=True)
     text: Mapped[str] = mapped_column(Text, comment="Empty when gone.")
-    about: Mapped[str] = mapped_column(Text, comment="Key of the thing the document is about.")
+    about: Mapped[str] = mapped_column(Text, comment="Thing key.")
     reader: Mapped[str] = mapped_column(Text, comment="agent, or script when a script extracts all its claims.")
 
 
@@ -370,7 +370,7 @@ class Task(Base):
     revision: Mapped[str] = mapped_column(Text)
     first_line: Mapped[int] = mapped_column(Integer)
     last_line: Mapped[int] = mapped_column(Integer)
-    batch: Mapped[str] = mapped_column(Text, comment="The planner's group. One agent works one batch.")
+    batch: Mapped[str] = mapped_column(Text, comment="One agent per batch.")
     position: Mapped[int] = mapped_column(Integer, comment="Order in the batch.")
     state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done, failed or superseded.")
     lease: Mapped[int | None] = mapped_column(Integer, comment="The latest lease. Older leases cannot submit.")

@@ -121,7 +121,7 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 One database holds the atlas of every project. Systems and datasets are shared by projects.
 
 1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it. Clones of one remote are one project.
-2. The project id is `<project folder>-<hash>`. The hash is the start of the SHA-256 of the normalized URL of the project's `origin` remote, or of the project's path when it has no such remote. The normalized URL is the lower-case host and the path, without scheme, user, port or `.git`.
+2. The project id is `<project folder>-<hash>`. The hash is of the normalized `origin` URL, or of the path without a remote. Normalized: lower-case host and path, no scheme, user, port or `.git`.
 3. `atlas_locate` adds the project to the `project` table and returns its id. Each build tool takes it as `project`.
 4. Each claim and each reading names its project. A codebase belongs to the project that declared it. Another project cannot declare it or add its sources.
 5. The `document` table holds the text of each document revision that a reading saw: source files, the rows of a catalog import, the definitions of views and routines, and dataset renderings. A gone document has an empty text.
@@ -158,7 +158,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 4. The planner decides the units. `atlas_map` lists each document whose reader is `agent`, whose latest revision has text and no extract task that is not superseded. `atlas_plan` takes named batches of slices. Each named document must be in the map, and its slices must be in range, apart, and cover each non-blank line. A batch name with open tasks is refused. Line numbers are the document's own line numbers.
 5. A task is one unit, a kind (`extract` or `review`), a batch and a position in it. One agent works one batch in position order. A review task takes the batch and position of its extract task.
 6. A task names a document revision, so a worker and its verifier read the same text, also after the file changed.
-7. The same document, revision, lines and kind give no second task. A superseded task is pending again, in the new batch, when a plan names its unit again, because its document is back at that revision.
+7. The same document, revision, lines and kind give no second task. A superseded task is pending again, in the new batch, when a plan names its unit again.
 8. The rendering of a dataset shows its names and descriptions, the processes that write it, its dataset-level sources with the transformation, the rules in force, and one line per field with types, names and descriptions. Claims that cite the rendering itself are left out of it.
 9. A claim-task result gives the lease id, the document, the thing it is about and the unit as numbered lines. It then lists declared things by key, at most `listed_keys`:
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
@@ -209,7 +209,7 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `query_time` | The longest run of one SQL statement from an agent. |
 
 ## 11. Boundaries
-Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. A finding that does not parse does not stop the checks of the other findings, so all problems come back in one pass.
+Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. All problems come back in one pass.
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
@@ -236,7 +236,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
 9. A statement of the verifier that no claim of the document holds (section 7.1), in the text of the unit, becomes a new claim by the verifier.
-10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids, so that a rejection can name a replacement. The task is then judging.
+10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids. The task is then judging.
 
 ### 11.2 Catalog import
 1. The rows file is JSON Lines. Each row has `kind`, `system` and `path`. Kinds: `dataset`, `field`, `foreign_key` and `routine`.
@@ -267,11 +267,11 @@ Each boundary parses its input and checks it before a record is written. One pro
 ### 11.3 Names that the extraction boundary checks
 1. A process that a finding declares with a codebase as home, on a file of that codebase, has the segments of the file's relative path as the first names of its path. The boundary refuses another path. The problem prints the expected first names.
 2. A file that creates a database routine declares a database process. Its home is the system, and its path is the qualified name, split at the dots.
-3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. So a rule that holds only on the target of a derivation still counts for a new rule on the source. The comparison ignores whitespace and letter case. The problem names the existing rule.
+3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. The comparison ignores whitespace and letter case. The problem names the existing rule.
 
 ## 12. Rule check for derivations
 1. A submission that derives a dataset, or one of its fields, from another dataset forms a dataset flow. A field stands for its dataset.
-2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out. The derivation that brought it to the source already needed its status, and propagation still carries it to the target.
+2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out.
 3. For each such rule, a rule scope on the target dataset must exist, in the atlas or in the same submission. Any status answers.
 4. If it is missing, the submission is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
 5. The check is a pure function. The caller passes in the required rules of each source.
@@ -282,7 +282,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 3. For each rule, the nearest scopes decide:
     1. A scope on the thing or on one of its containers decides for the thing. The nearest one in the container chain wins.
     2. Only where no such scope exists, the sources of the thing and of its containers decide, by the same rule, recursively.
-4. A rule is `required` if any deciding scope is `required`. One input that arrives unfiltered is enough.
+4. A rule is `required` if any deciding scope is `required`.
 5. A `holds` scope ends a requirement from upstream on its path.
 6. For the rendering of a dataset, derivations and scopes whose claims cite that rendering do not count.
 
@@ -315,23 +315,10 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
-4. SQL from an agent runs inside `text()`. The agent names each value, such as a key, a claim state or a name pattern, as `:name` in the statement and gives it in `parameters`, so a value reaches the database only as a bound parameter. The tool refuses a statement that holds a single quote, which covers text and blob literals and an apostrophe in a comment. Otherwise it refuses a name without a value and a value that the statement does not name, and lists every such problem in one answer. The reader engine turns off SQLite's reading of an unknown double-quoted word as text (`SQLITE_DBCONFIG_DQS_DML`), so a double-quoted word is only a name.
+4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
 5. The lookup skill tells an agent not to use a stale claim as a fact.
 
-## 15. Order of a build
-1. Call `atlas_locate` with the working directory. Call `atlas_progress`.
-2. Declare the systems and codebases that the user confirms.
-3. Import the catalog of each system.
-4. Add the sources of each system and codebase, notes and glossaries included.
-5. Declare the concepts that the notes define, after the user confirms them.
-6. Start extractor subagents until no extract task is pending or claimed.
-7. Plan reviews. Start verifier subagents until no review task is pending, claimed or judging.
-8. Propose concepts for field names, declare the confirmed ones, call `atlas_add_datasets` for each system, and repeat steps 6 and 7.
-9. Report the counts from `atlas_progress`.
-
-A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 and 7 for the new tasks, then `atlas_add_datasets`, steps 6 and 7 again, and step 9. A claim whose quote is still in the new source keeps its state. A subagent does at most five tasks. The skill starts at most eight subagents at a time.
-
-## 16. How each question is answered
+## 15. How each question is answered
 
 | Question | Statements | Tools |
 |---|---|---|
@@ -343,7 +330,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 | Which columns hold the same data under different names? | Meaning of each field to one concept. A `narrower` match with its restriction for a subset. | `atlas_query` on `meaning` by concept, with the concept key as a parameter, as in `select asset, match from meaning where concept = :concept`. `atlas_about` on the concept. |
 | Which filters must a query apply? | Rule scope, propagated as section 13 describes. | `atlas_rules` |
 
-## 17. Concerns
+## 16. Concerns
 1. Names that agents choose can still differ between units. Two units can declare one dataset under two keys. The claim-task result lists declared things whose names occur in the unit. A problem line suggests keys with the same last name. The boundary checks the path of a process in code (section 11.3). No check merges two keys for one thing.
 2. Two agents can still declare two rules for one condition if they spell the expression differently. The boundary compares expressions only after it removes differences of whitespace and letter case.
 3. Claims by a script are never reviewed. The atlas treats them as exact, but they stay unverified.
@@ -352,7 +339,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 6. Text fields that copy the source can differ in form: letter case, quotes, a data type spelling. The review comparison ignores whitespace and optional fields that only copy the source. A difference in a required text field sends a correct claim to judgment. In the rendering, two spellings of one data type show as two types.
 7. A reading keeps a claim when its quote occurs anywhere in the new text. A short quote can occur in another place of the document, after the cited lines changed. The claim then stays in force, and a stale claim comes back. A rejected statement is likewise not claimed again while its short quote occurs anywhere in the unit.
 8. A kept claim cites the lines of the revision where it was read. In the new revision, the quote can be on other lines.
-9. SQL from an agent runs inside `text()` without a parse of its grammar, and its values are bound parameters. The authorizer limits what a statement can do, and the time bound stops a long statement. The authorizer allows every function that the driver offers. A statement holds no text or blob literal, but functions can still build text from numbers, such as `char`, `printf` and `hex`. The tool does not chase them: the authorizer, the read-only connection, the length limit and the time bound bound what such a statement can do.
+9. Agent SQL is not parsed. Functions such as `char` can still build text. Authorizer, read-only connection, length limit and time bound limit it.
 10. The verifier's tier is set in its subagent definition. A harness can ignore that setting or map the top tier to a weaker model. The server cannot check this. The agent name and model that a worker passes are self-reported. The rule that a worker never reviews its own extraction, and the rule that a verifier never upholds its own claim, use these names.
 11. The person's name in `atlas_record_verdicts` is an argument. The tool does not verify it. A person's latest verdict overrides all verdicts of agents.
 12. A lookup takes no write lock. It reads the last committed state, also while a build writes.
@@ -367,7 +354,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 21. The model cannot hold these kinds of knowledge yet: the definition of a view or routine as a statement (it is kept only as a document), owners, schedules and the order in which processes run, value domains and units of measure, data volume and quality, and access rights. Knowledge that fits no statement type is not stored.
 22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
 
-## 18. Concepts and modules
+## 17. Concepts and modules
 
 | Concept | Module in `catalog/server/src/agent_skills_mcp/` |
 |---|---|

@@ -24,7 +24,7 @@ def upgrade() -> None:
         sa.Column("document", sa.Text(), nullable=False),
         sa.Column("revision", sa.Text(), nullable=False),
         sa.Column("text", sa.Text(), nullable=False, comment="Empty when gone."),
-        sa.Column("about", sa.Text(), nullable=False, comment="Key of the thing the document is about."),
+        sa.Column("about", sa.Text(), nullable=False, comment="Thing key."),
         sa.Column(
             "reader", sa.Text(), nullable=False, comment="agent, or script when a script extracts all its claims."
         ),
@@ -65,7 +65,7 @@ def upgrade() -> None:
         batch_op.drop_column("lines")
         batch_op.drop_column("about")
         batch_op.add_column(
-            sa.Column("batch", sa.Text(), nullable=False, comment="The planner's group. One agent works one batch.")
+            sa.Column("batch", sa.Text(), nullable=False, comment="One agent per batch.")
         )
         batch_op.add_column(sa.Column("position", sa.Integer(), nullable=False, comment="Order in the batch."))
         batch_op.create_index("task_by_batch", ["batch", "kind", "position"], unique=False)

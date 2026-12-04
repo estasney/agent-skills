@@ -1,6 +1,6 @@
 ---
 name: atlas-lookup
-description: Answer a question about data, or write a SQL query, from a data atlas - cited claims about systems, datasets, fields, processes, lineage, rules such as soft-delete filters, and the business meaning of fields. Use when asked where a column comes from, which process populates a table, which columns a service needs, which upstream systems are in use, which columns hold the same data, which filters a query must apply, or to write SQL against datasets that an atlas describes.
+description: Answer a question about data, or write a SQL query, from a data atlas. Use when asked where a column comes from, which process populates a table, which columns a service needs, which upstream systems are in use, which columns hold the same data, which filters a query must apply, or to write SQL against datasets that an atlas describes.
 argument-hint: "[question]"
 allowed-tools: mcp__plugin_data-atlas_agent-skills__atlas_locate, mcp__plugin_data-atlas_agent-skills__atlas_find, mcp__plugin_data-atlas_agent-skills__atlas_about, mcp__plugin_data-atlas_agent-skills__atlas_upstream, mcp__plugin_data-atlas_agent-skills__atlas_downstream, mcp__plugin_data-atlas_agent-skills__atlas_rules, mcp__plugin_data-atlas_agent-skills__atlas_query, mcp__plugin_data-atlas_agent-skills__atlas_schema
 ---
@@ -13,7 +13,7 @@ An atlas holds claims about data. Each claim has a state and a citation. Answer 
 `$ARGUMENTS`
 </optional_user_argument>
 
-The lookup tools read the one atlas of every project and take no project. If a tool says the atlas has no claims, tell the user to build it with the atlas-build skill. The tools only read.
+Lookup tools take no project. No claims: tell the user to build with the atlas-build skill.
 
 ## Claim states
 
