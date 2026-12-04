@@ -8,6 +8,7 @@ from sqlalchemy import (
     Connection,
     Select,
     SQLColumnExpression,
+    delete,
     func,
     insert,
     or_,
@@ -544,6 +545,64 @@ def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:
 def declared_keys(connection: Connection) -> frozenset[str]:
     """Keys declared by claims neither rejected nor stale."""
     return frozenset(connection.scalars(select(orm.Thing.key)))
+
+
+def has_system(connection: Connection) -> bool:
+    """A system is declared."""
+    return bool(connection.scalar(select(select(orm.Thing.key).where(orm.Thing.kind == "system").exists())))
+
+
+@dataclass(frozen=True)
+class RemovedClaims:
+    claims: int
+    verdicts: int
+
+
+def remove_extracted_claims(connection: Connection, project: str) -> RemovedClaims:
+    """
+    Delete the project's claims that agents made from passages, with their rows and verdicts, and the verdicts of
+    agents on the project's other claims. A thing they declared stays while another claim declares it.
+    """
+    extracted = select(orm.Claim.id).where(
+        orm.Claim.project == project, orm.Claim.producer_kind == "agent", orm.Claim.evidence_kind == "passage"
+    )
+    of_project = select(orm.Claim.id).where(orm.Claim.project == project)
+    judged = list(
+        connection.scalars(
+            select(orm.Verdict.claim)
+            .distinct()
+            .where(
+                orm.Verdict.producer_kind == "agent",
+                orm.Verdict.claim.in_(of_project),
+                ~orm.Verdict.claim.in_(extracted),
+            )
+        )
+    )
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(extracted))
+    ).all()
+    verdicts = connection.execute(
+        delete(orm.Verdict).where(
+            orm.Verdict.claim.in_(extracted)
+            | ((orm.Verdict.producer_kind == "agent") & orm.Verdict.claim.in_(of_project))
+        )
+    ).rowcount
+    declared: dict[str, Ref] = {}
+    for claim_id, record, state in rows:
+        for statement in statement_deletes(claim_id):
+            connection.execute(statement)
+        if state is not None and State(state).in_force:
+            ref = declared_by(Claim.model_validate_json(record).statement)
+            if ref is not None:
+                declared[key_of(ref)] = ref
+    connection.execute(delete(orm.Kept).where(orm.Kept.claim.in_(extracted)))
+    connection.execute(delete(orm.Mention).where(orm.Mention.claim.in_(extracted)))
+    connection.execute(delete(orm.Claim).where(orm.Claim.id.in_(extracted)))
+    for ref in declared.values():
+        restore_declaration(connection, ref, "")
+    for claim_id in judged:
+        refresh_state(connection, claim_id)
+    return RemovedClaims(claims=len(rows), verdicts=verdicts)
 
 
 def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:

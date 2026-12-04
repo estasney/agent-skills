@@ -12,6 +12,7 @@ from sqlalchemy import (
     Update,
     and_,
     case,
+    delete,
     func,
     literal,
     or_,
@@ -482,7 +483,7 @@ def build_unplanned_select() -> Select[str, str, str, str]:
             orm.Task.kind == TaskKind.extract,
             orm.Task.document == readings.c.document,
             orm.Task.revision == readings.c.revision,
-            orm.Task.state != TaskState.superseded,
+            orm.Task.state.not_in((TaskState.superseded, TaskState.failed)),
         )
         .exists()
     )
@@ -557,8 +558,23 @@ class LedgerTransaction:
         self.settings = settings
 
     def plan_extracts(self, planned: Iterable[PlannedUnit]) -> int:
-        """Count of new and reopened tasks."""
-        return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
+        """
+        Count of new and reopened tasks. A failed extract task of a planned document and revision ends as
+        superseded, so a slice with its lines plans it again.
+        """
+        units = list(planned)
+        for document, revision in dict.fromkeys((item.unit.document, item.unit.revision) for item in units):
+            self.connection.execute(
+                update(orm.Task)
+                .where(
+                    orm.Task.document == document,
+                    orm.Task.revision == revision,
+                    orm.Task.kind == TaskKind.extract,
+                    orm.Task.state == TaskState.failed,
+                )
+                .values(state=TaskState.superseded, to_judge=None)
+            )
+        return sum(self.connection.execute(insert_extract(item)).rowcount for item in units)
 
     def unplanned(self) -> list[Unplanned]:
         found = (
@@ -575,6 +591,15 @@ class LedgerTransaction:
         """Open tasks on documents in the folders."""
         below = or_(*(func.substr(orm.Task.document, 1, len(folder) + 1) == f"{folder}/" for folder in folders))
         return bool(self.connection.scalar(select(select(orm.Task.id).where(open_state(), below).exists())))
+
+    def delete_tasks_below(self, folders: Sequence[str]) -> int:
+        """Delete every task, in any state, on documents in the folders, with its leases. The count of tasks."""
+        if not folders:
+            return 0
+        below = or_(*(func.substr(orm.Task.document, 1, len(folder) + 1) == f"{folder}/" for folder in folders))
+        tasks = select(orm.Task.id).where(below)
+        self.connection.execute(delete(orm.Lease).where(orm.Lease.task.in_(tasks)))
+        return self.connection.execute(delete(orm.Task).where(orm.Task.id.in_(tasks))).rowcount
 
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))

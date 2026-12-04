@@ -329,13 +329,14 @@ def test_estimate_refuses_a_key_that_is_not_tracked(tmp_path: Path, call_tool: T
 
 def test_tracked_shows_the_state_of_each_repo(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
-    Arrange: a tracked repository with one SQL file.
+    Arrange: a tracked repository with one SQL file, and a tracked source.
     Act: list after tracking, after reading and planning, and after the extract task is done.
     Assert: the state goes from tracked to building to built.
     """
     root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["**/*.sql"]})
+    call_tool("atlas_track_source", {**base, "name": "warehouse"})
 
     def state() -> str:
         return call_tool("atlas_tracked", base).splitlines()[0].rsplit(" ", 1)[1]
@@ -582,3 +583,21 @@ def test_repo_files_lists_the_layout_and_patterns(tmp_path: Path, call_tool: Too
     assert chosen.splitlines() == [f"codebase:etl {root}", "patterns: jobs/*.sql, *.py", *layout]
     assert "system:shop is not a tracked repo" in source
     assert "codebase:billing is not tracked" in unknown
+
+
+def test_estimate_warns_when_no_source_is_tracked(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with one SQL file and no source.
+    Act: estimate, then track a source and estimate again.
+    Assert: only the first estimate ends with the warning that no source is tracked.
+    """
+    root = write_files(tmp_path / "etl", {"a.sql": "select 1\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "patterns": ["**/*.sql"]})
+
+    before = call_tool("atlas_estimate", base)
+    call_tool("atlas_track_source", {**base, "name": "warehouse"})
+    after = call_tool("atlas_estimate", base)
+
+    assert before.splitlines()[-1].startswith("Warning: no source is tracked.")
+    assert "Warning" not in after

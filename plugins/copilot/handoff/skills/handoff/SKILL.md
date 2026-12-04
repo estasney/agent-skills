@@ -1,6 +1,7 @@
 ---
 name: handoff
 description: Write a handoff so the next session can resume this work without rediscovering it. Manual; invoke with /handoff.
+allowed-tools: agent-skills-handoff(save_handoff)
 ---
 
 You are serializing your context. A new session will read your handoff. 

@@ -63,6 +63,10 @@ class Variables(Strict):
         description="Prefix of a plugin's MCP tool names in tool permissions and in a subagent's tool list. "
         "`{plugin}` becomes the plugin name"
     )
+    allowed_tool: str = Field(
+        description="How a skill's `allowed-tools` names one of its plugin's MCP tools. "
+        "`{plugin}` becomes the plugin name, and `{name}` the tool name"
+    )
     subagent: str = Field(
         description="How a skill names one of its plugin's subagents. "
         "`{plugin}` becomes the plugin name, and `{name}` the subagent name"

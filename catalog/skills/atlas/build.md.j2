@@ -14,17 +14,17 @@ Pass the `atlas_locate` project id as `project` to every build tool.
 
 The systems and codebases are the tracked ones. The concepts are the ones the user declared.
 
-1. Call `atlas_tracked` and `atlas_progress` to see what the atlas tracks and holds. Nothing tracked: tell the user to add a repo or a source first.
+1. Call `atlas_tracked` and `atlas_progress` to see what the atlas tracks and holds. Nothing tracked: tell the user to add a repo or a source first. A repo is tracked and no source: track its databases first (Databases in `SKILL.md`). `atlas_plan` refuses a repo file while no source exists.
 2. Call `atlas_read_tracked`. It reads the files of each tracked repo and imports the rows file of each tracked source that has one. A line that says a rows file is missing: tell the user, and go on. A line that says the file patterns of a repo are not set: set them as File patterns in `SKILL.md` says, then call `atlas_read_tracked` again with that repo's key in `keys`.
 3. Plan. See Planning.
 4. Extract. Run the workers with task kind `extract` (see Subagents) until `atlas_progress` lists no open extract batch. Then, for each batch that `atlas_progress` lists under `retry extract batch`, run one verifier with task kind `extract`. The verifier retries each failed extract task of the batch once.
 5. Review. Call `atlas_plan_reviews`. A review task keeps the batch of its extract task. Run verifiers with task kind `review` until no review batch is open.
 6. Give fields a meaning. Skip this step when `atlas_tracked` lists no concept.
    1. Call `atlas_add_datasets` for each tracked system.
-   2. Repeat steps 3 to 5.
+   2. Repeat steps 3 to 5. Plan only the dataset renderings: a file that failed earlier in this build waits for the next build.
 7. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims.
 
-A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
+A refresh is the same steps. Changed files wait for a plan, and so do files whose extract tasks all failed. Gone files make their claims stale. Unchanged files cost nothing.
 
 ## Planning
 

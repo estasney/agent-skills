@@ -36,15 +36,26 @@ def test_copilot_skills_have_no_claude_variables(built: Path) -> None:
     """
     Arrange: a fresh build.
     Act: read every Copilot SKILL.md.
-    Assert: none holds Claude Code variables, tool permissions, injected commands or argument placeholders.
+    Assert: none holds Claude Code variables, Claude Code tool names, injected commands or argument placeholders.
     """
     skill_texts = [path.read_text() for path in (built / "plugins/copilot").rglob("SKILL.md")]
 
     assert skill_texts
     assert all(
-        "${CLAUDE" not in text and "allowed-tools:" not in text and "!`" not in text and "$ARGUMENTS" not in text
+        "${CLAUDE" not in text and "mcp__" not in text and "!`" not in text and "$ARGUMENTS" not in text
         for text in skill_texts
     )
+
+
+def test_copilot_atlas_skill_allows_its_tools(built: Path) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the Copilot atlas SKILL.md.
+    Assert: its allowed-tools names atlas_find in Copilot's permission form.
+    """
+    text = (built / "plugins/copilot/data-atlas/skills/atlas/SKILL.md").read_text()
+
+    assert "agent-skills-data-atlas(atlas_find)" in text.split("---")[1]
 
 
 def test_claude_code_skills_keep_skill_dir_variable(built: Path) -> None:
@@ -267,7 +278,7 @@ def test_copilot_skills_write_no_paths(built: Path) -> None:
     """
     Arrange: a fresh build. Code resolves paths for the platform, so skills must not spell them.
     Act: collect the PowerShell blocks and the inline code of every Copilot SKILL.md.
-    Assert: none holds a home directory, an environment variable, a drive letter or a path separator.
+    Assert: none holds a home directory, an environment variable, a drive letter or a path separator, other than a script under `<skill dir>/scripts/`.
     """
     code = [
         snippet
@@ -277,4 +288,6 @@ def test_copilot_skills_write_no_paths(built: Path) -> None:
     path_pattern = re.compile(r"~|\$HOME|\$env:|%\w+%|\b[A-Za-z]:\\|[\w.>}]/[\w.<]|[\w.>}]\\[\w.<]")
 
     assert code
-    assert [snippet for snippet in code if path_pattern.search("".join(snippet))] == []
+    assert [
+        snippet for snippet in code if path_pattern.search("".join(snippet).replace("<skill dir>/scripts/", ""))
+    ] == []

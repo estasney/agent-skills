@@ -25,6 +25,7 @@ variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'
   tool_prefix: 'agent-skills-{plugin}/'
+  allowed_tool: 'agent-skills-{plugin}({name})'
   subagent: '{name}'
   subagent_tool: 'the task tool'
   agent_name: 'Copilot'
@@ -32,4 +33,4 @@ variables:
   reconnect: 'restarts the session'
   shell: powershell
   shell_tool: 'PowerShell'
-  script: '(Join-Path "<skill dir>" scripts {name})'
+  script: '"<skill dir>/scripts/{name}"'

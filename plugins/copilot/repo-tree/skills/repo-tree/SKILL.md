@@ -1,6 +1,7 @@
 ---
 name: repo-tree
 description: One command maps a codebase - every file with the classes, functions, and signatures it defines, with line numbers. Reach for this FIRST when exploring unfamiliar code, locating a symbol, or choosing which files to read; one run replaces a whole chain of Glob/Grep/Read calls.
+allowed-tools: shell(uv:*)
 ---
 
 # Repository Tree Generation
@@ -22,7 +23,7 @@ Parsing is done with tree-sitter. Supported languages: Python, JavaScript, TypeS
 Run with PowerShell:
 
 ```powershell
-uv run (Join-Path "<skill dir>" scripts parse_repo.py) "<PATH>"
+uv run "<skill dir>/scripts/parse_repo.py" "<PATH>"
 ```
 
 Replace `<skill dir>` with the directory that holds this SKILL.md.

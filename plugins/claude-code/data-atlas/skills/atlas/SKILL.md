@@ -2,7 +2,7 @@
 name: atlas
 description: The data atlas, for any plain ask about it. Use to add or track a repo, a source or database, or a concept ("add my billing repo", "add source warehouse", "add concept churn, a customer who ended a subscription"); to read more or less of a repo ("also the Java under core", "skip the yaml"); to list what is tracked; to stop tracking; to estimate, build or refresh the atlas; to find concepts; and for questions about data - where a column comes from, which process fills a table, which columns a service needs, which upstream systems are in use, which columns hold the same data, which filters a query needs - or to write SQL from the atlas.
 argument-hint: "[ask]"
-allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_locate, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_track_repo, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_repo_files, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_track_source, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_tracked, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_untrack, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_estimate, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_tracked, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_concept_candidates, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_declare, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_progress, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_add_datasets, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_map, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_plan, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_plan_reviews, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_record_verdicts, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_find, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_about, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_upstream, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_downstream, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_rules, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_concept, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_query, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_schema
+allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_locate, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_track_repo, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_repo_files, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_track_source, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_tracked, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_untrack, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_reset, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_estimate, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_tracked, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_concept_candidates, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_declare, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_progress, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_add_datasets, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_map, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_plan, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_plan_reviews, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_record_verdicts, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_find, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_about, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_upstream, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_downstream, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_rules, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_concept, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_query, mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_schema
 ---
 
 # Data atlas
@@ -28,13 +28,14 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 
 | The user asks | Action |
 |---|---|
-| Add a repo ("add my billing repo") | Resolve the path (Repos), then set the file patterns (File patterns). |
+| Add a repo ("add my billing repo") | Resolve the path (Repos), set the file patterns (File patterns), then track its databases (Databases). |
 | Read more or less of a repo ("also the Java under core", "skip the yaml") | Change the file patterns (File patterns). |
 | Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the user gives a catalog rows file, `owner` only if they say who is responsible. |
 | Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the user's words, `origin` `user`, `agent` Claude, `model` your model name. |
 | A name the user uses for a tracked thing | `atlas_declare` with a name statement. |
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims stay. |
+| Reset or clear a build ("clear the failed build") | Say in one sentence what `atlas_reset` deletes and that it cannot be undone, and wait for the go. Then call `atlas_reset` and show its counts. |
 | How much to build? | `atlas_estimate`. Show its lines. |
 | Build, refresh | Read `build.md` in this skill's directory and follow it. |
 | Find concepts | Find concepts, below. |
@@ -57,6 +58,14 @@ The patterns of a repo come from the repo itself. Never use a fixed list of fold
 4. Tell the user in one or two plain sentences what will be read, for example "all SQL, and the Python below etl/". Do not ask for a confirmation: tracking spends nothing.
 
 To read more or less of a tracked repo, call `atlas_repo_files` with its key. It gives the path, the patterns and the layout. Change the patterns as the user says, then do steps 3 and 4 with the full new list. For `name`, pass the part of the key after `codebase:`.
+
+## Databases
+
+Every dataset lives in a source system, and build workers cannot add one. A repo without its databases tracked builds nothing.
+
+1. From the repo's files, find the databases it reads or writes: connection settings, profiles, driver imports, and SQL that names a database.
+2. Call `atlas_track_source` once for each, with the name the repo uses for it, or else the product name, such as `snowflake`. Do not ask: tracking spends nothing.
+3. Tell the user in one sentence which sources were tracked. None found: say so, and ask which databases the repo uses.
 
 ## Find concepts
 

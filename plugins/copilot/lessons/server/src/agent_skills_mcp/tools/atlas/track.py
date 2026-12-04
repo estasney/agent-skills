@@ -26,7 +26,7 @@ from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWri
 from agent_skills_mcp.models.atlas import AbsolutePath, GlobPattern, ProjectId
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
-from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
+from agent_skills_mcp.tools.atlas.build import follow, opened_service, refused
 
 type TrackedKeys = Annotated[
     list[str] | None,
@@ -369,7 +369,16 @@ def atlas_estimate(
             return refusal
         case items:
             pass
-    return ToolResult(content="\n".join(write_estimate_lines(service.estimate(items))))
+    estimates = service.estimate(items)
+    warning = (
+        ()
+        if not estimates or service.systems_declared()
+        else (
+            "Warning: no source is tracked. Every dataset lives in a source system, and workers cannot add one, so "
+            "a build now is refused. Track each database that the repos read or write first.",
+        )
+    )
+    return ToolResult(content="\n".join((*write_estimate_lines(estimates), *warning)))
 
 
 @plain_tool

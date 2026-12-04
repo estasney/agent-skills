@@ -2,8 +2,8 @@
 name: read-handoff
 description: Resume work from a handoff note without rediscovering the codebase. Manual; invoke with /read-handoff.
 argument-hint: "[optional filename fragment or keyword]"
-allowed-tools: mcp__plugin_handoff_agent-skills-handoff__list_handoffs, mcp__plugin_handoff_agent-skills-handoff__read_handoff
 disable-model-invocation: true
+allowed-tools: mcp__plugin_handoff_agent-skills-handoff__list_handoffs, mcp__plugin_handoff_agent-skills-handoff__read_handoff
 ---
 
 Resume the work a handoff describes.
