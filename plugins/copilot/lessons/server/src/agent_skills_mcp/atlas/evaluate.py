@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import json
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -23,6 +22,7 @@ from agent_skills_mcp.atlas.search import (
     find_keys,
     find_order,
     find_system,
+    list_keywords,
     list_own_names,
     read_statements_about,
     split_name_words,
@@ -109,13 +109,8 @@ def list_candidates(claims: Iterable[Claim]) -> list[Candidate]:
     ]
 
 
-def split_words(text: str) -> set[str]:
-    """Lower-case words of 3 or more letters."""
-    return {word for word in re.findall(r"[^\W_]+", text.casefold()) if len(word) >= 3}
-
-
 def list_key_words(key: str, names: Iterable[str]) -> set[str]:
-    """Words of 3+ letters."""
+    """Keywords of key and names."""
     ref = parse_key(key)
     match ref:
         case ProcessRef(home=SystemRef(system=home) | CodebaseRef(codebase=home)):
@@ -123,7 +118,9 @@ def list_key_words(key: str, names: Iterable[str]) -> set[str]:
         case _:
             container = [system] if (system := find_system(ref)) is not None else []
     return {
-        word for name in [*container, *list_own_names(ref), *names] for word in split_name_words(name) if len(word) >= 3
+        word
+        for name in [*container, *list_own_names(ref), *names]
+        for word in list_keywords(" ".join(split_name_words(name)))
     }
 
 
@@ -134,7 +131,7 @@ def list_refusals(questions: Sequence[Question], names: Mapping[str, Sequence[st
         f"a word of {question.expected} or of its names. Ask about the concept, not the name."
         for number, question in enumerate(questions, start=1)
         if (
-            shared := split_words(question.question)
+            shared := set(list_keywords(question.question))
             & list_key_words(question.expected, names.get(question.expected, ()))
         )
     ]

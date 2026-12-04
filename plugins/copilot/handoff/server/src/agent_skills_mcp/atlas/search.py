@@ -375,10 +375,15 @@ class ThingIndex:
         await self.port.aclose()
 
 
+def list_keywords(text: str, min_letters: int = 3) -> list[str]:
+    """Distinct lower-case words, short ones dropped."""
+    words = (word for word in re.findall(r"[^\W_]+", text.casefold()) if len(word) >= min_letters)
+    return list(dict.fromkeys(words))
+
+
 def build_query_texts(text: str) -> list[str]:
-    """Whole text, then each word of 3+ letters."""
-    words = [word for word in re.findall(r"[^\W_]+", text.casefold()) if len(word) >= 3]
-    return list(dict.fromkeys([text, *words]))
+    """Whole text, then each keyword."""
+    return list(dict.fromkeys([text, *list_keywords(text)]))
 
 
 def space_text(text: str) -> str:
