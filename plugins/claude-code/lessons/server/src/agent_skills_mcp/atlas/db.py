@@ -1,6 +1,5 @@
-"""Atlas database, one for every project. Safe across processes."""
+"""Atlas database."""
 
-# For driver-only settings that SQLAlchemy does not cover.
 import errno
 import re
 import sqlite3
