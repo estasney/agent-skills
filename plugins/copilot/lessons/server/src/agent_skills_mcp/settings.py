@@ -40,7 +40,6 @@ class AtlasSettings(Model):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    unit_lines: PositiveInt = Field(default=150, description="The most lines of one document in one task.")
     lease: timedelta = Field(
         default=timedelta(minutes=30), description="How long a worker holds a task before another can claim it."
     )
@@ -95,9 +94,8 @@ class ServerSettings(BaseSettings):
         return self.data_dir / "settings.yaml"
 
     @property
-    def atlases_dir(self) -> Path:
-        """Holds one atlas directory for each project."""
-        return self.data_dir / "atlases"
+    def atlas_path(self) -> Path:
+        return self.data_dir / "atlas.sqlite"
 
 
 def load_user_settings(path: Path) -> UserSettings:

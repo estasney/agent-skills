@@ -22,13 +22,13 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
 )
 from agent_skills_mcp.atlas.datasets import RuleInScope
-from agent_skills_mcp.atlas.db import AtlasDatabase, AtlasDatabases, time_bound
+from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
     RuleGraph,
     RuleInForce,
     SeenDocument,
-    build_index,
+    add_records,
     claim_counts,
     claims_about,
     claims_citing,
@@ -55,6 +55,7 @@ from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_l
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
 from agent_skills_mcp.atlas.units import Window
+from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, rule_scope, system
 
 
@@ -211,27 +212,29 @@ def company_statements() -> list[Payload]:
 
 
 @pytest.fixture
-def databases() -> Iterator[AtlasDatabases]:
-    with AtlasDatabases() as opened:
+def databases() -> Iterator[Atlases]:
+    with Atlases() as opened:
         yield opened
 
 
 def indexed(
-    databases: AtlasDatabases,
+    databases: Atlases,
     root: Path,
     claims: Iterable[Claim],
     verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
-) -> AtlasDatabase:
-    """The database of the atlas directory, migrated by Alembic, with the records in its index."""
+) -> Engines:
+    """Cited revisions stored without text."""
     database = databases.open(root)
+    claims, readings = list(claims), list(readings)
     with database.writer.begin() as connection:
-        build_index(connection, claims, verdicts, readings)
+        add_cited_revisions(connection, claims, readings)
+        add_records(connection, build_test_project().id, claims, verdicts, readings)
     return database
 
 
 @pytest.fixture
-def company_database(databases: AtlasDatabases, tmp_path: Path) -> AtlasDatabase:
+def company_database(databases: Atlases, tmp_path: Path) -> Engines:
     verifier = Agent(kind="agent", name="verifier", model="top")
     verdicts = [
         Rejected(
@@ -253,7 +256,7 @@ def company_database(databases: AtlasDatabases, tmp_path: Path) -> AtlasDatabase
 
 
 @pytest.fixture
-def company(company_database: AtlasDatabase) -> Iterator[Connection]:
+def company(company_database: Engines) -> Iterator[Connection]:
     with company_database.reader.connect() as connection:
         yield connection
 
@@ -510,7 +513,7 @@ def customer_claims() -> list[Claim]:
 
 
 @pytest.fixture
-def customers(databases: AtlasDatabases, tmp_path: Path) -> Iterator[Connection]:
+def customers(databases: Atlases, tmp_path: Path) -> Iterator[Connection]:
     with indexed(databases, tmp_path, customer_claims()).reader.connect() as connection:
         yield connection
 
@@ -529,7 +532,7 @@ def test_declared_keys_are_the_things_with_a_live_declaration(customers: Connect
     }
 
 
-def test_thing_stays_declared_while_another_declaration_lives(databases: AtlasDatabases, tmp_path: Path) -> None:
+def test_thing_stays_declared_while_another_declaration_lives(databases: Atlases, tmp_path: Path) -> None:
     """
     Arrange: a system declared by two reports, and a verdict that rejects the report stored first.
     Act: read the declared keys.
@@ -674,7 +677,7 @@ def test_read_only_query_reads_the_index_tables_and_the_view(company: Connection
     ],
 )
 def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
-    company_database: AtlasDatabase, company: Connection, sql: str, parameters: dict[str, str]
+    company_database: Engines, company: Connection, sql: str, parameters: dict[str, str]
 ) -> None:
     """
     Arrange: an index with claims.
@@ -734,7 +737,7 @@ def test_read_only_query_binds_a_key_and_a_pattern_with_colons(company: Connecti
     ],
 )
 def test_read_only_query_reads_a_parameter_as_plain_data(
-    company_database: AtlasDatabase, company: Connection, value: str
+    company_database: Engines, company: Connection, value: str
 ) -> None:
     """
     Arrange: an index with claims.
@@ -859,7 +862,7 @@ def test_contents_of_a_dataset_are_its_fields_with_types(customers: Connection) 
     ]
 
 
-def test_gap_of_a_process_is_stored_and_rendered(databases: AtlasDatabases, tmp_path: Path) -> None:
+def test_gap_of_a_process_is_stored_and_rendered(databases: Atlases, tmp_path: Path) -> None:
     """
     Arrange: a job whose reads the source builds at run time, stated as a gap of the job.
     Act: index it, select the gap, and render the claims about the job.
@@ -903,9 +906,7 @@ def test_dataset_rendering_shows_its_writers_sources_and_rules(company: Connecti
     )
 
 
-def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(
-    databases: AtlasDatabases, tmp_path: Path
-) -> None:
+def test_dataset_rendering_leaves_out_a_rule_scope_read_from_the_rendering(databases: Atlases, tmp_path: Path) -> None:
     """
     Arrange: a rule scope on a table that an agent read from the rendering of the table itself.
     Act: describe the table.
@@ -946,9 +947,7 @@ def test_required_rules_of_a_dataset_carry_their_expression(
     assert required_rules(company, key) == expected
 
 
-def test_required_rules_leave_out_a_rule_that_only_reaches_through_sources(
-    databases: AtlasDatabases, tmp_path: Path
-) -> None:
+def test_required_rules_leave_out_a_rule_that_only_reaches_through_sources(databases: Atlases, tmp_path: Path) -> None:
     """
     Arrange: a rule required on a source table, and a raw copy of that table with no scope of the rule.
     Act: read the rules in force and the required rules of the copy and of the source.
@@ -1094,7 +1093,7 @@ def test_text_names_datasets_with_their_fields_and_rules(company: Connection) ->
     assert named.left_out == 0
 
 
-def test_text_names_only_whole_words(databases: AtlasDatabases, tmp_path: Path) -> None:
+def test_text_names_only_whole_words(databases: Atlases, tmp_path: Path) -> None:
     """
     Arrange: a table named orders and a system named erp.
     Act: look up a text that holds both names only inside longer words.
@@ -1124,7 +1123,7 @@ def test_names_in_text_are_bounded(company: Connection) -> None:
 
 
 def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared(
-    databases: AtlasDatabases, tmp_path: Path
+    databases: Atlases, tmp_path: Path
 ) -> None:
     """
     Arrange: claims on lines of one file that declare a job, a rule and a table, and a rejected declaration.
@@ -1168,7 +1167,7 @@ def reading(document: str, revision: str, hour: int) -> Reading:
     )
 
 
-def test_documents_below_a_home_carry_their_latest_revision(databases: AtlasDatabases, tmp_path: Path) -> None:
+def test_documents_below_a_home_carry_their_latest_revision(databases: Atlases, tmp_path: Path) -> None:
     """
     Arrange: readings of two files of a codebase, one of them read twice, and of a file of a codebase whose name
     starts with the same letters.

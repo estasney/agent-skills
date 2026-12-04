@@ -6,9 +6,9 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextContent
 
-from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings
+from tests.atlas_db import Atlases
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -21,9 +21,9 @@ def data_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def atlas_databases() -> Iterator[AtlasDatabases]:
+def atlas_databases() -> Iterator[Atlases]:
     """The registry of atlas databases, as the server's lifespan owns it, disposed at the end of the test."""
-    with AtlasDatabases() as databases:
+    with Atlases() as databases:
         yield databases
 
 

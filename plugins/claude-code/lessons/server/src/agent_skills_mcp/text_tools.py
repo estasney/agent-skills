@@ -13,24 +13,18 @@ def row_model(return_type: object) -> type[BaseModel]:
         (item,) = get_args(return_type)
         if isinstance(item, type) and issubclass(item, BaseModel):
             return item
-    raise TypeError(
-        f"table_tool requires a list[BaseModel] return annotation, got {return_type!r}"
-    )
+    raise TypeError(f"table_tool requires a list[BaseModel] return annotation, got {return_type!r}")
 
 
 def check_lines(return_type: object) -> None:
     if return_type != list[str]:
-        raise TypeError(
-            f"lines_tool requires a list[str] return annotation, got {return_type!r}"
-        )
+        raise TypeError(f"lines_tool requires a list[str] return annotation, got {return_type!r}")
 
 
 def record_model(return_type: object) -> type[BaseModel]:
     if isinstance(return_type, type) and issubclass(return_type, BaseModel):
         return return_type
-    raise TypeError(
-        f"record_tool requires a BaseModel return annotation, got {return_type!r}"
-    )
+    raise TypeError(f"record_tool requires a BaseModel return annotation, got {return_type!r}")
 
 
 def render_cell(value: object) -> str:
@@ -43,26 +37,16 @@ def render_cell(value: object) -> str:
             return str(value)
 
 
-def render_table(
-    model: type[BaseModel], rows: Iterable[BaseModel], max_width: int = 60
-) -> str:
+def render_table(model: type[BaseModel], rows: Iterable[BaseModel], max_width: int = 60) -> str:
     """Columns padded to their widest cell, two spaces apart, like ``docker ps``. Cells wider than max_width are cut."""
     columns = list(model.model_json_schema(mode="serialization")["properties"])
     grid = [columns]
     for row in rows:
         dumped = row.model_dump(mode="json")
-        grid.append(
-            [
-                shorten(render_cell(dumped[column]), width=max_width, placeholder=" …")
-                for column in columns
-            ]
-        )
+        grid.append([shorten(render_cell(dumped[column]), width=max_width, placeholder=" …") for column in columns])
     widths = [max(len(line[index]) for line in grid) for index in range(len(columns))]
     return "\n".join(
-        "  ".join(
-            cell.ljust(width) for cell, width in zip(line, widths, strict=True)
-        ).rstrip()
-        for line in grid
+        "  ".join(cell.ljust(width) for cell, width in zip(line, widths, strict=True)).rstrip() for line in grid
     )
 
 

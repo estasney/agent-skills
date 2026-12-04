@@ -1,5 +1,3 @@
-"""Boundary result. All or nothing."""
-
 from dataclasses import dataclass
 
 from pydantic import ValidationError

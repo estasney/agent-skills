@@ -1,5 +1,3 @@
-"""Claim row writes."""
-
 from datetime import UTC, datetime
 from typing import assert_never
 
@@ -22,6 +20,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleScope,
 )
+from agent_skills_mcp.atlas.units import DocumentText
 
 
 def utc_text(moment: datetime) -> str:
@@ -29,7 +28,22 @@ def utc_text(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
-def build_claim_insert(claim: Claim) -> Insert:
+def build_document_insert(source: DocumentText) -> Insert:
+    """Known revision skipped."""
+    return (
+        sqlite_insert(orm.Document)
+        .values(
+            document=source.document,
+            revision=source.revision,
+            text=source.text,
+            about=source.about,
+            reader=source.reader,
+        )
+        .on_conflict_do_nothing()
+    )
+
+
+def build_claim_insert(project: str, claim: Claim) -> Insert:
     """Insert without a state. A stored id is skipped, with row count 0."""
     match claim.evidence:
         case Passage(document=document, revision=revision, first_line=first_line, last_line=last_line):
@@ -42,6 +56,7 @@ def build_claim_insert(claim: Claim) -> Insert:
         sqlite_insert(orm.Claim)
         .values(
             id=claim.id,
+            project=project,
             kind=claim.statement.kind,
             producer_kind=claim.producer.kind,
             producer_name=claim.producer.name,

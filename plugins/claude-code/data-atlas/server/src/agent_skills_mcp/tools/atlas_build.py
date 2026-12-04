@@ -1,7 +1,6 @@
 import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Annotated, assert_never
 
 from fastmcp.exceptions import ValidationError
@@ -9,11 +8,11 @@ from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.function_tool import FunctionTool
 from pydantic import AfterValidator, Field, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Person, Report, State
-from agent_skills_mcp.atlas.db import AtlasDatabases
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset
 from agent_skills_mcp.atlas.ledger import (
@@ -28,6 +27,8 @@ from agent_skills_mcp.atlas.ledger import (
     SupersededTask,
     TaskKind,
 )
+from agent_skills_mcp.atlas.plan import Batch
+from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
@@ -39,6 +40,7 @@ from agent_skills_mcp.atlas.service import (
     DatasetsAdded,
     Extracted,
     JudgmentsRecorded,
+    Planned,
     Refusal,
     Reviewed,
     SourcesAdded,
@@ -46,31 +48,34 @@ from agent_skills_mcp.atlas.service import (
 )
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
-    GetAtlasDatabasesDep,
     GetServerSettingsDep,
-    borrow_atlas_databases,
+    GetWriterDep,
     borrow_server_settings,
+    borrow_writer,
 )
 from agent_skills_mcp.models.atlas import (
     AbsolutePath,
     AgentName,
-    AtlasDir,
     GlobPattern,
     ModelName,
+    ProjectId,
     SubmittedTaskId,
 )
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
-from agent_skills_mcp.tools.atlas_lookup import missing_atlas
 
 
-def opened_service(atlas_dir: Path, databases: AtlasDatabases, settings: AtlasSettings) -> AtlasService | ToolResult:
-    """The service on the database of the atlas directory, or the refusal of a directory that does not exist."""
-    if not atlas_dir.is_dir():
-        return missing_atlas(atlas_dir)
-    return AtlasService(atlas_dir, databases.open(atlas_dir), settings)
+def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
+    with writer.connect() as connection:
+        known = project_exists(connection, project)
+    if not known:
+        return ToolResult(
+            content=f"No project {project}. Call atlas_locate with your working directory and pass the id it returns.",
+            is_error=True,
+        )
+    return AtlasService(writer, settings, project)
 
 
 def problem_lines(problems: Sequence[str], limit: int) -> list[str]:
@@ -174,6 +179,7 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
         (
             *(f"{kind}: {text or 'none'}" for kind, text in by_kind.items()),
             f"claims: {claims}",
+            *(f"open {batch.kind} batch {batch.batch}: {batch.open}" for batch in progress.tasks.batches),
             *failed_lines,
             *more,
         )
@@ -199,16 +205,15 @@ def findings_that_parse(findings: object) -> dict[int, Finding]:
 
 
 def refuse_arguments(
-    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings, databases: AtlasDatabases
+    arguments: Mapping[str, object], problems: tuple[str, ...], settings: ServerSettings, writer: Engine
 ) -> ToolResult:
     limit = settings.atlas.listed_problems
     try:
-        atlas_dir = TypeAdapter(AtlasDir).validate_python(arguments.get("atlas_dir"))
+        project = TypeAdapter(ProjectId).validate_python(arguments.get("project"))
         lease = TypeAdapter(LeaseId).validate_python(arguments.get("task_id"))
     except PydanticValidationError:
-        # The problems already name the bad atlas_dir or task_id, or the tool takes no task.
         return refused(problems, limit)
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -234,13 +239,13 @@ class SubmissionTool(FunctionTool):
                     problems = validation_problems(cause)
                 case _:
                     raise
-        with borrow_server_settings() as settings, borrow_atlas_databases() as databases:
-            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, databases)
+        with borrow_server_settings() as settings, borrow_writer() as writer:
+            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, writer)
 
 
 @SubmissionTool.from_function
 def atlas_declare(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     statements: Annotated[
         list[ControlledStatement],
         Field(min_length=1, description="Declarations, names, descriptions, concept relations and rule scopes."),
@@ -250,14 +255,14 @@ def atlas_declare(
     agent: AgentName,
     model: ModelName,
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Record statements that a person made: systems, codebases, concepts and other declarations, names,
     descriptions, concept relations and rule scopes. Write each thing as its key, as the tools print it; in a
     name, write '%' as %25 and '/' as %2F. Returns the count of recorded claims, or the problems.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -281,10 +286,10 @@ def atlas_declare(
 
 @plain_tool
 def atlas_import_catalog(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     rows_file: Annotated[AbsolutePath, Field(description="Absolute path of the rows file of one system.")],
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Import the catalog metadata of one declared system from a rows file: JSON Lines, one object per line, whose
@@ -293,11 +298,11 @@ def atlas_import_catalog(
     target_path, target_fields, columns in key order) or `routine` (system, path, optional description and
     definition, its source). `system` is the system's bare name, `path` lists the names from the system down to the
     dataset or routine, such as database, schema and table, and an empty text must be null.
-    A new import of the system makes the claims of the earlier one stale where they differ.
-    Returns the counts of new claims, definitions, definitions gone since the last import and planned extract
-    tasks, or the bad lines.
+    A new import of the system makes the claims of the earlier one stale where they differ. The file is deleted
+    after a successful import.
+    Returns the counts of new claims, definitions and definitions gone since the last import, or the bad lines.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -310,10 +315,11 @@ def atlas_import_catalog(
         return ToolResult(content=f"Could not read {rows_file}: {error}", is_error=True)
     result = service.import_catalog(content, datetime.now(UTC))
     match result:
-        case CatalogImported(claims=claims, definitions=definitions, gone=gone, new_tasks=new_tasks):
+        case CatalogImported(claims=claims, definitions=definitions, gone=gone):
+            rows_file.unlink(missing_ok=True)
             return ToolResult(
                 content=f"Imported {claims} new claims and {definitions} definitions. {gone} definitions are gone. "
-                f"Planned {new_tasks} extract tasks."
+                f"Call atlas_map, then atlas_plan."
             )
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
@@ -323,7 +329,7 @@ def atlas_import_catalog(
 
 @plain_tool
 def atlas_add_sources(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     home: Annotated[HomeRef, Field(description="The key of a declared system or codebase, such as codebase:etl.")],
     root: Annotated[AbsolutePath, Field(description="Absolute path of the directory that holds its files.")],
     patterns: Annotated[
@@ -331,15 +337,14 @@ def atlas_add_sources(
         Field(min_length=1, description="Glob patterns relative to the root, such as **/*.sql."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Plan extract tasks for the text files below the root that match a pattern. Call it again after files change:
-    the claims on a changed file become stale, and so do the claims on a file that an earlier call found with one
-    of the same patterns and that is gone. Returns the counts of files, of skipped files that are not text, of
-    gone files, and of new tasks.
+    Read the text files below the root that match a pattern. Call it again after files change: the claims on a
+    changed file become stale, and so do the claims on a file that an earlier call found with one of the same
+    patterns and that is gone. Returns the counts of files, of skipped files that are not text, and of gone files.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -351,10 +356,10 @@ def atlas_add_sources(
     except OSError as error:
         return ToolResult(content=f"Could not read the sources: {error}", is_error=True)
     match result:
-        case SourcesAdded(files=files, not_text=not_text, gone=gone, new_tasks=new_tasks):
+        case SourcesAdded(files=files, not_text=not_text, gone=gone):
             return ToolResult(
                 content=f"Read {files} files and skipped {not_text} that are not text. {gone} files are gone. "
-                f"Planned {new_tasks} extract tasks."
+                f"Call atlas_map, then atlas_plan."
             )
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
@@ -364,18 +369,17 @@ def atlas_add_sources(
 
 @plain_tool
 def atlas_add_datasets(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     system: Annotated[SystemRef, Field(description="The key of a declared system, such as system:shop.")],
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Plan one extract task for each dataset of the system, on a rendering of what the atlas knows of the dataset:
-    its names and descriptions, the processes that write it, its sources, the rules in force and its fields.
-    The claims on an earlier rendering that differs become stale. Returns the counts of datasets, of datasets
-    gone since the last call, and of new tasks.
+    Render what the atlas knows of each dataset of the system: its names and descriptions, the processes that
+    write it, its sources, the rules in force and its fields. The claims on an earlier rendering that differs
+    become stale. Returns the counts of datasets and of datasets gone since the last call.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -384,9 +388,9 @@ def atlas_add_datasets(
             assert_never(unreachable)
     result = service.add_datasets(system, datetime.now(UTC))
     match result:
-        case DatasetsAdded(datasets=datasets, gone=gone, new_tasks=new_tasks):
+        case DatasetsAdded(datasets=datasets, gone=gone):
             return ToolResult(
-                content=f"Rendered {datasets} datasets. {gone} datasets are gone. Planned {new_tasks} extract tasks."
+                content=f"Rendered {datasets} datasets. {gone} datasets are gone. Call atlas_map, then atlas_plan."
             )
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
@@ -395,16 +399,75 @@ def atlas_add_datasets(
 
 
 @plain_tool
-def atlas_plan_reviews(
-    atlas_dir: AtlasDir,
+def atlas_map(
+    project: ProjectId,
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    List the documents that wait for a plan, one per line: document, line count and the thing it is about.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    unplanned = service.unplanned()
+    if not unplanned:
+        return ToolResult(content="No document waits for a plan.")
+    return ToolResult(
+        content="\n".join(f"{found.document} {len(found.lines)} lines about {found.about}" for found in unplanned)
+    )
+
+
+@plain_tool
+def atlas_plan(
+    project: ProjectId,
+    batches: Annotated[
+        list[Batch],
+        Field(
+            min_length=1,
+            description="Named batches of line slices. One agent works one batch, slice by slice, in order.",
+        ),
+    ],
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    Plan extract tasks from your batches. Put files that depend on each other in one batch. A document you name
+    must be in atlas_map, and its slices must cover each non-blank line once. A document you leave out waits for a
+    later plan. A batch name with open tasks is refused. Returns the counts of tasks and batches, or the problems.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.plan(batches)
+    match result:
+        case Planned(tasks=tasks, batches=count):
+            return ToolResult(content=f"Planned {tasks} extract tasks in {count} batches.")
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case _:
+            assert_never(result)
+
+
+@plain_tool
+def atlas_plan_reviews(
+    project: ProjectId,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Plan a review task for each unit whose lines unverified claims of agents or people cite. A unit is reviewed
     once, so the claims that its verifier adds stay unverified. Returns the count of new tasks.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -418,12 +481,15 @@ def atlas_plan_reviews(
 
 @plain_tool
 def atlas_progress(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
-    """Return the task counts by kind and state, the failed tasks with their last problems, and claim counts by state."""
-    match opened_service(atlas_dir, databases, settings.atlas):
+    """
+    Return the task counts by kind and state, the open batches, the failed tasks with their last problems, and
+    claim counts by state.
+    """
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -434,50 +500,51 @@ def atlas_progress(
 
 @plain_tool
 def atlas_claim_task(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     kind: TaskKind,
+    batch: Annotated[str, Field(min_length=1, description="The batch the planner gave you.")],
     agent: AgentName,
     model: ModelName,
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Claim the next task of the kind. You never get the review of a unit that you extracted. Returns the task id,
+    Claim the next task of the kind in your batch. You never get the review of a unit that you extracted. Returns the task id,
     the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
     mention: a line of keys (the systems, codebases and the concepts that the unit names, or every concept for a
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the
-    rules in force for it. Or says that no task remains.
+    rules in force for it. Or says that your batch is done.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    assignment = service.claim_task(kind, Agent(kind="agent", name=agent, model=model), datetime.now(UTC))
+    assignment = service.claim_task(kind, batch, Agent(kind="agent", name=agent, model=model), datetime.now(UTC))
     if assignment is None:
-        return ToolResult(content=f"No {kind} task remains.")
+        return ToolResult(content=f"Batch {batch} has no {kind} task left. Stop.")
     return ToolResult(content=assignment_text(assignment))
 
 
 @SubmissionTool.from_function
 def atlas_submit_findings(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     task_id: SubmittedTaskId,
     findings: Annotated[
         list[Finding],
         Field(description="One finding per statement that the unit shows. An empty list is valid."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Submit findings for a claimed task. Write each thing as its key, as the tools print it; in a name, write '%'
     as %25 and '/' as %2F. Returns the count of accepted claims, or the problems to correct. For a review task,
     the claims that the findings did not reproduce, which then need judgments, and your new claims with their ids.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -510,19 +577,19 @@ def atlas_submit_findings(
 
 @SubmissionTool.from_function
 def atlas_submit_judgments(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     task_id: SubmittedTaskId,
     judgments: Annotated[
         list[Judgment], Field(description="One judgment for each claim that atlas_submit_findings listed.")
     ],
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Submit one judgment for each listed claim of a review task. Returns the count of verdicts, or the problems.
     Refused if your lease ended and another worker claimed the task.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -541,7 +608,7 @@ def atlas_submit_judgments(
 
 @SubmissionTool.from_function
 def atlas_record_verdicts(
-    atlas_dir: AtlasDir,
+    project: ProjectId,
     judgments: Annotated[list[Judgment], Field(min_length=1, description="One judgment for each decided claim.")],
     person: Annotated[
         Slug,
@@ -549,13 +616,13 @@ def atlas_record_verdicts(
         Field(description="The bare name of the person who decided, such as jane-doe."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
-    databases: AtlasDatabases = GetAtlasDatabasesDep,
+    writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Record a person's decisions on claims of the atlas, such as contested ones. Any claim id is accepted, and a
     replacement may be any claim of the atlas. Returns the count of verdicts, or the problems.
     """
-    match opened_service(atlas_dir, databases, settings.atlas):
+    match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
@@ -577,6 +644,8 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_import_catalog,
     atlas_add_sources,
     atlas_add_datasets,
+    atlas_map,
+    atlas_plan,
     atlas_plan_reviews,
     atlas_progress,
     atlas_claim_task,

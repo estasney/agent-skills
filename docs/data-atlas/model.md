@@ -90,7 +90,7 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 6. "Latest" orders by the recorded time, then by load order.
 7. A rejected claim stays rejected. It never becomes stale.
 8. A claim with a report as evidence is never stale.
-9. A lookup result names the person when a person's verdict decided the state. It names the producer of an unverified claim, so that a reader can tell a claim of a verifier from a claim of an extractor.
+9. A lookup result names the person when a person's verdict decided the state. It names the producer of an unverified claim.
 10. The statement tables of the index hold only claims that are unverified, upheld or contested. A rejected or stale claim stays in the claim table with its state.
 11. A thing is declared while at least one of its declarations is neither rejected nor stale.
 
@@ -102,14 +102,13 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 5. A script writes a reading only if the latest reading of the document has another revision.
 6. Before it writes a reading, the script checks each claim of the document that cites another revision and is not rejected, a stale claim included. If the claim's quote occurs in the new text, the reading keeps the claim. The check counts each run of whitespace, line breaks included, as one space.
 7. A stale claim whose quote comes back in a later revision is kept by that revision's reading. A claim comes back when its quote comes back.
-8. A rejected claim is never kept. It stays rejected and never shows as stale.
+8. A rejected claim is never kept.
 9. One statement is in force once. The reading does not keep a claim if a claim that cites the new revision, and is not rejected, has the same comparison key (section 11.1). Of several claims with one comparison key, the reading keeps only the first: a claim in force before a stale claim, then the earliest.
 10. A kept claim keeps its id, its verdicts and its state. Its citation still names the revision and the lines where it was read.
-11. A claim that the latest reading does not keep, and that cites another revision, is stale. Its source text is gone. It is history, not a fact.
-12. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
-13. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
-14. When the script writes a reading, the unfinished tasks of other revisions of the document end as superseded (section 10.1).
-15. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
+11. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
+12. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
+13. When the script writes a reading, the unfinished tasks of other revisions of the document end as superseded (section 10.1).
+14. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
 
 ### 7.1 A statement that the atlas already holds
 1. A claim holds its statement while it is unverified, upheld or contested.
@@ -118,76 +117,50 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 4. Two statements are the same statement when their comparison keys are equal (section 11.1).
 5. A stale claim holds no statement, and neither does a rejected claim whose quote is gone. A new revision can therefore state it again as a new claim.
 
-## 8. Files of an atlas directory
-The atlas directory is its own git repository. The server picks it from the project, and no person names it:
+## 8. Projects and documents
+One database holds the atlas of every project. Systems and datasets are shared by projects.
 
-1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it.
-2. The atlas directory is `<data_dir>/atlases/<project folder>-<hash>`. The hash is the start of the SHA-256 of the URL of the project's `origin` remote, or of the project's path when it has no such remote. So every clone of one repository shares one atlas.
-3. `atlas_locate` returns the directory, and creates it with `git init` when it is missing.
-
-| Path | Content | Committed |
-|---|---|---|
-| `claims/` | Claims, JSON Lines, one file per writer name. | yes |
-| `verdicts/` | Verdicts, JSON Lines, one file per writer name. | yes |
-| `readings/` | Readings, JSON Lines, one file per writer name. | yes |
-| `catalog/<system>/rows.jsonl` | The latest rows file of a catalog import. | yes |
-| `catalog/<system>/definitions/` | The source text of each view and routine of the latest import, one file each. | yes |
-| `.work/` | The database. It holds its own ignore file. | no |
-
-1. The writer name is the producer's name: the agent name, the person name, `add-sources`, `add-datasets` or `catalog-<system>`.
-2. An append first cuts a file that does not end with a line feed back to its last line feed.
-3. One line splitter is used everywhere. It splits only at line feeds and removes the carriage return of a CRLF ending.
-4. A catalog import replaces the definitions folder of its system each time.
+1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it. Clones of one remote are one project.
+2. The project id is `<project folder>-<hash>`. The hash is of the normalized `origin` URL, or of the path without a remote. Normalized: lower-case host and path, no scheme, user, port or `.git`.
+3. `atlas_locate` adds the project to the `project` table and returns its id. Each build tool takes it as `project`.
+4. Each claim and each reading names its project. A codebase belongs to the project that declared it. Another project cannot declare it or add its sources.
+5. The `document` table holds the text of each document revision that a reading saw: source files, the rows of a catalog import, the definitions of views and routines, and dataset renderings. A gone document has an empty text.
+6. A rows file is a staging file. `atlas_import_catalog` deletes it after the import commits.
+7. One line splitter is used everywhere. It splits only at line feeds and removes the carriage return of a CRLF ending.
 
 ## 9. Database
-1. Each atlas directory has one database file: `.work/atlas.sqlite`. It holds three groups of tables:
-    1. The derived index: one table per statement type, and the tables `claim`, `mention`, `reading`, `kept` and `verdict`.
-    2. The load offsets: the table `source_file`, one row per record file.
-    3. The ledger: the tables `task`, `lease` and `source_match`.
-2. The index and the offsets are derived. The ledger is local state and is not derived.
-3. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
-4. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
-5. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
-6. Alembic owns the schema. The server runs Alembic from code, without an ini file, when it opens the database of a directory for the first time in a process. The migration runs inside one immediate transaction. After the migration, a foreign key check runs.
-7. The view `rule_in_scope` is created in a migration. Python code refers to it through a table object in a separate metadata, so Alembic does not compare it.
-8. The engine is synchronous. The database file is made in WAL mode under a name of its own, a draft, and then gets its name by a hard link. The link fails if another process made the file first. WAL mode stays with the file.
-    1. The atlas directory needs a file system with hard links. On another file system, opening a new atlas fails with an error that says so.
-    2. A draft is needed only until the database file exists. A process whose draft is removed after that finds the file and uses it. So each open removes, once the database file exists, every draft and its journal files that a crash left.
-9. The writer engine passes the driver a `timeout` of five minutes, which sets the busy timeout when the driver opens the file, before any statement. Before the first `BEGIN IMMEDIATE` of each driver connection, the `begin` listener turns on foreign keys and sets normal synchronous mode with `text()`, because the foreign key pragma does nothing inside a transaction.
-10. Each database has two engines:
-    1. The writer engine serves the code that writes. Each of its transactions is an immediate transaction. Writers of one atlas, also in different processes, run one after another.
-    2. The reader engine serves the lookups and SQL from an agent. It opens the file in read-only mode and opens a new connection for each use. Each of its transactions is a deferred transaction. It reads one snapshot and takes no write lock.
-11. An authorizer on each connection of the reader engine refuses each part of a statement except a select, a function call, a recursive common table expression, a transaction and a read. It refuses a read of a ledger table and of the tables of SQLite itself. So the database refuses a write, `ATTACH`, `VACUUM INTO` and a pragma.
-12. SQL from an agent has a time bound, the setting `query_time`. A progress handler stops the statement when the bound has passed. The handler runs only between two steps of a statement, and one function call on a long text is one step. So the reader engine limits each string and blob to ten million bytes, far more than a value or a row of the index, and one function call cannot build a value of gigabytes.
-13. The atlas directory must exist. Opening a database does not create it.
-14. A registry in the server's lifespan holds the engines of each opened directory. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
+1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
+    1. The records: `project`, `document`, `claim`, `reading`, `kept` and `verdict`.
+    2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records.
+    3. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
+2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
+3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
+4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
+5. Alembic owns the schema. The server runs Alembic from code, without an ini file, when it opens the database for the first time in a process. The migration runs inside one immediate transaction. After the migration, a foreign key check runs.
+6. The view `rule_in_scope` is created in a migration. Python code refers to it through a table object in a separate metadata, so Alembic does not compare it.
+7. WAL. Writer immediate. Reader read-only snapshot. Agent SQL time and size bound.
+8. The server's lifespan holds the engines. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
+9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
 
 ### 9.1 Transactions
-1. A build tool runs the sync, its reads and its writes in one immediate transaction of the writer engine. A write to the record files and its change of task state happen in that transaction.
-2. A lookup tool first syncs the index in an immediate transaction of the writer engine, and commits. Then it reads in a transaction of the reader engine. The read holds no write lock.
-
-### 9.2 Sync and rebuild
-1. Each tool call syncs the index first.
-2. A sync loads only the complete lines appended to each record file since the last sync. An offset row records the bytes and lines loaded, and a hash of the last loaded line.
-3. A last line without a line feed is not loaded. It waits until it is complete.
-4. Claims load first, then verdicts, then readings.
-5. A claim whose id the index holds is skipped.
-6. A full rebuild deletes every row of the derived tables, the offsets included. It never drops a table. Then it loads all files.
-7. A full rebuild happens when no offset is stored, when a loaded file is missing, or when a file no longer has its last loaded line at the recorded place.
-8. A migration that changes a derived table must delete the offset rows. The next sync then rebuilds the index.
+1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
+2. A build tool reads files, such as sources, before its transaction starts.
+3. A lookup tool reads in a transaction of the reader engine. The read holds no write lock.
+4. Claims are added first, then verdicts, then readings. A claim whose id the database holds is skipped.
 
 ## 10. Units and tasks
 1. A unit is a window of numbered lines of one document at one revision.
 2. A unit's text comes from one of three sources:
     1. A file below the root directory of a system or codebase. The document name is the home key, `/`, and the file's relative POSIX path.
-    2. A definition file of a catalog import.
+    2. A definition of a view or routine from a catalog import.
     3. A rendering of one dataset. The document name is the dataset's key.
-3. A long document becomes several units of at most `unit_lines` lines. A window ends at the last blank line in its second half, if one exists. A window of blank lines is left out. Line numbers are the document's own line numbers.
-4. The ledger stores the text of each unit at planning time. A worker and its verifier read the same text, also after the file changed.
-5. A task is one unit, a kind (`extract` or `review`) and the key of the thing that the document is about.
-6. Planning is idempotent. The same document, revision, lines and kind give no second task. A superseded task is pending again when a plan finds its unit again, because its document is back at that revision.
-7. The rendering of a dataset shows its names and descriptions, the processes that write it, its dataset-level sources with the transformation, the rules in force, and one line per field with types, names and descriptions. Claims that cite the rendering itself are left out of it.
-8. A claim-task result gives the lease id, the document, the thing it is about and the unit as numbered lines. It then lists declared things by key, at most `listed_keys`:
+3. The `document` table keeps each revision with its text, the key of the thing it is about, and its reader. A script reads a catalog rows file whole, so its reader is `script` and it gets no task. Every other document's reader is `agent`.
+4. The planner decides the units. `atlas_map` lists each document whose reader is `agent`, whose latest revision has text and no extract task that is not superseded. `atlas_plan` takes named batches of slices. Each named document must be in the map, and its slices must be in range, apart, and cover each non-blank line. A batch name with open tasks is refused. Line numbers are the document's own line numbers.
+5. A task is one unit, a kind (`extract` or `review`), a batch and a position in it. One agent works one batch in position order. A review task takes the batch and position of its extract task.
+6. A task names a document revision, so a worker and its verifier read the same text, also after the file changed.
+7. The same document, revision, lines and kind give no second task. A superseded task is pending again, in the new batch, when a plan names its unit again.
+8. The rendering of a dataset shows its names and descriptions, the processes that write it, its dataset-level sources with the transformation, the rules in force, and one line per field with types, names and descriptions. Claims that cite the rendering itself are left out of it.
+9. A claim-task result gives the lease id, the document, the thing it is about and the unit as numbered lines. It then lists declared things by key, at most `listed_keys`:
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
     2. For a dataset rendering: all concepts, and the other declared things that the rendering names. It does not repeat the fields and rules of the rendered dataset.
     3. For a review task: also the processes and rules that the claims of the unit declared.
@@ -206,7 +179,7 @@ The atlas directory is its own git repository. The server picks it from the proj
 Each state is a separate type. A stored row that lacks a field its state needs raises an error.
 
 ### 10.2 Leases and attempts
-1. A worker claims the oldest open task of a kind. An open task is pending, or claimed or judging with a lease older than the lease time.
+1. A worker claims the open task of a kind with the lowest position in its batch. An open task is pending, or claimed or judging with a lease older than the lease time.
 2. Each claim writes a new lease. The id that the claim result prints is the lease id.
 3. A submission under a lease that is not the latest lease of its task is refused. A submission to a superseded task is refused with a text that says that the document changed.
 4. A judging task that another worker claims starts again in state claimed. Its list of claims to judge is cleared. Verdicts and claims of the earlier lease stay.
@@ -222,7 +195,6 @@ The defaults are in `AtlasSettings` in `settings.py`.
 
 | Setting | Meaning |
 |---|---|
-| `unit_lines` | The most lines in one unit. |
 | `lease` | How long a worker holds a task. |
 | `max_attempts` | Refusals after which a task fails. |
 | `listed_keys` | The most keys in a claim-task result. |
@@ -237,7 +209,7 @@ The defaults are in `AtlasSettings` in `settings.py`.
 | `query_time` | The longest run of one SQL statement from an agent. |
 
 ## 11. Boundaries
-Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. A finding that does not parse does not stop the checks of the other findings, so all problems come back in one pass.
+Each boundary parses its input and checks it before a record is written. One problem refuses the whole input. A refusal lists every problem, each with its position. All problems come back in one pass.
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
@@ -250,7 +222,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 1. A problem about an undeclared thing suggests up to three declared keys of the same kind with the same last name.
 2. A slug field says in its schema and in its error that it takes the bare name.
-3. Each build tool refuses an atlas directory that does not exist, as the lookup tools do.
+3. Each build tool refuses a project that `atlas_locate` did not add. Each lookup tool refuses an atlas without claims.
 
 ### 11.1 Review
 1. A claim belongs to a unit in two cases:
@@ -264,7 +236,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
 9. A statement of the verifier that no claim of the document holds (section 7.1), in the text of the unit, becomes a new claim by the verifier.
-10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids, so that a rejection can name a replacement. The task is then judging.
+10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids. The task is then judging.
 
 ### 11.2 Catalog import
 1. The rows file is JSON Lines. Each row has `kind`, `system` and `path`. Kinds: `dataset`, `field`, `foreign_key` and `routine`.
@@ -295,11 +267,11 @@ Each boundary parses its input and checks it before a record is written. One pro
 ### 11.3 Names that the extraction boundary checks
 1. A process that a finding declares with a codebase as home, on a file of that codebase, has the segments of the file's relative path as the first names of its path. The boundary refuses another path. The problem prints the expected first names.
 2. A file that creates a database routine declares a database process. Its home is the system, and its path is the qualified name, split at the dots.
-3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. So a rule that holds only on the target of a derivation still counts for a new rule on the source. The comparison ignores whitespace and letter case. The problem names the existing rule.
+3. A new rule whose expression equals the expression of a rule in scope, of either status, on a dataset that the submission mentions is refused. A field stands for its dataset. The comparison ignores whitespace and letter case. The problem names the existing rule.
 
 ## 12. Rule check for derivations
 1. A submission that derives a dataset, or one of its fields, from another dataset forms a dataset flow. A field stands for its dataset.
-2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out. The derivation that brought it to the source already needed its status, and propagation still carries it to the target.
+2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out.
 3. For each such rule, a rule scope on the target dataset must exist, in the atlas or in the same submission. Any status answers.
 4. If it is missing, the submission is refused. The problem line names the rule, its expression, the source and the target. It asks for status `holds` if the process applied the rule, and `required` if not.
 5. The check is a pure function. The caller passes in the required rules of each source.
@@ -310,24 +282,26 @@ Each boundary parses its input and checks it before a record is written. One pro
 3. For each rule, the nearest scopes decide:
     1. A scope on the thing or on one of its containers decides for the thing. The nearest one in the container chain wins.
     2. Only where no such scope exists, the sources of the thing and of its containers decide, by the same rule, recursively.
-4. A rule is `required` if any deciding scope is `required`. One input that arrives unfiltered is enough.
+4. A rule is `required` if any deciding scope is `required`.
 5. A `holds` scope ends a requirement from upstream on its path.
 6. For the rendering of a dataset, derivations and scopes whose claims cite that rendering do not count.
 
 ## 14. Tools
-All tools are in the `atlas` tool group of the shared server. Each tool other than `atlas_locate` takes `atlas_dir`, the directory that `atlas_locate` returns.
+All tools are in the `atlas` tool group of the shared server. Each build tool takes `project`, the id that `atlas_locate` returns. The lookup tools take no project.
 
 | Tool | Caller | Purpose |
 |---|---|---|
-| `atlas_locate` | build skill, lookup skill | The atlas directory of the project that holds a working directory (section 8). Creates it as a git repository when it is missing. |
+| `atlas_locate` | build skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
 | `atlas_declare` | build skill | Record systems, codebases, concepts and other controlled statements that a person made. |
-| `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, plan extract tasks for them. |
-| `atlas_add_sources` | build skill | Read matching text files below a root, write readings, plan extract tasks. |
-| `atlas_add_datasets` | build skill | Render each dataset of a system, write readings, plan extract tasks. |
+| `atlas_import_catalog` | build skill | Import the rows file of one system, keep its definitions, delete the rows file. |
+| `atlas_add_sources` | build skill | Read matching text files below a root, write readings. |
+| `atlas_add_datasets` | build skill | Render each dataset of a system, write readings. |
+| `atlas_map` | build skill | Documents that wait for a plan, with line count and what each is about. |
+| `atlas_plan` | build skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
 | `atlas_plan_reviews` | build skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, claim counts by state. |
+| `atlas_progress` | build skill | Task counts by kind and state, superseded tasks included, failed tasks with their first problem, open batches, claim counts by state. |
 | `atlas_record_verdicts` | build skill | Record a person's verdicts on claims. |
-| `atlas_claim_task` | extractor, verifier | Claim the next task. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 8 lists. |
+| `atlas_claim_task` | extractor, verifier | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_find` | lookup skill, build skill, subagents | Keys of things whose name, a given name or a description holds the text. Letter case is ignored, and a space, `_` and `-` match each other. |
@@ -341,24 +315,10 @@ All tools are in the `atlas` tool group of the shared server. Each tool other th
 1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
-4. SQL from an agent runs inside `text()`. The agent names each value, such as a key, a claim state or a name pattern, as `:name` in the statement and gives it in `parameters`, so a value reaches the database only as a bound parameter. The tool refuses a statement that holds a single quote, which covers text and blob literals and an apostrophe in a comment. Otherwise it refuses a name without a value and a value that the statement does not name, and lists every such problem in one answer. The reader engine turns off SQLite's reading of an unknown double-quoted word as text (`SQLITE_DBCONFIG_DQS_DML`), so a double-quoted word is only a name.
+4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
 5. The lookup skill tells an agent not to use a stale claim as a fact.
 
-## 15. Order of a build
-1. Call `atlas_locate` with the working directory. Call `atlas_progress`.
-2. Declare the systems and codebases that the user confirms.
-3. Import the catalog of each system.
-4. Add the sources of each system and codebase, notes and glossaries included.
-5. Declare the concepts that the notes define, after the user confirms them.
-6. Start extractor subagents until no extract task is pending or claimed.
-7. Plan reviews. Start verifier subagents until no review task is pending, claimed or judging.
-8. Propose concepts for field names, declare the confirmed ones, call `atlas_add_datasets` for each system, and repeat steps 6 and 7.
-9. Report the counts from `atlas_progress`.
-10. Commit `catalog/`, `claims/`, `verdicts/` and `readings/` in the atlas directory.
-
-A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 and 7 for the new tasks, then `atlas_add_datasets`, steps 6 and 7 again, and steps 9 and 10. A claim whose quote is still in the new source keeps its state. A subagent does at most five tasks. The skill starts at most eight subagents at a time.
-
-## 16. How each question is answered
+## 15. How each question is answered
 
 | Question | Statements | Tools |
 |---|---|---|
@@ -370,7 +330,7 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 | Which columns hold the same data under different names? | Meaning of each field to one concept. A `narrower` match with its restriction for a subset. | `atlas_query` on `meaning` by concept, with the concept key as a parameter, as in `select asset, match from meaning where concept = :concept`. `atlas_about` on the concept. |
 | Which filters must a query apply? | Rule scope, propagated as section 13 describes. | `atlas_rules` |
 
-## 17. Concerns
+## 16. Concerns
 1. Names that agents choose can still differ between units. Two units can declare one dataset under two keys. The claim-task result lists declared things whose names occur in the unit. A problem line suggests keys with the same last name. The boundary checks the path of a process in code (section 11.3). No check merges two keys for one thing.
 2. Two agents can still declare two rules for one condition if they spell the expression differently. The boundary compares expressions only after it removes differences of whitespace and letter case.
 3. Claims by a script are never reviewed. The atlas treats them as exact, but they stay unverified.
@@ -379,25 +339,22 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 6. Text fields that copy the source can differ in form: letter case, quotes, a data type spelling. The review comparison ignores whitespace and optional fields that only copy the source. A difference in a required text field sends a correct claim to judgment. In the rendering, two spellings of one data type show as two types.
 7. A reading keeps a claim when its quote occurs anywhere in the new text. A short quote can occur in another place of the document, after the cited lines changed. The claim then stays in force, and a stale claim comes back. A rejected statement is likewise not claimed again while its short quote occurs anywhere in the unit.
 8. A kept claim cites the lines of the revision where it was read. In the new revision, the quote can be on other lines.
-9. SQL from an agent runs inside `text()` without a parse of its grammar, and its values are bound parameters. The authorizer limits what a statement can do, and the time bound stops a long statement. The authorizer allows every function that the driver offers. A statement holds no text or blob literal, but functions can still build text from numbers, such as `char`, `printf` and `hex`. The tool does not chase them: the authorizer, the read-only connection, the length limit and the time bound bound what such a statement can do.
+9. Agent SQL is not parsed. Functions such as `char` can still build text. Authorizer, read-only connection, length limit and time bound limit it.
 10. The verifier's tier is set in its subagent definition. A harness can ignore that setting or map the top tier to a weaker model. The server cannot check this. The agent name and model that a worker passes are self-reported. The rule that a worker never reviews its own extraction, and the rule that a verifier never upholds its own claim, use these names.
 11. The person's name in `atlas_record_verdicts` is an argument. The tool does not verify it. A person's latest verdict overrides all verdicts of agents.
-12. A lookup syncs the index in an immediate transaction of the writer engine before it reads. While a build writes, the sync waits, up to the busy timeout. The read itself takes no write lock.
+12. A lookup takes no write lock. It reads the last committed state, also while a build writes.
 13. The rendering of a dataset changes when other knowledge of the dataset changes. Claims whose quote is gone from the new rendering go stale, and the changed units are extracted and reviewed again.
 14. A rendering shows no field-level derivations. A meaning task cannot see where a single field comes from.
-15. The ledger is local. A new clone of the atlas has no tasks and no source matches. Reviews cannot be planned for claims whose unit is not in the ledger. A file that an earlier plan found and that is gone is not noticed. A reading that arrives from another clone supersedes no local task.
+15. The atlas is local to one data directory. Another machine has its own atlas. Programs share one by reading or copying the database file.
 16. A declaration that goes stale removes the thing from the declared keys. Claims in force that mention that thing stay in the statement tables.
-17. Claim files are named by the writer name. All extractors write to one file. Two clones that build at the same time give a merge conflict in git on that file.
-18. The sync notices a rewritten file only through its last loaded line. A change before that line, with the last line unchanged in place, is not noticed until the index is rebuilt. Deleting `.work/` forces a rebuild, but also deletes the ledger.
-19. A future migration that changes a derived table must delete the offset rows. No check enforces this.
-20. A claim with the same statement and evidence from a second producer has the same id. The file keeps both records. The index keeps only the first.
-21. A physical replica that a process reads is not recorded.
-22. A target table that a process decides at run time is not declared. The trace has a gap on the process only, and no dataset shows the gap.
-23. A glossary formula that names no field cannot be stated. A formula needs fields as its inputs.
-24. The model cannot hold these kinds of knowledge yet: the definition of a view or routine as a statement (it is kept only as a file), owners, schedules and the order in which processes run, value domains and units of measure, data volume and quality, and access rights. Knowledge that fits no statement type is not stored.
-25. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
+17. A claim with the same statement and evidence from a second producer has the same id. The database keeps only the first.
+18. A physical replica that a process reads is not recorded.
+19. A target table that a process decides at run time is not declared. The trace has a gap on the process only, and no dataset shows the gap.
+20. A glossary formula that names no field cannot be stated. A formula needs fields as its inputs.
+21. The model cannot hold these kinds of knowledge yet: the definition of a view or routine as a statement (it is kept only as a document), owners, schedules and the order in which processes run, value domains and units of measure, data volume and quality, and access rights. Knowledge that fits no statement type is not stored.
+22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
 
-## 18. Concepts and modules
+## 17. Concepts and modules
 
 | Concept | Module in `catalog/server/src/agent_skills_mcp/` |
 |---|---|
@@ -405,7 +362,6 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 | Things, references, keys | `atlas/refs.py` |
 | Statements, comparison key | `atlas/statements.py` |
 | Claims, evidence, producers, verdicts, claim states, readings, the quote check of kept claims, the reading of a changed document | `atlas/claims.py` |
-| Record files | `atlas/files.py` |
 | Units, windows, revisions, line splitter | `atlas/units.py` |
 | Accepted or refused: the result of a boundary | `atlas/boundary.py` |
 | Extraction boundary, rule check | `atlas/submission.py` |
@@ -415,11 +371,11 @@ A refresh repeats step 1, step 3 for changed catalogs and step 4, then steps 6 a
 | Engines, pragmas, the authorizer, the time bound, migration at open | `atlas/db.py` |
 | Tables and the view | `atlas/orm.py`, `atlas/migrations/` |
 | Statement builders | `atlas/queries/` |
-| State changes, lookups, rule propagation, SQL from an agent | `atlas/index.py` |
+| Record writes, state changes, lookups, rule propagation, SQL from an agent | `atlas/index.py` |
 | What the index knows of one dataset | `atlas/datasets.py` |
 | Values of SQL from an agent, table descriptions | `atlas/agent_sql.py` |
-| Sync and rebuild | `atlas/sync.py` |
 | Tasks and leases | `atlas/ledger.py` |
 | Text lines of results and renderings | `atlas/render.py` |
-| Operations on one atlas directory | `atlas/service.py` |
+| Projects | `atlas/projects.py` |
+| Build operations of one project | `atlas/service.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py` |

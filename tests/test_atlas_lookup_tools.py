@@ -11,7 +11,6 @@ from fastmcp.client.client import CallToolResult
 from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 
-from agent_skills_mcp.atlas.base import WriterName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -24,10 +23,9 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     Upheld,
 )
-from agent_skills_mcp.atlas.db import AtlasDatabases
-from agent_skills_mcp.atlas.files import AtlasFiles
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
+from tests.atlas_db import Atlases, fill
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
@@ -306,13 +304,12 @@ def company_claims() -> list[Claim]:
 
 
 @pytest.fixture
-def atlas(tmp_path: Path) -> Path:
-    root = tmp_path / "atlas"
-    files = AtlasFiles(root)
-    files.claims.append(WriterName("test"), company_claims())
-    files.verdicts.append(
-        WriterName("verifier"),
-        [
+def atlas(data_dir: Path) -> Path:
+    root = data_dir
+    fill(root, claims=company_claims())
+    fill(
+        root,
+        verdicts=[
             Rejected(
                 outcome="rejected",
                 claim=rejected_input().id,
@@ -359,7 +356,7 @@ def test_derived_column_is_traced_across_two_steps_and_two_systems(call_tool: To
     Assert: the first step reaches the warehouse column, and the second steps reach the upstream column and the
     upstream field that filters the warehouse table.
     """
-    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/region_code"})
+    text = call_tool("atlas_upstream", {"key": "field:bi/marts/customer_regions/region_code"})
 
     assert sorted(steps(text)) == [
         ("step 1", "field:bi/marts/customer_regions/region_code <- field:dw/sales/customers/region (identity)"),
@@ -376,7 +373,7 @@ def test_rename_stated_under_two_process_keys_is_one_line_with_one_revision(call
     Assert: the rename is one line with both claims, each with its process, and the revision of the cited document
     is given at its first citation only.
     """
-    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/region_code"})
+    text = call_tool("atlas_upstream", {"key": "field:bi/marts/customer_regions/region_code"})
 
     (rename,) = lines_with(text, "<- field:dw/sales/customers/region (identity)")
     assert [claim.split(", ", 1)[1] for claim in claims_of(rename)] == [
@@ -395,7 +392,7 @@ def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
     Assert: the input line shows the transformation, the expression, its state and the cited lines, the revision of
     the cited document is given once, and the rejected input is absent.
     """
-    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:dw/sales/customers/region"})
+    text = call_tool("atlas_upstream", {"key": "field:dw/sales/customers/region"})
 
     (computed,) = lines_with(text, "<- field:crm/public/customer/postal_code (transformation) | ")
     (claim,) = claims_of(computed)
@@ -413,7 +410,7 @@ def test_process_that_populates_a_table_is_among_the_claims_about_it(call_tool: 
     Act: ask about the table.
     Assert: one line names the job as writer, with the upheld state and the cited line.
     """
-    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+    text = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     (writes,) = lines_with(text, "writes dataset:dw/sales/customers")
     assert writes.startswith("process:system:dw/jobs/load_customers writes dataset:dw/sales/customers | ")
@@ -429,7 +426,7 @@ def test_renamed_copies_are_found_downstream_step_by_step(call_tool: ToolCaller,
     Assert: both copies of the first step start at the upstream column, and the second step starts at the renamed
     warehouse column.
     """
-    text = call_tool("atlas_downstream", {"atlas_dir": str(atlas), "key": "field:crm/public/customer/id"})
+    text = call_tool("atlas_downstream", {"key": "field:crm/public/customer/id"})
 
     assert sorted(steps(text)) == [
         ("step 1", "field:dw/sales/customers/customer_key <- field:crm/public/customer/id (identity)"),
@@ -446,7 +443,7 @@ def test_columns_with_one_meaning_under_different_names_are_found_by_the_concept
     Act: ask about the concept.
     Assert: each column has one line that says it stores the concept, with state and citation.
     """
-    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "concept:customer"})
+    text = call_tool("atlas_about", {"key": "concept:customer"})
 
     assert [
         (line.split(" | ", 1)[0], [claim.split(", ", 1)[1] for claim in claims_of(line)])
@@ -488,7 +485,7 @@ def test_soft_delete_rule_reaches_downstream_tables(
     Act: ask for the rules of a thing.
     Assert: the rule has its status, its expression on the declaration line, and the claim of the deciding scope.
     """
-    text = call_tool("atlas_rules", {"atlas_dir": str(atlas), "key": key})
+    text = call_tool("atlas_rules", {"key": key})
 
     lines = text.splitlines()
     assert lines[0] == f"rule:exclude-deleted-records {status}"
@@ -504,7 +501,7 @@ def test_trace_that_stops_at_a_gap_shows_the_gap(call_tool: ToolCaller, atlas: P
     Act: trace the reporting column upstream.
     Assert: the step to the warehouse column is followed by the gap on it.
     """
-    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/value_band"})
+    text = call_tool("atlas_upstream", {"key": "field:bi/marts/customer_regions/value_band"})
 
     lines = text.splitlines()
     assert lines[0].startswith("step 1: ")
@@ -522,7 +519,7 @@ def test_trace_that_ends_at_a_process_with_a_gap_shows_the_gap(call_tool: ToolCa
     Act: trace the reporting column upstream.
     Assert: the gap on the job is listed with its cited line.
     """
-    text = call_tool("atlas_upstream", {"atlas_dir": str(atlas), "key": "field:bi/marts/customer_regions/value_band"})
+    text = call_tool("atlas_upstream", {"key": "field:bi/marts/customer_regions/value_band"})
 
     (gap,) = lines_with(text, "gap: process:")
     assert gap.startswith(
@@ -537,7 +534,7 @@ def test_about_a_process_shows_its_gap(call_tool: ToolCaller, atlas: Path) -> No
     Act: ask about the job.
     Assert: one line states the gap, and one line the access.
     """
-    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "process:system:dw/jobs/score_customers"})
+    text = call_tool("atlas_about", {"key": "process:system:dw/jobs/score_customers"})
 
     assert [line.split(" | ")[0] for line in text.splitlines() if line.startswith("process:")] == [
         "process:system:dw/jobs/score_customers writes field:dw/sales/customers/lifetime_value",
@@ -551,7 +548,7 @@ def test_find_gives_one_key_per_line(call_tool: ToolCaller, atlas: Path) -> None
     Act: find things by the word.
     Assert: both keys are listed, one per line.
     """
-    text = call_tool("atlas_find", {"atlas_dir": str(atlas), "text": "REGION"})
+    text = call_tool("atlas_find", {"text": "REGION"})
 
     assert text.splitlines() == [
         "dataset:bi/marts/customer_regions",
@@ -568,7 +565,7 @@ def test_unknown_key_names_the_find_tool(call_tool: ToolCaller, atlas: Path, too
     Assert: the error says to call the find tool.
     """
     with pytest.raises(ToolError, match="Call atlas_find"):
-        call_tool(tool, {"atlas_dir": str(atlas), "key": "field:crm/public/customer/mail"})
+        call_tool(tool, {"key": "field:crm/public/customer/mail"})
 
 
 def test_atlas_without_records_is_refused(call_tool: ToolCaller, tmp_path: Path) -> None:
@@ -578,19 +575,7 @@ def test_atlas_without_records_is_refused(call_tool: ToolCaller, tmp_path: Path)
     Assert: the error says that the atlas has no claims.
     """
     with pytest.raises(ToolError, match="has no claims"):
-        call_tool("atlas_schema", {"atlas_dir": str(tmp_path)})
-
-
-def test_missing_atlas_directory_is_refused_and_not_created(call_tool: ToolCaller, tmp_path: Path) -> None:
-    """
-    Arrange: a path where no directory exists.
-    Act: find a thing in it.
-    Assert: the error says that it is not a directory, and no directory is created.
-    """
-    with pytest.raises(ToolError, match="is not a directory"):
-        call_tool("atlas_find", {"atlas_dir": str(tmp_path / "missing"), "text": "x"})
-
-    assert not (tmp_path / "missing").exists()
+        call_tool("atlas_schema", {})
 
 
 @pytest.mark.parametrize(
@@ -615,7 +600,7 @@ def test_sql_that_the_index_refuses_says_what_to_do(
     Assert: the error says to read the schema.
     """
     with pytest.raises(ToolError, match="Call atlas_schema"):
-        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": parameters})
+        call_tool("atlas_query", {"sql": sql, "parameters": parameters})
 
 
 @pytest.mark.parametrize(
@@ -648,7 +633,7 @@ def test_query_with_a_value_outside_parameters_says_how_to_pass_it(
     Assert: the error names each problem and shows a key passed as a parameter.
     """
     with pytest.raises(ToolError) as raised:
-        call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": parameters})
+        call_tool("atlas_query", {"sql": sql, "parameters": parameters})
 
     assert str(raised.value).splitlines() == [
         *problems,
@@ -663,16 +648,15 @@ def test_query_reads_a_parameter_as_plain_data(call_tool: ToolCaller, atlas: Pat
     Act: select the things whose key equals a value with a quote and a second statement, then count the claims.
     Assert: the first query matches nothing, and the claims are all still there.
     """
-    base = {"atlas_dir": str(atlas)}
-    before = call_tool("atlas_query", {**base, "sql": "select count(*) from claim"})
+    before = call_tool("atlas_query", {"sql": "select count(*) from claim"})
 
     matched = call_tool(
         "atlas_query",
-        {**base, "sql": "select key from thing where key = :key", "parameters": {"key": "x'; delete from claim; --"}},
+        {"sql": "select key from thing where key = :key", "parameters": {"key": "x'; delete from claim; --"}},
     )
 
     assert matched.splitlines() == ["key"]
-    assert call_tool("atlas_query", {**base, "sql": "select count(*) from claim"}) == before
+    assert call_tool("atlas_query", {"sql": "select count(*) from claim"}) == before
 
 
 def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller, atlas: Path) -> None:
@@ -687,7 +671,7 @@ def test_query_answers_with_a_header_and_one_line_per_row(call_tool: ToolCaller,
         where access.mode = :mode order by access.process
     """
 
-    text = call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql, "parameters": {"mode": "write"}})
+    text = call_tool("atlas_query", {"sql": sql, "parameters": {"mode": "write"}})
 
     assert text.splitlines() == [
         "process | asset | state",
@@ -705,7 +689,7 @@ def test_query_result_is_cut_and_says_how_to_narrow(call_tool: ToolCaller, atlas
     """
     sql = "with recursive n (x) as (select 1 union all select x + 1 from n where x < 1000) select x from n"
 
-    lines = call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql}).splitlines()
+    lines = call_tool("atlas_query", {"sql": sql}).splitlines()
 
     assert lines[:2] == ["x", "1"]
     assert lines[50] == "50"
@@ -719,7 +703,7 @@ def test_schema_lists_the_tables_and_columns(call_tool: ToolCaller, atlas: Path)
     Assert: the derivation table is listed with its columns, the next line gives the table's comment, and a line
     after it explains the column direct.
     """
-    text = call_tool("atlas_schema", {"atlas_dir": str(atlas)})
+    text = call_tool("atlas_schema", {})
 
     lines = text.splitlines()
     position = lines.index("derivation: id, claim, target, source, transformation, direct, process, expression")
@@ -743,9 +727,9 @@ def test_long_trace_is_cut_and_says_where_to_continue(call_tool: ToolCaller, tmp
     Act: trace it upstream.
     Assert: the nearest 40 steps are shown in order, then a line says how to follow the trace further.
     """
-    AtlasFiles(tmp_path).claims.append(WriterName("test"), chain(45))
+    fill(tmp_path, claims=chain(45))
 
-    lines = call_tool("atlas_upstream", {"atlas_dir": str(tmp_path), "key": "field:dw/work/chain/f45"}).splitlines()
+    lines = call_tool("atlas_upstream", {"key": "field:dw/work/chain/f45"}).splitlines()
 
     assert [line.split(":")[0] for line in lines[:40]] == [f"step {hop}" for hop in range(1, 41)]
     assert lines[40:] == [
@@ -759,16 +743,14 @@ def test_trace_bound_follows_the_settings(data_dir: Path, tmp_path: Path) -> Non
     Act: trace the column upstream.
     Assert: the nearest 3 steps are shown, then a line says how many were cut.
     """
-    AtlasFiles(tmp_path).claims.append(WriterName("test"), chain(5))
+    fill(tmp_path, claims=chain(5))
     settings = ServerSettings(
         data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", atlas=AtlasSettings(listed_steps=3)
     )
 
     async def trace() -> CallToolResult:
         async with Client(build_server(settings)) as client:
-            return await client.call_tool(
-                "atlas_upstream", {"atlas_dir": str(tmp_path), "key": "field:dw/work/chain/f5"}
-            )
+            return await client.call_tool("atlas_upstream", {"key": "field:dw/work/chain/f5"})
 
     match asyncio.run(trace()).content:
         case [TextContent(text=text)]:
@@ -786,7 +768,7 @@ def test_find_matches_a_description(call_tool: ToolCaller, atlas: Path) -> None:
     Act: find things by those words.
     Assert: the column is found.
     """
-    text = call_tool("atlas_find", {"atlas_dir": str(atlas), "text": "sales AREA"})
+    text = call_tool("atlas_find", {"text": "sales AREA"})
 
     assert text.splitlines() == ["field:dw/sales/customers/region"]
 
@@ -821,7 +803,7 @@ def test_about_lists_what_a_thing_contains(call_tool: ToolCaller, atlas: Path, k
     Act: ask about the thing.
     Assert: after its claims, a `contains:` line and one line per contained thing, with the data type of each field.
     """
-    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": key})
+    text = call_tool("atlas_about", {"key": key})
 
     lines = text.splitlines()
     assert lines[-len(contained) - 1 :] == ["contains:", *contained]
@@ -833,9 +815,9 @@ def test_long_contents_are_cut_and_say_how_to_narrow(call_tool: ToolCaller, tmp_
     Act: ask about the table.
     Assert: 200 columns are listed, then a line says how to select the rest.
     """
-    AtlasFiles(tmp_path).claims.append(WriterName("test"), chain(204))
+    fill(tmp_path, claims=chain(204))
 
-    lines = call_tool("atlas_about", {"atlas_dir": str(tmp_path), "key": "dataset:dw/work/chain"}).splitlines()
+    lines = call_tool("atlas_about", {"key": "dataset:dw/work/chain"}).splitlines()
 
     assert len([line for line in lines if line.startswith("  field:")]) == 200
     assert lines[-1].startswith("(5 more lines cut. Select from the thing table with atlas_query where container")
@@ -859,12 +841,16 @@ def test_document_cited_at_two_revisions_keeps_the_revision_on_each_citation(
         )
         for cited, text in (("0000000000000001", "All customers."), ("0000000000000002", "Active customers."))
     ]
-    AtlasFiles(tmp_path).claims.append(
-        WriterName("test"),
-        [reported({"kind": "system", "ref": system("dw")}), reported({"kind": "dataset", "ref": table}), *descriptions],
+    fill(
+        tmp_path,
+        claims=[
+            reported({"kind": "system", "ref": system("dw")}),
+            reported({"kind": "dataset", "ref": table}),
+            *descriptions,
+        ],
     )
 
-    text = call_tool("atlas_about", {"atlas_dir": str(tmp_path), "key": "dataset:dw/sales/customers"})
+    text = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     assert [line.rsplit(", ", 1)[1] for line in lines_with(text, "customers.")] == [
         "dw:README.md@0000000000000001#L1-L1",
@@ -887,7 +873,7 @@ def test_query_that_runs_past_the_time_bound_says_how_to_narrow(data_dir: Path, 
 
     async def query() -> CallToolResult:
         async with Client(build_server(settings)) as client:
-            return await client.call_tool("atlas_query", {"atlas_dir": str(atlas), "sql": sql}, raise_on_error=False)
+            return await client.call_tool("atlas_query", {"sql": sql}, raise_on_error=False)
 
     result = asyncio.run(query())
 
@@ -905,7 +891,7 @@ def test_about_leaves_out_rejected_claims_and_counts_them(call_tool: ToolCaller,
     Act: ask about the column.
     Assert: no line names the rejected input, and the last line counts the one claim left out.
     """
-    text = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "field:dw/sales/customers/region"})
+    text = call_tool("atlas_about", {"key": "field:dw/sales/customers/region"})
 
     assert "erp" not in text
     assert text.splitlines()[-1] == "(1 rejected claims left out)"
@@ -918,14 +904,14 @@ def test_lookup_answers_while_another_process_holds_the_write_lock(call_tool: To
     Act: ask about a table through a new server.
     Assert: the answer arrives while the write transaction is still open.
     """
-    call_tool("atlas_find", {"atlas_dir": str(atlas), "text": "customers"})
+    call_tool("atlas_find", {"text": "customers"})
 
     with (
         ThreadPoolExecutor(max_workers=1) as pool,
-        AtlasDatabases() as other,
+        Atlases() as other,
         other.open(atlas).writer.begin(),
     ):
-        answer = pool.submit(call_tool, "atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+        answer = pool.submit(call_tool, "atlas_about", {"key": "dataset:dw/sales/customers"})
         text = answer.result(timeout=20)
 
     assert "writes dataset:dw/sales/customers" in text
@@ -939,10 +925,9 @@ def test_state_that_a_person_decided_names_the_person(call_tool: ToolCaller, atl
     upheld it, its line names the person.
     """
     person = Person(kind="person", name="jane-doe")
-    files = AtlasFiles(atlas)
-    files.verdicts.append(
-        WriterName("jane-doe"),
-        [
+    fill(
+        atlas,
+        verdicts=[
             Rejected(
                 outcome="rejected",
                 claim=load_writes_customers().id,
@@ -952,10 +937,10 @@ def test_state_that_a_person_decided_names_the_person(call_tool: ToolCaller, atl
             )
         ],
     )
-    rejected = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
-    files.verdicts.append(
-        WriterName("jane-doe"),
-        [
+    rejected = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
+    fill(
+        atlas,
+        verdicts=[
             Upheld(
                 outcome="upheld",
                 claim=load_writes_customers().id,
@@ -966,7 +951,7 @@ def test_state_that_a_person_decided_names_the_person(call_tool: ToolCaller, atl
         ],
     )
 
-    upheld = call_tool("atlas_about", {"atlas_dir": str(atlas), "key": "dataset:dw/sales/customers"})
+    upheld = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     assert lines_with(rejected, "writes dataset:dw/sales/customers") == []
     assert "by person" not in rejected
@@ -981,10 +966,9 @@ def two_source_atlas(root: Path) -> Path:
     A warehouse table whose column region comes from the customer system and whose column client_no comes from a
     second system. A job filters the whole table by a column of the customer system.
     """
-    files = AtlasFiles(root)
-    files.claims.append(
-        WriterName("test"),
-        [
+    fill(
+        root,
+        claims=[
             *declarations(),
             reported(
                 derivation(
@@ -1038,9 +1022,9 @@ def test_trace_of_a_field_leaves_out_the_other_fields_of_its_dataset(
     Act: trace one field upstream, and one source downstream.
     Assert: the trace holds the derivations of that field and of the whole table, and not those of the other field.
     """
-    atlas = two_source_atlas(tmp_path / "atlas")
+    two_source_atlas(tmp_path)
 
-    text = call_tool(tool, {"atlas_dir": str(atlas), "key": key})
+    text = call_tool(tool, {"key": key})
 
     assert sorted(steps(text)) == expected
 
@@ -1060,7 +1044,7 @@ def test_find_counts_a_space_an_underscore_and_a_hyphen_as_one(
     Act: find them with the words joined by a space or a hyphen.
     Assert: each is found.
     """
-    found = call_tool("atlas_find", {"atlas_dir": str(atlas), "text": text})
+    found = call_tool("atlas_find", {"text": text})
 
     assert found.splitlines() == expected
 
@@ -1071,7 +1055,7 @@ def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCa
     Act: ask about each table.
     Assert: both answers list the relationship, so that one call gives a join path.
     """
-    root = tmp_path / "atlas"
+    root = tmp_path
     joined = reported(
         {
             "kind": "relationship",
@@ -1080,11 +1064,11 @@ def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCa
             "cardinality": "many_to_one",
         }
     )
-    AtlasFiles(root).claims.append(WriterName("test"), [*declarations(), joined])
+    fill(root, claims=[*declarations(), joined])
     expected = "join field:bi/marts/customer_regions/customer_key = field:dw/sales/customers/customer_key (many_to_one)"
 
     answers = [
-        call_tool("atlas_about", {"atlas_dir": str(root), "key": key})
+        call_tool("atlas_about", {"key": key})
         for key in ("dataset:bi/marts/customer_regions", "dataset:dw/sales/customers")
     ]
 

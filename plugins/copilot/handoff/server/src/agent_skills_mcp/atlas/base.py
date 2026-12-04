@@ -10,7 +10,6 @@ BARE_NAME_PATTERN = "[a-z0-9]+(-[a-z0-9]+)*"
 
 BareName = NewType("BareName", str)
 ClaimId = NewType("ClaimId", str)
-WriterName = NewType("WriterName", str)
 
 
 def parse_bare_name(value: str) -> BareName:

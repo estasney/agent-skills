@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from agent_skills_mcp.atlas.base import BareName, WriterName
+from agent_skills_mcp.atlas.base import BareName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -22,9 +22,7 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
     Verdict,
 )
-from agent_skills_mcp.atlas.db import AtlasDatabases
-from agent_skills_mcp.atlas.files import AtlasFiles
-from agent_skills_mcp.atlas.index import claims_about
+from agent_skills_mcp.atlas.index import add_records, claims_about
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CodebaseRef,
@@ -41,7 +39,7 @@ from agent_skills_mcp.atlas.refs import (
     parse_key,
 )
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key, undeclared
-from agent_skills_mcp.atlas.sync import sync_index
+from tests.atlas_db import Atlases, add_cited_revisions, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
@@ -403,13 +401,12 @@ def test_rejection_cannot_name_the_rejected_claim_as_its_replacement() -> None:
         )
 
 
-def test_records_of_several_writers_are_read_back_together(tmp_path: Path) -> None:
+def test_records_are_read_back(tmp_path: Path) -> None:
     """
-    Arrange: an empty atlas folder, and two writers that each hold one claim.
-    Act: each writer appends its claim, one writer appends a verdict, then sync the index and read the claims.
-    Assert: each writer has its own file, and the index holds the claims written, the first upheld by the verdict.
+    Arrange: an empty atlas, two claims and a verdict on the first.
+    Act: add the records, then read the claims.
+    Assert: the atlas holds the claims, the first upheld by the verdict.
     """
-    files = AtlasFiles(tmp_path)
     by_script = claim_of({"kind": "dataset", "ref": dataset("crm", "public", "customer")})
     by_person = Claim.record(
         parse({"kind": "name", "subject": system("crm"), "name": "Customer Relationship Manager"}),
@@ -425,37 +422,14 @@ def test_records_of_several_writers_are_read_back_together(tmp_path: Path) -> No
         method=Method.stated,
     )
 
-    files.claims.append(WriterName("task-1"), [by_script])
-    files.claims.append(WriterName("task-2"), [by_person])
-    files.verdicts.append(WriterName("task-3"), [verdict])
-
-    with AtlasDatabases() as databases, databases.open(tmp_path).writer.begin() as connection:
-        sync_index(connection, tmp_path)
+    with Atlases() as databases, databases.open(tmp_path).writer.begin() as connection:
+        add_cited_revisions(connection, [by_script], [])
+        add_records(connection, build_test_project().id, [by_script, by_person], [verdict])
         about_dataset = claims_about(connection, "dataset:crm/public/customer")
         about_system = claims_about(connection, "system:crm")
 
-    assert sorted(path.name for path in (tmp_path / "claims").iterdir()) == ["task-1.jsonl", "task-2.jsonl"]
     assert about_dataset == [Found(claim=by_script, state=State.upheld)]
     assert about_system == [Found(claim=by_person, state=State.unverified)]
-
-
-def test_unreadable_record_is_reported_with_its_file_and_line(tmp_path: Path) -> None:
-    """
-    Arrange: a claims file whose second line is not a claim.
-    Act: sync the index.
-    Assert: the error names the file and line 2.
-    """
-    files = AtlasFiles(tmp_path)
-    files.claims.append(WriterName("task-1"), [claim_of({"kind": "system", "ref": system("crm")})])
-    with (tmp_path / "claims" / "task-1.jsonl").open("a") as file:
-        file.write('{"id": "c-0000000000000000"}\n')
-
-    with (
-        AtlasDatabases() as databases,
-        databases.open(tmp_path).writer.begin() as connection,
-        pytest.raises(ValueError, match=r"task-1\.jsonl:2"),
-    ):
-        sync_index(connection, tmp_path)
 
 
 def test_statements_that_differ_only_in_whitespace_compare_as_one() -> None:

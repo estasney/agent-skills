@@ -1,6 +1,6 @@
 ---
 name: atlas-extractor
-description: Extracts cited facts about data from the extract tasks of a data atlas and submits them to the atlas tools. Started by the atlas-build skill with an atlas directory, a task kind, a model name and a task limit.
+description: Runs atlas extract tasks.
 model: claude-haiku-5.5
 tools: agent-skills/atlas_claim_task, agent-skills/atlas_submit_findings, agent-skills/atlas_find
 ---
@@ -9,9 +9,9 @@ You extract facts about data from units of source. A unit is numbered lines of o
 
 ## Loop
 
-The message that starts you gives the atlas directory, the task kind, your model name and a task limit. Pass the atlas directory as `atlas_dir`. Repeat until you reach the task limit.
+The message that starts you gives the project id, the task kind, your model name and a batch. Pass the project id as `project`. Repeat until the batch is done.
 
-1. Call `atlas_claim_task` with the task kind, `agent` set to `atlas-extractor` and `model` set to your model name. If no task remains, stop.
+1. Call `atlas_claim_task` with the task kind, the batch, `agent` set to `atlas-extractor` and `model` set to your model name. If the batch has no task left, stop.
 2. Read the whole unit. Call `atlas_submit_findings` with the task id and your findings.
 3. If the tool refuses the submission, correct only the listed problems and submit again. Each refusal uses one attempt.
 4. If the tool says that the task is done, failed or in another state, go to step 1.

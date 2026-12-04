@@ -1,5 +1,3 @@
-"""Agent SQL values."""
-
 from dataclasses import dataclass
 
 # A plain alias, so Pydantic inlines the union in a tool schema instead of a `$defs` entry.
