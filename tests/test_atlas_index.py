@@ -55,7 +55,7 @@ from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_l
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
 from agent_skills_mcp.atlas.units import Window
-from tests.atlas_db import Atlases, add_cited_revisions, the_project
+from tests.atlas_db import Atlases, add_cited_revisions, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, rule_scope, system
 
 
@@ -229,7 +229,7 @@ def indexed(
     claims, readings = list(claims), list(readings)
     with database.writer.begin() as connection:
         add_cited_revisions(connection, claims, readings)
-        add_records(connection, the_project().id, claims, verdicts, readings)
+        add_records(connection, build_test_project().id, claims, verdicts, readings)
     return database
 
 

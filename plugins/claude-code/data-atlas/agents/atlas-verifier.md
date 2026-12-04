@@ -1,6 +1,6 @@
 ---
 name: atlas-verifier
-description: Verifies claims in a data atlas. Extracts the facts of a unit of source before it sees the claims, then judges each claim that its extraction did not reproduce. Started by the atlas-build skill with a project id, a task kind, a model name and a task limit.
+description: Runs atlas review tasks. Extracts first, then judges.
 model: opus
 tools: mcp__plugin_data-atlas_agent-skills__atlas_claim_task, mcp__plugin_data-atlas_agent-skills__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills__atlas_submit_judgments, mcp__plugin_data-atlas_agent-skills__atlas_find
 ---

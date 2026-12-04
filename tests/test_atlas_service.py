@@ -52,7 +52,7 @@ from agent_skills_mcp.atlas.statements import RuleStatus
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.atlas.units import document_revision
 from agent_skills_mcp.settings import AtlasSettings
-from tests.atlas_db import Atlases, the_project
+from tests.atlas_db import Atlases, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
 
 
@@ -65,7 +65,7 @@ def service_settings() -> AtlasSettings:
 
 
 def open_service(atlas: Path, databases: Atlases) -> AtlasService:
-    return AtlasService(databases.open(atlas), service_settings(), the_project().id)
+    return AtlasService(databases.open(atlas), service_settings(), build_test_project().id)
 
 
 def person() -> Agent:
@@ -721,7 +721,9 @@ def test_the_list_of_declared_things_is_bounded(tmp_path: Path, atlas_databases:
     """
     imported_atlas(tmp_path, atlas_databases)
     service = AtlasService(
-        atlas_databases.open(tmp_path), service_settings().model_copy(update={"listed_keys": 2}), the_project().id
+        atlas_databases.open(tmp_path),
+        service_settings().model_copy(update={"listed_keys": 2}),
+        build_test_project().id,
     )
 
     assignment = service.claim_task(TaskKind.extract, extractor(), now())
@@ -1263,7 +1265,7 @@ def test_judgments_are_recorded_after_a_reading_from_another_clone(tmp_path: Pat
         add_documents(connection, {"codebase:etl/load.sql": "-- another text\n"})
         add_records(
             connection,
-            the_project().id,
+            build_test_project().id,
             readings=[
                 Reading(
                     document="codebase:etl/load.sql",

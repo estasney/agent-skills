@@ -90,7 +90,7 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 6. "Latest" orders by the recorded time, then by load order.
 7. A rejected claim stays rejected. It never becomes stale.
 8. A claim with a report as evidence is never stale.
-9. A lookup result names the person when a person's verdict decided the state. It names the producer of an unverified claim, so that a reader can tell a claim of a verifier from a claim of an extractor.
+9. A lookup result names the person when a person's verdict decided the state. It names the producer of an unverified claim.
 10. The statement tables of the index hold only claims that are unverified, upheld or contested. A rejected or stale claim stays in the claim table with its state.
 11. A thing is declared while at least one of its declarations is neither rejected nor stale.
 
@@ -102,14 +102,13 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 5. A script writes a reading only if the latest reading of the document has another revision.
 6. Before it writes a reading, the script checks each claim of the document that cites another revision and is not rejected, a stale claim included. If the claim's quote occurs in the new text, the reading keeps the claim. The check counts each run of whitespace, line breaks included, as one space.
 7. A stale claim whose quote comes back in a later revision is kept by that revision's reading. A claim comes back when its quote comes back.
-8. A rejected claim is never kept. It stays rejected and never shows as stale.
+8. A rejected claim is never kept.
 9. One statement is in force once. The reading does not keep a claim if a claim that cites the new revision, and is not rejected, has the same comparison key (section 11.1). Of several claims with one comparison key, the reading keeps only the first: a claim in force before a stale claim, then the earliest.
 10. A kept claim keeps its id, its verdicts and its state. Its citation still names the revision and the lines where it was read.
-11. A claim that the latest reading does not keep, and that cites another revision, is stale. Its source text is gone. It is history, not a fact.
-12. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
-13. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
-14. When the script writes a reading, the unfinished tasks of other revisions of the document end as superseded (section 10.1).
-15. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
+11. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
+12. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
+13. When the script writes a reading, the unfinished tasks of other revisions of the document end as superseded (section 10.1).
+14. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
 
 ### 7.1 A statement that the atlas already holds
 1. A claim holds its statement while it is unverified, upheld or contested.
@@ -121,8 +120,8 @@ Transformation values: `identity`, `transformation` and `aggregation` supply the
 ## 8. Projects and documents
 One database holds the atlas of every project. Systems and datasets are shared by projects.
 
-1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it.
-2. The project id is `<project folder>-<hash>`. The hash is the start of the SHA-256 of the normalized URL of the project's `origin` remote, or of the project's path when it has no such remote. The normalized URL is the lower-case host and the path, without scheme, user, port or `.git`. So every clone of one repository is one project.
+1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it. Clones of one remote are one project.
+2. The project id is `<project folder>-<hash>`. The hash is the start of the SHA-256 of the normalized URL of the project's `origin` remote, or of the project's path when it has no such remote. The normalized URL is the lower-case host and the path, without scheme, user, port or `.git`.
 3. `atlas_locate` adds the project to the `project` table and returns its id. Each build tool takes it as `project`.
 4. Each claim and each reading names its project. A codebase belongs to the project that declared it. Another project cannot declare it or add its sources.
 5. The `document` table holds the text of each document revision that a reading saw: source files, the rows of a catalog import, the definitions of views and routines, and dataset renderings. A gone document has an empty text.
@@ -139,17 +138,9 @@ One database holds the atlas of every project. Systems and datasets are shared b
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
 5. Alembic owns the schema. The server runs Alembic from code, without an ini file, when it opens the database for the first time in a process. The migration runs inside one immediate transaction. After the migration, a foreign key check runs.
 6. The view `rule_in_scope` is created in a migration. Python code refers to it through a table object in a separate metadata, so Alembic does not compare it.
-7. The engine is synchronous. The database file is made in WAL mode under a name of its own, a draft, and then gets its name by a hard link. The link fails if another process made the file first. WAL mode stays with the file.
-    1. The data directory needs a file system with hard links. On another file system, opening a new atlas fails with an error that says so.
-    2. A draft is needed only until the database file exists. A process whose draft is removed after that finds the file and uses it. So each open removes, once the database file exists, every draft and its journal files that a crash left.
-8. The writer engine passes the driver a `timeout` of five minutes, which sets the busy timeout when the driver opens the file, before any statement. Before the first `BEGIN IMMEDIATE` of each driver connection, the `begin` listener turns on foreign keys and sets normal synchronous mode with `text()`, because the foreign key pragma does nothing inside a transaction.
-9. The database has two engines:
-    1. The writer engine serves the code that writes. Each of its transactions is an immediate transaction. Writers, also in different processes, run one after another.
-    2. The reader engine serves the lookups and SQL from an agent. It opens the file in read-only mode and opens a new connection for each use. Each of its transactions is a deferred transaction. It reads one snapshot and takes no write lock.
-10. An authorizer on each connection of the reader engine refuses each part of a statement except a select, a function call, a recursive common table expression, a transaction and a read. It refuses a read of a ledger table and of the tables of SQLite itself. So the database refuses a write, `ATTACH`, `VACUUM INTO` and a pragma.
-11. SQL from an agent has a time bound, the setting `query_time`. A progress handler stops the statement when the bound has passed. The handler runs only between two steps of a statement, and one function call on a long text is one step. So the reader engine limits each string and blob to ten million bytes, far more than a value or a row of the index, and one function call cannot build a value of gigabytes.
-12. The server's lifespan holds the engines. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
-13. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
+7. WAL. Writer immediate. Reader read-only snapshot. Agent SQL time and size bound.
+8. The server's lifespan holds the engines. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
+9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.

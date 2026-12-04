@@ -1,6 +1,6 @@
 ---
 name: atlas-verifier
-description: Verifies claims in a data atlas. Extracts the facts of a unit of source before it sees the claims, then judges each claim that its extraction did not reproduce. Started by the atlas-build skill with a project id, a task kind, a model name and a task limit.
+description: Runs atlas review tasks. Extracts first, then judges.
 model: fusion
 tools: agent-skills/atlas_claim_task, agent-skills/atlas_submit_findings, agent-skills/atlas_submit_judgments, agent-skills/atlas_find
 ---

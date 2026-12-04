@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas.claims import Claim, Rejected, Upheld, Verdict
 from agent_skills_mcp.atlas.units import numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from tests.atlas_db import located, records_by
+from tests.atlas_db import locate_project, records_by
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run
 
@@ -83,7 +83,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     root = tmp_path / "etl"
     root.mkdir()
     (root / "load.sql").write_text("insert into dw.customer select * from crm.active_customer\n", encoding="utf-8")
-    base = {"project": located(call_tool, tmp_path)}
+    base = {"project": locate_project(call_tool, tmp_path)}
 
     declared = call_tool(
         "atlas_declare",
@@ -186,7 +186,7 @@ def test_unparsed_submission_without_a_task_lists_its_problems(tmp_path: Path, c
     text = refusal(
         call_tool,
         "atlas_submit_findings",
-        {"project": located(call_tool, tmp_path), "task_id": "first", "findings": "none"},
+        {"project": locate_project(call_tool, tmp_path), "task_id": "first", "findings": "none"},
     )
 
     assert numbered_lines(text) == [
@@ -205,7 +205,7 @@ def test_unparsed_submission_for_an_unknown_task_says_so(tmp_path: Path, call_to
     text = refusal(
         call_tool,
         "atlas_submit_judgments",
-        {"project": located(call_tool, tmp_path), "task_id": 7, "judgments": [{"outcome": "maybe"}]},
+        {"project": locate_project(call_tool, tmp_path), "task_id": 7, "judgments": [{"outcome": "maybe"}]},
     )
 
     assert text == "No task 7."
@@ -219,7 +219,12 @@ def test_claim_says_when_no_task_remains(tmp_path: Path, call_tool: ToolCaller) 
     """
     text = call_tool(
         "atlas_claim_task",
-        {"project": located(call_tool, tmp_path), "kind": "extract", "agent": "atlas-extractor", "model": "haiku"},
+        {
+            "project": locate_project(call_tool, tmp_path),
+            "kind": "extract",
+            "agent": "atlas-extractor",
+            "model": "haiku",
+        },
     )
 
     assert text == "No extract task remains."
@@ -250,7 +255,7 @@ def declared_and_imported(working_dir: Path, rows: Path, call_tool: ToolCaller) 
     call_tool(
         "atlas_declare",
         {
-            "project": located(call_tool, working_dir),
+            "project": locate_project(call_tool, working_dir),
             "statements": [{"kind": "system", "ref": system("shop")}],
             "origin": "the user",
             "content": "shop is our web shop database.",
@@ -258,7 +263,7 @@ def declared_and_imported(working_dir: Path, rows: Path, call_tool: ToolCaller) 
             "model": "opus",
         },
     )
-    call_tool("atlas_import_catalog", {"project": located(call_tool, working_dir), "rows_file": str(rows)})
+    call_tool("atlas_import_catalog", {"project": locate_project(call_tool, working_dir), "rows_file": str(rows)})
 
 
 def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -268,7 +273,7 @@ def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool:
     Assert: the review result lists the filter claim to judge and the verifier's new claim with its id, and the
     person's verdict is recorded.
     """
-    base = {"project": located(call_tool, tmp_path)}
+    base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
     extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
     call_tool(
@@ -357,7 +362,7 @@ def test_problem_list_is_bounded(tmp_path: Path, call_tool: ToolCaller) -> None:
         call_tool,
         "atlas_declare",
         {
-            "project": located(call_tool, tmp_path),
+            "project": locate_project(call_tool, tmp_path),
             "statements": statements,
             "origin": "the user",
             "content": "These are our systems.",
@@ -380,7 +385,7 @@ def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
     Act: submit a finding of an unknown kind and a finding that names a column the atlas does not declare.
     Assert: one refusal lists the problem of each finding under its position.
     """
-    base = {"project": located(call_tool, tmp_path)}
+    base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
     extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
     unknown_column = {**identity(), "source": field("shop", "crm", "customer", "customer_id")}
@@ -428,7 +433,7 @@ def test_second_findings_of_a_judging_review_say_to_submit_judgments(tmp_path: P
     Act: submit findings again under the same task.
     Assert: the refusal says to submit the judgments.
     """
-    base = {"project": located(call_tool, tmp_path)}
+    base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
     extract = call_tool("atlas_claim_task", {**base, "kind": "extract", "agent": "atlas-extractor", "model": "haiku"})
     call_tool(
@@ -454,7 +459,7 @@ def test_submission_after_the_document_changed_says_so(tmp_path: Path, call_tool
     Act: change the file and add it again, then submit findings under the task, and read progress.
     Assert: the refusal says that the document changed, and progress counts the task as superseded.
     """
-    base = {"project": located(call_tool, tmp_path)}
+    base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
     root = tmp_path / "etl"
     root.mkdir()

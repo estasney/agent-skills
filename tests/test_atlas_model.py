@@ -39,7 +39,7 @@ from agent_skills_mcp.atlas.refs import (
     parse_key,
 )
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key, undeclared
-from tests.atlas_db import Atlases, add_cited_revisions, the_project
+from tests.atlas_db import Atlases, add_cited_revisions, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
 
 
@@ -424,7 +424,7 @@ def test_records_are_read_back(tmp_path: Path) -> None:
 
     with Atlases() as databases, databases.open(tmp_path).writer.begin() as connection:
         add_cited_revisions(connection, [by_script], [])
-        add_records(connection, the_project().id, [by_script, by_person], [verdict])
+        add_records(connection, build_test_project().id, [by_script, by_person], [verdict])
         about_dataset = claims_about(connection, "dataset:crm/public/customer")
         about_system = claims_about(connection, "system:crm")
 

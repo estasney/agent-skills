@@ -9,7 +9,7 @@ from mcp.types import Tool
 from agent_skills_mcp.atlas.units import numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings
-from tests.atlas_db import located
+from tests.atlas_db import locate_project
 from tests.atlas_payloads import Payload, dataset, field
 from tests.conftest import run
 
@@ -90,7 +90,7 @@ def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Pa
     """
     rows = tmp_path / "shop.jsonl"
     rows.write_text(shop_rows(), encoding="utf-8")
-    base = {"project": located(call_tool, tmp_path)}
+    base = {"project": locate_project(call_tool, tmp_path)}
     call_tool(
         "atlas_declare",
         {

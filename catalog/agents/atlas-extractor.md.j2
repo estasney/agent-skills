@@ -1,6 +1,6 @@
 ---
 name: atlas-extractor
-description: Extracts cited facts about data from the extract tasks of a data atlas and submits them to the atlas tools. Started by the atlas-build skill with a project id, a task kind, a model name and a task limit.
+description: Runs atlas extract tasks.
 model: {{ models.small }}
 tools: {{ tool_prefix }}atlas_claim_task, {{ tool_prefix }}atlas_submit_findings, {{ tool_prefix }}atlas_find
 ---

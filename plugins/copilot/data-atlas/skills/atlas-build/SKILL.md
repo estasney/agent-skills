@@ -1,6 +1,6 @@
 ---
 name: atlas-build
-description: Build or refresh a data atlas - a database of cited claims about data systems, datasets, fields, processes, lineage, rules and meanings, collected from catalog metadata and source code by extractor and verifier subagents. Use when asked to build, extend, refresh or verify an atlas, or to collect lineage, column origins or filter rules across systems and codebases.
+description: Build or refresh a data atlas. Use when asked to build, extend, refresh or verify an atlas, or to collect lineage, column origins or filter rules across systems and codebases.
 ---
 
 # Build a data atlas
@@ -24,7 +24,7 @@ One database holds the atlas of every project. Pass the project id that `atlas_l
 1. Call `atlas_locate` with the absolute path of your working directory. It returns the project id. Do not ask the user for one.
 2. Call `atlas_progress` to see what the atlas holds.
 3. Declare the systems and codebases. A system is a deployed data store or application. A codebase is a repository or service that the organization writes. Propose the list, ask the user to confirm it, and call `atlas_declare`. A statement names each thing by its key, in the form that the tools print, such as `system:shop` or `codebase:etl`. A key holds a bare name: lowercase words joined by `-`. `atlas_find` counts a space, `_` and `-` as one character. If the user uses another name for a system or codebase, such as an acronym, add a name statement with it, so that `atlas_find` finds it. Set `origin` to who stated them, `content` to their words, `agent` to Copilot and `model` to your model name.
-4. Import catalog metadata. One rows file holds the catalog of one declared system. Ask the user to export each system into its own rows file, or to approve the export command. Call `atlas_import_catalog` once for each rows file. The tool stores the rows and the definitions of views and routines in the atlas, deletes the rows file, and plans extract tasks for the definitions. If it refuses the file, fix the named lines or ask the user to fix the export.
+4. Import catalog metadata. The user exports one rows file per system, or approves the export command. Call `atlas_import_catalog` per rows file. Refused: fix the named lines.
 5. Add sources. For each declared system or codebase with files, call `atlas_add_sources` with its key, its root directory and the patterns of files that hold logic about data: SQL, transformation code, job definitions, data access code, schema definitions, and notes such as glossaries and data dictionaries. Leave out tests, generated files and vendored code unless the user asks for them.
 6. Declare the concepts that the glossaries and notes define, so that an extractor can state a meaning or a formula from them. Read those notes, propose each concept with its definition as the note writes it, ask the user to confirm, and declare the confirmed concepts with `atlas_declare`, with the user's words as `content`.
 7. Extract. Start extractor subagents with task kind `extract` (see Subagents). When they finish, call `atlas_progress`. Repeat until no extract task is pending or claimed.

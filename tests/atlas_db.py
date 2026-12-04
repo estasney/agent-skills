@@ -13,7 +13,7 @@ from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.projects import Project, add_project
 
 
-def the_project() -> Project:
+def build_test_project() -> Project:
     return Project(id="shop-0000", origin="example.com/acme/shop")
 
 
@@ -37,7 +37,7 @@ class Atlases:
             self.opened[key] = self.stack.enter_context(Atlas(key / "atlas.sqlite"))
         database = self.opened[key].open()
         with database.writer.begin() as connection:
-            add_project(connection, the_project())
+            add_project(connection, build_test_project())
         return database
 
 
@@ -53,11 +53,10 @@ def add_cited_revisions(connection: Connection, claims: Iterable[Claim], reading
 
 
 def fill(directory: Path, claims: Iterable[Claim] = (), verdicts: Iterable[Upheld | Rejected] = ()) -> Path:
-    """Add records to the atlas of the directory."""
     claims = list(claims)
     with Atlases() as atlases, atlases.open(directory).writer.begin() as connection:
         add_cited_revisions(connection, claims, [])
-        add_records(connection, the_project().id, claims, verdicts)
+        add_records(connection, build_test_project().id, claims, verdicts)
     return directory
 
 
@@ -70,5 +69,5 @@ def records_by(directory: Path, table: type[orm.Claim] | type[orm.Verdict], prod
         return list(rows)
 
 
-def located(call_tool: Callable[[str, Mapping[str, object]], str], working_dir: Path) -> str:
+def locate_project(call_tool: Callable[[str, Mapping[str, object]], str], working_dir: Path) -> str:
     return call_tool("atlas_locate", {"working_dir": str(working_dir)})

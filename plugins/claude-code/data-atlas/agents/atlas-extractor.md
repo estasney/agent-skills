@@ -1,6 +1,6 @@
 ---
 name: atlas-extractor
-description: Extracts cited facts about data from the extract tasks of a data atlas and submits them to the atlas tools. Started by the atlas-build skill with a project id, a task kind, a model name and a task limit.
+description: Runs atlas extract tasks.
 model: haiku
 tools: mcp__plugin_data-atlas_agent-skills__atlas_claim_task, mcp__plugin_data-atlas_agent-skills__atlas_submit_findings, mcp__plugin_data-atlas_agent-skills__atlas_find
 ---
