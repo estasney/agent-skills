@@ -8,7 +8,6 @@ from agent_skills_mcp.atlas.statements import Missing
 
 
 def field_data_types_select(keys: Sequence[str]) -> Select[str, str | None]:
-    """Key and data type of each field declaration in force, as contents_of reads them."""
     return (
         select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
         .select_from(orm.Thing)
@@ -34,7 +33,6 @@ def asset_counts_select(concepts: Sequence[str]) -> Select[str, int]:
 
 
 def relationships_between_select(datasets: Sequence[str]) -> Select[str, str | None]:
-    """Relationships whose two sides are both among the datasets."""
     return (
         select(orm.Claim.record, orm.Claim.state)
         .join(orm.Relationship, orm.Relationship.claim == orm.Claim.id)
@@ -44,7 +42,6 @@ def relationships_between_select(datasets: Sequence[str]) -> Select[str, str | N
 
 
 def meaning_gaps_select(datasets: Sequence[str]) -> Select[str, str | None]:
-    """Gaps of meaning on the datasets or their fields."""
     fields = select(orm.Thing.key).where(orm.Thing.container.in_(datasets), orm.Thing.kind == "field")
     return (
         select(orm.Claim.record, orm.Claim.state)

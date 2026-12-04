@@ -312,10 +312,7 @@ class AtlasService:
         verdicts: Iterable[Upheld | Rejected] = (),
         readings: Iterable[Reading] = (),
     ) -> None:
-        """
-        Add records, and keep the stamp of the records before the first addition and the keys that the records
-        touched, so that the search index can follow once the transaction commits.
-        """
+        """Keep stamp and touched keys for the search index."""
         if self.before is None:
             self.before = database_stamp(connection)
         self.touched |= add_records(connection, self.project, claims, verdicts, readings)

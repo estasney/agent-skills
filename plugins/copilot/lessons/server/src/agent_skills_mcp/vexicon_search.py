@@ -15,19 +15,12 @@ from agent_skills_mcp.vexicon import VexiconCommand, vexicon_command
 
 
 def metadata_lines(text: str) -> list[dict[str, object]]:
-    """
-    The metadata of each record in a vexicon result. A record prints one `field: value` line per field at the
-    start of a line, and its metadata as one JSON object; nested records and text with line breaks are indented.
-    """
+    """Metadata JSON of each record."""
     return [json.loads(line.removeprefix("metadata: ")) for line in text.splitlines() if line.startswith("metadata: {")]
 
 
 class VexiconThingSearch:
-    """
-    A ThingSearch in one space of a vexicon process, which this adapter starts on its first call and keeps
-    running. Each entry has the thing's key, kind and system as metadata. The space metadata holds the stamp.
-    Without an embedding model, the space uses Chroma's default.
-    """
+    """One vexicon space. Starts on first call. Default Chroma embedding."""
 
     def __init__(self, command: VexiconCommand, embedding_repo_id: str | None, space: str = "atlas-things") -> None:
         self.client = Client(
@@ -96,7 +89,7 @@ class VexiconThingSearch:
         return [str(metadata["key"]) for metadata in metadata_lines(found) if "key" in metadata]
 
     async def read_stamp(self) -> str | None:
-        """None when the space is missing or has no stamp."""
+        """None if no space or stamp."""
         try:
             described = await self.call("describe_space", {"space": self.space, "sample_size": 1})
         except ToolError:
@@ -112,10 +105,10 @@ class VexiconThingSearch:
 
 
 def vexicon_thing_search(settings: ServerSettings, user_settings: UserSettings) -> VexiconThingSearch | None:
-    """A vexicon process, if the user allows vexicon and the server pins a release. It starts on first use."""
+    """None unless allowed and pinned."""
     if not (user_settings.vexicon and settings.vexicon_requirement):
         return None
-    # Its own store: the proxy of the vexicon tool group can run another process on the shared store.
+    # Own store. The vexicon tool group proxy may run another process on the shared one.
     store = settings.data_dir / "atlas-search"
     paths = VexiconPaths(
         requirement=settings.vexicon_requirement, chroma=str(store / "chroma"), index_db=str(store / "hybrid.db")

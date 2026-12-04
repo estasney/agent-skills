@@ -67,7 +67,7 @@ class ThingKind(StrEnum):
 
 
 def entry_id(key: str) -> str:
-    """`t-` and 16 hexadecimal digits of a SHA-256 hash of the key: an id that the search index accepts."""
+    """Hash id the search index accepts."""
     return f"t-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
 
 
@@ -83,7 +83,7 @@ class SearchEntry:
 
 @dataclass(frozen=True)
 class Stamp:
-    """The records that the index was built from: counts and the newest recorded time."""
+    """Records the index was built from."""
 
     claims: int
     verdicts: int
@@ -96,10 +96,9 @@ class Stamp:
 
 
 class ThingSearch(Protocol):
-    """A search index of things by meaning. The database is the record; the index is a cache of it."""
+    """Search by meaning. Cache of the database."""
 
     async def replace(self, entries: Sequence[SearchEntry]) -> None:
-        """Delete the entries of these keys, then add them."""
         ...
 
     async def remove(self, keys: Sequence[str]) -> None: ...
@@ -109,7 +108,7 @@ class ThingSearch(Protocol):
         ...
 
     async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
-        """Keys, best first, for all queries at once. No kinds: every kind."""
+        """No kinds: every kind."""
         ...
 
     async def read_stamp(self) -> str | None: ...
@@ -120,13 +119,13 @@ class ThingSearch(Protocol):
 
 
 def name_words(name: str) -> list[str]:
-    """Lower-case words of a name, split at `_`, `-`, `/`, white space and camel case."""
+    """Split at `_`, `-`, `/`, space, camel case."""
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
     return [word.lower() for word in re.split(r"[\s_/-]+", spaced) if word]
 
 
 def own_names(ref: AnyRef) -> tuple[str, ...]:
-    """The names of the key below its system or codebase."""
+    """Names below the home."""
     match ref:
         case DatasetRef() | ProcessRef():
             return ref.path
@@ -152,11 +151,6 @@ def system_of(ref: AnyRef) -> str | None:
 
 @dataclass(frozen=True)
 class OwnTexts:
-    """
-    The text that the claims in force give one thing: its names, its descriptions (a concept's definition and a
-    rule's description among them), details such as a data type or an expression, and the concepts it stores.
-    """
-
     names: tuple[str, ...]
     descriptions: tuple[str, ...]
     details: tuple[str, ...]
@@ -216,11 +210,7 @@ def own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
 
 
 def entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definitions: Mapping[str, str]) -> str:
-    """
-    The text of a thing's entry, from its claims in force only: its kind, the words of its names, the names and
-    descriptions that claims give it, its details, and the concepts it stores. A field also gets the definition of
-    each concept it stores. `definitions` holds the definition of each stored concept, by key.
-    """
+    """Claims in force only. Field gets stored concept definitions."""
     own = own_texts(key_of(ref), statements)
 
     def concept_parts(concept: str) -> list[str]:
@@ -247,7 +237,7 @@ def entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definitions: Map
 
 
 def statements_about(connection: Connection, keys: Sequence[str] | None) -> dict[str, list[AnyStatement]]:
-    """The statements of the claims in force about each key, or about every thing, oldest first."""
+    """No keys, every thing. Oldest first."""
     about: defaultdict[str, list[AnyStatement]] = defaultdict(list)
     for key, record in connection.execute(claims_in_force_select(keys)):
         about[key].append(Claim.model_validate_json(record).statement)
@@ -255,7 +245,7 @@ def statements_about(connection: Connection, keys: Sequence[str] | None) -> dict
 
 
 def concept_definitions(connection: Connection, concepts: Iterable[str]) -> dict[str, str]:
-    """The definition of each concept in force, by key: the oldest declaration's."""
+    """Oldest declaration wins."""
     definitions: dict[str, str] = {}
     for key, statements in statements_about(connection, sorted(set(concepts))).items():
         for statement in statements:
@@ -268,7 +258,7 @@ def concept_definitions(connection: Connection, concepts: Iterable[str]) -> dict
 
 
 def affected_keys(connection: Connection, keys: Iterable[str]) -> list[str]:
-    """The keys, and each dataset or field that stores one of the concepts among them, whose text names it."""
+    """Keys and assets whose text names them."""
     concepts = sorted({key for key in keys if key.startswith("concept:")})
     return sorted({*keys, *connection.scalars(storing_assets_select(concepts))})
 
@@ -280,15 +270,13 @@ def database_stamp(connection: Connection) -> Stamp:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """The entries of things, the keys that have no entry any more, and the stamp of the records they came from."""
-
     entries: tuple[SearchEntry, ...]
     gone: tuple[str, ...]
     stamp: Stamp
 
 
 def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapshot:
-    """The entries of the keys and of the things whose text names them, or of every declared thing."""
+    """No keys, every thing."""
     wanted = None if keys is None else affected_keys(connection, keys)
     things = dict(connection.execute(things_select(wanted)).all())
     about = statements_about(connection, sorted(things))
@@ -309,10 +297,7 @@ def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapsho
 
 
 class ThingIndex:
-    """
-    Keeps a search index of things in step with the database. A wait longer than `wait` raises TimeoutError, and
-    the work goes on in the background. Made on the server's event loop.
-    """
+    """Search index kept in step with the database. Past `wait`, raise TimeoutError and keep working."""
 
     def __init__(self, port: ThingSearch, reader: Engine, wait: timedelta) -> None:
         self.port = port
@@ -338,7 +323,7 @@ class ThingIndex:
         await self.port.write_stamp(snapshot.stamp.text)
 
     async def refresh(self, before: Stamp, keys: frozenset[str]) -> None:
-        """Rebuild the entries of the keys, or all, if the index was not built from the records before."""
+        """Rebuild if stale."""
         async with self.lock:
             if await self.port.read_stamp() != before.text:
                 await self.rebuild()
@@ -349,18 +334,17 @@ class ThingIndex:
             await self.port.write_stamp(snapshot.stamp.text)
 
     async def update(self, before: Stamp, keys: frozenset[str]) -> None:
-        """After a build transaction: `before` is the stamp before it, `keys` the keys it touched. Never raises."""
+        """Never raises."""
         try:
             await self.bounded(self.refresh(before, keys))
         except Exception:
             logging.getLogger(__name__).warning("The search index of things was not updated.", exc_info=True)
 
     def update_from_thread(self, before: Stamp, keys: frozenset[str]) -> None:
-        """`update` from a worker thread of a synchronous tool."""
         asyncio.run_coroutine_threadsafe(self.update(before, keys), self.loop).result()
 
     async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
-        """Rebuild the index first if it was not built from the current records."""
+        """Rebuild first if stale."""
 
         async def current() -> list[str]:
             async with self.lock:
@@ -390,13 +374,13 @@ class ThingIndex:
 
 
 def query_texts(text: str) -> list[str]:
-    """The whole text, then each distinct word of it with 3 or more letters, so that each is searched apart."""
+    """Whole text, then each word of 3+ letters."""
     words = [word for word in re.findall(r"[^\W_]+", text.casefold()) if len(word) >= 3]
     return list(dict.fromkeys([text, *words]))
 
 
 def spaced(text: str) -> str:
-    """Lower case, with `_` and `-` as spaces, as find_things compares names."""
+    """As find_things compares names."""
     return text.lower().replace("_", " ").replace("-", " ")
 
 
@@ -406,18 +390,13 @@ def of_kinds(keys: Iterable[str], kinds: Sequence[ThingKind]) -> list[str]:
 
 @dataclass(frozen=True)
 class FoundKeys:
-    """Keys whose names or descriptions hold the text, and keys by meaning, best first."""
-
     substring: tuple[str, ...]
     meaning: tuple[str, ...]
     available: bool
 
 
 def find_order(found: FoundKeys) -> list[tuple[str, bool]]:
-    """
-    Each key once with whether it was found by meaning: the substring matches in key order, then the matches by
-    meaning, concepts first, in rank order otherwise.
-    """
+    """Substring matches, then meaning matches, concepts first."""
     by_meaning = sorted(
         (key for key in dict.fromkeys(found.meaning) if key not in found.substring),
         key=lambda key: not key.startswith("concept:"),
@@ -426,10 +405,6 @@ def find_order(found: FoundKeys) -> list[tuple[str, bool]]:
 
 
 def reason(key: str, statements: Iterable[AnyStatement], text: str, *, by_meaning: bool) -> str:
-    """
-    A short reason, from the atlas, why a thing matches: `name`, `also named <name>`, `stores <concept> (<match>)`
-    or the start of a description.
-    """
     own = own_texts(key, statements)
     name = name_of(parse_key(key))
 
@@ -466,10 +441,7 @@ def substring_keys(reader: Engine, text: str, kinds: Sequence[ThingKind]) -> lis
 async def find_keys(
     reader: Engine, index: ThingIndex | None, text: str, kinds: Sequence[ThingKind], limit: int
 ) -> FoundKeys:
-    """
-    The substring matches of the whole text, and the matches by meaning of the text and its words. Without an
-    index, or when it fails or does not answer in time, the matches by meaning are empty and not available.
-    """
+    """Index missing, failed or slow: no meaning matches."""
     substring = tuple(await asyncio.to_thread(substring_keys, reader, text, kinds))
     if index is None:
         return FoundKeys(substring=substring, meaning=(), available=False)

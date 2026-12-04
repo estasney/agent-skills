@@ -19,12 +19,11 @@ from agent_skills_mcp.vexicon_search import vexicon_thing_search
 
 
 def default_thing_search(settings: ServerSettings, user_settings: UserSettings) -> ThingSearch | None:
-    """The search index of the atlas tools: a vexicon process. The atlas tool group does not expose its tools."""
+    """Vexicon process. Tools not exposed."""
     return vexicon_thing_search(settings, user_settings) if ToolGroup.atlas in settings.tool_groups else None
 
 
 def build_server(settings: ServerSettings, thing_search: ThingSearch | None = None) -> FastMCP:
-    """`thing_search` replaces the default search index of the atlas tools, as in tests."""
     store = HandoffStore(settings.data_dir / "handoffs")
     user_settings = load_user_settings(settings.settings_file)
     mcp = FastMCP(

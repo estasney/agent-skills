@@ -32,12 +32,6 @@ class ToolGroup(StrEnum):
 
 
 class AtlasSettings(Model):
-    """
-    How the build tools of a data atlas cut sources into tasks, how long a worker may hold one, how long
-    the lists in the results of the build and lookup tools may be, how long and how large the result of SQL
-    from an agent may be, and how long a tool waits for the search index.
-    """
-
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     lease: timedelta = Field(

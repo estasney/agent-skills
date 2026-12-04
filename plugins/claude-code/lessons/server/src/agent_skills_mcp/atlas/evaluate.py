@@ -1,11 +1,4 @@
-"""
-Compare the substring search of names with atlas_find on a set of questions.
-
-In catalog/server: `uv run python -m agent_skills_mcp.atlas.evaluate candidates` prints the claims that answer a
-question, one JSON object per line. Write a question for some of them, in other words than the names of the
-expected thing, as JSON Lines of `question`, `expected` and `kind`, then run
-`uv run python -m agent_skills_mcp.atlas.evaluate score <questions.jsonl>`.
-"""
+"""Score atlas_find on questions. `evaluate candidates`, write questions.jsonl, then `evaluate score questions.jsonl`."""
 
 import argparse
 import asyncio
@@ -58,7 +51,7 @@ from agent_skills_mcp.vexicon_search import vexicon_thing_search
 
 @dataclass(frozen=True)
 class Candidate:
-    """A claim in force that answers a question, and the key that the answer starts from."""
+    """Claim in force and its answer key."""
 
     claim: str
     kind: str
@@ -76,8 +69,6 @@ class Question(Model):
 
 @dataclass(frozen=True)
 class Outcome:
-    """Whether each search put the expected key in its top results."""
-
     kind: str
     old: bool
     new: bool
@@ -85,7 +76,7 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Share:
-    """The questions of one statement kind, or of all, and the share that each search found."""
+    """Share found per search, per kind or all."""
 
     kind: str
     questions: int
@@ -94,10 +85,7 @@ class Share:
 
 
 def expected_key(statement: AnyStatement) -> str | None:
-    """
-    The key that answers a question about the statement: the asset of a meaning, the concept of a formula, the rule
-    of a required scope, the left dataset of a relationship, the target of a derivation. None for other statements.
-    """
+    """Answer key. None for other statements."""
     match statement:
         case Meaning(asset=asset):
             return key_of(asset)
@@ -129,7 +117,7 @@ def words_of(text: str) -> set[str]:
 
 
 def key_words(key: str, names: Iterable[str]) -> set[str]:
-    """The words of 3 or more letters of each name of the key, its system or codebase included, and of the names."""
+    """Words of 3+ letters."""
     ref = parse_key(key)
     match ref:
         case ProcessRef(home=SystemRef(system=home) | CodebaseRef(codebase=home)):
@@ -140,7 +128,7 @@ def key_words(key: str, names: Iterable[str]) -> set[str]:
 
 
 def refusals(questions: Sequence[Question], names: Mapping[str, Sequence[str]]) -> list[str]:
-    """One problem per question that holds a word of its expected key or of a name of that thing."""
+    """Question must not hold a word of its answer."""
     return [
         f"line {number}: {question.question!r} holds {', '.join(sorted(shared))}, "
         f"a word of {question.expected} or of its names. Ask about the concept, not the name."
@@ -154,7 +142,7 @@ def in_top(ranked: Sequence[str], expected: str, top: int) -> bool:
 
 
 def shares(outcomes: Sequence[Outcome]) -> list[Share]:
-    """All questions first, then each statement kind in name order."""
+    """All first, then by kind."""
 
     def share(kind: str, chosen: Sequence[Outcome]) -> Share:
         count = len(chosen)
@@ -229,7 +217,6 @@ async def scored(
 
 
 def score(path: Path, wait: timedelta, top: int) -> list[str]:
-    """Refuses the whole file if one question holds a word of its expected key or of that thing's names."""
     questions = [
         Question.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
     ]

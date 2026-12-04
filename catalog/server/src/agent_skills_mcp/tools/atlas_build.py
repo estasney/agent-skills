@@ -70,7 +70,7 @@ from agent_skills_mcp.text_tools import plain_tool
 
 
 def follow(index: ThingIndex | None, service: AtlasService) -> None:
-    """After the service's transaction committed: bring the search index of things in step. Never fails the tool."""
+    """Never fails the tool."""
     if index is not None and service.before is not None:
         index.update_from_thread(service.before, frozenset(service.touched))
 

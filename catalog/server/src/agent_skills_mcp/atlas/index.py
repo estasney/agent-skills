@@ -205,7 +205,7 @@ def about_of(connection: Connection, document: str, revision: str) -> str:
 
 
 def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) -> list[str]:
-    """Ids of the claims that the database did not hold."""
+    """Ids of new claims."""
     added: list[str] = []
     for claim in claims:
         if connection.execute(build_claim_insert(project, claim)).rowcount:
@@ -235,7 +235,7 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
 
 
 def add_readings(connection: Connection, project: str, readings: Iterable[Reading]) -> list[str]:
-    """Recompute states of read documents. Ids of their claims."""
+    """Ids of claims of read documents."""
     documents: set[str] = set()
     for reading in readings:
         reading_id = connection.execute(
@@ -267,7 +267,7 @@ def add_records(
     verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
 ) -> frozenset[str]:
-    """Claims first. Returns the keys that the new claims, the judged claims and the claims of read documents mention."""
+    """Keys mentioned by changed claims."""
     touched = [
         *add_claims(connection, project, claims),
         *add_verdicts(connection, verdicts),
@@ -511,7 +511,6 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
 
 
 def field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
-    """Data types of each declared field among the keys."""
     data_types: defaultdict[str, list[str]] = defaultdict(list)
     for field, data_type in connection.execute(field_data_types_select(sorted(set(keys)))):
         data_types[field].extend(() if data_type is None else (data_type,))
@@ -519,17 +518,15 @@ def field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, t
 
 
 def asset_counts(connection: Connection, concepts: Iterable[str]) -> dict[str, int]:
-    """Assets that store each concept. A concept that no asset stores is absent."""
+    """Unstored concept absent."""
     return dict(connection.execute(asset_counts_select(sorted(set(concepts)))).all())
 
 
 def relationships_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
-    """Relationships in force whose two sides are both among the datasets."""
     return read_found(connection.execute(relationships_between_select(sorted(set(datasets)))))
 
 
 def meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:
-    """Gaps in force of meaning on the datasets or their fields."""
     return read_found(connection.execute(meaning_gaps_select(sorted(set(datasets)))))
 
 

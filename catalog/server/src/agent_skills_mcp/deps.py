@@ -13,7 +13,6 @@ from agent_skills_mcp.settings import ServerSettings, ToolGroup
 
 
 def server_lifespan(settings: ServerSettings, store: HandoffStore, thing_search: ThingSearch | None) -> Lifespan:
-    """`thing_search`, when given, serves the atlas tools as a ThingIndex and is closed at the end."""
 
     @lifespan
     async def run(server: object) -> AsyncGenerator[dict[str, object]]:

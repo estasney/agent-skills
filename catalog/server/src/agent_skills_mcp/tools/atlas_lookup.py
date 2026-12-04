@@ -142,7 +142,7 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
 
 
 def grouped(stated: Iterable[tuple[str, Stated]]) -> list[Line]:
-    """One line per text, in the order of the first claim of each, with every claim that states it."""
+    """First-claim order."""
     lines: dict[str, list[Stated]] = {}
     for text, item in stated:
         lines.setdefault(text, []).append(item)
@@ -430,7 +430,7 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
 
 @dataclass(frozen=True)
 class ConceptClaims:
-    """The claims in force about a concept, by part of an atlas_concept result. Meanings are in match order."""
+    """Meanings in match order."""
 
     declarations: tuple[Found, ...]
     names: tuple[Found, ...]
@@ -482,12 +482,11 @@ def dataset_of(asset: DatasetRef | FieldRef) -> str:
 
 
 def part(header: str, lines: Sequence[Line]) -> list[Line]:
-    """A header line and its lines, or nothing when there are no lines."""
     return [*plain([header]), *lines] if lines else []
 
 
 def relation_lines(index: Connection, key: str, relations: Sequence[tuple[Found, ConceptRelation]]) -> list[Line]:
-    """Each relation, with the count of assets that store a concept narrower than this one."""
+    """With count of assets storing a narrower concept."""
     narrower = [
         key_of(relation.subject)
         for _, relation in relations
@@ -510,7 +509,6 @@ def meaning_text(meaning: Meaning, data_types: Mapping[str, tuple[str, ...]]) ->
 
 
 def rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | None]]:
-    """The rule declarations among the claims, with their expressions."""
     declared: list[tuple[Found, str | None]] = []
     for item in found:
         match item.claim.statement:
@@ -536,7 +534,7 @@ def rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | None]]:
 
 
 def required_rule_lines(index: Connection, datasets: Sequence[str]) -> tuple[list[Line], int]:
-    """A line per required rule of each dataset with its expression, and the count of rules that hold."""
+    """With count of rules that hold."""
     lines: list[Line] = []
     holding = 0
     for dataset in datasets:
@@ -562,7 +560,7 @@ def required_rule_lines(index: Connection, datasets: Sequence[str]) -> tuple[lis
 
 
 def join_text(relationship: Relationship) -> str:
-    """The many side first: a one_to_many join is printed from its right side as many_to_one."""
+    """Many side first."""
     match relationship.cardinality:
         case Cardinality.one_to_many:
             flipped = Relationship(
@@ -590,7 +588,6 @@ def join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
 
 
 def concept_lines(index: Connection, key: str, settings: AtlasSettings) -> list[Line]:
-    """The parts of an atlas_concept result, in their fixed order."""
     about = claims_about(index, key)
     claims = concept_claims(found for found in about if found.state.in_force)
     rejected = sum(found.state is State.rejected for found in about)
@@ -665,7 +662,6 @@ def atlas_locate(
 
 
 def find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
-    """`key | reason` per key, at most `limit`, then a note if the list was cut or search by meaning was not available."""
     ordered = find_order(found)
     shown = ordered[:limit]
     about = statements_about(index, [key for key, _ in shown])
@@ -693,12 +689,7 @@ async def atlas_find(
     reader: Engine = GetReaderDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
-    """
-    Find the keys of things for words of a question. First the things whose own name, a name that a claim gives
-    them, or a description holds the whole text, then the things that match by meaning, concepts first. Returns
-    one line per key, `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)` or the start of a
-    description. A match by meaning is a candidate: check it with atlas_concept or atlas_about.
-    """
+    """Find keys for words of a question. Name and description matches first, then meaning matches, concepts first. Returns `key | reason` per line. Check a meaning match with atlas_concept or atlas_about."""
     if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
         return refusal
     kinds = [] if kind is None else [kind]
@@ -858,17 +849,7 @@ def atlas_concept(
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
-    """
-    Gather what a query about one concept key needs, such as concept:churn. Returns parts in this order, each after
-    a header line: definition: (declaration and names), relations: (concept relations both ways, with the count of
-    assets that store a narrower concept), formula: (expression over input fields), stored in: (each dataset or field
-    that stores the concept, exact, narrower, broader then related matches, with the data type of a field and the
-    restriction of a narrower match), rules: (the required rules of each dataset found, with expression, and the count
-    of rules that hold), joins: (relationships between those datasets, many side first), not known: (what is
-    missing), then the count of rejected claims left out. Each fact line is `fact | claim state, citation`, with the
-    claims that state the same fact separated by semicolons. Only claims in force are shown. A state that a person
-    decided names the person, and an unverified state names its producer.
-    """
+    """Gather what a query about one concept key needs, such as concept:churn. Returns parts: definition, relations, formula, stored in, rules, joins, not known. Each line is `fact | claim state, citation`. Claims in force only."""
 
     def read(index: Connection) -> ToolResult:
         declared = declared_ref(index, key)

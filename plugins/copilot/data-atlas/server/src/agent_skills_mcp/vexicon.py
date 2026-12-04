@@ -20,15 +20,13 @@ def vexicon_paths(settings: ServerSettings) -> VexiconPaths:
 
 @dataclass(frozen=True)
 class VexiconCommand:
-    """How to start a vexicon process that serves MCP over stdio."""
-
     command: str
     args: tuple[str, ...]
     env: Mapping[str, str]
 
 
 def vexicon_command(requirement: str, paths: VexiconPaths, settings: UserSettings) -> VexiconCommand:
-    """The pinned release, run by uvx, with its paths in the data directory. Creates the directory."""
+    """Creates the data directory."""
     Path(paths.index_db).parent.mkdir(parents=True, exist_ok=True)
     return VexiconCommand(
         command="uvx",
@@ -44,7 +42,7 @@ def vexicon_command(requirement: str, paths: VexiconPaths, settings: UserSetting
 
 
 def vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
-    """Proxy to a vexicon process. The process starts when a client first lists or calls its tools."""
+    """Starts on first list or call."""
     return create_proxy(
         {"mcpServers": {"vexicon": {"command": command.command, "args": list(command.args), "env": dict(command.env)}}},
         name="vexicon",
