@@ -16,7 +16,7 @@ from agent_skills_mcp.atlas.service import AtlasProgress
 from agent_skills_mcp.atlas.units import SourceUnit, numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from agent_skills_mcp.tools.atlas_build import progress_text
+from agent_skills_mcp.tools.atlas.build import progress_text
 from tests.atlas_db import locate_project, plan_all, records_by, whole_documents
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run

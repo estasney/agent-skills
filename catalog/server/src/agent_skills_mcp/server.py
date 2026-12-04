@@ -10,9 +10,9 @@ from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
-from agent_skills_mcp.tools.atlas_build import ATLAS_BUILD_TOOLS
-from agent_skills_mcp.tools.atlas_lookup import ATLAS_LOOKUP_TOOLS
-from agent_skills_mcp.tools.atlas_track import ATLAS_TRACK_TOOLS
+from agent_skills_mcp.tools.atlas.build import ATLAS_BUILD_TOOLS
+from agent_skills_mcp.tools.atlas.lookup import ATLAS_LOOKUP_TOOLS
+from agent_skills_mcp.tools.atlas.track import ATLAS_TRACK_TOOLS
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_TOOLS
 from agent_skills_mcp.vexicon import build_vexicon_command, build_vexicon_proxy, vexicon_paths

@@ -26,7 +26,7 @@ from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWri
 from agent_skills_mcp.models.atlas import AbsolutePath, GlobPattern, ProjectId
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
-from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
+from agent_skills_mcp.tools.atlas.build import follow, opened_service, refused
 
 type TrackedKeys = Annotated[
     list[str] | None,

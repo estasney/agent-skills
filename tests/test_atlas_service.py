@@ -58,7 +58,7 @@ from agent_skills_mcp.atlas.statements import RuleStatus
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.atlas.units import DocumentText, document_revision
 from agent_skills_mcp.settings import AtlasSettings
-from agent_skills_mcp.tools.atlas_build import follow
+from agent_skills_mcp.tools.atlas.build import follow
 from tests.atlas_db import Atlases, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
 from tests.atlas_search import FakeThingSearch
