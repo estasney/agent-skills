@@ -1,6 +1,7 @@
 ---
 name: repo-tree
 description: One command maps a codebase - every file with the classes, functions, and signatures it defines, with line numbers. Reach for this FIRST when exploring unfamiliar code, locating a symbol, or choosing which files to read; one run replaces a whole chain of Glob/Grep/Read calls.
+allowed-tools: shell(uv:*)
 ---
 
 # Repository Tree Generation

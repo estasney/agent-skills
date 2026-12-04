@@ -21,10 +21,10 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
 5. Review. Call `atlas_plan_reviews`. A review task keeps the batch of its extract task. Run verifiers with task kind `review` until no review batch is open.
 6. Give fields a meaning. Skip this step when `atlas_tracked` lists no concept.
    1. Call `atlas_add_datasets` for each tracked system.
-   2. Repeat steps 3 to 5.
+   2. Repeat steps 3 to 5. Plan only the dataset renderings: a file that failed earlier in this build waits for the next build.
 7. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims.
 
-A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
+A refresh is the same steps. Changed files wait for a plan, and so do files whose extract tasks all failed. Gone files make their claims stale. Unchanged files cost nothing.
 
 ## Planning
 

@@ -3,9 +3,9 @@ name: handoff
 description: Write a handoff so the next session can resume this work without rediscovering it. Manual; invoke with /handoff.
 {% if harness == "claude-code" %}
 argument-hint: "[optional name or note]"
-allowed-tools: {{ tool_prefix }}save_handoff
 disable-model-invocation: true
 {% endif %}
+allowed-tools: {{ allowed_tool | replace("{name}", "save_handoff") }}
 ---
 
 You are serializing your context. A new session will read your handoff. 

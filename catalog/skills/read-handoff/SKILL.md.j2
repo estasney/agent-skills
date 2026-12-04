@@ -3,9 +3,9 @@ name: read-handoff
 description: Resume work from a handoff note without rediscovering the codebase. Manual; invoke with /read-handoff.
 {% if harness == "claude-code" %}
 argument-hint: "[optional filename fragment or keyword]"
-allowed-tools: {{ tool_prefix }}list_handoffs, {{ tool_prefix }}read_handoff
 disable-model-invocation: true
 {% endif %}
+allowed-tools: {{ allowed_tool | replace("{name}", "list_handoffs") }}, {{ allowed_tool | replace("{name}", "read_handoff") }}
 ---
 
 Resume the work a handoff describes.

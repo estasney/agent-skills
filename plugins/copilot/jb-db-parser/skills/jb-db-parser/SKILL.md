@@ -1,6 +1,7 @@
 ---
 name: jb-db-parser
 description: Load the database metadata a JetBrains IDE (DataGrip, IntelliJ IDEA Ultimate, PyCharm Professional and others) has introspected - databases, schemas, tables, views, columns, keys, foreign keys, indexes, view and routine source - into a SQLite file and query it. Use when asked about the structure of a database that a JetBrains data source points at, when writing SQL against such a database without a live connection, or when the user mentions .idea/dataSources, DataGrip metadata, or the IDE's database schema cache.
+allowed-tools: shell(uv:*), shell(sqlite3:*)
 ---
 
 # JetBrains Database Metadata Parser

@@ -1732,3 +1732,25 @@ def test_reset_deletes_tasks_and_worker_claims_and_keeps_declarations(tmp_path: 
     assert "field:shop/crm/customer/id" not in things
     assert [found.document for found in service.unplanned()] == ["codebase:etl/load.sql"]
     assert plan_all(service) == 1
+
+
+def test_document_whose_extract_failed_waits_for_a_plan_again(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: an imported atlas whose extract task on the view's SQL failed.
+    Act: list what waits for a plan, then plan it again.
+    Assert: the view's SQL waits again, the plan reopens its task as pending, and progress lists no failed task.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = claimed(service, TaskKind.extract, extractor())
+    wrong = [finding(view_id_from_table(), 1, "select name")]
+    service.submit_findings(task.lease, wrong, now())
+    service.submit_findings(task.lease, wrong, now())
+
+    waiting = [found.document for found in service.unplanned()]
+    replanned = plan_all(service)
+    progress = service.progress()
+
+    assert task.unit.document in waiting
+    assert replanned >= 1
+    assert progress.tasks.failed == ()
+    assert task.unit.document not in [found.document for found in service.unplanned()]

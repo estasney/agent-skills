@@ -1,6 +1,7 @@
 ---
 name: read-handoff
 description: Resume work from a handoff note without rediscovering the codebase. Manual; invoke with /read-handoff.
+allowed-tools: agent-skills-handoff(list_handoffs), agent-skills-handoff(read_handoff)
 ---
 
 Resume the work a handoff describes.
