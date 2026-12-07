@@ -160,6 +160,17 @@ def describe_patterns(item: TrackedItem) -> str:
             return ""
 
 
+def describe_generated(paths: Sequence[PurePosixPath]) -> list[str]:
+    """The generated files that a listing left out, and how to read or list one."""
+    if not paths:
+        return []
+    return [
+        "Not listed, as generated (a lockfile, a `linguist-generated` git attribute, or an `@generated` or `DO NOT "
+        "EDIT` header). Choose one by name to read it, or set `linguist-generated=false` in .gitattributes to list "
+        f"it: {', '.join(path.as_posix() for path in paths)}"
+    ]
+
+
 def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
     """The chosen files, the files of the repo, at most `limit` of them, and the folders the listing skipped."""
     match found.item.patterns:
@@ -182,6 +193,7 @@ def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
             if skipped
             else ()
         ),
+        *describe_generated(found.listing.generated),
     ]
 
 
@@ -222,6 +234,7 @@ def describe_summaries(found: RepoSummaries) -> list[str]:
             if found.skipped
             else ()
         ),
+        *describe_generated(found.generated),
     ]
 
 
