@@ -479,7 +479,8 @@ def atlas_map(
 ) -> ToolResult:
     """
     List the documents that wait for a plan, one per line: document, line count and the thing it is about. A
-    document that is planned in part also lists its waiting lines.
+    document that is planned in part also lists its waiting lines. Refused while a tracked repo or source has
+    sources that atlas_read_tracked has not read.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -488,6 +489,9 @@ def atlas_map(
             pass
         case _ as unreachable:
             assert_never(unreachable)
+    unread = service.unread_sources()
+    if unread:
+        return refused(unread, settings.atlas.listed_problems)
     unplanned = service.unplanned()
     if not unplanned:
         return ToolResult(content="No document waits for a plan.")
@@ -516,7 +520,8 @@ def atlas_plan(
     """
     Plan extract tasks from your batches. Put files that depend on each other in one batch. A document you name
     must be in atlas_map, and its slices must cover each waiting non-blank line once and no planned line. A document you leave out waits for a
-    later plan. A batch name with open tasks is refused. Returns the counts of tasks and batches, or the problems.
+    later plan. A batch name with open tasks is refused. Refused while a tracked repo or source has sources that
+    atlas_read_tracked has not read: read them first. Returns the counts of tasks and batches, or the problems.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

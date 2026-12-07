@@ -62,7 +62,7 @@ The user can change the files at any time, also after a build: "also read tests/
 
 ## Concepts
 
-The order is: add the repo, summarize its files, settle the concepts and the setup, then relate files to the concepts and build. Concepts can change at any later time.
+The order is: add the repo, summarize its files, settle the concepts and the setup, relate files to the concepts, then build. A build reads every tracked repo and source before it extracts (`build.md`). Concepts can change at any later time.
 
 1. Propose concepts from the summaries: the business things the data is about, each with a few words of meaning and how many files suggest it. Leave out concepts already declared (`atlas_tracked`). Do not declare them yet.
 2. Find the setup that the quality of the atlas depends on and that the files alone cannot show. This is context, such as how the tracked sources and systems relate and differ, what each is for, environments, conventions, or preprocessing and config that change what the data means. Look at what the summaries and `atlas_tracked` show, and ask only about what they leave open.
