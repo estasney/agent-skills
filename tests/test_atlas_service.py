@@ -51,6 +51,7 @@ from agent_skills_mcp.atlas.service import (
     Refusal,
     Reviewed,
     SourcesAdded,
+    Untracked,
     WrongTask,
 )
 from agent_skills_mcp.atlas.statements import RuleStatus
@@ -1682,3 +1683,66 @@ def test_index_waits_while_tasks_are_open_and_rebuilds_once_when_the_last_ends(
     assert clears == 1
     assert current
     assert "concept:customer" in search.entries
+
+
+def assigned(service: AtlasService, batch: str) -> Assignment:
+    assignment = service.claim_task(TaskKind.extract, batch, extractor(), now())
+    if assignment is None:
+        pytest.fail(f"no extract task to claim in {batch}")
+    return assignment
+
+
+def test_untrack_deletes_unfinished_tasks_and_track_plans_their_lines_again(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a tracked repo whose five-line source is planned in two slices, one done and one claimed.
+    Act: untrack the repo, track it again, plan over a done line, plan the waiting lines, submit under the old
+    lease and claim the new task.
+    Assert: untrack deletes the claimed task and keeps the done one, nothing waits while untracked, the claimed
+    slice's lines wait after the track, a plan over a done line is refused, the old lease names no task, and the
+    new lease has a new id.
+    """
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
+    root = tmp_path / "etl"
+    root.mkdir()
+    (root / "load.sql").write_text("insert into t\nselect 1\n\nfrom s\nwhere x\n")
+    load = "codebase:etl/load.sql"
+    service.track_repo(root, None, ["*.sql"], None, now())
+    match service.select_tracked(None):
+        case Refused(problems=problems):
+            pytest.fail(f"expected the tracked items, got {problems}")
+        case items:
+            service.read_tracked(items, now())
+    service.plan(
+        [
+            Batch(
+                name="etl",
+                slices=(
+                    Slice(document=load, first_line=1, last_line=2),
+                    Slice(document=load, first_line=4, last_line=5),
+                ),
+            )
+        ]
+    )
+    service.submit_findings(assigned(service, "etl").task.lease, [], now())
+    held = assigned(service, "etl").task
+
+    untracked = service.untrack("codebase:etl", now())
+    counts = service.progress().tasks.counts
+    while_untracked = service.unplanned()
+    service.track_repo(root, None, None, None, now())
+    waiting = [(found.document, found.waiting) for found in service.unplanned()]
+    over_done = service.plan([Batch(name="again", slices=(Slice(document=load, first_line=1, last_line=5),))])
+    replanned = service.plan([Batch(name="again", slices=(Slice(document=load, first_line=4, last_line=5),))])
+    late = service.submit_findings(held.lease, [], now())
+    fresh = assigned(service, "again").task
+
+    assert untracked == Untracked(deleted_tasks=1)
+    assert counts == (TaskCount(TaskKind.extract, TaskState.done, 1),)
+    assert while_untracked == []
+    assert waiting == [(load, (4, 5))]
+    assert over_done == Refused((f"{load} lines 1-2 are planned already",))
+    assert replanned == Planned(tasks=1, batches=1)
+    assert late == WrongTask(held.lease, None)
+    assert fresh.lease > held.lease

@@ -194,6 +194,16 @@ def untrack(connection: Connection, project: str, key: str, now: AwareDatetime) 
     return done.rowcount > 0
 
 
+def read_withdrawn_keys(connection: Connection) -> frozenset[str]:
+    """Keys that a project untracked and that no project tracks."""
+    tracked = select(orm.Tracked.key).where(orm.Tracked.untracked.is_(None))
+    return frozenset(
+        connection.scalars(
+            select(orm.Tracked.key).where(orm.Tracked.untracked.is_not(None), orm.Tracked.key.not_in(tracked))
+        )
+    )
+
+
 def list_document_folders(key: str) -> tuple[str, ...]:
     """Document folders of a tracked thing."""
     kind, name = key.split(":", 1)

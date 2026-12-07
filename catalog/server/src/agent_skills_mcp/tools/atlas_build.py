@@ -27,7 +27,7 @@ from agent_skills_mcp.atlas.ledger import (
     SupersededTask,
     TaskKind,
 )
-from agent_skills_mcp.atlas.plan import Batch
+from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
 from agent_skills_mcp.atlas.render import bracketed
@@ -478,7 +478,8 @@ def atlas_map(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    List the documents that wait for a plan, one per line: document, line count and the thing it is about.
+    List the documents that wait for a plan, one per line: document, line count and the thing it is about. A
+    document that is planned in part also lists its waiting lines.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -491,7 +492,11 @@ def atlas_map(
     if not unplanned:
         return ToolResult(content="No document waits for a plan.")
     return ToolResult(
-        content="\n".join(f"{found.document} {len(found.lines)} lines about {found.about}" for found in unplanned)
+        content="\n".join(
+            f"{found.document} {len(found.lines)} lines about {found.about}"
+            + (f", waiting lines {line_ranges(found.waiting)}" if found.planned else "")
+            for found in unplanned
+        )
     )
 
 
@@ -510,7 +515,7 @@ def atlas_plan(
 ) -> ToolResult:
     """
     Plan extract tasks from your batches. Put files that depend on each other in one batch. A document you name
-    must be in atlas_map, and its slices must cover each non-blank line once. A document you leave out waits for a
+    must be in atlas_map, and its slices must cover each waiting non-blank line once and no planned line. A document you leave out waits for a
     later plan. A batch name with open tasks is refused. Returns the counts of tasks and batches, or the problems.
     """
     match opened_service(project, writer, settings.atlas):

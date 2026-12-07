@@ -1,3 +1,4 @@
+from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,8 @@ from sqlalchemy import (
     Update,
     and_,
     case,
+    delete,
+    false,
     func,
     literal,
     or_,
@@ -19,7 +22,8 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.sqlite import Insert, insert
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute, aliased
+from sqlalchemy.sql import Subquery
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
@@ -165,12 +169,21 @@ class TaskCount:
 
 @dataclass(frozen=True)
 class Unplanned:
-    """Latest revision of a document with no extract task."""
+    """Latest revision of a document with non-blank lines in no extract task."""
 
     document: str
     revision: str
     about: str
     lines: tuple[str, ...]
+    planned: frozenset[int]
+    """Line numbers in extract tasks that are not superseded."""
+
+    @property
+    def waiting(self) -> tuple[int, ...]:
+        """Non-blank line numbers in no extract task."""
+        return tuple(
+            number for number, line in enumerate(self.lines, start=1) if line.strip() and number not in self.planned
+        )
 
 
 @dataclass(frozen=True)
@@ -469,31 +482,52 @@ def task_rows() -> TaskSelect:
     ).join(orm.Document, (orm.Document.document == orm.Task.document) & (orm.Document.revision == orm.Task.revision))
 
 
-def build_unplanned_select() -> Select[str, str, str, str]:
+def latest_revisions() -> Subquery:
+    """The revision of each document's newest reading."""
     newest = (
         func.row_number()
         .over(partition_by=orm.Reading.document, order_by=(orm.Reading.recorded.desc(), orm.Reading.id.desc()))
         .label("newest")
     )
     readings = select(orm.Reading.document, orm.Reading.revision, newest).subquery()
-    planned = (
-        select(orm.Task.id)
-        .where(
-            orm.Task.kind == TaskKind.extract,
-            orm.Task.document == readings.c.document,
-            orm.Task.revision == readings.c.revision,
-            orm.Task.state != TaskState.superseded,
-        )
-        .exists()
-    )
+    return select(readings.c.document, readings.c.revision).where(readings.c.newest == 1).subquery()
+
+
+def below(document: InstrumentedAttribute[str], folders: Sequence[str]) -> ColumnElement[bool]:
+    """The document is in one of the folders."""
+    # substr, not like: like ignores case and reads % and _ as patterns.
+    return or_(false(), *(func.substr(document, 1, len(folder) + 1) == f"{folder}/" for folder in folders))
+
+
+def build_agent_documents_select(excluded_folders: Sequence[str]) -> Select[str, str, str, str]:
+    """Latest revisions that an agent reads, outside the excluded folders."""
+    latest = latest_revisions()
     return (
         select(orm.Document.document, orm.Document.revision, orm.Document.about, orm.Document.text)
-        .join(
-            readings,
-            (readings.c.document == orm.Document.document) & (readings.c.revision == orm.Document.revision),
+        .join(latest, (latest.c.document == orm.Document.document) & (latest.c.revision == orm.Document.revision))
+        .where(
+            orm.Document.reader == Reader.agent,
+            orm.Document.text != "",
+            ~below(orm.Document.document, excluded_folders),
         )
-        .where(readings.c.newest == 1, orm.Document.reader == Reader.agent, orm.Document.text != "", ~planned)
         .order_by(orm.Document.document)
+    )
+
+
+def build_planned_lines_select() -> Select[str, int, int]:
+    """Line ranges of the extract tasks on latest revisions that are not superseded."""
+    latest = latest_revisions()
+    return (
+        select(orm.Task.document, orm.Task.first_line, orm.Task.last_line)
+        .join(latest, (latest.c.document == orm.Task.document) & (latest.c.revision == orm.Task.revision))
+        .where(orm.Task.kind == TaskKind.extract, orm.Task.state != TaskState.superseded)
+    )
+
+
+def unfinished_below(folders: Sequence[str]) -> Select[int]:
+    """Open and failed tasks on documents in the folders."""
+    return select(orm.Task.id).where(
+        or_(open_state(), orm.Task.state == TaskState.failed), below(orm.Task.document, folders)
     )
 
 
@@ -560,12 +594,18 @@ class LedgerTransaction:
         """Count of new and reopened tasks."""
         return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
 
-    def unplanned(self) -> list[Unplanned]:
+    def unplanned(self, excluded_folders: Sequence[str]) -> list[Unplanned]:
+        """Documents with waiting lines, outside the excluded folders."""
+        planned: defaultdict[str, set[int]] = defaultdict(set)
+        for document, first_line, last_line in self.connection.execute(build_planned_lines_select()):
+            planned[document].update(range(first_line, last_line + 1))
         found = (
-            Unplanned(document, revision, about, tuple(numbered_lines(text)))
-            for document, revision, about, text in self.connection.execute(build_unplanned_select())
+            Unplanned(document, revision, about, tuple(numbered_lines(text)), frozenset(planned[document]))
+            for document, revision, about, text in self.connection.execute(
+                build_agent_documents_select(excluded_folders)
+            )
         )
-        return [unplanned for unplanned in found if any(line.strip() for line in unplanned.lines)]
+        return [unplanned for unplanned in found if unplanned.waiting]
 
     def has_open_tasks(self) -> bool:
         """Pending, claimed or judging."""
@@ -573,8 +613,20 @@ class LedgerTransaction:
 
     def has_open_tasks_below(self, folders: Sequence[str]) -> bool:
         """Open tasks on documents in the folders."""
-        below = or_(*(func.substr(orm.Task.document, 1, len(folder) + 1) == f"{folder}/" for folder in folders))
-        return bool(self.connection.scalar(select(select(orm.Task.id).where(open_state(), below).exists())))
+        return bool(
+            self.connection.scalar(
+                select(select(orm.Task.id).where(open_state(), below(orm.Task.document, folders)).exists())
+            )
+        )
+
+    def delete_unfinished_below(self, folders: Sequence[str]) -> int:
+        """
+        Delete the open and failed tasks on documents in the folders, with their leases. Their lines wait for a plan
+        again. Done and superseded tasks stay. Returns the count of deleted tasks.
+        """
+        unfinished = unfinished_below(folders)
+        self.connection.execute(delete(orm.Lease).where(orm.Lease.task.in_(unfinished)))
+        return self.connection.execute(delete(orm.Task).where(orm.Task.id.in_(unfinished))).rowcount
 
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))

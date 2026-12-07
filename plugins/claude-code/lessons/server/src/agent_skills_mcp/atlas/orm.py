@@ -400,7 +400,12 @@ class Task(Base):
 
 class Lease(Base):
     __tablename__ = "lease"
-    __table_args__ = ({"comment": "One worker's hold on a task. Its id is the lease id."},)
+    __table_args__ = (
+        {
+            "comment": "One worker's hold on a task. Its id is the lease id, never used again.",
+            "sqlite_autoincrement": True,
+        },
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"))

@@ -114,6 +114,7 @@ from agent_skills_mcp.atlas.tracking import (
     parse_owner,
     read_concepts,
     read_tracked,
+    read_withdrawn_keys,
     summarize_layout,
     track,
     untrack,
@@ -216,6 +217,12 @@ class Reviewed:
 @dataclass(frozen=True)
 class JudgmentsRecorded:
     verdicts: int
+
+
+@dataclass(frozen=True)
+class Untracked:
+    deleted_tasks: int
+    """Open and failed tasks deleted. Zero while another project tracks the key."""
 
 
 class TrackState(StrEnum):
@@ -401,6 +408,11 @@ def named_claims(judgments: Iterable[Judgment]) -> set[str]:
     return named
 
 
+def withdrawn_folders(connection: Connection) -> list[str]:
+    """Document folders of the keys that no project tracks any more. Their documents wait for no plan."""
+    return [folder for key in sorted(read_withdrawn_keys(connection)) for folder in list_document_folders(key)]
+
+
 def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease | None:
     try:
         return tasks.task_of_lease(lease)
@@ -532,9 +544,16 @@ class AtlasService:
                     assert_never(unreachable)
         return system
 
-    def untrack(self, key: str, now: AwareDatetime) -> bool:
+    def untrack(self, key: str, now: AwareDatetime) -> Untracked | Refused:
+        """Once no project tracks it, delete the open and failed tasks of its documents."""
         with self.writer.begin() as connection:
-            return untrack(connection, self.project, key, now)
+            if not untrack(connection, self.project, key, now):
+                return Refused((f"{key} is not tracked",))
+            if key not in read_withdrawn_keys(connection):
+                return Untracked(deleted_tasks=0)
+            deleted = self.ledger.transaction(connection).delete_unfinished_below(list_document_folders(key))
+        self.ended |= deleted > 0
+        return Untracked(deleted_tasks=deleted)
 
     def list_tracked(self) -> TrackedList:
         """From the database alone."""
@@ -742,13 +761,13 @@ class AtlasService:
 
     def unplanned(self) -> list[Unplanned]:
         with self.writer.begin() as connection:
-            return self.ledger.transaction(connection).unplanned()
+            return self.ledger.transaction(connection).unplanned(withdrawn_folders(connection))
 
     def plan(self, batches: Sequence[Batch]) -> Planned | Refused:
         """Extract tasks for the planner's batches."""
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
-            unplanned = {found.document: found for found in tasks.unplanned()}
+            unplanned = {found.document: found for found in tasks.unplanned(withdrawn_folders(connection))}
             problems = plan_problems(batches, unplanned, tasks.open_batches())
             if problems:
                 return Refused(tuple(problems))

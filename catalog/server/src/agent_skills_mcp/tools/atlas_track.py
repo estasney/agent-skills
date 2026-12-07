@@ -20,6 +20,7 @@ from agent_skills_mcp.atlas.service import (
     RepoFiles,
     SourcesAdded,
     TrackedRead,
+    Untracked,
 )
 from agent_skills_mcp.atlas.tracking import FileCount, SuffixLayout, TrackedItem
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
@@ -331,8 +332,12 @@ def atlas_untrack(
     key: Annotated[str, Field(description="The key of a tracked thing, such as codebase:billing.")],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
-    """Stop tracking a repository or source. Its claims, documents and tasks stay."""
+    """
+    Stop tracking a repository or source. Its claims, documents and done tasks stay. Once no project tracks it,
+    its open and failed tasks are deleted, so tracking it again plans their lines again.
+    """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
@@ -340,9 +345,17 @@ def atlas_untrack(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    if not service.untrack(key, datetime.now(UTC)):
-        return ToolResult(content=f"{key} is not tracked.", is_error=True)
-    return ToolResult(content=f"Untracked {key}. Its claims, documents and tasks stay.")
+    match service.untrack(key, datetime.now(UTC)):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case Untracked(deleted_tasks=deleted):
+            follow(index, service)
+            return ToolResult(
+                content=f"Untracked {key}. Its claims, documents and done tasks stay. Deleted {deleted} open or "
+                "failed tasks."
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @plain_tool
