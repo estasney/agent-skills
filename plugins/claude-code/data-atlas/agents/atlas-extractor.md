@@ -22,6 +22,8 @@ The message that starts you gives the project id, the task kind, your model name
 
 ## What to state
 
+A batch named after a concept key, such as `concept:churn`, extracts a unit again because that concept was added or changed after the unit was extracted. State what the unit shows about that concept first, then anything else that the unit shows.
+
 1. Derivation: one for each source of a target, also when some sources are outside the unit, with the transformation that its schema describes. A rename is an `identity`.
 2. Access: a process that the unit defines reads or writes a dataset or field. A model class that maps columns reads each mapped field.
 3. Rule: a condition on data, such as a soft-delete filter, and its scope. Status `required`: readers of the scope must apply it. Status `holds`: the data in the scope already satisfies it. If the unit loads a target from a dataset with a required rule, also a rule that you declare, state a scope of that rule on the target: `holds` if the unit applies the condition, `required` if not.

@@ -78,7 +78,14 @@ from agent_skills_mcp.atlas.ledger import (
     Unplanned,
 )
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
-from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, SystemRef, key_of
+from agent_skills_mcp.atlas.relink import (
+    LinkCandidate,
+    find_link_candidates,
+    read_concept_names,
+    read_processed_documents,
+    read_rendering_names,
+)
 from agent_skills_mcp.atlas.render import dataset_lines
 from agent_skills_mcp.atlas.review import (
     Comparison,
@@ -91,7 +98,7 @@ from agent_skills_mcp.atlas.review import (
     not_held,
     record_verdicts,
 )
-from agent_skills_mcp.atlas.search import Stamp, read_database_stamp
+from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
 from agent_skills_mcp.atlas.statements import CodebaseDeclaration, RuleScope, SystemDeclaration
 from agent_skills_mcp.atlas.submission import (
     Finding,
@@ -145,6 +152,16 @@ class SourcesAdded:
     files: int
     not_text: int
     gone: int
+
+
+@dataclass(frozen=True)
+class Relinked:
+    """Done extract units opened again for a concept."""
+
+    batch: str
+    documents: int
+    units: int
+    lines: int
 
 
 @dataclass(frozen=True)
@@ -890,6 +907,51 @@ class AtlasService:
             readings = self.read_documents(connection, tasks, current, seen, script, now)
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings))
 
+    def concept_texts(self, concept: ConceptRef) -> tuple[str, ...] | Refused:
+        """The concept's names, then its definition: the texts to search for it."""
+        key = key_of(concept)
+        with self.writer.begin() as connection:
+            if key not in declared_keys(connection):
+                return Refused((f"{key} is not declared",))
+            names = read_concept_names(connection, key)
+            definition = read_concept_definitions(connection, [key]).get(key)
+        texts: list[str] = [*names, *([definition] if definition else [])]
+        return tuple(dict.fromkeys(texts))
+
+    def link_candidates(self, concept: ConceptRef, meaning_keys: Sequence[str]) -> list[LinkCandidate] | Refused:
+        """Processed documents that name the concept, or that render a dataset or field a meaning search matched."""
+        key = key_of(concept)
+        with self.writer.begin() as connection:
+            if key not in declared_keys(connection):
+                return Refused((f"{key} is not declared",))
+            return find_link_candidates(
+                read_processed_documents(connection),
+                read_concept_names(connection, key),
+                read_rendering_names(connection, meaning_keys),
+                self.settings.link_lines,
+            )
+
+    def relink(self, concept: ConceptRef, documents: Sequence[str]) -> Relinked | Refused:
+        """Open the done extract units of the documents again, in a batch named after the concept."""
+        key = key_of(concept)
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            processed = {found.document: found for found in read_processed_documents(connection)}
+            problems = [
+                *([f"{key} is not declared"] if key not in declared_keys(connection) else []),
+                *([f"batch {key} has open tasks: finish it first"] if key in tasks.open_batches() else []),
+                *(
+                    f"{document} has no done extract unit on its latest revision"
+                    for document in dict.fromkeys(documents)
+                    if document not in processed
+                ),
+            ]
+            if problems:
+                return Refused(tuple(problems))
+            listed = list(dict.fromkeys(documents))
+            units, lines = tasks.reopen(listed, key)
+        return Relinked(batch=key, documents=len(listed), units=units, lines=lines)
+
     def unplanned(self) -> list[Unplanned]:
         with self.writer.begin() as connection:
             return self.ledger.transaction(connection).unplanned(withdrawn_folders(connection))
@@ -971,6 +1033,9 @@ class AtlasService:
                     in_unit = []
                 case _:
                     assert_never(claimed.kind)
+            # A relink batch is named after its concept.
+            relinked = [batch] if batch.startswith("concept:") and batch in declared_keys(connection) else []
+            in_unit = list(dict.fromkeys([*relinked, *in_unit]))
             first = in_unit[:limit]
             named = things_named_in(connection, claimed.unit.text, limit - len(first))
             # A rendering already shows its own fields and rules.
