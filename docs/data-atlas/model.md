@@ -142,7 +142,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
 12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
 13. `atlas_repo_files` reads no file content. It lists the most common file suffixes of a tracked repo outside excluded directories, at most `suffixes` (default 30), each with its file count and the five folders that hold most of them, and the repo's patterns if set. A folder is the first two parts of a file's directory below the root, `.` for the root. A file without a suffix counts under its name.
-14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files, and the lines and characters of the new and changed ones. Tokens: characters divided by 4, once for the extract pass and once for the review pass. No price.
+14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files. No tokens and no price: before a build the agent says which files it will scan and which concepts it will link them to.
 15. `atlas_read_tracked` is the first step of a build. For each tracked repo with patterns it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure.
 16. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
 
@@ -328,7 +328,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file. Reads no file. |
 | `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
 | `atlas_untrack` | atlas skill | Stop tracking a thing. Its claims, documents and tasks stay. |
-| `atlas_estimate` | atlas skill | Files, lines and rough tokens that a build of the tracked repos reads. No model. Writes nothing. |
+| `atlas_estimate` | atlas skill | New, changed and unchanged files that a build of the tracked repos reads. No model. Writes nothing. |
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
@@ -443,7 +443,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
 26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face hub cache directory does not exist. The server creates it before it starts vexicon, resolved as Hugging Face resolves it: `HF_HUB_CACHE`, else `HF_HOME/hub`, else `XDG_CACHE_HOME/huggingface/hub`, else `.cache/huggingface/hub` in the home directory. If it cannot create it, the index stays empty, and `atlas_find` answers without it.
 27. Excluded directories are skipped after the glob. The glob of a pattern with `**` still walks them, so a large `node_modules` makes `atlas_estimate` and `atlas_read_tracked` slow, not costly.
-28. The token estimate counts only the text of files. Prompts, tool definitions, tool results, planning and retries add to it. The definitions of a catalog import are not counted.
+28. The estimate counts files only, not tokens. The definitions of a catalog import are not counted.
 29. `atlas_read_tracked` deletes an imported rows file, as `atlas_import_catalog` does. The next build needs a new export at the same path.
 30. The state in `atlas_tracked` comes from documents and tasks. A repo whose files changed on disk still shows `built` until a build reads them. `atlas_estimate` shows the change.
 

@@ -45,15 +45,6 @@ type Owner = Annotated[
 ]
 
 
-def describe_size(count: FileCount) -> str:
-    """Files, lines and rough tokens of the two passes."""
-    tokens = count.characters // 4
-    return (
-        f"read {count.new + count.changed} files, {count.lines} lines: about {tokens} tokens for the extract pass "
-        f"(small model) and {tokens} for the review pass (top model)"
-    )
-
-
 def describe_no_patterns(key: str) -> str:
     return (
         f"{key}: its files are not chosen, so nothing of it is read. List them with atlas_repo_files and "
@@ -67,15 +58,15 @@ def count_of(files: FileCount | NoPatterns) -> FileCount:
         case FileCount():
             return files
         case NoPatterns():
-            return FileCount(new=0, changed=0, unchanged=0, lines=0, characters=0)
+            return FileCount(new=0, changed=0, unchanged=0)
         case _:
             assert_never(files)
 
 
 def describe_estimate(estimate: RepoEstimate) -> str:
     match estimate.files:
-        case FileCount(new=new, changed=changed, unchanged=unchanged) as files:
-            return f"{estimate.key}: {new} new, {changed} changed, {unchanged} unchanged files; {describe_size(files)}"
+        case FileCount(new=new, changed=changed, unchanged=unchanged):
+            return f"{estimate.key}: {new} new, {changed} changed, {unchanged} unchanged files"
         case NoPatterns():
             return describe_no_patterns(estimate.key)
         case _:
@@ -84,19 +75,8 @@ def describe_estimate(estimate: RepoEstimate) -> str:
 
 def write_estimate_lines(estimates: Sequence[RepoEstimate]) -> list[str]:
     counts = [count_of(estimate.files) for estimate in estimates]
-    total = FileCount(
-        new=sum(count.new for count in counts),
-        changed=sum(count.changed for count in counts),
-        unchanged=sum(count.unchanged for count in counts),
-        lines=sum(count.lines for count in counts),
-        characters=sum(count.characters for count in counts),
-    )
-    return [
-        *(describe_estimate(estimate) for estimate in estimates),
-        f"total: {describe_size(total)}",
-        "Tool results, prompts and planning add to these tokens. The view and routine definitions of a catalog "
-        "import are not counted.",
-    ]
+    to_read = sum(count.new + count.changed for count in counts)
+    return [*(describe_estimate(estimate) for estimate in estimates), f"total: {to_read} files to read"]
 
 
 def describe_read(read: TrackedRead) -> str:
@@ -519,8 +499,8 @@ def atlas_estimate(
 ) -> ToolResult:
     """
     Estimate a build without a model: for each tracked repository, the new, changed and unchanged files against
-    what the atlas holds, and the files, lines and rough tokens that the extract and review passes read. A
-    repository without chosen files is named and not read. Writes nothing.
+    what the atlas holds, and the number of files that a build reads. A repository without chosen files is named
+    and not read. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
