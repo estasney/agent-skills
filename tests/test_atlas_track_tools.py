@@ -6,7 +6,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.server import build_server
@@ -1030,3 +1030,120 @@ def test_a_changed_connection_reopens_only_the_units_that_name_it(tmp_path: Path
 
     assert states == [["erp.py"], [], ["erp.py"], ["erp.py"]]
     assert ["1 extracted units (2 lines)" in reply for reply in replies] == [True, False, True, True]
+
+
+def claim_extract(call_tool: ToolCaller, base: dict[str, str]) -> str:
+    return call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+
+
+def test_two_repos_map_one_identifier_to_different_systems(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: two tracked repos whose files each run a statement on `db`, and two tracked sources.
+    Act: map `db` for every repo, map `db` again for one repo only, list the map, and claim both extract tasks.
+    Assert: both connections are kept, and each task lists the connection that holds for the repo of its file.
+    """
+    code = "def load():\n    db.execute('select id from orders')\n"
+    etl = write_files(tmp_path / "etl", {"load.py": code})
+    billing = write_files(tmp_path / "billing", {"load.py": code})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(etl), "files": ["load.py"]})
+    call_tool("atlas_track_repo", {**base, "path": str(billing), "files": ["load.py"]})
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+    call_tool("atlas_track_source", {**base, "name": "lake"})
+
+    call_tool("atlas_map_connections", {**base, "connections": [{"identifier": "db", "system": "system:erp"}]})
+    listed = call_tool(
+        "atlas_map_connections",
+        {**base, "repo": "codebase:billing", "connections": [{"identifier": "db", "system": "system:lake"}]},
+    )
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+    reaches = {
+        claimed.splitlines()[0].split("/load.py")[0].rsplit(" ", 1)[-1]: [
+            line.strip() for line in claimed.splitlines() if line.startswith("  db = ")
+        ]
+        for claimed in (claim_extract(call_tool, base), claim_extract(call_tool, base))
+    }
+
+    assert listed.splitlines() == [
+        "connection db = dataset:erp/",
+        "connection db in codebase:billing = dataset:lake/",
+    ]
+    assert reaches == {"codebase:etl": ["db = dataset:erp/"], "codebase:billing": ["db = dataset:lake/"]}
+
+
+def test_a_connection_of_one_repo_reopens_only_that_repo(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: two repos with an extracted file each that names `db`, and `db` mapped for every repo.
+    Act: map `db` for one repo to another system, change the connection of every repo, then forget the repo's own.
+    Assert: the first and the last reopen only that repo's unit, and the second only the other repo's unit, because
+    the repo's own connection still decides there.
+    """
+    code = "def load():\n    db.execute('select id from orders')\n"
+    etl = write_files(tmp_path / "etl", {"etl.py": code})
+    billing = write_files(tmp_path / "billing", {"billing.py": code})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(etl), "files": ["etl.py"]})
+    call_tool("atlas_track_repo", {**base, "path": str(billing), "files": ["billing.py"]})
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+    call_tool("atlas_track_source", {**base, "name": "lake"})
+    call_tool("atlas_map_connections", {**base, "connections": [{"identifier": "db", "system": "system:erp"}]})
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+    for _ in range(2):
+        claimed = claim_extract(call_tool, base)
+        home = claimed.splitlines()[0].split("/", 1)[0].rsplit(" ", 1)[-1]
+        call_tool(
+            "atlas_submit_findings",
+            {
+                **base,
+                "task_id": int(claimed.removeprefix("task ").split(":", 1)[0]),
+                "findings": [
+                    {
+                        "statement": {
+                            "kind": "process",
+                            "ref": {"kind": "process", "home": home, "path": [f"{home.split(':')[1]}.py", "load"]},
+                        },
+                        "first_line": 1,
+                        "last_line": 1,
+                        "quote": "def load():",
+                    }
+                ],
+            },
+        )
+    states: list[list[str]] = []
+
+    for arguments in (
+        {"repo": "codebase:billing", "connections": [{"identifier": "db", "system": "system:lake"}]},
+        {"connections": [{"identifier": "db", "system": "system:erp", "scope": ["FIN"]}]},
+        {"repo": "codebase:billing", "forget": ["db"]},
+    ):
+        call_tool("atlas_map_connections", {**base, **arguments})
+        found = extract_states(tmp_path)
+        states.append(sorted(document.rsplit("/", 1)[-1] for document, state in found.items() if state == "pending"))
+        with Atlases() as atlases, atlases.open(tmp_path).writer.begin() as connection:
+            connection.execute(update(orm.Task).where(orm.Task.kind == "extract").values(state="done"))
+
+    assert states == [["billing.py"], ["etl.py"], ["billing.py"]]
+
+
+def test_connection_of_an_untracked_repo_is_refused(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked source and no tracked repo.
+    Act: map a connection for a repo that is not tracked, then list the connections.
+    Assert: the call is refused and nothing is mapped.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+
+    refused = refusal(
+        call_tool,
+        "atlas_map_connections",
+        {**base, "repo": "codebase:etl", "connections": [{"identifier": "db", "system": "system:erp"}]},
+    )
+    listed = call_tool("atlas_map_connections", base)
+
+    assert "codebase:etl is not tracked in this project" in refused
+    assert listed == "No connection is mapped."

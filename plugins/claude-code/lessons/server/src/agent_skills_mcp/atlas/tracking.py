@@ -39,6 +39,8 @@ class MappedConnection:
     scope: str | None
     """The first names of the paths of the datasets it reaches, joined by `/`. None: not known."""
     note: str | None
+    codebase: str | None = None
+    """codebase:<name>, the repo whose code uses the identifier. None: every repo of the project."""
 
     @property
     def reaches(self) -> str:
@@ -294,46 +296,81 @@ def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
 def write_connections(
     connection: Connection, project: str, mapped: Sequence[MappedConnection], now: AwareDatetime
 ) -> None:
-    """Add, or replace by identifier."""
+    """Add, or replace by codebase and identifier."""
     for item in mapped:
-        added = insert(orm.Connection).values(
-            project=project,
-            identifier=item.identifier,
-            system=item.system,
-            scope=item.scope,
-            note=item.note,
-            written=utc_text(now),
-        )
+        values = {"system": item.system, "scope": item.scope, "note": item.note, "written": utc_text(now)}
+        match item.codebase:
+            case None:
+                added = insert(orm.Connection).values(project=project, identifier=item.identifier, **values)
+                key = [orm.Connection.project, orm.Connection.identifier]
+            case codebase:
+                added = insert(orm.CodebaseConnection).values(
+                    project=project, codebase=codebase, identifier=item.identifier, **values
+                )
+                key = [
+                    orm.CodebaseConnection.project,
+                    orm.CodebaseConnection.codebase,
+                    orm.CodebaseConnection.identifier,
+                ]
         connection.execute(
-            added.on_conflict_do_update(
-                index_elements=[orm.Connection.project, orm.Connection.identifier],
-                set_={
-                    "system": added.excluded.system,
-                    "scope": added.excluded.scope,
-                    "note": added.excluded.note,
-                    "written": added.excluded.written,
-                },
-            )
+            added.on_conflict_do_update(index_elements=key, set_={name: added.excluded[name] for name in values})
         )
 
 
 def read_connections(connection: Connection, project: str) -> list[MappedConnection]:
-    rows = connection.execute(
+    """Every connection of the project: those of every repo first, then each repo's own."""
+    shared = connection.execute(
         select(orm.Connection.identifier, orm.Connection.system, orm.Connection.scope, orm.Connection.note)
         .where(orm.Connection.project == project)
         .order_by(orm.Connection.identifier)
     )
+    own = connection.execute(
+        select(
+            orm.CodebaseConnection.identifier,
+            orm.CodebaseConnection.system,
+            orm.CodebaseConnection.scope,
+            orm.CodebaseConnection.note,
+            orm.CodebaseConnection.codebase,
+        )
+        .where(orm.CodebaseConnection.project == project)
+        .order_by(orm.CodebaseConnection.codebase, orm.CodebaseConnection.identifier)
+    )
     return [
-        MappedConnection(identifier=identifier, system=system, scope=scope, note=note)
-        for identifier, system, scope, note in rows
+        *(
+            MappedConnection(identifier=identifier, system=system, scope=scope, note=note)
+            for identifier, system, scope, note in shared
+        ),
+        *(
+            MappedConnection(identifier=identifier, system=system, scope=scope, note=note, codebase=codebase)
+            for identifier, system, scope, note, codebase in own
+        ),
     ]
 
 
-def delete_connections(connection: Connection, project: str, identifiers: Sequence[str]) -> int:
-    done = connection.execute(
-        delete(orm.Connection).where(orm.Connection.project == project, orm.Connection.identifier.in_(identifiers))
-    )
-    return done.rowcount
+def connections_in(mapped: Sequence[MappedConnection], codebase: str | None) -> dict[str, MappedConnection]:
+    """
+    What each identifier reaches in the code of one repo: the repo's own connection, else the one of every repo.
+    None: code of no tracked repo, which has only the connections of every repo.
+    """
+    shared = {item.identifier: item for item in mapped if item.codebase is None}
+    own = {item.identifier: item for item in mapped if codebase is not None and item.codebase == codebase}
+    return dict(sorted((shared | own).items()))
+
+
+def delete_connections(connection: Connection, project: str, codebase: str | None, identifiers: Sequence[str]) -> int:
+    """Of one repo. None: those of every repo."""
+    match codebase:
+        case None:
+            statement = delete(orm.Connection).where(
+                orm.Connection.project == project, orm.Connection.identifier.in_(identifiers)
+            )
+        case _:
+            statement = delete(orm.CodebaseConnection).where(
+                orm.CodebaseConnection.project == project,
+                orm.CodebaseConnection.codebase == codebase,
+                orm.CodebaseConnection.identifier.in_(identifiers),
+            )
+    return connection.execute(statement).rowcount
 
 
 def untrack(connection: Connection, project: str, key: str, now: AwareDatetime) -> bool:

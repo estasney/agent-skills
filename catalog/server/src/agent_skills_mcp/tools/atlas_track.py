@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
 from agent_skills_mcp.atlas.claims import State
-from agent_skills_mcp.atlas.refs import SystemRef, key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef, key_of
 from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     AtlasService,
@@ -140,7 +140,8 @@ def describe_scopes(item: TrackedItem) -> str:
 
 def describe_connection(item: MappedConnection) -> str:
     note = "" if item.note is None else f" ({item.note})"
-    return f"connection {item.identifier} = {item.reaches}{note}"
+    where = "" if item.codebase is None else f" in {item.codebase}"
+    return f"connection {item.identifier}{where} = {item.reaches}{note}"
 
 
 def describe_owner(item: TrackedItem) -> str:
@@ -486,15 +487,26 @@ def atlas_map_connections(
         Field(description="Connections to add, or to replace by identifier. Leave out to list them."),
     ] = None,
     forget: Annotated[list[str] | None, Field(description="Identifiers to forget.")] = None,
+    repo: Annotated[
+        CodebaseRef | None,
+        Field(
+            description="The key of the tracked repo whose code uses these identifiers, such as codebase:etl. This "
+            "call adds, replaces and forgets only that repo's connections. Leave out when every tracked repo means "
+            "the same thing by each identifier."
+        ),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Record which system each connection in code reaches, so that every extract and review task attributes a
     statement to the system it runs on. Code often picks the system only by the connection it uses, and defines
-    that connection in another file. Each system must be tracked first. A unit that was extracted before, and that
-    names a connection whose system or scope this call adds, changes or forgets, waits to be extracted again; no
-    other unit does. Returns every mapped connection and the count of such units. Reads no file and starts no build.
+    that connection in another file. Each system must be tracked first. Two repos can use one identifier for
+    different systems: a connection mapped with `repo` holds for that repo's files only, and there it replaces
+    the connection of the same identifier that was mapped without `repo`. A unit that was extracted before, and
+    that names a connection whose system or scope this call adds, changes or forgets for the unit's repo, waits to
+    be extracted again; no other unit does. Returns every mapped connection and the count of such units. Reads no
+    file and starts no build.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -512,7 +524,7 @@ def atlas_map_connections(
         )
         for item in connections or ()
     ]
-    match service.map_connections(mapped, forget or (), datetime.now(UTC)):
+    match service.map_connections(None if repo is None else key_of(repo), mapped, forget or (), datetime.now(UTC)):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case ConnectionMap(connections=listed, forgotten=forgotten, units=units, lines=lines):
@@ -547,7 +559,8 @@ def atlas_tracked(
     List what the atlas tracks, from the database alone: each repository and source with its path, state
     (tracked: nothing read yet, building: open tasks, built) and owner if any, the declared concepts with their
     definitions, and the claim counts by state. A source shows the parts of it in use, if set. Then each mapped
-    connection: an identifier in code and the start of the key of each dataset it reaches.
+    connection: an identifier in code, the repo that uses it unless every repo does, and the start of the key of
+    each dataset it reaches.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
