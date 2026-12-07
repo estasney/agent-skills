@@ -100,7 +100,7 @@ Code often shows which source a statement runs on only by the connection it uses
 5. Call `atlas_map_connections` with one entry for each identifier: `system` the source's key, `scope` the names, outermost first, and `note` the file and line or the user's words. Call `atlas_track_source` with `scopes` for each source: the parts in use that the code and the user named. Do not ask first: both only record.
 6. Tell the user in one or two sentences what each connection reaches and which are open.
 
-The user corrects a connection at any time: call `atlas_map_connections` again with that identifier, or with `forget`.
+The user corrects a connection at any time: call `atlas_map_connections` again with that identifier, or with `forget`. A unit that was extracted before and names a connection that the call adds, changes or forgets waits to be extracted again, and the tool says how many: tell the user, and build to bring them up to date. No other unit is read again.
 
 ## Missed
 

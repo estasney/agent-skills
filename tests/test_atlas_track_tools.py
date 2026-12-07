@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -952,3 +952,81 @@ def test_extract_task_lists_connections_and_takes_an_unknown_connection_gap(
     assert "refused" not in submitted
     with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
         assert list(connection.scalars(select(orm.Gap.cause))) == ["unknown_connection"]
+
+
+def extract_states(root: Path) -> dict[str, str]:
+    """State of each extract task, by document."""
+    with Atlases() as atlases, atlases.open(root).writer.connect() as connection:
+        return dict(
+            connection.execute(select(orm.Task.document, orm.Task.state).where(orm.Task.kind == "extract"))
+            .tuples()
+            .all()
+        )
+
+
+def extract_all(call_tool: ToolCaller, base: dict[str, str], files: Sequence[str]) -> None:
+    """Claim each extract task and submit the process of its file."""
+    for _ in files:
+        claimed = call_tool(
+            "atlas_claim_task",
+            {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"},
+        )
+        name = next(file for file in files if f"/{file}" in claimed.splitlines()[0])
+        submitted = call_tool(
+            "atlas_submit_findings",
+            {
+                **base,
+                "task_id": int(claimed.removeprefix("task ").split(":", 1)[0]),
+                "findings": [
+                    {
+                        "statement": {
+                            "kind": "process",
+                            "ref": {"kind": "process", "home": "codebase:etl", "path": [name, "load"]},
+                        },
+                        "first_line": 1,
+                        "last_line": 1,
+                        "quote": "def load():",
+                    }
+                ],
+            },
+        )
+        assert "refused" not in submitted
+
+
+def test_a_changed_connection_reopens_only_the_units_that_name_it(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: three extracted repo files: one runs a statement on `erp`, one on `erp_archive`, one on `lake`.
+    Act: map `erp`, map it again to the same system, give it a scope, then forget it.
+    Assert: the first map, the scope and the forget each reopen only the unit that names `erp` as a whole word,
+    and the call that changes nothing reopens no unit.
+    """
+    files = {
+        "erp.py": "def load():\n    erp.execute('select id from orders')\n",
+        "archive.py": "def load():\n    erp_archive.execute('select id from orders')\n",
+        "lake.py": "def load():\n    lake.execute('select id from users')\n",
+    }
+    root = write_files(tmp_path / "etl", files)
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": sorted(files)})
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+    extract_all(call_tool, base, sorted(files))
+    entry = {"identifier": "erp", "system": "system:erp"}
+    states: list[list[str]] = []
+    replies: list[str] = []
+
+    for arguments in (
+        {"connections": [entry]},
+        {"connections": [{**entry, "note": "settings.py:3"}]},
+        {"connections": [{**entry, "scope": ["FIN"]}]},
+        {"forget": ["erp"]},
+    ):
+        replies.append(call_tool("atlas_map_connections", {**base, **arguments}))
+        found = extract_states(tmp_path)
+        states.append(sorted(document.rsplit("/", 1)[-1] for document, state in found.items() if state == "pending"))
+        if states[-1]:
+            extract_all(call_tool, base, states[-1])
+
+    assert states == [["erp.py"], [], ["erp.py"], ["erp.py"]]
+    assert ["1 extracted units (2 lines)" in reply for reply in replies] == [True, False, True, True]
