@@ -21,6 +21,9 @@ agents:
     small: claude-haiku-5.5
     mid: fusion
     top: fusion
+    # Claude Haiku 5.5 bills a prompt of up to 100,000 tokens at its base rate and a larger one at 5 times it.
+    # 100,000 less 10,000 held for the subagent's system prompt, tool definitions and its own messages.
+    small_batch_tokens: 90000
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'

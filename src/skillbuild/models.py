@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
 from agent_skills_mcp.settings import ToolGroup
 
@@ -84,6 +84,11 @@ class ModelTiers(Strict):
     small: str = Field(description="Model for extraction subagents")
     mid: str = Field(description="Model for subagents that write from extracted facts")
     top: str = Field(description="Model for subagents that verify the work of the other tiers")
+    small_batch_tokens: PositiveInt = Field(
+        description="Estimated tokens of file text that one small-model subagent reads in one batch: the most "
+        "prompt tokens the small model bills at its base rate, or its context window if it has no higher rate, "
+        "less the subagent's own system prompt, tool definitions and messages"
+    )
 
 
 class AgentLayout(Strict):

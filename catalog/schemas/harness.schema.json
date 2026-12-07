@@ -44,12 +44,19 @@
           "description": "Model for subagents that verify the work of the other tiers",
           "title": "Top",
           "type": "string"
+        },
+        "small_batch_tokens": {
+          "description": "Estimated tokens of file text that one small-model subagent reads in one batch: the most prompt tokens the small model bills at its base rate, or its context window if it has no higher rate, less the subagent's own system prompt, tool definitions and messages",
+          "exclusiveMinimum": 0,
+          "title": "Small Batch Tokens",
+          "type": "integer"
         }
       },
       "required": [
         "small",
         "mid",
-        "top"
+        "top",
+        "small_batch_tokens"
       ],
       "title": "ModelTiers",
       "type": "object"

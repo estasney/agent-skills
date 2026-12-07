@@ -14,9 +14,10 @@ from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     AtlasService,
     CatalogImported,
-    FileHead,
+    FileText,
     MissingRowsFile,
     NoPatterns,
+    PartText,
     RepoEstimate,
     RepoFiles,
     RepoSummaries,
@@ -24,6 +25,7 @@ from agent_skills_mcp.atlas.service import (
     SummariesRecorded,
     TrackedRead,
     Untracked,
+    WholeText,
 )
 from agent_skills_mcp.atlas.tracking import FileCount, TrackedItem
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
@@ -164,21 +166,34 @@ def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
     ]
 
 
-def describe_head(head: FileHead) -> list[str]:
-    match head.lines:
+def describe_text(found: FileText) -> list[str]:
+    match found.content:
         case None:
-            return [f"== {head.path}: missing, outside the repo or not text"]
-        case lines:
-            return [f"== {head.path}", *lines]
+            return [f"== {found.path}: missing, outside the repo or not text"]
+        case WholeText(text=text):
+            return [f"== {found.path}", *text.splitlines()]
+        case PartText(text=text, lines=lines, total_lines=total):
+            return [
+                f"== {found.path}: lines 1 to {lines} of {total}; the whole file is larger than one batch",
+                *text.splitlines(),
+            ]
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def describe_summaries(found: RepoSummaries) -> list[str]:
     """Stored summaries that match their file, then the files to summarize and the files that are not text."""
     return [
-        f"{len(found.summarized)} files with a summary, {len(found.unsummarized)} to summarize, "
+        f"{len(found.summarized)} files with a summary, {sum(len(batch.files) for batch in found.unsummarized)} "
+        f"to summarize in {len(found.unsummarized)} batches, "
         f"{len(found.not_text)} not text.",
         *(f"{path}: {summary}" for path, summary in found.summarized),
-        *(("to summarize:", *found.unsummarized) if found.unsummarized else ()),
+        *(("to summarize:",) if found.unsummarized else ()),
+        *(
+            line
+            for number, batch in enumerate(found.unsummarized, start=1)
+            for line in (f"batch {number}, about {batch.tokens} tokens:", *batch.files)
+        ),
         *((f"not text: {', '.join(found.not_text)}",) if found.not_text else ()),
         *(
             (
@@ -289,18 +304,24 @@ def atlas_repo_files(
             assert_never(unreachable)
 
 
+type BatchTokens = Annotated[
+    PositiveInt,
+    Field(description="The most estimated tokens of file text in one summary batch, as the skill gives it."),
+]
+
+
 @plain_tool
-def atlas_file_heads(
+def atlas_file_texts(
     project: ProjectId,
     key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
-    files: Annotated[list[RepoFile], Field(min_length=1, description="The files, as atlas_repo_files lists them.")],
-    lines: Annotated[PositiveInt, Field(description="The most lines of each file.")] = 40,
+    files: Annotated[list[RepoFile], Field(min_length=1, description="The files of one batch of atlas_file_summaries.")],
+    batch_tokens: BatchTokens,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    The first lines of files of a tracked repository, each after a line `== <path>`, to summarize what each file
-    does. Writes nothing.
+    The whole text of files of a tracked repository, each after a line `== <path>`, to summarize what each file
+    does. A file larger than one batch gives only its first lines, and its `==` line says so. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -309,11 +330,11 @@ def atlas_file_heads(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    match service.file_heads(key, files, lines):
+    match service.file_texts(key, files, batch_tokens):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case list() as heads:
-            return ToolResult(content="\n".join(line for head in heads for line in describe_head(head)))
+        case list() as texts:
+            return ToolResult(content="\n".join(line for found in texts for line in describe_text(found)))
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -325,13 +346,16 @@ def atlas_file_summaries(
     folder: Annotated[
         RepoFile | None, Field(description="A folder relative to the directory. Leave out for the whole repo.")
     ] = None,
+    *,
+    batch_tokens: BatchTokens,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     The stored summaries of the files of a tracked repository, from this or an earlier session, each as
-    `<path>: <summary>`. Then, after `to summarize:`, the files without a summary or changed since it was written:
-    summarize only those. Writes nothing.
+    `<path>: <summary>`. Then, after `to summarize:`, the files without a summary or changed since it was written,
+    packed into batches of at most `batch_tokens` estimated tokens: summarize only those, one summarizer for each
+    batch. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -341,7 +365,7 @@ def atlas_file_summaries(
         case _ as unreachable:
             assert_never(unreachable)
     below = None if folder is None else PurePosixPath(folder)
-    match service.file_summaries(key, below):
+    match service.file_summaries(key, below, batch_tokens):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case RepoSummaries() as found:
@@ -356,13 +380,13 @@ def atlas_record_summaries(
     key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
     summaries: Annotated[
         dict[RepoFile, Annotated[str, Field(min_length=1)]],
-        Field(min_length=1, description="Each file's path, as atlas_file_heads gave it, and its one-line summary."),
+        Field(min_length=1, description="Each file's path, as atlas_file_texts gave it, and its summary."),
     ],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Store a one-line summary of each file, so that a later session reuses it until the file changes. A file that
+    Store a summary of each file, so that a later session reuses it until the file changes. A file that
     is missing or not text is not stored.
     """
     match opened_service(project, writer, settings.atlas):
@@ -579,7 +603,7 @@ def atlas_concept_candidates(
 ATLAS_TRACK_TOOLS: list[Tool] = [
     atlas_track_repo,
     atlas_repo_files,
-    atlas_file_heads,
+    atlas_file_texts,
     atlas_file_summaries,
     atlas_record_summaries,
     atlas_track_source,
