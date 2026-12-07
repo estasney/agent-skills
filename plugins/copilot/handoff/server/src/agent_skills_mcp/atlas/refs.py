@@ -84,8 +84,8 @@ def key_pattern(*ref_types: type[KeyedRef]) -> str:
 
 
 def key_schema(description: str, *ref_types: type[KeyedRef]) -> dict[str, str]:
-    """One string schema."""
-    return {"type": "string", "pattern": key_pattern(*ref_types), "description": description}
+    """One string schema. The server parses each key, so the schema names the form and leaves out the pattern."""
+    return {"type": "string", "description": description}
 
 
 def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler) -> object:

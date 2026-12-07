@@ -766,20 +766,14 @@ def atlas_claim_task(
 def atlas_submit_findings(
     project: ProjectId,
     task_id: SubmittedTaskId,
-    findings: Annotated[
-        list[Finding],
-        Field(description="One finding per statement that the unit shows. An empty list is valid."),
-    ],
+    findings: list[Finding],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Submit findings for a claimed task. Write each thing as its key, as the tools print it; in a name, write '%'
-    as %25 and '/' as %2F. Each finding without a problem is accepted at once. Returns the count of accepted
-    claims, or the count of accepted findings and the problems of the refused ones: submit only those again,
-    corrected. For a review task, once no finding is left to correct, the claims that the findings did not
-    reproduce, which then need judgments, and your new claims with their ids.
+    Submit findings for a claimed task. Returns the accepted count and the problems of refused findings. For a
+    review task with none refused, also the claims to judge and the ids of your new claims.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
