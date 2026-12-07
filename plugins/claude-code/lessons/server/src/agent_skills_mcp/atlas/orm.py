@@ -473,9 +473,36 @@ class Tracked(Base):
 
 class Connection(Base):
     __tablename__ = "connection"
-    __table_args__ = ({"comment": "An identifier that code uses for a connection, and the system it reaches."},)
+    __table_args__ = (
+        {
+            "comment": "An identifier that the code of every repo of the project uses for a connection, and the "
+            "system it reaches."
+        },
+    )
 
     project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    identifier: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="As the code spells it: a variable, a setting, a profile or any other name."
+    )
+    system: Mapped[str] = mapped_column(Text, comment="system:<name>.")
+    scope: Mapped[str | None] = mapped_column(
+        Text, comment="The first names of the paths of the datasets it reaches, joined by '/'. Null: not known."
+    )
+    note: Mapped[str | None] = mapped_column(Text, comment="How it was resolved: a file and line, or the user's words.")
+    written: Mapped[str] = mapped_column(Text)
+
+
+class CodebaseConnection(Base):
+    __tablename__ = "codebase_connection"
+    __table_args__ = (
+        {
+            "comment": "An identifier that the code of one repo uses for a connection, and the system it reaches. "
+            "In that repo it replaces the connection of the same identifier."
+        },
+    )
+
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    codebase: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name>.")
     identifier: Mapped[str] = mapped_column(
         Text, primary_key=True, comment="As the code spells it: a variable, a setting, a profile or any other name."
     )

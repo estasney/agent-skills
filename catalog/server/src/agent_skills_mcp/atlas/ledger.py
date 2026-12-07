@@ -778,11 +778,11 @@ class LedgerTransaction:
         self.connection.execute(supersede_done_reviews(listed))
         return len(spans), sum(last - first + 1 for first, last in spans)
 
-    def reopen_naming(self, identifiers: Sequence[str]) -> tuple[int, int]:
+    def reopen_naming(self, changed: Mapping[str, Sequence[str]]) -> tuple[int, int]:
         """
         Extract again the done units, on the latest revisions of their documents, whose lines name one of the
-        identifiers. Each waits in its own batch, and the done reviews of its document can be planned again.
-        Returns the counts of reopened extract tasks and of their lines.
+        identifiers given for the folder that holds the document. Each waits in its own batch, and the done reviews
+        of its document can be planned again. Returns the counts of reopened extract tasks and of their lines.
         """
         done = self.connection.execute(
             select(orm.Task.id, orm.Task.document, orm.Task.first_line, orm.Task.last_line, orm.Document.text)
@@ -795,7 +795,12 @@ class LedgerTransaction:
         naming = [
             (task, document, last - first + 1)
             for task, document, first, last, text in done
-            if any(names_identifier(numbered_lines(text)[first - 1 : last], identifier) for identifier in identifiers)
+            if any(
+                names_identifier(numbered_lines(text)[first - 1 : last], identifier)
+                for folder, identifiers in changed.items()
+                if document.startswith(f"{folder}/")
+                for identifier in identifiers
+            )
         ]
         if naming:
             self.connection.execute(reopen_extracts([task for task, _, _ in naming]))

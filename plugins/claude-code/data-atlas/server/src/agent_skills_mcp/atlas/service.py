@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import accumulate
 from math import ceil
@@ -119,6 +119,7 @@ from agent_skills_mcp.atlas.tracking import (
     StoredSummary,
     TrackedItem,
     compile_pattern,
+    connections_in,
     count_field_words,
     delete_connections,
     delete_summaries,
@@ -548,6 +549,15 @@ def reach_of(mapped: MappedConnection | None) -> tuple[str, str | None] | None:
     return None if mapped is None else (mapped.system, mapped.scope)
 
 
+def changed_reach(before: Mapping[str, MappedConnection], after: Mapping[str, MappedConnection]) -> list[str]:
+    """The identifiers that reach another system or scope than before, or that were added or forgotten."""
+    return sorted(
+        identifier
+        for identifier in before.keys() | after.keys()
+        if reach_of(before.get(identifier)) != reach_of(after.get(identifier))
+    )
+
+
 def withdrawn_folders(connection: Connection) -> list[str]:
     """Document folders of the keys that no project tracks any more. Their documents wait for no plan."""
     return [folder for key in sorted(read_withdrawn_keys(connection)) for folder in list_document_folders(key)]
@@ -699,25 +709,39 @@ class AtlasService:
         return system
 
     def map_connections(
-        self, mapped: Sequence[MappedConnection], forget: Sequence[str], now: AwareDatetime
+        self, codebase: str | None, mapped: Sequence[MappedConnection], forget: Sequence[str], now: AwareDatetime
     ) -> ConnectionMap | Refused:
-        """Add or replace connections by identifier, and forget some. A system must be declared first."""
+        """
+        Add or replace the connections of one repo by identifier, and forget some. None: of every repo of the
+        project. A system must be declared first, and the repo tracked.
+        """
         with self.writer.begin() as connection:
             declared = declared_keys(connection)
-            unknown = sorted({item.system for item in mapped if item.system not in declared})
-            if unknown:
-                return Refused(tuple(f"{key} is not declared: track the source first" for key in unknown))
-            before = {item.identifier: item for item in read_connections(connection, self.project)}
-            forgotten = delete_connections(connection, self.project, forget) if forget else 0
-            write_connections(connection, self.project, mapped, now)
-            after = {item.identifier: item for item in read_connections(connection, self.project)}
-            changed = sorted(
-                identifier
-                for identifier in before.keys() | after.keys()
-                if reach_of(before.get(identifier)) != reach_of(after.get(identifier))
+            repos = [item.key for item in read_tracked(connection, self.project) if item.key.startswith("codebase:")]
+            problems = (
+                *(
+                    (f"{codebase} is not tracked in this project: track the repo first",)
+                    if codebase is not None and codebase not in repos
+                    else ()
+                ),
+                *(
+                    f"{key} is not declared: track the source first"
+                    for key in sorted({item.system for item in mapped if item.system not in declared})
+                ),
             )
+            if problems:
+                return Refused(problems)
+            before = read_connections(connection, self.project)
+            forgotten = delete_connections(connection, self.project, codebase, forget) if forget else 0
+            write_connections(connection, self.project, [replace(item, codebase=codebase) for item in mapped], now)
+            after = read_connections(connection, self.project)
+            changed = {
+                repo: identifiers
+                for repo in repos
+                if (identifiers := changed_reach(connections_in(before, repo), connections_in(after, repo)))
+            }
             units, lines = self.ledger.transaction(connection).reopen_naming(changed) if changed else (0, 0)
-            return ConnectionMap(connections=tuple(after.values()), forgotten=forgotten, units=units, lines=lines)
+            return ConnectionMap(connections=tuple(after), forgotten=forgotten, units=units, lines=lines)
 
     def list_connections(self) -> list[MappedConnection]:
         with self.writer.begin() as connection:
@@ -1249,8 +1273,10 @@ class AtlasService:
             # A rendering lists every concept.
             kinds = ("system:", "codebase:", "concept:") if rendering else ("system:", "codebase:")
             general = [key for key in sorted(declared_keys(connection)) if key.startswith(kinds) and key not in listed]
-            connections = tuple(read_connections(connection, self.project))
-            scopes = tuple((item.key, item.scopes) for item in read_tracked(connection, self.project) if item.scopes)
+            tracked = read_tracked(connection, self.project)
+            repo = next((item.key for item in tracked if claimed.unit.document.startswith(f"{item.key}/")), None)
+            connections = tuple(connections_in(read_connections(connection, self.project), repo).values())
+            scopes = tuple((item.key, item.scopes) for item in tracked if item.scopes)
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),
