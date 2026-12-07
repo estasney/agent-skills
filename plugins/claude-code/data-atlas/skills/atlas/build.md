@@ -17,13 +17,15 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
 1. Call `atlas_tracked` and `atlas_progress` to see what the atlas tracks and holds. Nothing tracked: tell the user to add a repo or a source first. No concept declared: settle the concepts and the setup first (Concepts in `SKILL.md`), unless the user says to go on without them.
 2. Call `atlas_read_tracked`. It reads the files of each tracked repo and imports the rows file of each tracked source that has one. A line that says a rows file is missing: tell the user, and go on. A line that says the files of a repo are not chosen: choose them as Files in `SKILL.md` says, then call `atlas_read_tracked` again with that repo's key in `keys`.
 3. Finish step 2 for every tracked repo and source before you plan or extract. Material that is not read is not in the plan, and the extract misses it. `atlas_map` and `atlas_plan` refuse while a tracked thing has sources that are not read, and name each one with its step: do that step, then plan again. Never start a worker before the plan is accepted.
-4. Plan. See Planning.
-5. Extract. Run the workers with task kind `extract` (see Subagents) until `atlas_progress` lists no open extract batch. Then, for each batch that `atlas_progress` lists under `retry extract batch`, run one verifier with task kind `extract`. The verifier retries each failed extract task of the batch once.
-6. Review. Call `atlas_plan_reviews`. A review task keeps the batch of its extract task. Run verifiers with task kind `review` until no review batch is open.
-7. Give fields a meaning. Skip this step when `atlas_tracked` lists no concept.
+4. Map the connections (Connections in `SKILL.md`), unless `atlas_tracked` lists a connection for each tracked source that the repos use and nothing was added since. Every task gets the map, so do this before a worker starts.
+5. Plan. See Planning.
+6. Extract. Run the workers with task kind `extract` (see Subagents) until `atlas_progress` lists no open extract batch. Then, for each batch that `atlas_progress` lists under `retry extract batch`, run one verifier with task kind `extract`. The verifier retries each failed extract task of the batch once.
+7. Review. Call `atlas_plan_reviews`. A review task keeps the batch of its extract task. Run verifiers with task kind `review` until no review batch is open.
+8. Give fields a meaning. Skip this step when `atlas_tracked` lists no concept.
    1. Call `atlas_add_datasets` for each tracked system.
-   2. Repeat steps 4 to 6.
-8. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims.
+   2. Repeat steps 5 to 7.
+9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims.
+10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Resolve them as in Connections, steps 2 to 5.
 
 A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
 
@@ -46,7 +48,7 @@ Start a subagent with the Agent tool. The extractor is `data-atlas:atlas-extract
 2. A worker pulls the tasks of its batch until none is left. The build does not depend on how many run at once: start as many as the harness allows, one is enough. Each time a worker finishes, call `atlas_progress` and start a worker for the next open batch that no worker holds. Stop when no batch of the kind is open.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. Claimed or judging tasks left after every worker finished were abandoned. Tell the user. Start a worker for that batch after the `lease` time.
-5. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 5). A task that fails again, or a failed review task, stays failed: report it, and do not retry it.
+5. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 6). A task that fails again, or a failed review task, stays failed: report it, and do not retry it.
 
 ## Decisions
 

@@ -438,13 +438,35 @@ class Tracked(Base):
     owner: Mapped[str | None] = mapped_column(
         Text, comment="Who is responsible for it: a person, a team or any text. Null when not given."
     )
+    scopes: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True),
+        comment="The parts of a system in use, each the first names of its dataset paths joined by '/'. Null: all.",
+    )
     added: Mapped[str] = mapped_column(Text)
     untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
 
 
+class Connection(Base):
+    __tablename__ = "connection"
+    __table_args__ = ({"comment": "An identifier that code uses for a connection, and the system it reaches."},)
+
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    identifier: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="As the code spells it: a variable, a setting, a profile or any other name."
+    )
+    system: Mapped[str] = mapped_column(Text, comment="system:<name>.")
+    scope: Mapped[str | None] = mapped_column(
+        Text, comment="The first names of the paths of the datasets it reaches, joined by '/'. Null: not known."
+    )
+    note: Mapped[str | None] = mapped_column(Text, comment="How it was resolved: a file and line, or the user's words.")
+    written: Mapped[str] = mapped_column(Text)
+
+
 class FileSummary(Base):
     __tablename__ = "file_summary"
-    __table_args__ = ({"comment": "A small model's one-line summary of a file of a tracked repo, kept across sessions."},)
+    __table_args__ = (
+        {"comment": "A small model's one-line summary of a file of a tracked repo, kept across sessions."},
+    )
 
     key: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name>.")
     path: Mapped[str] = mapped_column(Text, primary_key=True, comment="Relative to the root of the codebase.")

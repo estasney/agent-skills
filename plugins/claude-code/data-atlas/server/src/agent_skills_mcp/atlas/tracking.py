@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import BareName, parse_bare_name
 from agent_skills_mcp.atlas.queries.writes import utc_text
+from agent_skills_mcp.atlas.refs import escaped_name
 from agent_skills_mcp.models.base import parse_slug
 
 
@@ -24,6 +25,26 @@ class TrackedItem:
     catalog_path: Path | None
     patterns: tuple[str, ...] | None
     owner: str | None
+    scopes: tuple[str, ...] = ()
+    """The parts of a system in use, each the first names of its dataset paths joined by `/`. Empty: all of it."""
+
+
+@dataclass(frozen=True)
+class MappedConnection:
+    """An identifier that code uses for a connection, and what it reaches."""
+
+    identifier: str
+    system: str
+    """system:<name>."""
+    scope: str | None
+    """The first names of the paths of the datasets it reaches, joined by `/`. None: not known."""
+    note: str | None
+
+    @property
+    def reaches(self) -> str:
+        """The start of the key of each dataset it reaches."""
+        start = f"dataset:{self.system.removeprefix('system:')}/"
+        return start if self.scope is None else f"{start}{self.scope}/"
 
 
 @dataclass(frozen=True)
@@ -193,6 +214,11 @@ def split_name_words(name: str) -> list[str]:
     return [word for word in re.split(r"[^a-z0-9]+", spaced.casefold()) if len(word) > 1 and not word.isdigit()]
 
 
+def join_names(names: Sequence[str]) -> str:
+    """The names as they stand at the start of a dataset key's path."""
+    return "/".join(escaped_name(name) for name in names)
+
+
 def parse_owner(text: str | None) -> str | None:
     """Stripped; empty is none."""
     return (text or "").strip() or None
@@ -207,10 +233,11 @@ def track(
     patterns: Sequence[str] | None,
     owner: str | None,
     now: AwareDatetime,
+    scopes: Sequence[str] | None = None,
 ) -> None:
     """
-    Add or update. Any item keeps its earlier patterns, rows file and owner when none is given. An empty pattern
-    list clears the patterns.
+    Add or update. Any item keeps its earlier patterns, rows file, owner and scopes when none is given. An empty
+    pattern list clears the patterns, an empty scope list the scopes.
     """
     added = insert(orm.Tracked).values(
         project=project,
@@ -219,6 +246,7 @@ def track(
         catalog_path=None if catalog_path is None else str(catalog_path),
         patterns=None if patterns is None else list(patterns),
         owner=owner,
+        scopes=None if scopes is None else list(scopes),
         added=utc_text(now),
         untracked=None,
     )
@@ -230,6 +258,7 @@ def track(
                 "catalog_path": func.coalesce(added.excluded.catalog_path, orm.Tracked.catalog_path),
                 "patterns": func.coalesce(added.excluded.patterns, orm.Tracked.patterns),
                 "owner": func.coalesce(added.excluded.owner, orm.Tracked.owner),
+                "scopes": func.coalesce(added.excluded.scopes, orm.Tracked.scopes),
                 "untracked": None,
             },
         )
@@ -238,7 +267,14 @@ def track(
 
 def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
     rows = connection.execute(
-        select(orm.Tracked.key, orm.Tracked.root, orm.Tracked.catalog_path, orm.Tracked.patterns, orm.Tracked.owner)
+        select(
+            orm.Tracked.key,
+            orm.Tracked.root,
+            orm.Tracked.catalog_path,
+            orm.Tracked.patterns,
+            orm.Tracked.owner,
+            orm.Tracked.scopes,
+        )
         .where(orm.Tracked.project == project, orm.Tracked.untracked.is_(None))
         .order_by(orm.Tracked.key)
     )
@@ -249,9 +285,55 @@ def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
             catalog_path=None if catalog_path is None else Path(catalog_path),
             patterns=tuple(patterns or ()) or None,
             owner=owner,
+            scopes=tuple(scopes or ()),
         )
-        for key, root, catalog_path, patterns, owner in rows
+        for key, root, catalog_path, patterns, owner, scopes in rows
     ]
+
+
+def write_connections(
+    connection: Connection, project: str, mapped: Sequence[MappedConnection], now: AwareDatetime
+) -> None:
+    """Add, or replace by identifier."""
+    for item in mapped:
+        added = insert(orm.Connection).values(
+            project=project,
+            identifier=item.identifier,
+            system=item.system,
+            scope=item.scope,
+            note=item.note,
+            written=utc_text(now),
+        )
+        connection.execute(
+            added.on_conflict_do_update(
+                index_elements=[orm.Connection.project, orm.Connection.identifier],
+                set_={
+                    "system": added.excluded.system,
+                    "scope": added.excluded.scope,
+                    "note": added.excluded.note,
+                    "written": added.excluded.written,
+                },
+            )
+        )
+
+
+def read_connections(connection: Connection, project: str) -> list[MappedConnection]:
+    rows = connection.execute(
+        select(orm.Connection.identifier, orm.Connection.system, orm.Connection.scope, orm.Connection.note)
+        .where(orm.Connection.project == project)
+        .order_by(orm.Connection.identifier)
+    )
+    return [
+        MappedConnection(identifier=identifier, system=system, scope=scope, note=note)
+        for identifier, system, scope, note in rows
+    ]
+
+
+def delete_connections(connection: Connection, project: str, identifiers: Sequence[str]) -> int:
+    done = connection.execute(
+        delete(orm.Connection).where(orm.Connection.project == project, orm.Connection.identifier.in_(identifiers))
+    )
+    return done.rowcount
 
 
 def untrack(connection: Connection, project: str, key: str, now: AwareDatetime) -> bool:

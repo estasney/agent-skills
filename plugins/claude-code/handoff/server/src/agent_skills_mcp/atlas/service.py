@@ -112,26 +112,31 @@ from agent_skills_mcp.atlas.submission import (
 )
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
+    MappedConnection,
     RepoListing,
     StoredSummary,
     TrackedItem,
     compile_pattern,
     count_field_words,
+    delete_connections,
     delete_summaries,
     digest_of,
     is_glossary_like,
+    join_names,
     list_document_folders,
     list_files_below,
     list_glossary_documents,
     name_directory,
     parse_owner,
     read_concepts,
+    read_connections,
     read_summaries,
     read_tracked,
     read_withdrawn_keys,
     track,
     untrack,
     walk_files,
+    write_connections,
     write_summaries,
 )
 from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision
@@ -195,6 +200,17 @@ class Assignment:
     declared: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
+    connections: tuple[MappedConnection, ...] = ()
+    scopes: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """Each tracked system that has scopes, with them."""
+
+
+@dataclass(frozen=True)
+class ConnectionMap:
+    """The connections of a project after a change."""
+
+    connections: tuple[MappedConnection, ...]
+    forgotten: int
 
 
 @dataclass(frozen=True)
@@ -638,9 +654,14 @@ class AtlasService:
         return codebase
 
     def track_source(
-        self, name: str, catalog_path: Path | None, owner: str | None, now: AwareDatetime
+        self,
+        name: str,
+        catalog_path: Path | None,
+        owner: str | None,
+        now: AwareDatetime,
+        scopes: Sequence[Sequence[str]] | None = None,
     ) -> SystemRef | Refused:
-        """Declare and track a system. Reads no file."""
+        """Declare and track a system. Each scope is the first names of the dataset paths in use. Reads no file."""
         try:
             system = SystemRef(kind="system", system=parse_bare_name(parse_slug(name)))
         except ValueError:
@@ -653,10 +674,28 @@ class AtlasService:
                 case Refused() as refused:
                     return refused
                 case Accepted():
-                    track(connection, self.project, key, None, catalog_path, None, parse_owner(owner), now)
+                    joined = None if scopes is None else sorted({join_names(names) for names in scopes if names})
+                    track(connection, self.project, key, None, catalog_path, None, parse_owner(owner), now, joined)
                 case _ as unreachable:
                     assert_never(unreachable)
         return system
+
+    def map_connections(
+        self, mapped: Sequence[MappedConnection], forget: Sequence[str], now: AwareDatetime
+    ) -> ConnectionMap | Refused:
+        """Add or replace connections by identifier, and forget some. A system must be declared first."""
+        with self.writer.begin() as connection:
+            declared = declared_keys(connection)
+            unknown = sorted({item.system for item in mapped if item.system not in declared})
+            if unknown:
+                return Refused(tuple(f"{key} is not declared: track the source first" for key in unknown))
+            forgotten = delete_connections(connection, self.project, forget) if forget else 0
+            write_connections(connection, self.project, mapped, now)
+            return ConnectionMap(connections=tuple(read_connections(connection, self.project)), forgotten=forgotten)
+
+    def list_connections(self) -> list[MappedConnection]:
+        with self.writer.begin() as connection:
+            return read_connections(connection, self.project)
 
     def untrack(self, key: str, now: AwareDatetime) -> Untracked | Refused:
         """Once no project tracks it, delete the open and failed tasks of its documents."""
@@ -1132,9 +1171,7 @@ class AtlasService:
             removed = remove_extracted_claims(connection, self.project)
             summaries = delete_summaries(connection, [item.key for item in tracked if item.key.startswith("codebase:")])
         self.ended = True
-        return BuildReset(
-            tasks=deleted_tasks, claims=removed.claims, verdicts=removed.verdicts, summaries=summaries
-        )
+        return BuildReset(tasks=deleted_tasks, claims=removed.claims, verdicts=removed.verdicts, summaries=summaries)
 
     def build_running(self) -> bool:
         """A task is open."""
@@ -1176,11 +1213,15 @@ class AtlasService:
             # A rendering lists every concept.
             kinds = ("system:", "codebase:", "concept:") if rendering else ("system:", "codebase:")
             general = [key for key in sorted(declared_keys(connection)) if key.startswith(kinds) and key not in listed]
+            connections = tuple(read_connections(connection, self.project))
+            scopes = tuple((item.key, item.scopes) for item in read_tracked(connection, self.project) if item.scopes)
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),
             datasets=datasets,
             left_out=len(in_unit) - len(first) + named.left_out + len(general[room:]),
+            connections=connections,
+            scopes=scopes,
         )
 
     def submit_findings(

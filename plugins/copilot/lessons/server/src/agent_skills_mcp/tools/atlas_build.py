@@ -165,6 +165,28 @@ def dataset_line(dataset: NamedDataset) -> str:
     return f"{dataset.key} fields {names}" if names else dataset.key
 
 
+def connection_lines(assignment: Assignment) -> list[str]:
+    """What each connection identifier in code reaches, and the parts of each system in use."""
+    return [
+        *(
+            (
+                "connections, each an identifier in code and the start of the key of each dataset it reaches:",
+                *(f"  {item.identifier} = {item.reaches}" for item in assignment.connections),
+            )
+            if assignment.connections
+            else ()
+        ),
+        *(
+            (
+                "scopes, the parts of each system in use:",
+                *(f"  {key}: {', '.join(scopes)}" for key, scopes in assignment.scopes),
+            )
+            if assignment.scopes
+            else ()
+        ),
+    ]
+
+
 def assignment_text(assignment: Assignment) -> str:
     task = assignment.task
     unit = task.unit
@@ -183,6 +205,7 @@ def assignment_text(assignment: Assignment) -> str:
                 )
             ),
             *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
+            *connection_lines(assignment),
         )
     )
 
@@ -546,7 +569,9 @@ async def atlas_concept_links(
             return refused(problems, settings.atlas.listed_problems)
         case LinkSearch() as search:
             meaning = all(each.available for each in found)
-            return ToolResult(content="\n".join(link_search_lines(search, settings.atlas.listed_matches, meaning=meaning)))
+            return ToolResult(
+                content="\n".join(link_search_lines(search, settings.atlas.listed_matches, meaning=meaning))
+            )
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -712,7 +737,9 @@ def atlas_claim_task(
     the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
     mention: a line of keys (the systems, codebases and the concepts that the unit names, or every concept for a
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the
-    rules in force for it. Or says that your batch is done.
+    rules in force for it. Then the mapped connections, each an identifier that code uses for a connection and the
+    start of the key of each dataset it reaches, and the parts of each system in use. Or says that your batch is
+    done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

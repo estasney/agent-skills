@@ -812,3 +812,143 @@ def test_summaries_of_an_untracked_key_are_refused(tmp_path: Path, call_tool: To
 
     assert "codebase:etl" in listed
     assert "codebase:etl" in stored
+
+
+def test_source_scopes_are_stored_kept_and_cleared(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a located project.
+    Act: track a source with two scopes of different depth, track it again without scopes, then with an empty list.
+    Assert: the scopes are listed, kept when not given, and cleared by an empty list.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    def source_line() -> str:
+        return call_tool("atlas_tracked", base).splitlines()[0]
+
+    tracked = call_tool("atlas_track_source", {**base, "name": "erp", "scopes": [["FIN", "AP"], ["HR"]]})
+    stored = source_line()
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+    kept = source_line()
+    call_tool("atlas_track_source", {**base, "name": "erp", "scopes": []})
+    cleared = source_line()
+
+    assert tracked == "Tracked system:erp, scopes FIN/AP, HR. Nothing was read."
+    assert stored == "system:erp tracked, scopes FIN/AP, HR"
+    assert kept == stored
+    assert cleared == "system:erp tracked"
+
+
+def test_connections_are_mapped_replaced_and_forgotten(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: two tracked sources.
+    Act: map two connections, replace one, list the tracked things, then forget one.
+    Assert: each result lists every mapped connection with the start of its dataset keys.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+    call_tool("atlas_track_source", {**base, "name": "lake"})
+
+    mapped = call_tool(
+        "atlas_map_connections",
+        {
+            **base,
+            "connections": [
+                {"identifier": "settings.erp_engine", "system": "system:erp", "note": "config.py line 4"},
+                {"identifier": "get_lake()", "system": "system:lake", "scope": ["RAW", "a/b"]},
+            ],
+        },
+    )
+    replaced = call_tool(
+        "atlas_map_connections",
+        {**base, "connections": [{"identifier": "settings.erp_engine", "system": "system:erp", "scope": ["FIN"]}]},
+    )
+    listed = call_tool("atlas_tracked", base)
+    forgotten = call_tool("atlas_map_connections", {**base, "forget": ["get_lake()"]})
+
+    assert mapped.splitlines() == [
+        "connection get_lake() = dataset:lake/RAW/a%2Fb/",
+        "connection settings.erp_engine = dataset:erp/ (config.py line 4)",
+    ]
+    assert replaced.splitlines() == [
+        "connection get_lake() = dataset:lake/RAW/a%2Fb/",
+        "connection settings.erp_engine = dataset:erp/FIN/",
+    ]
+    assert listed.splitlines()[2:4] == replaced.splitlines()
+    assert forgotten.splitlines() == ["Forgot 1 connections.", "connection settings.erp_engine = dataset:erp/FIN/"]
+
+
+def test_connection_to_an_undeclared_system_is_refused(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a project without a source.
+    Act: map a connection to a system that is not declared, then list the connections.
+    Assert: the call is refused and nothing is mapped.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    refused = refusal(
+        call_tool, "atlas_map_connections", {**base, "connections": [{"identifier": "db", "system": "system:erp"}]}
+    )
+    listed = call_tool("atlas_map_connections", base)
+
+    assert "system:erp is not declared: track the source first" in refused
+    assert listed == "No connection is mapped."
+
+
+def test_extract_task_lists_connections_and_takes_an_unknown_connection_gap(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a repo file that runs one statement on a mapped connection and one on a connection that is not mapped,
+    a source with a scope, and the map of the first connection.
+    Act: claim the extract task, and submit a gap with cause unknown_connection for the second statement.
+    Assert: the task lists the connection and the scopes after the unit, and the gap is accepted.
+    """
+    code = "def load():\n    erp.execute('select id from orders')\n    other.execute('select id from users')\n"
+    root = write_files(tmp_path / "etl", {"load.py": code})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["load.py"]})
+    call_tool("atlas_track_source", {**base, "name": "erp", "scopes": [["FIN"], ["HR"]]})
+    call_tool("atlas_map_connections", {**base, "connections": [{"identifier": "erp", "system": "system:erp"}]})
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    process = {"kind": "process", "home": "codebase:etl", "path": ["load.py", "load"]}
+    submitted = call_tool(
+        "atlas_submit_findings",
+        {
+            **base,
+            "task_id": int(claimed.removeprefix("task ").split(":", 1)[0]),
+            "findings": [
+                {
+                    "statement": {"kind": "process", "ref": process},
+                    "first_line": 1,
+                    "last_line": 1,
+                    "quote": "def load():",
+                },
+                {
+                    "statement": {
+                        "kind": "gap",
+                        "subject": process,
+                        "missing": "access",
+                        "cause": "unknown_connection",
+                    },
+                    "first_line": 3,
+                    "last_line": 3,
+                    "quote": "other.execute('select id from users')",
+                },
+            ],
+        },
+    )
+
+    assert claimed.splitlines()[-4:] == [
+        "connections, each an identifier in code and the start of the key of each dataset it reaches:",
+        "  erp = dataset:erp/",
+        "scopes, the parts of each system in use:",
+        "  system:erp: FIN, HR",
+    ]
+    assert "refused" not in submitted
+    with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
+        assert list(connection.scalars(select(orm.Gap.cause))) == ["unknown_connection"]
