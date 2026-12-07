@@ -1,6 +1,6 @@
 {
   "name": "data-atlas",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Collect cited knowledge about data from catalogs, code and notes into an atlas, and use it to answer questions and write queries.",
   "author": {
     "name": "estasney",
