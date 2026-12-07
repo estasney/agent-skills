@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas.base import ClaimId
-from agent_skills_mcp.atlas.claims import Agent, Passage
-from agent_skills_mcp.atlas.index import add_documents
+from agent_skills_mcp.atlas.claims import Agent, Passage, Reading, Script
+from agent_skills_mcp.atlas.index import add_documents, add_readings
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -25,9 +25,10 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     TaskState,
 )
+from agent_skills_mcp.atlas.projects import add_project
 from agent_skills_mcp.atlas.units import DocumentText, SourceUnit, document_revision
 from agent_skills_mcp.settings import AtlasSettings
-from tests.atlas_db import Atlases, Engines
+from tests.atlas_db import Atlases, Engines, build_test_project
 from tests.atlas_units import split_into_units
 
 
@@ -504,3 +505,116 @@ def test_failed_review_is_not_retried(database: Engines) -> None:
 
     assert not failed.retryable
     assert again is None
+
+
+def test_each_refusal_is_kept(database: Engines) -> None:
+    """
+    Arrange: an extract task that the extractor failed, then the verifier failed on its retry.
+    Act: read the task's refusals.
+    Assert: one record per refused submission, oldest first, with its worker, attempt and problems.
+    """
+    claimed = claimed_extract(database)
+    with transaction(database) as tasks:
+        failed_by_refusals(tasks, claimed)
+        retried = tasks.claim_next(TaskKind.extract, "jobs", verifier(), start())
+    if retried is None:
+        pytest.fail("the verifier got no retry")
+    with transaction(database) as tasks:
+        failed_by_refusals(tasks, retried)
+        refusals = tasks.refusals(claimed.id)
+
+    assert [(refusal.worker, refusal.attempt) for refusal in refusals] == [
+        (extractor(), 1),
+        (extractor(), 2),
+        (extractor(), 3),
+        (verifier(), 1),
+        (verifier(), 2),
+        (verifier(), 3),
+    ]
+    assert {refusal.problems for refusal in refusals} == {("findings.0: the quote is not in lines 3-3",)}
+    assert [refusal.lease for refusal in refusals[3:]] == [retried.lease] * 3
+
+
+def claimed_latest_extract(database: Engines) -> ClaimedTask:
+    """Read the script's two revisions, the changed one last, and claim an extract task on the changed one."""
+    changed = load_script().replace("insert", "merge")
+    readings = [
+        Reading(
+            document=script_document(),
+            revision=document_revision(text),
+            producer=Script(kind="script", name="add-sources"),
+            recorded=start() + timedelta(hours=hour),
+        )
+        for hour, text in enumerate((load_script(), changed))
+    ]
+    with database.writer.begin() as connection:
+        add_project(connection, build_test_project())
+        add_readings(connection, build_test_project().id, readings)
+    units = split_into_units(script_document(), changed, max_lines=7)
+    with transaction(database) as tasks:
+        tasks.plan_extracts(planned(units))
+        claimed = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
+    if claimed is None:
+        pytest.fail("no extract task to claim")
+    return claimed
+
+
+@pytest.mark.parametrize("selection", ["every", "chosen"])
+def test_requeue_reopens_failed_tasks_and_keeps_the_rest(database: Engines, selection: str) -> None:
+    """
+    Arrange: one extract task failed for good after its retry, and one done.
+    Act: requeue the failed tasks below the codebase's folder, every one or the failed task by its id.
+    Assert: only the failed task waits again, with fresh attempts and its retry; the extractor can claim it, the
+    done task stays done, and its refusals stay.
+    """
+    claimed = claimed_latest_extract(database)
+    with transaction(database) as tasks:
+        failed_by_refusals(tasks, claimed)
+        retried = tasks.claim_next(TaskKind.extract, "jobs", verifier(), start())
+    if retried is None:
+        pytest.fail("the verifier got no retry")
+    with transaction(database) as tasks:
+        failed_by_refusals(tasks, retried)
+        done = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
+        if done is None:
+            pytest.fail("no second extract task")
+        tasks.complete(done)
+    with transaction(database) as tasks:
+        match selection:
+            case "chosen":
+                count = tasks.requeue_failed(["codebase:dw"], [claimed.id])
+            case _:
+                count = tasks.requeue_failed(["codebase:dw"])
+        requeued = tasks.task(claimed.id)
+        still_done = tasks.task(done.id)
+        progress = tasks.progress()
+        again = tasks.claim_next(TaskKind.extract, "jobs", extractor(), start())
+        refusals = tasks.refusals(claimed.id)
+
+    assert count == 1
+    assert requeued == PendingTask(claimed.id, TaskKind.extract, claimed.unit)
+    assert still_done == DoneTask(done.id, TaskKind.extract, done.unit)
+    assert progress.failed == ()
+    assert again is not None
+    assert (again.id, again.attempts) == (claimed.id, 0)
+    assert len(refusals) == 6
+
+
+def test_requeue_skips_other_folders_ids_and_revisions(database: Engines) -> None:
+    """
+    Arrange: a failed extract task on the latest revision, and one on an older revision.
+    Act: requeue below another folder, then below its folder with an id that is not its own, then every one.
+    Assert: the first two requeue nothing; the last requeues only the task on the latest revision.
+    """
+    old = claimed_extract(database)
+    latest = claimed_latest_extract(database)
+    with transaction(database) as tasks:
+        failed_by_refusals(tasks, old)
+        failed_by_refusals(tasks, latest)
+        elsewhere = tasks.requeue_failed(["codebase:other"])
+        other_id = tasks.requeue_failed(["codebase:dw"], [TaskId(latest.id + 100)])
+        every = tasks.requeue_failed(["codebase:dw"])
+        kept = tasks.task(old.id)
+
+    assert (elsewhere, other_id, every) == (0, 0, 1)
+    assert isinstance(kept, FailedTask)

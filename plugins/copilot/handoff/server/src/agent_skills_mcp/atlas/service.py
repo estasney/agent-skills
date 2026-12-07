@@ -77,6 +77,7 @@ from agent_skills_mcp.atlas.ledger import (
     ReviewsPlanned,
     SupersededTask,
     Task,
+    TaskId,
     TaskKind,
     Unplanned,
 )
@@ -1173,6 +1174,16 @@ class AtlasService:
             summaries = delete_summaries(connection, [item.key for item in tracked if item.key.startswith("codebase:")])
         self.ended = True
         return BuildReset(tasks=deleted_tasks, claims=removed.claims, verdicts=removed.verdicts, summaries=summaries)
+
+    def requeue_failed(self, task_ids: Sequence[TaskId] = ()) -> int:
+        """
+        Failed tasks on what this project tracks wait again, with fresh attempts and their retry. Keeps every claim,
+        done task and refusal record. `task_ids`: only these; empty means every failed task. Returns the count.
+        """
+        with self.writer.begin() as connection:
+            tracked = read_tracked(connection, self.project)
+            folders = [folder for item in tracked for folder in list_document_folders(item.key)]
+            return self.ledger.transaction(connection).requeue_failed(folders, task_ids)
 
     def build_running(self) -> bool:
         """A task is open."""
