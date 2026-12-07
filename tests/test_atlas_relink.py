@@ -4,7 +4,13 @@ from pathlib import Path
 import pytest
 from fastmcp.exceptions import ToolError
 
-from agent_skills_mcp.atlas.relink import LinkCandidate, ProcessedDocument, find_link_candidates
+from agent_skills_mcp.atlas.relink import (
+    LinkCandidate,
+    LinkSearch,
+    ProcessedDocument,
+    find_link_candidates,
+    names_document,
+)
 from tests.atlas_db import locate_project, plan_all
 from tests.atlas_payloads import concept, system
 
@@ -29,7 +35,7 @@ def test_candidates_name_the_concept_or_match_by_meaning() -> None:
 
     found = find_link_candidates(documents, ["churn"], {"dataset:shop/crm/customer": ["deleted_at"]}, 3)
 
-    assert found == [
+    assert found.candidates == (
         LinkCandidate(
             "codebase:etl/churn.sql",
             "codebase:etl/churn.sql",
@@ -44,7 +50,59 @@ def test_candidates_name_the_concept_or_match_by_meaning() -> None:
             ("meaning match: deleted_at",),
             ((3, "field deleted_at"),),
         ),
+    )
+    assert (found.searched, found.texts, found.not_extracted) == (3, ("churn",), ())
+
+
+def test_named_documents_come_first_and_unknown_paths_are_reported() -> None:
+    """
+    Arrange: a file that names churn and a file in a folder the user named that does not name it.
+    Act: find the candidates for churn with the folder and a file that was never extracted.
+    Assert: the named file comes first, the other follows, and the unknown path is reported as not extracted.
+    """
+    documents = [
+        processed("codebase:etl/churn.sql", "-- churn rate\n"),
+        processed("codebase:etl/billing/end.sql", "update sub set ended_at = now()\n"),
     ]
+
+    found = find_link_candidates(documents, ["churn"], {}, 3, ["billing/", "etl/lost.py"])
+
+    assert found == LinkSearch(
+        candidates=(
+            LinkCandidate(
+                "codebase:etl/billing/end.sql", "codebase:etl/billing/end.sql", 1, ("named by the user",), ()
+            ),
+            LinkCandidate(
+                "codebase:etl/churn.sql", "codebase:etl/churn.sql", 1, ("names the concept",), ((1, "-- churn rate"),)
+            ),
+        ),
+        searched=2,
+        texts=("churn",),
+        not_extracted=("etl/lost.py",),
+    )
+
+
+@pytest.mark.parametrize(
+    ("named", "expected"),
+    [
+        ("etl/billing/end.sql", "names"),
+        ("billing/end.sql", "names"),
+        ("end.sql", "names"),
+        ("billing", "names"),
+        ("etl/", "names"),
+        ("codebase:etl/billing/end.sql", "names"),
+        ("nd.sql", "misses"),
+        ("bill", "misses"),
+        ("", "misses"),
+    ],
+)
+def test_names_document(named: str, expected: str) -> None:
+    """
+    Arrange: a document key and a path the user named.
+    Act: check whether the path names the document.
+    Assert: a whole path, its end, or a folder that holds it names it; part of a word does not.
+    """
+    assert names_document("codebase:etl/billing/end.sql", named) is (expected == "names")
 
 
 def test_relink_reopens_only_the_chosen_documents(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -110,6 +168,7 @@ def test_relink_reopens_only_the_chosen_documents(tmp_path: Path, call_tool: Too
         "  1: -- churn: customers who left",
     ]
     assert "load.sql" not in links
+    assert "Searched 2 extracted documents for: churn." in links.splitlines()
     assert relinked == (
         "Opened 1 extract units (2 lines) of 1 documents in batch concept:churn. "
         "Run extractors on batch concept:churn, then atlas_plan_reviews and verifiers."

@@ -35,3 +35,4 @@ A state that a person decided names the person. Name the person when you use the
 2. For each fact you use, give its state and its citation.
 3. A meaning match is a candidate. Answer only from claims.
 4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.
+5. The atlas holds nothing about a thing the user asks about: say where you looked, then offer to look again in the files ("Missed" in `SKILL.md`) and ask where it lives. The user says the atlas missed it: follow Missed.
