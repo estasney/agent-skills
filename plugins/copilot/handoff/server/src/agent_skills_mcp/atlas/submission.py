@@ -68,10 +68,8 @@ class Finding(AtlasRecord):
     statement: ExtractedStatement
     first_line: PositiveInt
     last_line: PositiveInt
-    quote: Text = Field(description="Text copied from the cited lines that shows the statement.")
-    connections: tuple[Text, ...] = Field(
-        default=(), description="Connection identifiers that decided the system, or that a gap could not resolve."
-    )
+    quote: Text
+    connections: tuple[Text, ...] = ()
 
     @model_validator(mode="after")
     def check_line_order(self) -> Self:

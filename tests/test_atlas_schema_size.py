@@ -49,7 +49,7 @@ def task_id_of(claimed: str) -> int:
 @pytest.mark.parametrize(
     ("name", "bound"),
     [
-        pytest.param("atlas_submit_findings", 12_200, id="findings"),
+        pytest.param("atlas_submit_findings", 8_033, id="findings"),
         pytest.param("atlas_declare", 7_200, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
@@ -62,6 +62,7 @@ def test_submission_tool_definition_stays_small(data_dir: Path, name: str, bound
     Act: list the tools and measure the definition of one submission tool, or of the query tool with its
     parameters.
     Assert: the definition stays within its bound, because each agent that uses the tool pays for it on each start.
+    The findings bound is the definition's size when its wording was last cut: growth must be argued, not absorbed.
     """
     tool = listed_tools(data_dir)[name]
 
@@ -72,13 +73,15 @@ def test_tool_schema_shows_each_reference_as_its_key(data_dir: Path) -> None:
     """
     Arrange: the MCP server over an in-memory client.
     Act: list the tools and read the input schemas of the submission tools.
-    Assert: a reference is a string with a pattern, and no schema holds a property of a reference object.
+    Assert: a reference is a string that names its key form, without a pattern, because the server parses each key,
+    and no schema holds a property of a reference object.
     """
     tools = listed_tools(data_dir)
 
     schemas = json.dumps([tools[name].input_schema for name in ("atlas_submit_findings", "atlas_declare")])
 
-    assert '"source": {"description": "A dataset or field key.", "pattern": "^(dataset:' in schemas
+    assert '"source": {"description": "A dataset or field key.", "type": "string"}' in schemas
+    assert '"pattern"' not in schemas
     assert not any(f'"{name}": {{' in schemas for name in ("home", "path", "system", "codebase", "field"))
 
 

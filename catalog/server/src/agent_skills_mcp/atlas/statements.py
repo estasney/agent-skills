@@ -62,14 +62,12 @@ type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 class Transformation(Enum):
     """
     identity: unchanged or renamed.
-    transformation: computed row by row.
-    aggregation: computed from many rows.
-    join: decides rows only.
-    group_by: decides rows only.
-    filter: decides rows only.
-    sort: decides order only.
-    window: decides rows or value only.
-    conditional: decides value only.
+    transformation: row by row.
+    aggregation: from many rows.
+    join, group_by, filter: rows only.
+    sort: order only.
+    window: rows or value only.
+    conditional: value only.
     """
 
     identity = "identity"
@@ -111,8 +109,8 @@ class Match(StrEnum):
 class ConceptRelationKind(StrEnum):
     """
     same_as: one concept under two names.
-    narrower_than: each subject instance is an other instance.
-    attribute_of: subject is a property of the other.
+    narrower_than: each subject is an instance of other.
+    attribute_of: a property of other.
     related_to: linked otherwise.
     """
 
@@ -150,7 +148,7 @@ class Cause(StrEnum):
     source_unavailable: source not available.
     decided_at_run_time: built at run time.
     not_parsed: source did not parse.
-    unknown_connection: the unit does not show which system the statement runs on.
+    unknown_connection: system not shown.
     """
 
     source_unavailable = "source_unavailable"
@@ -189,32 +187,25 @@ class NamespaceDeclaration(Declaration):
 
 
 class DatasetDeclaration(Declaration):
-    """The source defines or uses this dataset."""
 
     kind: Literal["dataset"]
     ref: DatasetRef = Field(
-        description="dataset:<system>/<name>/...: the names from the system down to the dataset, as the system spells them."
+        description="dataset:<system>/<name>/..."
     )
 
 
 class FieldDeclaration(Declaration):
-    """The source defines or uses this field."""
 
     kind: Literal["field"]
     ref: FieldRef
-    data_type: OptionalCopy = Field(default=None, description="The type as the system reports it.")
+    data_type: OptionalCopy = Field(default=None, description="As the system reports it.")
 
 
 class ProcessDeclaration(Declaration):
-    """The source defines or runs this process."""
 
     kind: Literal["process"]
     ref: ProcessRef = Field(
-        description=(
-            "In a database: process:system:<system>/<qualified name, split at dots>. In code: "
-            "process:codebase:<codebase>/<file path>/<qualified name of function or class>. A file that runs "
-            "as a whole: its path alone. A routine a file creates: in its database."
-        )
+        description="process:system:<system>/<name>/... or process:codebase:<codebase>/<path>/<name>/..."
     )
 
 
@@ -225,11 +216,10 @@ class ConceptDeclaration(Declaration):
 
 
 class RuleDeclaration(Declaration):
-    """The source states a condition that data must meet or that a reader must apply."""
 
     kind: Literal["rule"]
     ref: RuleRef
-    description: Text = Field(description="What the source says the rule is and why, copied from it.")
+    description: Text = Field(description="The rule and why, copied from the source.")
     expression: OptionalText = Field(default=None, description="The condition as a query would write it.")
 
 
@@ -242,7 +232,6 @@ class Name(AtlasRecord):
 
 
 class Description(AtlasRecord):
-    """What the source says the subject is."""
 
     kind: Literal["description"]
     subject: Ref
@@ -250,13 +239,13 @@ class Description(AtlasRecord):
 
 
 class Derivation(AtlasRecord):
-    """The target gets its data from the source. State one per source."""
+    """Target gets data from source. One per source."""
 
     kind: Literal["derivation"]
     target: DataRef
     source: DataRef
     transformation: Transformation
-    process: ProcessRef | SkipJsonSchema[None] = Field(default=None, description="The process that does it.")
+    process: ProcessRef | SkipJsonSchema[None] = Field(default=None)
     expression: OptionalCopy = Field(default=None, description="The text that computes the target.")
 
     @model_validator(mode="after")
@@ -267,7 +256,6 @@ class Derivation(AtlasRecord):
 
 
 class Access(AtlasRecord):
-    """A process reads or writes a dataset or a field."""
 
     kind: Literal["access"]
     process: ProcessRef
@@ -284,7 +272,7 @@ class Meaning(AtlasRecord):
     match: Match
     restriction: OptionalText = Field(
         default=None,
-        description="For a narrower match: the condition that selects the part, as a query would write it.",
+        description="For narrower: the condition that selects the part.",
     )
 
     @model_validator(mode="after")
@@ -295,7 +283,6 @@ class Meaning(AtlasRecord):
 
 
 class ConceptRelation(AtlasRecord):
-    """How one concept relates to another."""
 
     kind: Literal["concept_relation"]
     subject: ConceptRef
@@ -327,7 +314,6 @@ class Relationship(AtlasRecord):
 
 
 class RuleScope(AtlasRecord):
-    """Where a rule applies."""
 
     kind: Literal["rule_scope"]
     rule: RuleRef
@@ -335,7 +321,7 @@ class RuleScope(AtlasRecord):
     status: RuleStatus
     having_field: OptionalText = Field(
         default=None,
-        description="For a system scope: the rule applies only to datasets that have a field of this name.",
+        description="For a system scope: only datasets with a field of this name.",
     )
 
     @model_validator(mode="after")
@@ -352,12 +338,12 @@ class RuleScope(AtlasRecord):
 
 
 class Formula(AtlasRecord):
-    """A concept that is computed, such as a metric."""
+    """A computed concept, such as a metric."""
 
     kind: Literal["formula"]
     concept: ConceptRef
     expression: Text = Field(description="The computation as the source writes it.")
-    inputs: tuple[FieldRef, ...] = Field(min_length=1, description="The fields that the expression reads.")
+    inputs: tuple[FieldRef, ...] = Field(min_length=1, )
 
 
 class Gap(AtlasRecord):
