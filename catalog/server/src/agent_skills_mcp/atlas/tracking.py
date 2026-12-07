@@ -34,15 +34,6 @@ class FileCount:
     characters: int
 
 
-@dataclass(frozen=True)
-class SuffixLayout:
-    """Files of one suffix, and the folders that hold most of them."""
-
-    suffix: str
-    files: int
-    folders: tuple[tuple[str, int], ...]
-
-
 def list_excluded_directories() -> frozenset[str]:
     """Never read below these names. Dot directories too."""
     return frozenset(
@@ -100,21 +91,29 @@ def walk_files(root: Path) -> Iterator[PurePosixPath]:
         yield from (PurePosixPath((directory / name).relative_to(root).as_posix()) for name in sorted(files))
 
 
-def summarize_layout(root: Path, limit: int) -> list[SuffixLayout]:
-    """The most common suffixes below the root. A file without one counts under its name. Reads no file."""
-    paths = list(walk_files(root))
-    by_suffix = Counter(path.suffix or path.name for path in paths)
-    folders = Counter((path.suffix or path.name, str(PurePosixPath(*path.parent.parts[:2]))) for path in paths)
-    return [
-        SuffixLayout(
-            suffix=suffix,
-            files=files,
-            folders=tuple(
-                Counter({folder: count for (held, folder), count in folders.items() if held == suffix}).most_common(5)
-            ),
-        )
-        for suffix, files in by_suffix.most_common(limit)
-    ]
+@dataclass(frozen=True)
+class RepoListing:
+    """Files below a folder, and the folders below it that the walk did not enter."""
+
+    files: tuple[PurePosixPath, ...]
+    skipped: tuple[PurePosixPath, ...]
+
+
+def list_files_below(root: Path, folder: PurePosixPath | None) -> RepoListing:
+    """
+    Relative paths of the files below the root, or below one folder of it, and the excluded and dot folders that
+    were not entered. A named folder is entered even if excluded. Reads no file.
+    """
+    excluded = list_excluded_directories()
+    files: list[PurePosixPath] = []
+    skipped: list[PurePosixPath] = []
+    for directory, directories, names in (root if folder is None else root / folder).walk():
+        relative = PurePosixPath(directory.relative_to(root).as_posix())
+        directories.sort()
+        skipped.extend(relative / name for name in directories if name.startswith(".") or name in excluded)
+        directories[:] = [name for name in directories if not name.startswith(".") and name not in excluded]
+        files.extend(relative / name for name in sorted(names))
+    return RepoListing(tuple(files), tuple(skipped))
 
 
 def split_name_words(name: str) -> list[str]:

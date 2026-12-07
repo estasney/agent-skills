@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
@@ -14,6 +14,7 @@ from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     AtlasService,
     CatalogImported,
+    FileHead,
     MissingRowsFile,
     NoPatterns,
     RepoEstimate,
@@ -22,9 +23,9 @@ from agent_skills_mcp.atlas.service import (
     TrackedRead,
     Untracked,
 )
-from agent_skills_mcp.atlas.tracking import FileCount, SuffixLayout, TrackedItem
+from agent_skills_mcp.atlas.tracking import FileCount, TrackedItem
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
-from agent_skills_mcp.models.atlas import AbsolutePath, GlobPattern, ProjectId
+from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
@@ -33,9 +34,7 @@ type TrackedKeys = Annotated[
     list[str] | None,
     Field(description="Keys of tracked things, such as codebase:billing. Leave out for all of them."),
 ]
-type Suffixes = Annotated[
-    PositiveInt, Field(description="The most file suffixes that the layout lists, the most common first.")
-]
+type Listed = Annotated[PositiveInt, Field(description="The most file paths to list.")]
 type Owner = Annotated[
     str | None,
     Field(description="Who is responsible for it: a person, a team or any text. Leave out unless the user says it."),
@@ -53,7 +52,7 @@ def describe_size(count: FileCount) -> str:
 
 def describe_no_patterns(key: str) -> str:
     return (
-        f"{key}: its file patterns are not set, so nothing of it is read. Choose them from atlas_repo_files and "
+        f"{key}: its files are not chosen, so nothing of it is read. List them with atlas_repo_files and "
         "set them with atlas_track_repo."
     )
 
@@ -133,35 +132,42 @@ def describe_owner(item: TrackedItem) -> str:
 def describe_patterns(item: TrackedItem) -> str:
     match item:
         case TrackedItem(root=Path(), patterns=None):
-            return ", no file patterns set"
+            return ", no files chosen"
         case _:
             return ""
 
 
-def describe_layout(layout: Sequence[SuffixLayout]) -> list[str]:
-    """One line for each suffix: its file count and the folders that hold most of them."""
-    if not layout:
-        return ["No file below the directory."]
+def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
+    """The chosen files, the files of the repo, at most `limit` of them, and the folders the listing skipped."""
+    match found.item.patterns:
+        case None:
+            chosen = ["No files are chosen: nothing of this repo is read until they are."]
+        case tuple() as paths:
+            chosen = [f"chosen: {', '.join(paths)}"]
+    files = found.listing.files
+    unlisted = len(files) - limit
+    skipped = found.listing.skipped
     return [
-        "files by suffix, with the folders that hold most of them:",
+        *chosen,
+        *((f"{len(files)} files:", *(path.as_posix() for path in files[:limit])) if files else ("No file listed.",)),
+        *((f"{unlisted} more not listed: list one folder at a time.",) if unlisted > 0 else ()),
         *(
-            f"{suffix.suffix}: {suffix.files} files; "
-            + ", ".join(f"{folder} {count}" for folder, count in suffix.folders)
-            for suffix in layout
+            (
+                "Not listed, as test, vendored, generated, build or dot folders. List one with `folder`; its files "
+                f"can be chosen like any other: {', '.join(path.as_posix() for path in skipped)}",
+            )
+            if skipped
+            else ()
         ),
     ]
 
 
-def describe_repo_files(found: RepoFiles) -> list[str]:
-    match found.item.patterns:
+def describe_head(head: FileHead) -> list[str]:
+    match head.lines:
         case None:
-            patterns = [
-                "No file patterns are set: nothing of this repo is read until they are. Choose glob patterns that "
-                "fit this repo and set them with atlas_track_repo."
-            ]
-        case tuple() as chosen:
-            patterns = [f"patterns: {', '.join(chosen)}"]
-    return [*patterns, *describe_layout(found.layout)]
+            return [f"== {head.path}: missing, outside the repo or not text"]
+        case lines:
+            return [f"== {head.path}", *lines]
 
 
 def select_items(service: AtlasService, keys: list[str] | None, limit: int) -> list[TrackedItem] | ToolResult:
@@ -177,23 +183,23 @@ def atlas_track_repo(
     project: ProjectId,
     path: Annotated[AbsolutePath, Field(description="Absolute path of the repository's directory.")],
     name: Annotated[str | None, Field(description="The codebase name. Leave out to use the directory name.")] = None,
-    patterns: Annotated[
-        list[GlobPattern] | None,
+    files: Annotated[
+        list[RepoFile] | None,
         Field(
-            description="Glob patterns relative to the directory, chosen for this repo. Leave out to keep the "
-            "patterns it has."
+            description="The files to read, each named by its path relative to the directory. No wildcard. Leave "
+            "out to keep the files it has."
         ),
     ] = None,
     owner: Owner = None,
-    suffixes: Suffixes = 30,
+    listed: Listed = 500,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Track a repository: declare it as a codebase and record its directory and file patterns. Reads no file
-    content and starts no build. Again for a tracked repository: updates its directory, and its patterns and owner
-    when given. Without patterns, returns the layout of the repo to choose them from.
+    Track a repository: declare it as a codebase and record its directory and the files to read. Reads no file
+    content and starts no build. Again for a tracked repository: updates its directory, and its files and owner
+    when given. Without files, returns the file paths of the repo to choose them from.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -202,7 +208,7 @@ def atlas_track_repo(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_repo(path, name, patterns, owner, datetime.now(UTC))
+    result = service.track_repo(path, name, files, owner, datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):
@@ -212,17 +218,17 @@ def atlas_track_repo(
     match service.select_tracked([key_of(codebase)]):
         case [TrackedItem(patterns=tuple() as chosen)]:
             return ToolResult(
-                content=f"Tracked {key_of(codebase)} at {path} with {len(chosen)} patterns. Nothing was read."
+                content=f"Tracked {key_of(codebase)} at {path} with {len(chosen)} files. Nothing was read."
             )
         case _:
             pass
-    match service.summarize_repo(key_of(codebase), suffixes):
+    match service.list_repo_files(key_of(codebase), None):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case RepoFiles() as found:
             return ToolResult(
                 content="\n".join(
-                    (f"Tracked {key_of(codebase)} at {path}. Nothing was read.", *describe_repo_files(found))
+                    (f"Tracked {key_of(codebase)} at {path}. Nothing was read.", *describe_repo_files(found, listed))
                 )
             )
         case _ as unreachable:
@@ -233,13 +239,17 @@ def atlas_track_repo(
 def atlas_repo_files(
     project: ProjectId,
     key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
-    suffixes: Suffixes = 30,
+    folder: Annotated[
+        RepoFile | None, Field(description="A folder relative to the directory. Leave out for the whole repo.")
+    ] = None,
+    listed: Listed = 500,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    The layout of a tracked repository, to choose its file patterns: the most common file suffixes with their
-    counts and the folders that hold most of them, and its patterns if set. Reads no file content.
+    The file paths of a tracked repository, to choose the files to read, and its chosen files if set. Names the
+    test, vendored, generated, build and dot folders it does not enter; pass one as `folder` to list it. Reads no
+    file content.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -248,11 +258,41 @@ def atlas_repo_files(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    match service.summarize_repo(key, suffixes):
+    below = None if folder is None else PurePosixPath(folder)
+    match service.list_repo_files(key, below):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case RepoFiles() as found:
-            return ToolResult(content="\n".join((f"{key} {found.item.root}", *describe_repo_files(found))))
+            return ToolResult(content="\n".join((f"{key} {found.item.root}", *describe_repo_files(found, listed))))
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+@plain_tool
+def atlas_file_heads(
+    project: ProjectId,
+    key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
+    files: Annotated[list[RepoFile], Field(min_length=1, description="The files, as atlas_repo_files lists them.")],
+    lines: Annotated[PositiveInt, Field(description="The most lines of each file.")] = 40,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    The first lines of files of a tracked repository, each after a line `== <path>`, to summarize what each file
+    does. Writes nothing.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match service.file_heads(key, files, lines):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case list() as heads:
+            return ToolResult(content="\n".join(line for head in heads for line in describe_head(head)))
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -368,7 +408,7 @@ def atlas_estimate(
     """
     Estimate a build without a model: for each tracked repository, the new, changed and unchanged files against
     what the atlas holds, and the files, lines and rough tokens that the extract and review passes read. A
-    repository without file patterns is named and not read. Writes nothing.
+    repository without chosen files is named and not read. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -396,7 +436,7 @@ def atlas_read_tracked(
     """
     The first step of a build: read the files of each tracked repository, as atlas_add_sources does, and import
     the rows file of each tracked source that has one, as atlas_import_catalog does. Returns counts per item. A
-    repository without file patterns is named and not read.
+    repository without chosen files is named and not read.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -451,6 +491,7 @@ def atlas_concept_candidates(
 ATLAS_TRACK_TOOLS: list[Tool] = [
     atlas_track_repo,
     atlas_repo_files,
+    atlas_file_heads,
     atlas_track_source,
     atlas_tracked,
     atlas_untrack,

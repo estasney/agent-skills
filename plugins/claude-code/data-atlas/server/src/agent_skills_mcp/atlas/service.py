@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import assert_never
 
 from pydantic import AwareDatetime
@@ -103,19 +103,19 @@ from agent_skills_mcp.atlas.submission import (
 )
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
-    SuffixLayout,
+    RepoListing,
     TrackedItem,
     compile_pattern,
     count_field_words,
     is_glossary_like,
     list_document_folders,
+    list_files_below,
     list_glossary_documents,
     name_directory,
     parse_owner,
     read_concepts,
     read_tracked,
     read_withdrawn_keys,
-    summarize_layout,
     track,
     untrack,
     walk_files,
@@ -248,7 +248,7 @@ class TrackedList:
 
 @dataclass(frozen=True)
 class NoPatterns:
-    """A tracked repo whose file patterns are not set. Nothing of it is read."""
+    """A tracked repo whose files are not chosen. Nothing of it is read."""
 
 
 @dataclass(frozen=True)
@@ -260,7 +260,15 @@ class RepoEstimate:
 @dataclass(frozen=True)
 class RepoFiles:
     item: TrackedItem
-    layout: tuple[SuffixLayout, ...]
+    listing: RepoListing
+
+
+@dataclass(frozen=True)
+class FileHead:
+    """The first lines of a file. None: missing, outside the repo or not text."""
+
+    path: str
+    lines: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
@@ -292,9 +300,13 @@ def text_of_file(path: Path) -> str | None:
 
 
 def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Path]:
-    """Follows symlinks. `excluding`: none in an excluded directory."""
+    """Follows symlinks. A pattern without wildcard names one file. `excluding`: none in an excluded directory."""
     resolved_root = root.resolve()
     # Excluding walks the tree itself, so an excluded directory is never entered.
+    if not any(char in pattern for char in "*?"):
+        # One named file: read wherever it is, an excluded directory included.
+        found: Iterable[Path] = (root / pattern,)
+        return [path for path in found if path.is_file() and path.resolve().is_relative_to(resolved_root)]
     wanted = compile_pattern(pattern)
     found = (
         (root / relative for relative in walk_files(root) if wanted.fullmatch(relative.as_posix()))
@@ -585,18 +597,41 @@ class AtlasService:
             return Refused(tuple(f"{key} is not tracked" for key in unknown))
         return [item for item in tracked if item.key in keys]
 
-    def summarize_repo(self, key: str, limit: int) -> RepoFiles | Refused:
-        """The layout of a tracked repo. Reads no file content."""
+    def list_repo_files(self, key: str, folder: PurePosixPath | None) -> RepoFiles | Refused:
+        """The files of a tracked repo, and the excluded folders it skipped. Reads no file content."""
         match self.select_tracked([key]):
             case Refused() as refused:
                 return refused
             case [TrackedItem(root=Path() as root) as item]:
-                return RepoFiles(item, tuple(summarize_layout(root, limit)))
+                return RepoFiles(item, list_files_below(root, folder))
             case _:
                 return Refused((f"{key} is not a tracked repo",))
 
+    def file_heads(self, key: str, files: Sequence[str], lines: int) -> list[FileHead] | Refused:
+        """The first lines of files of a tracked repo. Writes nothing."""
+        match self.select_tracked([key]):
+            case Refused() as refused:
+                return refused
+            case [TrackedItem(root=Path() as root)]:
+                pass
+            case _:
+                return Refused((f"{key} is not a tracked repo",))
+        resolved_root = root.resolve()
+
+        def head(relative: str) -> FileHead:
+            path = root / relative
+            if not path.is_file() or not path.resolve().is_relative_to(resolved_root):
+                return FileHead(relative, None)
+            match text_of_file(path):
+                case None:
+                    return FileHead(relative, None)
+                case text:
+                    return FileHead(relative, tuple(text.splitlines()[:lines]))
+
+        return [head(relative) for relative in files]
+
     def estimate(self, items: Sequence[TrackedItem]) -> list[RepoEstimate]:
-        """Reads files, writes nothing. A repo without patterns is not read."""
+        """Reads files, writes nothing. A repo without chosen files is not read."""
         estimates: list[RepoEstimate] = []
         for item in items:
             match item:
