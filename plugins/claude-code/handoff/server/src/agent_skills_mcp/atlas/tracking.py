@@ -34,15 +34,6 @@ class FileCount:
     characters: int
 
 
-@dataclass(frozen=True)
-class SuffixLayout:
-    """Files of one suffix, and the folders that hold most of them."""
-
-    suffix: str
-    files: int
-    folders: tuple[tuple[str, int], ...]
-
-
 def list_excluded_directories() -> frozenset[str]:
     """Never read below these names. Dot directories too."""
     return frozenset(
@@ -100,21 +91,9 @@ def walk_files(root: Path) -> Iterator[PurePosixPath]:
         yield from (PurePosixPath((directory / name).relative_to(root).as_posix()) for name in sorted(files))
 
 
-def summarize_layout(root: Path, limit: int) -> list[SuffixLayout]:
-    """The most common suffixes below the root. A file without one counts under its name. Reads no file."""
-    paths = list(walk_files(root))
-    by_suffix = Counter(path.suffix or path.name for path in paths)
-    folders = Counter((path.suffix or path.name, str(PurePosixPath(*path.parent.parts[:2]))) for path in paths)
-    return [
-        SuffixLayout(
-            suffix=suffix,
-            files=files,
-            folders=tuple(
-                Counter({folder: count for (held, folder), count in folders.items() if held == suffix}).most_common(5)
-            ),
-        )
-        for suffix, files in by_suffix.most_common(limit)
-    ]
+def list_files_below(root: Path, folder: PurePosixPath | None) -> list[PurePosixPath]:
+    """Relative paths of the files below the root, or below one folder of it. Reads no file."""
+    return [path for path in walk_files(root) if folder is None or path.is_relative_to(folder)]
 
 
 def split_name_words(name: str) -> list[str]:

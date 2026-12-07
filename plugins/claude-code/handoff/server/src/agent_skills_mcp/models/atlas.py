@@ -20,13 +20,24 @@ def parse_absolute_path(path: Path) -> Path:
 def parse_pattern(pattern: str) -> str:
     parts = PurePosixPath(pattern).parts
     if not parts or PurePosixPath(pattern).is_absolute() or ".." in parts:
-        raise ValueError("must be a glob pattern relative to the root, without '..'")
+        raise ValueError("must be relative to the root, without '..'")
     return pattern
+
+
+def parse_repo_file(path: str) -> str:
+    if any(char in path for char in "*?"):
+        raise ValueError("must name one file: no wildcard")
+    return parse_pattern(path)
 
 
 AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]
 ProjectId = Annotated[str, Field(min_length=1, description="The project id that atlas_locate returned.")]
 GlobPattern = Annotated[str, AfterValidator(parse_pattern)]
+RepoFile = Annotated[
+    str,
+    AfterValidator(parse_repo_file),
+    Field(description="The path of one file, relative to the repository's directory, such as etl/load_orders.sql."),
+]
 AgentName = Annotated[Slug, AfterValidator(parse_slug), Field(description="Your agent name, such as atlas-extractor.")]
 ModelName = Annotated[Text, Field(description="The model you run on, such as haiku.")]
 SubmittedTaskId = Annotated[LeaseId, Field(description="The task id that your atlas_claim_task call printed.")]

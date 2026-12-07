@@ -20,14 +20,14 @@ The text the user wrote with the request, if any.
 5. Never ask the user to run a command, edit a file or restart.
 6. Build tools take `project`: call `atlas_locate` once with your working directory's absolute path. Never ask for the id.
 7. Never ask who is responsible for a repo or source. Pass `owner`, free text, only when they say it.
-8. `atlas_estimate` or `atlas_read_tracked` names a repo whose file patterns are not set: set them first (File patterns), then call the tool again.
+8. `atlas_estimate` or `atlas_read_tracked` names a repo whose files are not chosen: choose them first (Files), then call the tool again.
 
 ## Routing
 
 | The user asks | Action |
 |---|---|
-| Add a repo ("add my billing repo") | Resolve the path (Repos), then set the file patterns (File patterns). |
-| Read more or less of a repo ("also the Java under core", "skip the yaml") | Change the file patterns (File patterns). |
+| Add a repo ("add my billing repo") | Resolve the path (Repos), then choose the files (Files). |
+| Read more or less of a repo ("also the Java under core", "skip the yaml") | Change the files (Files). |
 | Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the user gives a catalog rows file, `owner` only if they say who is responsible. |
 | Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the user's words, `origin` `user`, `agent` Copilot, `model` your model name. |
 | A name the user uses for a tracked thing | `atlas_declare` with a name statement. |
@@ -45,16 +45,18 @@ The text the user wrote with the request, if any.
 2. A name without a path: with the shell, list the directories in the working directory and one level below whose name holds the name. Never search the whole home directory.
 3. One fits: use it. Several or none: ask which path.
 
-## File patterns
+## Files
 
-The patterns of a repo come from the repo itself. Never use a fixed list of folder names: no list fits every repo.
+A repo's files are chosen one by one, never by a pattern, a wildcard, a suffix or a folder or file name. A name does not tell what a file does: `logging_utils.py` and `customer_model.py` can both be wrong.
 
-1. Call `atlas_track_repo` with `path`. Pass `name` only if the user gives one, `patterns` only if the user names the files, `owner` only if they say who is responsible ("add billing repo, owner payments team"). A repo without patterns gets its layout in the result: the most common file suffixes, each with the folders that hold most of them.
-2. From the layout, choose glob patterns that fit this repo: the files that define or change data, such as schemas, queries, models, transformations and glossaries. If the layout alone does not show which files these are, open a few files of the repo.
-3. Call `atlas_track_repo` again with the same `path` and `name`, and with `patterns`. A pattern is relative to the repo's directory: `**` spans folders, `*` stays in one name, as in `**/*.sql` or `etl/**/*.py`.
-4. Tell the user in one or two plain sentences what will be read, for example "all SQL, and the Python below etl/". Do not ask for a confirmation: tracking spends nothing.
+1. Call `atlas_track_repo` with `path`. Pass `name` only if the user gives one, `owner` only if they say who is responsible ("add billing repo, owner payments team"). If the user names the files, pass them as `files` and go to step 6.
+2. The result lists the file paths. Tell the user how many files there are, and that a short summary of each costs one small model pass. Offer that they name the files instead. Wait for the go or for the files.
+3. Split the paths into batches of at most 50. For each batch, start `atlas-summarizer` with the task tool. Its prompt holds only the project id, the repo key and the batch. Start the batches in parallel. Each returns one line for each file: the path and what the file does.
+4. From the summaries, choose the files that define or change data, such as schemas, queries, models, transformations and glossaries. Leave out a file whose summary names no data. Never choose a file from its name alone.
+5. Call `atlas_track_repo` again with the same `path` and `name`, and with `files`: each a path relative to the repo's directory, as listed.
+6. Tell the user in one or two plain sentences what will be read, for example "12 SQL views and the 4 load jobs below etl/". Do not ask for a confirmation: tracking spends nothing.
 
-To read more or less of a tracked repo, call `atlas_repo_files` with its key. It gives the path, the patterns and the layout. Change the patterns as the user says, then do steps 3 and 4 with the full new list. For `name`, pass the part of the key after `codebase:`.
+To read more or less of a tracked repo, call `atlas_repo_files` with its key. It gives the path, the chosen files and the files of the repo; pass `folder` for one folder. If the user names files, use them. Otherwise summarize the files the ask covers, as in step 3, and choose from the summaries. Then do steps 5 and 6 with the full new list. For `name`, pass the part of the key after `codebase:`.
 
 ## Introduce a new repo
 

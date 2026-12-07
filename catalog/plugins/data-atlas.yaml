@@ -8,6 +8,7 @@ skills:
 agents:
   - atlas-extractor
   - atlas-verifier
+  - atlas-summarizer
 server:
   tool_groups:
     - atlas
