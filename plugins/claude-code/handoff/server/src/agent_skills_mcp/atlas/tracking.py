@@ -1,10 +1,12 @@
 import hashlib
 import re
+import subprocess
 from collections import Counter
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from pathspec import GitIgnoreSpec
 from pydantic import AwareDatetime
 from sqlalchemy import Connection, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
@@ -84,17 +86,79 @@ def compile_pattern(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(parts))
 
 
+type IgnoreRule = Callable[[str], bool]
+
+
+def list_git_ignored(root: Path) -> frozenset[str] | None:
+    """
+    The paths below the root that git ignores, relative to it: untracked files and folders that .gitignore, nested
+    .gitignore files, .git/info/exclude or the global excludes name. A folder is named with a trailing `/`, not its
+    files. A tracked file is never ignored. None if the root is not in a git work tree or git is missing.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if done.returncode != 0:
+        return None
+    return frozenset(name for name in done.stdout.decode().split("\0") if name)
+
+
+def read_ignore_rules(root: Path) -> IgnoreRule:
+    """
+    Whether a relative POSIX path below the root is ignored; a folder ends with `/`. In a git work tree git
+    decides. Otherwise the .gitignore files of the root and of the folders below it decide: the deepest one that
+    matches wins.
+    """
+    match list_git_ignored(root):
+        case frozenset() as ignored:
+            return ignored.__contains__
+        case None:
+            pass
+    specs: dict[PurePosixPath, GitIgnoreSpec | None] = {}
+
+    def spec_of(folder: PurePosixPath) -> GitIgnoreSpec | None:
+        if folder not in specs:
+            path = root / folder / ".gitignore"
+            specs[folder] = (
+                GitIgnoreSpec.from_lines(path.read_text(errors="replace").splitlines()) if path.is_file() else None
+            )
+        return specs[folder]
+
+    def is_ignored(name: str) -> bool:
+        parts = name.removesuffix("/").split("/")
+        suffix = "/" if name.endswith("/") else ""
+        checks = (
+            (spec, "/".join(parts[depth:]) + suffix)
+            for depth in reversed(range(len(parts)))
+            if (spec := spec_of(PurePosixPath(*parts[:depth]))) is not None
+        )
+        return next((include for spec, name in checks if (include := spec.check_file(name).include) is not None), False)
+
+    return is_ignored
+
+
 def walk_files(root: Path) -> Iterator[PurePosixPath]:
-    """Relative paths of the files below the root, outside excluded directories."""
+    """Relative paths of the files below the root, outside excluded, dot and ignored directories, and not ignored."""
     excluded = list_excluded_directories()
+    is_ignored = read_ignore_rules(root)
     for directory, directories, files in root.walk():
-        directories[:] = sorted(name for name in directories if not name.startswith(".") and name not in excluded)
-        yield from (PurePosixPath((directory / name).relative_to(root).as_posix()) for name in sorted(files))
+        relative = PurePosixPath(directory.relative_to(root).as_posix())
+        directories[:] = sorted(
+            name
+            for name in directories
+            if not name.startswith(".") and name not in excluded and not is_ignored(f"{relative / name}/")
+        )
+        yield from (relative / name for name in sorted(files) if not is_ignored(str(relative / name)))
 
 
 @dataclass(frozen=True)
 class RepoListing:
-    """Files below a folder, and the folders below it that the walk did not enter."""
+    """Files below a folder, and the folders below it that the walk did not enter and the files it ignored."""
 
     files: tuple[PurePosixPath, ...]
     skipped: tuple[PurePosixPath, ...]
@@ -102,19 +166,27 @@ class RepoListing:
 
 def list_files_below(root: Path, folder: PurePosixPath | None) -> RepoListing:
     """
-    Relative paths of the files below the root, or below one folder of it, and the excluded and dot folders that
-    were not entered. A named folder is entered even if excluded. Reads no file.
+    Relative paths of the files below the root, or below one folder of it, and what was skipped: the excluded, dot
+    and ignored folders that were not entered, then the files that .gitignore ignores. A named folder is entered
+    even if excluded or ignored. Reads no file.
     """
     excluded = list_excluded_directories()
+    is_ignored = read_ignore_rules(root)
     files: list[PurePosixPath] = []
     skipped: list[PurePosixPath] = []
+    ignored_files: list[PurePosixPath] = []
     for directory, directories, names in (root if folder is None else root / folder).walk():
         relative = PurePosixPath(directory.relative_to(root).as_posix())
-        directories.sort()
-        skipped.extend(relative / name for name in directories if name.startswith(".") or name in excluded)
-        directories[:] = [name for name in directories if not name.startswith(".") and name not in excluded]
-        files.extend(relative / name for name in sorted(names))
-    return RepoListing(tuple(files), tuple(skipped))
+        left = {
+            name
+            for name in directories
+            if name.startswith(".") or name in excluded or is_ignored(f"{relative / name}/")
+        }
+        skipped.extend(relative / name for name in sorted(left))
+        directories[:] = sorted(name for name in directories if name not in left)
+        for name in sorted(names):
+            (ignored_files if is_ignored(str(relative / name)) else files).append(relative / name)
+    return RepoListing(tuple(files), (*skipped, *ignored_files))
 
 
 def split_name_words(name: str) -> list[str]:
@@ -252,9 +324,7 @@ def digest_of(data: bytes) -> str:
 def read_summaries(connection: Connection, key: str) -> dict[str, StoredSummary]:
     """The stored summaries of a repo by relative path."""
     rows = connection.execute(
-        select(orm.FileSummary.path, orm.FileSummary.digest, orm.FileSummary.summary).where(
-            orm.FileSummary.key == key
-        )
+        select(orm.FileSummary.path, orm.FileSummary.digest, orm.FileSummary.summary).where(orm.FileSummary.key == key)
     )
     return {path: StoredSummary(digest, summary) for path, digest, summary in rows}
 
