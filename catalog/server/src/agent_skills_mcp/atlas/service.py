@@ -787,6 +787,37 @@ class AtlasService:
                     pass
         return done
 
+    def unread_sources(self) -> list[str]:
+        """
+        One problem for each tracked thing whose sources the atlas does not hold yet, with the step that reads them:
+        a repo without chosen files, a repo with new or changed files, a source whose rows file is not imported.
+        """
+
+        def problem(item: TrackedItem) -> str | None:
+            match item:
+                case TrackedItem(root=Path(), patterns=None):
+                    return f"{item.key}: its files are not chosen. Choose them, then call atlas_read_tracked."
+                case TrackedItem(root=Path() as root) if not root.is_dir():
+                    return f"{item.key}: {root} is not a directory. Track it again with its path, or untrack it."
+                case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
+                    with self.writer.begin() as connection:
+                        seen = {found.document: found.revision for found in documents_below(connection, item.key)}
+                    count = count_files(root, patterns, item.key, seen)
+                    if count.new or count.changed:
+                        return (
+                            f"{item.key}: {count.new} new and {count.changed} changed files are not read. "
+                            "Call atlas_read_tracked."
+                        )
+                    return None
+                case TrackedItem(catalog_path=Path() as rows_file) if rows_file.is_file():
+                    return f"{item.key}: its rows file {rows_file} is not imported. Call atlas_read_tracked."
+                case _:
+                    return None
+
+        with self.writer.begin() as connection:
+            tracked = read_tracked(connection, self.project)
+        return [found for item in tracked if (found := problem(item)) is not None]
+
     def find_concept_candidates(self, limit: int) -> ConceptCandidates:
         """Glossary-like files and common field words. Writes nothing."""
         with self.writer.begin() as connection:
@@ -963,7 +994,10 @@ class AtlasService:
             return self.ledger.transaction(connection).unplanned(withdrawn_folders(connection))
 
     def plan(self, batches: Sequence[Batch]) -> Planned | Refused:
-        """Extract tasks for the planner's batches."""
+        """Extract tasks for the planner's batches. Refused while a tracked thing has sources that are not read."""
+        unread = self.unread_sources()
+        if unread:
+            return Refused(tuple(unread))
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             unplanned = {found.document: found for found in tasks.unplanned(withdrawn_folders(connection))}
