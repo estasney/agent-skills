@@ -32,6 +32,8 @@ Code often shows the system of a statement only by the connection it runs on, an
 4. Else the system is not shown. Do not declare the dataset and do not state an access or a derivation for it. State one gap for each such statement: `subject` the process, `missing` `access`, `cause` `unknown_connection`, and quote the line that names the connection, or the line of the statement if none does.
 5. Reject a claim that places a dataset in a system that neither the unit nor `connections` shows, and a claim that contradicts `connections`.
 
+In each finding whose system you took from an identifier of `connections`, also a gap that remains because the scope of that identifier is not known, list the identifier in the finding's `connections`. In a gap with cause `unknown_connection`, list the identifier of the connection that the statement runs on, as the unit spells it, if the unit names one. The server records what the map says of each listed identifier, and the claim leaves force when the map changes. List none in other findings.
+
 ## What to state
 
 1. Derivation: one for each source of a target, also when some sources are outside the unit, with the transformation that its schema describes.

@@ -29,6 +29,8 @@ Code often shows the system of a statement only by the connection it runs on, an
 3. `scopes` lists the parts of each system in use. A dataset key of that system starts with one of them. If the statement fits several and the unit does not show which, treat the system as not shown.
 4. Else the system is not shown. Do not declare the dataset and do not state an access or a derivation for it. State one gap for each such statement: `subject` the process, `missing` `access`, `cause` `unknown_connection`, and quote the line that names the connection, or the line of the statement if none does.
 
+In each finding whose system you took from an identifier of `connections`, also a gap that remains because the scope of that identifier is not known, list the identifier in the finding's `connections`. In a gap with cause `unknown_connection`, list the identifier of the connection that the statement runs on, as the unit spells it, if the unit names one. The server records what the map says of each listed identifier, and the claim leaves force when the map changes. List none in other findings.
+
 ## What to state
 
 A batch named after a concept key, such as `concept:churn`, extracts a unit again because that concept was added or changed after the unit was extracted. State what the unit shows about that concept first, then anything else that the unit shows.

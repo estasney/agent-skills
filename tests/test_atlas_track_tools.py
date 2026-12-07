@@ -1147,3 +1147,80 @@ def test_connection_of_an_untracked_repo_is_refused(tmp_path: Path, call_tool: T
 
     assert "codebase:etl is not tracked in this project" in refused
     assert listed == "No connection is mapped."
+
+
+def submit_load_findings(call_tool: ToolCaller, base: dict[str, str], findings: Sequence[dict[str, object]]) -> str:
+    """Claim the next extract task and submit the process of `load.py` with the findings."""
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    process = {
+        "statement": {
+            "kind": "process",
+            "ref": {"kind": "process", "home": "codebase:etl", "path": ["load.py", "load"]},
+        },
+        "first_line": 1,
+        "last_line": 1,
+        "quote": "def load():",
+    }
+    return call_tool(
+        "atlas_submit_findings",
+        {**base, "task_id": int(claimed.removeprefix("task ").split(":", 1)[0]), "findings": [process, *findings]},
+    )
+
+
+def read_force(root: Path) -> tuple[list[str], list[str]]:
+    """The causes of the gaps in force and the assets of the accesses in force."""
+    with Atlases() as atlases, atlases.open(root).reader.connect() as connection:
+        return (
+            list(connection.scalars(select(orm.Gap.cause))),
+            list(connection.scalars(select(orm.Access.asset))),
+        )
+
+
+def test_a_claim_leaves_force_when_the_map_differs_from_what_it_took(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an extracted repo file that runs a statement on `erp`, with a gap that names `erp`, not mapped.
+    Act: map `erp` and extract again with an access that names `erp`, give the source a scope, then forget `erp`.
+    Assert: the gap leaves force when `erp` is mapped, the access leaves force and the unit waits again when the
+    scope of the source changes, and the gap is in force again when the map is as the gap took it.
+    """
+    root = write_files(tmp_path / "etl", {"load.py": "def load():\n    erp.execute('select id from orders')\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["load.py"]})
+    call_tool("atlas_track_source", {**base, "name": "erp"})
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+    process = {"kind": "process", "home": "codebase:etl", "path": ["load.py", "load"]}
+    orders = {"kind": "dataset", "system": "erp", "path": ["orders"]}
+    cited = {"first_line": 2, "last_line": 2, "quote": "erp.execute('select id from orders')", "connections": ["erp"]}
+    gap = {"kind": "gap", "subject": process, "missing": "access", "cause": "unknown_connection"}
+    access = {"kind": "access", "process": process, "asset": orders, "mode": "read"}
+    submitted = [submit_load_findings(call_tool, base, [{"statement": gap, **cited}])]
+    force = [read_force(tmp_path)]
+
+    call_tool("atlas_map_connections", {**base, "connections": [{"identifier": "erp", "system": "system:erp"}]})
+    force.append(read_force(tmp_path))
+    submitted.append(
+        submit_load_findings(
+            call_tool,
+            base,
+            [{"statement": {"kind": "dataset", "ref": orders}, **cited}, {"statement": access, **cited}],
+        )
+    )
+    force.append(read_force(tmp_path))
+    call_tool("atlas_track_source", {**base, "name": "erp", "scopes": [["FIN"]]})
+    force.append(read_force(tmp_path))
+    waiting = extract_states(tmp_path)
+    call_tool("atlas_map_connections", {**base, "forget": ["erp"]})
+    force.append(read_force(tmp_path))
+
+    assert all("refused" not in reply for reply in submitted)
+    assert force == [
+        (["unknown_connection"], []),
+        ([], []),
+        ([], ["dataset:erp/orders"]),
+        ([], []),
+        (["unknown_connection"], []),
+    ]
+    assert set(waiting.values()) == {"pending"}

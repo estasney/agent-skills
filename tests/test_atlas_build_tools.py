@@ -599,9 +599,7 @@ def test_reset_reports_its_counts(tmp_path: Path, call_tool: ToolCaller) -> None
 
     answer = call_tool("atlas_reset", base)
 
-    assert answer == (
-        "Deleted 0 tasks, 0 claims, 0 verdicts and 0 file summaries. Call atlas_map, then atlas_plan."
-    )
+    assert answer == ("Deleted 0 tasks, 0 claims, 0 verdicts and 0 file summaries. Call atlas_map, then atlas_plan.")
 
 
 def test_requeue_reports_its_count(tmp_path: Path, call_tool: ToolCaller) -> None:
