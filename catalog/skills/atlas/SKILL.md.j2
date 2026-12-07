@@ -58,7 +58,12 @@ Summaries choose a repo's files, and the user can change the choice at any time.
 3. Split the paths into batches of at most 50. For each batch, start `{{ subagent | replace("{name}", "atlas-summarizer") }}` with {{ subagent_tool }}. Its prompt holds only the project id, the repo key and the batch. Start the batches in parallel. Each returns one line for each file: the path and what the file does. The summarizer runs on a small model: never read or summarize the files yourself.
 4. Choose from the summaries only: they come from each file's content. Choose the files that define or change data, such as schemas, queries, models, transformations and glossaries. Leave out a file whose summary names no data. A file without a summary, such as one not read, is not chosen; summarize it again or name it in step 6.
 5. Call `atlas_track_repo` again with the same `path` and `name`, and with `files`: each a path relative to the repo's directory, as listed. Do not ask first.
-6. Tell the user in a few short lines: how many files are chosen and how many are left out; the folders that hold most of the chosen files and most of the left-out files, with counts; the folders not listed. Add that they can change it at any time, for example "also read core/" or "drop logs/". Do not list every file.
+6. Tell the user in a few short lines how the choice was made, then what it is. Do not list every file.
+   1. How: "A small model read the first lines of each of the N files and summarized it. I chose the files whose summary names data."
+   2. Chosen: the count, what their summaries have in common, and the folders that hold most of them, with counts. Give two or three summaries as examples.
+   3. Left out: the count, the main kinds by summary, such as logging, CLI or UI, and two or three summaries as examples.
+   4. The folders not listed, such as tests or vendor.
+   5. That they can change it at any time, for example "also read core/" or "drop logs/".
 
 The user can change the files at any time, also after a build: "also read tests/fixtures/schema.sql", "drop logging_utils.py", "summarize core/ too", "what did you leave out in etl/?". Call `atlas_repo_files` with the key. It gives the path, the chosen files and the files of the repo; pass `folder` for one folder, a folder it did not list included. Use the files the user names as they are, also in a folder it did not list. For a folder or an ask that names no file, summarize its files as in step 3 and choose as in step 4. To show what was left out, give the summaries of the files the user asks about. Then do steps 5 and 6 with the full new list. For `name`, pass the part of the key after `codebase:`.
 
