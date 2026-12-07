@@ -47,7 +47,7 @@ The text the user wrote with the request, if any.
 ## Repos
 
 1. A path the user gives: use it.
-2. A name without a path: with the shell, list the directories in the working directory and one level below whose name holds the name. Never search the whole home directory.
+2. A name without a path: find the repo the user means.
 3. One fits: use it. Several or none: ask which path.
 
 ## Files
