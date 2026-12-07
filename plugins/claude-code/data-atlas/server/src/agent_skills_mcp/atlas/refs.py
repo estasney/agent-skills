@@ -119,6 +119,26 @@ class CodebaseRef(KeyedRef):
     codebase: ParsedBareName = Field(description="The bare name of a declared codebase, without 'codebase:'.")
 
 
+class NamespaceRef(KeyedRef):
+    """A database, schema or folder inside a system, holding datasets."""
+
+    key_kinds = "namespace"
+    key_names = 1
+    key_form = "namespace:<system>/<name>/..."
+
+    kind: Literal["namespace"]
+    system: ParsedBareName
+    path: Names
+
+    @property
+    def container(self) -> "SystemRef | NamespaceRef":
+        match self.path:
+            case (_,):
+                return SystemRef(kind="system", system=self.system)
+            case _:
+                return NamespaceRef(kind="namespace", system=self.system, path=self.path[:-1])
+
+
 class DatasetRef(KeyedRef):
     """A collection of records that share fields: a table, a view, a file, a topic."""
 
@@ -133,6 +153,11 @@ class DatasetRef(KeyedRef):
     @property
     def container(self) -> SystemRef:
         return SystemRef(kind="system", system=self.system)
+
+    @property
+    def namespace(self) -> NamespaceRef | None:
+        """The namespace its path names, if any. Need not be declared."""
+        return NamespaceRef(kind="namespace", system=self.system, path=self.path[:-1]) if len(self.path) > 1 else None
 
 
 class FieldRef(KeyedRef):
@@ -201,7 +226,7 @@ class ProcessRef(KeyedRef):
     )
 
 
-type AnyRef = SystemRef | CodebaseRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef
+type AnyRef = SystemRef | CodebaseRef | NamespaceRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef
 type DataRef = Annotated[
     DatasetRef | FieldRef,
     Field(discriminator="kind"),
@@ -209,10 +234,13 @@ type DataRef = Annotated[
     WithJsonSchema(key_schema("A dataset or field key.", DatasetRef, FieldRef), mode="validation"),
 ]
 type ScopeRef = Annotated[
-    SystemRef | DatasetRef | FieldRef,
+    SystemRef | NamespaceRef | DatasetRef | FieldRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
-    WithJsonSchema(key_schema("A system, dataset or field key.", SystemRef, DatasetRef, FieldRef), mode="validation"),
+    WithJsonSchema(
+        key_schema("A system, namespace, dataset or field key.", SystemRef, NamespaceRef, DatasetRef, FieldRef),
+        mode="validation",
+    ),
 ]
 type SubjectRef = Annotated[
     DatasetRef | FieldRef | ProcessRef,
@@ -221,7 +249,7 @@ type SubjectRef = Annotated[
     WithJsonSchema(key_schema("A dataset, field or process key.", DatasetRef, FieldRef, ProcessRef), mode="validation"),
 ]
 type Ref = Annotated[
-    SystemRef | CodebaseRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef,
+    SystemRef | CodebaseRef | NamespaceRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
@@ -229,6 +257,7 @@ type Ref = Annotated[
             "A key of any kind.",
             SystemRef,
             CodebaseRef,
+            NamespaceRef,
             DatasetRef,
             FieldRef,
             ProcessRef,
@@ -251,6 +280,8 @@ def key_of(ref: Ref) -> str:
             return f"system:{ref.system}"
         case CodebaseRef():
             return f"codebase:{ref.codebase}"
+        case NamespaceRef():
+            return f"namespace:{joined(ref.system, *ref.path)}"
         case DatasetRef():
             return f"dataset:{joined(ref.system, *ref.path)}"
         case FieldRef():
@@ -282,6 +313,9 @@ def parse_key(key: str) -> AnyRef:
             return SystemRef(kind="system", system=parse_bare_name(body(SystemRef)))
         case "codebase":
             return CodebaseRef(kind="codebase", codebase=parse_bare_name(body(CodebaseRef)))
+        case "namespace":
+            system, *path = names(body(NamespaceRef))
+            return NamespaceRef(kind="namespace", system=parse_bare_name(system), path=tuple(path))
         case "dataset":
             system, *path = names(body(DatasetRef))
             return DatasetRef(kind="dataset", system=parse_bare_name(system), path=tuple(path))
@@ -305,13 +339,14 @@ def parse_key(key: str) -> AnyRef:
             return RuleRef(kind="rule", rule=parse_bare_name(body(RuleRef)))
         case _:
             raise ValueError(
-                "must be a key that starts with system:, codebase:, dataset:, field:, process:, concept: or rule:"
+                "must be a key that starts with system:, codebase:, namespace:, dataset:, field:, process:, concept: or rule:"
             )
 
 
-def container_of(ref: Ref) -> SystemRef | CodebaseRef | DatasetRef | None:
+def container_of(ref: Ref) -> SystemRef | CodebaseRef | NamespaceRef | DatasetRef | None:
+    """The thing to declare first."""
     match ref:
-        case DatasetRef() | FieldRef():
+        case NamespaceRef() | DatasetRef() | FieldRef():
             return ref.container
         case ProcessRef():
             return ref.home
@@ -328,7 +363,7 @@ def name_of(ref: Ref) -> str:
             return ref.system
         case CodebaseRef():
             return ref.codebase
-        case DatasetRef() | ProcessRef():
+        case NamespaceRef() | DatasetRef() | ProcessRef():
             return ref.path[-1]
         case FieldRef():
             return ref.field
@@ -336,5 +371,20 @@ def name_of(ref: Ref) -> str:
             return ref.concept
         case RuleRef():
             return ref.rule
+        case _:
+            assert_never(ref)
+
+
+def enclosing_of(ref: Ref) -> SystemRef | NamespaceRef | DatasetRef | None:
+    """The nearest thing the key path puts it in: a dataset's namespace when its path has one. Need not be declared."""
+    match ref:
+        case DatasetRef():
+            return ref.namespace or ref.container
+        case NamespaceRef() | FieldRef():
+            return ref.container
+        case ProcessRef(home=SystemRef() as home):
+            return home
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | ProcessRef():
+            return None
         case _:
             assert_never(ref)

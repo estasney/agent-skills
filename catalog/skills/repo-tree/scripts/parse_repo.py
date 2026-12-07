@@ -177,9 +177,7 @@ def walk_files(repo_path: Path) -> list[Path]:
     junk_dirs = {"node_modules", "__pycache__", "venv", "dist", "build", "target"}
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(repo_path):
-        dirnames[:] = sorted(
-            name for name in dirnames if not name.startswith(".") and name not in junk_dirs
-        )
+        dirnames[:] = sorted(name for name in dirnames if not name.startswith(".") and name not in junk_dirs)
         files.extend(Path(dirpath) / name for name in filenames)
     return sorted(files)
 
@@ -208,9 +206,7 @@ def render_tree(node: DirNode, indent: str, signature_limit: int) -> list[str]:
         lines.extend(render_tree(node.dirs[name], indent + "  ", signature_limit))
     for name in sorted(node.files):
         lines.append(f"{indent}{name}")
-        lines.extend(
-            format_symbol(symbol, indent + "  ", signature_limit) for symbol in node.files[name]
-        )
+        lines.extend(format_symbol(symbol, indent + "  ", signature_limit) for symbol in node.files[name])
     return lines
 
 

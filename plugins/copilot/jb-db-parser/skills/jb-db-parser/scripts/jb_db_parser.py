@@ -574,7 +574,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Load JetBrains IDE database metadata into SQLite.")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    commands.add_parser("locate", help="print the IDE configuration directories and DataGrip projects that have data sources")
+    commands.add_parser(
+        "locate", help="print the IDE configuration directories and DataGrip projects that have data sources"
+    )
 
     build_cmd = commands.add_parser("build", help="parse metadata into a SQLite file")
     build_cmd.add_argument(

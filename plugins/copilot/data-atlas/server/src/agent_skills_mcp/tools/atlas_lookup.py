@@ -3,7 +3,7 @@ import json
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Annotated, assert_never
 
@@ -29,6 +29,7 @@ from agent_skills_mcp.atlas.index import (
     read_relationships_between,
     relationships_of_fields,
     rules_in_force,
+    things_inside,
     upstream_of,
 )
 from agent_skills_mcp.atlas.projects import add_project, project_of
@@ -37,6 +38,7 @@ from agent_skills_mcp.atlas.refs import (
     ConceptRef,
     DatasetRef,
     FieldRef,
+    NamespaceRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -262,7 +264,7 @@ def with_container(ref: Ref) -> set[str]:
     match ref:
         case FieldRef():
             return {key_of(ref), key_of(ref.container)}
-        case SystemRef() | CodebaseRef() | DatasetRef() | ProcessRef() | ConceptRef() | RuleRef():
+        case SystemRef() | CodebaseRef() | NamespaceRef() | DatasetRef() | ProcessRef() | ConceptRef() | RuleRef():
             return {key_of(ref)}
         case _:
             assert_never(ref)
@@ -677,6 +679,16 @@ def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int)
     ]
 
 
+def keep_inside(reader: Engine, found: FoundKeys, within: str) -> FoundKeys:
+    with reader.begin() as connection:
+        inside = things_inside(connection, within)
+    return replace(
+        found,
+        substring=tuple(key for key in found.substring if key in inside),
+        meaning=tuple(key for key in found.meaning if key in inside),
+    )
+
+
 @plain_tool
 async def atlas_find(
     text: Annotated[
@@ -689,6 +701,13 @@ async def atlas_find(
         ),
     ],
     kind: Annotated[ThingKind | None, Field(description="Only things of this kind.")] = None,
+    within: Annotated[
+        ThingKey | None,
+        Field(
+            description="Only things inside the thing with this key, at any depth: a system includes the systems "
+            "that are part of it, and a namespace includes the namespaces and datasets below it."
+        ),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -698,6 +717,8 @@ async def atlas_find(
         return refusal
     kinds = [] if kind is None else [kind]
     found = await find_keys(reader, index, text, kinds, settings.atlas.listed_matches)
+    if within is not None:
+        found = await asyncio.to_thread(keep_inside, reader, found, within)
 
     def read() -> list[Line]:
         with reader.begin() as connection:
@@ -867,7 +888,7 @@ def atlas_concept(
                 return unknown_key(key)
             case ConceptRef():
                 return answer(index, build_concept_lines(index, key, settings.atlas))
-            case SystemRef() | CodebaseRef() | DatasetRef() | FieldRef() | ProcessRef() | RuleRef():
+            case SystemRef() | CodebaseRef() | NamespaceRef() | DatasetRef() | FieldRef() | ProcessRef() | RuleRef():
                 return ToolResult(content=f"{key} is not a concept. Call atlas_about with it.", is_error=True)
             case _:
                 assert_never(declared)

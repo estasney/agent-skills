@@ -19,6 +19,7 @@ from agent_skills_mcp.atlas.statements import (
     Gap,
     Meaning,
     Name,
+    NamespaceDeclaration,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
@@ -34,7 +35,13 @@ def one_line(text: str) -> str:
 def describe(statement: AnyStatement) -> str:
     """Collapse whitespace."""
     match statement:
-        case SystemDeclaration() | CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
+        case (
+            SystemDeclaration()
+            | CodebaseDeclaration()
+            | NamespaceDeclaration()
+            | DatasetDeclaration()
+            | ProcessDeclaration()
+        ):
             text = f"declared {key_of(statement.ref)}"
         case FieldDeclaration():
             data_type = "" if statement.data_type is None else f" ({statement.data_type})"

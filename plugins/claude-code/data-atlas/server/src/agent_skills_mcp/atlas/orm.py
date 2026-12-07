@@ -176,7 +176,13 @@ class Thing(Readable):
 
     key: Mapped[str] = mapped_column(Text, primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
-    container: Mapped[str | None] = mapped_column(Text, comment="Key of the holding system, codebase or dataset.")
+    container: Mapped[str | None] = mapped_column(
+        Text,
+        comment=(
+            "Key of the thing to declare first: the holding system, codebase, namespace or dataset, or the system "
+            "a system is part of. A dataset's namespaces are the leading names of its key path."
+        ),
+    )
     name: Mapped[str] = mapped_column(Text, comment="Last name of the key.")
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), comment="The declaration in force.")
 
