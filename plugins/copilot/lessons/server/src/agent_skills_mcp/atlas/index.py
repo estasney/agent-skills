@@ -131,6 +131,129 @@ def stale(connection: Connection, claim_id: str, document: str | None, revision:
     return connection.scalar(kept) is None
 
 
+@dataclass(frozen=True)
+class Reach:
+    """What the connection map says of one identifier. `system` None: not mapped."""
+
+    system: str | None
+    scope: str | None
+    source_scopes: tuple[str, ...]
+    """The scopes of the tracked system. Empty: all of it."""
+
+
+def codebase_of(connection: Connection, project: str, document: str | None) -> str | None:
+    """The tracked repo that holds the document. None: no repo does."""
+    if document is None:
+        return None
+    repos = connection.scalars(
+        select(orm.Tracked.key).where(
+            orm.Tracked.project == project, orm.Tracked.key.startswith("codebase:"), orm.Tracked.untracked.is_(None)
+        )
+    )
+    return next((key for key in repos if document.startswith(f"{key}/")), None)
+
+
+def current_reach(connection: Connection, project: str, codebase: str | None, identifier: str) -> Reach:
+    """In the code of the repo: its own connection, else the one of every repo. None: of no repo."""
+    own = (
+        None
+        if codebase is None
+        else connection.execute(
+            select(orm.CodebaseConnection.system, orm.CodebaseConnection.scope).where(
+                orm.CodebaseConnection.project == project,
+                orm.CodebaseConnection.codebase == codebase,
+                orm.CodebaseConnection.identifier == identifier,
+            )
+        ).one_or_none()
+    )
+    mapped = (
+        own
+        if own is not None
+        else connection.execute(
+            select(orm.Connection.system, orm.Connection.scope).where(
+                orm.Connection.project == project, orm.Connection.identifier == identifier
+            )
+        ).one_or_none()
+    )
+    if mapped is None:
+        return Reach(None, None, ())
+    scopes = connection.scalar(
+        select(orm.Tracked.scopes).where(
+            orm.Tracked.project == project, orm.Tracked.key == mapped.system, orm.Tracked.untracked.is_(None)
+        )
+    )
+    return Reach(mapped.system, mapped.scope, tuple(scopes or ()))
+
+
+def assumed_reaches(connection: Connection, claim_id: str) -> dict[str, Reach]:
+    """By identifier, what the claim took from the connection map."""
+    rows = connection.execute(
+        select(
+            orm.Assumption.identifier, orm.Assumption.system, orm.Assumption.scope, orm.Assumption.source_scopes
+        ).where(orm.Assumption.claim == claim_id)
+    )
+    return {
+        identifier: Reach(system, scope, tuple(source_scopes or ()))
+        for identifier, system, scope, source_scopes in rows
+    }
+
+
+def map_differs(connection: Connection, claim_id: str, project: str, document: str | None) -> bool:
+    """The connection map no longer says, for the repo of the claim's document, what the claim took from it."""
+    assumed = assumed_reaches(connection, claim_id)
+    if not assumed:
+        return False
+    codebase = codebase_of(connection, project, document)
+    return any(
+        current_reach(connection, project, codebase, identifier) != reach for identifier, reach in assumed.items()
+    )
+
+
+def assume(connection: Connection, project: str, claim_id: str, identifiers: Iterable[str]) -> None:
+    """
+    The claim was stated now, under the current connection map: replace what it took from the map with the
+    reach of each identifier, and recompute its state.
+    """
+    connection.execute(delete(orm.Assumption).where(orm.Assumption.claim == claim_id))
+    document = connection.scalar(select(orm.Claim.document).where(orm.Claim.id == claim_id))
+    codebase = codebase_of(connection, project, document)
+    for identifier in sorted(set(identifiers)):
+        reach = current_reach(connection, project, codebase, identifier)
+        connection.execute(
+            insert(orm.Assumption).values(
+                claim=claim_id,
+                identifier=identifier,
+                system=reach.system,
+                scope=reach.scope,
+                source_scopes=list(reach.source_scopes) or None,
+            )
+        )
+    refresh_state(connection, claim_id)
+
+
+def refresh_assuming(connection: Connection, project: str, identifiers: Iterable[str]) -> frozenset[str]:
+    """
+    Recompute the state of the project's claims that took the reach of one of the identifiers from the connection
+    map. Returns the keys that the claims whose state changed mention.
+    """
+    claims = list(
+        connection.scalars(
+            select(orm.Assumption.claim)
+            .distinct()
+            .join(orm.Claim, orm.Claim.id == orm.Assumption.claim)
+            .where(orm.Claim.project == project, orm.Assumption.identifier.in_(list(identifiers)))
+            .order_by(orm.Assumption.claim)
+        )
+    )
+    changed: list[str] = []
+    for claim_id in claims:
+        before = connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id))
+        refresh_state(connection, claim_id)
+        if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id)) != before:
+            changed.append(claim_id)
+    return frozenset(connection.scalars(build_mentioned_keys_select(changed)))
+
+
 def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> None:
     """A thing stays declared while another declaring claim is neither rejected nor stale."""
     other = connection.scalar(
@@ -153,8 +276,8 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
     """Recompute state. Rejected stays."""
-    record, old, document, revision = connection.execute(
-        select(orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision).where(
+    record, old, document, revision, project = connection.execute(
+        select(orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision, orm.Claim.project).where(
             orm.Claim.id == claim_id
         )
     ).one()
@@ -173,7 +296,9 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
     match outcomes:
         case ["rejected"]:
             new = State.rejected
-        case _ if stale(connection, claim_id, document, revision):
+        case _ if stale(connection, claim_id, document, revision) or map_differs(
+            connection, claim_id, project, document
+        ):
             new = State.stale
         case []:
             new = State.unverified
@@ -636,6 +761,7 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
             connection.execute(statement)
     connection.execute(delete(orm.Kept).where(orm.Kept.claim.in_(extracted)))
     connection.execute(delete(orm.Mention).where(orm.Mention.claim.in_(extracted)))
+    connection.execute(delete(orm.Assumption).where(orm.Assumption.claim.in_(extracted)))
     connection.execute(delete(orm.Claim).where(orm.Claim.id.in_(extracted)))
     for ref in declared.values():
         restore_declaration(connection, ref, "")

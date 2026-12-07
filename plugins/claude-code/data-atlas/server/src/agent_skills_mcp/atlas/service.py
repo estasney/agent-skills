@@ -42,6 +42,7 @@ from agent_skills_mcp.atlas.index import (
     about_of,
     add_documents,
     add_records,
+    assume,
     claim_counts,
     claims_about,
     claims_citing,
@@ -56,6 +57,7 @@ from agent_skills_mcp.atlas.index import (
     kept_claims,
     latest_revision,
     processes_and_rules_declared_by,
+    refresh_assuming,
     remove_extracted_claims,
     required_rules,
     rules_in_scope,
@@ -103,8 +105,9 @@ from agent_skills_mcp.atlas.review import (
     record_verdicts,
 )
 from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
-from agent_skills_mcp.atlas.statements import CodebaseDeclaration, RuleScope, SystemDeclaration
+from agent_skills_mcp.atlas.statements import CodebaseDeclaration, RuleScope, SystemDeclaration, comparison_key
 from agent_skills_mcp.atlas.submission import (
+    Checked,
     Finding,
     Grounding,
     RuleExpression,
@@ -544,6 +547,11 @@ def named_claims(judgments: Iterable[Judgment]) -> set[str]:
     return named
 
 
+def scopes_of(connection: Connection, project: str, key: str) -> tuple[str, ...]:
+    """The scopes of a tracked thing. Empty: all of it, or not tracked."""
+    return next((item.scopes for item in read_tracked(connection, project) if item.key == key), ())
+
+
 def reach_of(mapped: MappedConnection | None) -> tuple[str, str | None] | None:
     """What decides the dataset keys of a statement on the connection. None: not mapped."""
     return None if mapped is None else (mapped.system, mapped.scope)
@@ -594,6 +602,35 @@ class AtlasService:
         if self.before is None:
             self.before = read_database_stamp(connection)
         self.touched |= add_records(connection, self.project, claims, verdicts, readings)
+
+    def assume_connections(self, connection: Connection, checked: Checked, document: str) -> None:
+        """
+        Record, for each accepted finding, the reach of the connections that it named, on its claim, or else on
+        the claims in force of the document that state the same. They were stated again under the current map.
+        """
+        stored = held_claim_ids(connection, [claim.id for claim in checked.claims])
+        held = [found for found in claims_of_document(connection, document) if found.state.in_force]
+        for claim, identifiers in zip(checked.claims, checked.connections, strict=True):
+            statement = comparison_key(claim.statement)
+            same = [found.claim.id for found in held if comparison_key(found.claim.statement) == statement]
+            for claim_id in [claim.id] if claim.id in stored else same:
+                assume(connection, self.project, claim_id, identifiers)
+
+    def refresh_reach(
+        self, connection: Connection, changed: Mapping[str, Sequence[str]], outside: Sequence[str]
+    ) -> tuple[int, int]:
+        """
+        The reach of identifiers changed, given by repo and for the documents outside every repo: recompute the
+        claims that took it from the map, and extract again the done units of each repo that name one of its
+        identifiers. Returns the counts of reopened units and of their lines.
+        """
+        identifiers = sorted({*outside, *(identifier for named in changed.values() for identifier in named)})
+        if not identifiers:
+            return 0, 0
+        if self.before is None:
+            self.before = read_database_stamp(connection)
+        self.touched |= refresh_assuming(connection, self.project, identifiers)
+        return self.ledger.transaction(connection).reopen_naming(changed)
 
     def read_documents(
         self,
@@ -703,7 +740,26 @@ class AtlasService:
                     return refused
                 case Accepted():
                     joined = None if scopes is None else sorted({join_names(names) for names in scopes if names})
+                    before = scopes_of(connection, self.project, key)
                     track(connection, self.project, key, None, catalog_path, None, parse_owner(owner), now, joined)
+                    if scopes_of(connection, self.project, key) != before:
+                        # The scopes of a system are part of the reach of each connection to it.
+                        mapped = read_connections(connection, self.project)
+                        repos = [
+                            item.key
+                            for item in read_tracked(connection, self.project)
+                            if item.key.startswith("codebase:")
+                        ]
+                        reaching = {
+                            repo: [
+                                item.identifier for item in connections_in(mapped, repo).values() if item.system == key
+                            ]
+                            for repo in repos
+                        }
+                        outside = [
+                            item.identifier for item in connections_in(mapped, None).values() if item.system == key
+                        ]
+                        self.refresh_reach(connection, reaching, outside)
                 case _ as unreachable:
                     assert_never(unreachable)
         return system
@@ -740,7 +796,8 @@ class AtlasService:
                 for repo in repos
                 if (identifiers := changed_reach(connections_in(before, repo), connections_in(after, repo)))
             }
-            units, lines = self.ledger.transaction(connection).reopen_naming(changed) if changed else (0, 0)
+            outside = changed_reach(connections_in(before, None), connections_in(after, None))
+            units, lines = self.refresh_reach(connection, changed, outside)
             return ConnectionMap(connections=tuple(after), forgotten=forgotten, units=units, lines=lines)
 
     def list_connections(self) -> list[MappedConnection]:
@@ -1323,6 +1380,7 @@ class AtlasService:
                     checked.claims, claims_of_document(connection, task.unit.document), task.unit.text
                 )
                 self.add(connection, claims=new_claims)
+                self.assume_connections(connection, checked, task.unit.document)
             case TaskKind.review:
                 new_claims = ()
             case _:
@@ -1357,6 +1415,7 @@ class AtlasService:
                     now,
                 )
                 self.add(connection, claims=comparison.new_claims, verdicts=comparison.upheld)
+                self.assume_connections(connection, checked, task.unit.document)
                 if comparison.to_judge:
                     tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now, dropped_lines)
                 else:

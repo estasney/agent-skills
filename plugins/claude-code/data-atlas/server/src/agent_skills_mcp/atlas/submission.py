@@ -69,6 +69,9 @@ class Finding(AtlasRecord):
     first_line: PositiveInt
     last_line: PositiveInt
     quote: Text = Field(description="Text copied from the cited lines that shows the statement.")
+    connections: tuple[Text, ...] = Field(
+        default=(), description="Connection identifiers that decided the system, or that a gap could not resolve."
+    )
 
     @model_validator(mode="after")
     def check_line_order(self) -> Self:
@@ -110,6 +113,8 @@ class Checked:
     claims: tuple[Claim, ...]
     refused: tuple[int, ...]
     problems: tuple[str, ...]
+    connections: tuple[tuple[str, ...], ...] = ()
+    """For each claim, the connection identifiers that its finding named."""
 
 
 @dataclass(frozen=True)
@@ -383,4 +388,5 @@ def accept_extraction(
         ),
         refused=tuple(sorted(refused)),
         problems=tuple(problem.line for problem in problems),
+        connections=tuple(finding.connections for finding in kept.values()),
     )

@@ -227,7 +227,11 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
     )
     more = (f"({len(failed) - limit} more failed tasks)",) if len(failed) > limit else ()
     stuck = sum(not task.retryable for task in failed)
-    requeue = (f"atlas_requeue_failed can put {stuck} failed tasks with no retry left back in their batches",) if stuck else ()
+    requeue = (
+        (f"atlas_requeue_failed can put {stuck} failed tasks with no retry left back in their batches",)
+        if stuck
+        else ()
+    )
     return "\n".join(
         (
             *(f"{kind}: {text or 'none'}" for kind, text in by_kind.items()),

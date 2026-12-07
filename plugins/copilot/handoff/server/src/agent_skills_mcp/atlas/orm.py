@@ -93,7 +93,8 @@ class Claim(Readable):
         Text,
         comment=(
             "unverified, upheld, rejected, contested or stale. Stale: cites a revision other than the latest "
-            "reading's, and that reading does not keep it. Rejected is never stale."
+            "reading's, and that reading does not keep it, or the connection map differs from its rows in "
+            "assumption. Rejected is never stale."
         ),
     )
     producer_kind: Mapped[str] = mapped_column(Text)
@@ -512,6 +513,26 @@ class CodebaseConnection(Base):
     )
     note: Mapped[str | None] = mapped_column(Text, comment="How it was resolved: a file and line, or the user's words.")
     written: Mapped[str] = mapped_column(Text)
+
+
+class Assumption(Base):
+    __tablename__ = "assumption"
+    __table_args__ = (
+        {
+            "comment": (
+                "What a claim took from the connection map. The claim is stale while the map says otherwise "
+                "of the identifier."
+            )
+        },
+    )
+
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
+    identifier: Mapped[str] = mapped_column(Text, primary_key=True, comment="A connection identifier, as in code.")
+    system: Mapped[str | None] = mapped_column(Text, comment="The system it reached. Null: it was not mapped.")
+    scope: Mapped[str | None] = mapped_column(Text, comment="The scope of the connection then.")
+    source_scopes: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), comment="The scopes of the system then."
+    )
 
 
 class FileSummary(Base):

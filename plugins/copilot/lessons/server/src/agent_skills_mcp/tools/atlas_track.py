@@ -497,6 +497,7 @@ def atlas_map_connections(
     ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
     Record which system each connection in code reaches, so that every extract and review task attributes a
@@ -524,7 +525,9 @@ def atlas_map_connections(
         )
         for item in connections or ()
     ]
-    match service.map_connections(None if repo is None else key_of(repo), mapped, forget or (), datetime.now(UTC)):
+    outcome = service.map_connections(None if repo is None else key_of(repo), mapped, forget or (), datetime.now(UTC))
+    follow(index, service)
+    match outcome:
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case ConnectionMap(connections=listed, forgotten=forgotten, units=units, lines=lines):
