@@ -1,6 +1,6 @@
 {
   "name": "handoff",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "Save a handoff note at the end of a session and resume from it in the next.",
   "author": {
     "name": "estasney",
