@@ -43,6 +43,9 @@ class AtlasSettings(Model):
     )
     listed_problems: PositiveInt = Field(default=20, description="The most problems that a refusal lists.")
     listed_matches: PositiveInt = Field(default=50, description="The most keys that atlas_find lists.")
+    listed_concept_matches: PositiveInt = Field(
+        default=3, description="The most existing concepts that atlas_concept_matches lists for one proposal."
+    )
     listed_facts: PositiveInt = Field(
         default=60, description="The most lines of facts that atlas_about or atlas_rules lists for one thing."
     )

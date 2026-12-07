@@ -9,6 +9,7 @@ agents:
   - atlas-extractor
   - atlas-verifier
   - atlas-summarizer
+  - atlas-matcher
 server:
   tool_groups:
     - atlas

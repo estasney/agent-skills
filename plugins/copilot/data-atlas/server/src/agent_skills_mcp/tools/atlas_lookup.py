@@ -8,11 +8,12 @@ from enum import StrEnum
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import Field
+from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
 from agent_skills_mcp.atlas.claims import Claim, Found, Passage, Report, State
+from agent_skills_mcp.atlas.concept_matches import ConceptMatches, Proposal, find_concept_matches
 from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
     claim_counts,
@@ -874,6 +875,70 @@ def atlas_concept(
     return look_up(reader, read)
 
 
+class ConceptProposal(BaseModel):
+    name: Annotated[str, Field(min_length=1, description="The proposed concept name, such as 'churned customer'.")]
+    definition: Annotated[str, Field(min_length=1, description="A few words on what it means.")]
+
+
+def build_concept_match_lines(matches: ConceptMatches) -> list[str]:
+    def heading(proposal: Proposal) -> str:
+        definition = f": {one_line(proposal.definition)}" if proposal.definition else ""
+        return f"{proposal.key or proposal.name}{definition}"
+
+    shown = [found for found in matches.found if found.candidates or found.proposal.key is None]
+    lines = [
+        line
+        for found in shown
+        for line in (
+            heading(found.proposal),
+            *(
+                f"  {candidate.key} | {one_line(candidate.definition) or 'no definition'} | {candidate.reason}"
+                for candidate in found.candidates
+            ),
+            *(["  no match"] if not found.candidates else []),
+        )
+    ]
+    if not lines:
+        lines = ["No two declared concepts look alike."]
+    elif any(found.candidates for found in shown):
+        lines.append(
+            "Judge each pair as same, narrower, broader, related or distinct. "
+            "Ask the user before you record any of them."
+        )
+    if not matches.by_meaning:
+        lines.append("Search by meaning was not available: only names were compared.")
+    return lines
+
+
+@plain_tool
+async def atlas_concept_matches(
+    proposals: Annotated[
+        list[ConceptProposal] | None,
+        Field(
+            description="Proposed concepts to compare with the declared ones. Leave out to compare each declared "
+            "concept with the others."
+        ),
+    ] = None,
+    settings: ServerSettings = GetServerSettingsDep,
+    reader: Engine = GetReaderDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    Find declared concepts that may be the same as, or close to, a proposed concept under another name, by name
+    words and by meaning. Lists at most a few candidates for each proposal: `key | definition | reason`. Pairs that
+    a concept relation already links are left out. Writes nothing.
+    """
+    if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
+        return refusal
+    wanted = (
+        None
+        if proposals is None
+        else [Proposal(name=proposal.name, definition=proposal.definition) for proposal in proposals]
+    )
+    matches = await find_concept_matches(reader, index, wanted, settings.atlas.listed_concept_matches)
+    return ToolResult(content="\n".join(build_concept_match_lines(matches)))
+
+
 @plain_tool
 def atlas_query(
     sql: Annotated[
@@ -944,6 +1009,7 @@ ATLAS_LOOKUP_TOOLS: list[Tool] = [
     atlas_downstream,
     atlas_rules,
     atlas_concept,
+    atlas_concept_matches,
     atlas_query,
     atlas_schema,
 ]
