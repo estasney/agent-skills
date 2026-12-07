@@ -104,9 +104,11 @@ from agent_skills_mcp.atlas.submission import (
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
     RepoListing,
+    StoredSummary,
     TrackedItem,
     compile_pattern,
     count_field_words,
+    digest_of,
     is_glossary_like,
     list_document_folders,
     list_files_below,
@@ -114,11 +116,13 @@ from agent_skills_mcp.atlas.tracking import (
     name_directory,
     parse_owner,
     read_concepts,
+    read_summaries,
     read_tracked,
     read_withdrawn_keys,
     track,
     untrack,
     walk_files,
+    write_summaries,
 )
 from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision, numbered_lines
 from agent_skills_mcp.models.base import parse_slug
@@ -264,6 +268,26 @@ class RepoFiles:
 
 
 @dataclass(frozen=True)
+class RepoSummaries:
+    """
+    The files below a folder of a repo against the stored summaries: `summarized` holds the files whose summary
+    matches their content, `unsummarized` the files without a summary or changed since, `not_text` the files
+    that are not text.
+    """
+
+    summarized: tuple[tuple[str, str], ...]
+    unsummarized: tuple[str, ...]
+    not_text: tuple[str, ...]
+    skipped: tuple[PurePosixPath, ...]
+
+
+@dataclass(frozen=True)
+class SummariesRecorded:
+    recorded: int
+    not_read: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class FileHead:
     """The first lines of a file. None: missing, outside the repo or not text."""
 
@@ -290,7 +314,11 @@ class ConceptCandidates:
 
 def text_of_file(path: Path) -> str | None:
     """None if not UTF-8."""
-    data = path.read_bytes()
+    return text_of_bytes(path.read_bytes())
+
+
+def text_of_bytes(data: bytes) -> str | None:
+    """None if not UTF-8."""
     if b"\x00" in data:
         return None
     try:
@@ -629,6 +657,74 @@ class AtlasService:
                     return FileHead(relative, tuple(text.splitlines()[:lines]))
 
         return [head(relative) for relative in files]
+
+    def repo_root(self, key: str) -> Path | Refused:
+        match self.select_tracked([key]):
+            case Refused() as refused:
+                return refused
+            case [TrackedItem(root=Path() as root)]:
+                return root
+            case _:
+                return Refused((f"{key} is not a tracked repo",))
+
+    def file_summaries(self, key: str, folder: PurePosixPath | None) -> RepoSummaries | Refused:
+        """
+        The stored summaries of the files below a folder of a tracked repo, and the files to summarize: new, or
+        changed since their summary. Reads each file to compare its digest. Writes nothing.
+        """
+        match self.repo_root(key):
+            case Refused() as refused:
+                return refused
+            case root:
+                pass
+        listing = list_files_below(root, folder)
+        with self.writer.begin() as connection:
+            stored = read_summaries(connection, key)
+        contents = {path.as_posix(): (root / path).read_bytes() for path in listing.files}
+        texts = {path: data for path, data in contents.items() if text_of_bytes(data) is not None}
+        fresh = {
+            path: stored[path].summary
+            for path, data in texts.items()
+            if path in stored and stored[path].digest == digest_of(data)
+        }
+        return RepoSummaries(
+            summarized=tuple(fresh.items()),
+            unsummarized=tuple(path for path in texts if path not in fresh),
+            not_text=tuple(path for path in contents if path not in texts),
+            skipped=listing.skipped,
+        )
+
+    def record_summaries(
+        self, key: str, summaries: Mapping[str, str], now: AwareDatetime
+    ) -> SummariesRecorded | Refused:
+        """
+        Store the summary of each file with the digest of its content now, so that a later session reuses it
+        until the file changes. A missing file, one outside the repo or one that is not text is not stored.
+        """
+        match self.repo_root(key):
+            case Refused() as refused:
+                return refused
+            case root:
+                pass
+        resolved_root = root.resolve()
+        paths = {relative: root / relative for relative in summaries}
+        readable = {
+            relative: path.read_bytes()
+            for relative, path in paths.items()
+            if path.is_file() and path.resolve().is_relative_to(resolved_root)
+        }
+        texts = {relative: data for relative, data in readable.items() if text_of_bytes(data) is not None}
+        with self.writer.begin() as connection:
+            write_summaries(
+                connection,
+                key,
+                {
+                    relative: StoredSummary(digest_of(data), summaries[relative].strip())
+                    for relative, data in texts.items()
+                },
+                now,
+            )
+        return SummariesRecorded(len(texts), tuple(relative for relative in summaries if relative not in texts))
 
     def estimate(self, items: Sequence[TrackedItem]) -> list[RepoEstimate]:
         """Reads files, writes nothing. A repo without chosen files is not read."""
