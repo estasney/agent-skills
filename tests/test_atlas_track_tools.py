@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 import pytest
+from _pytest.mark.structures import ParameterSet
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
@@ -10,21 +11,25 @@ from sqlalchemy import select, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import AtlasSettings, ServerSettings
+from agent_skills_mcp.settings import AtlasSettings, ResultLimit, ResultUnit, ServerSettings
+from agent_skills_mcp.tools.atlas_track import page_measures
+from skillbuild.models import Harness, load_yaml
 from tests.atlas_db import Atlases, locate_project, plan_all
 from tests.conftest import run
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
-def make_caller(data_dir: Path) -> ToolCaller:
-    """A tool caller on its own data directory."""
+def make_caller(data_dir: Path, result_limits: Sequence[ResultLimit] = ()) -> ToolCaller:
+    """A tool caller on its own data directory, paging results to fit `result_limits`."""
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "settings.yaml").write_text("vexicon: false\n")
 
     def call(name: str, arguments: Mapping[str, object]) -> str:
         async def once() -> str:
-            settings = ServerSettings(data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0")
+            settings = ServerSettings(
+                data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", result_limits=tuple(result_limits)
+            )
             async with Client(build_server(settings)) as client:
                 result = await client.call_tool(name, dict(arguments))
                 match result.content[0]:
@@ -794,11 +799,25 @@ def test_files_to_summarize_are_packed_into_batches_by_size(tmp_path: Path, call
     ]
 
 
-def summarized_repo(tmp_path: Path, files: int) -> tuple[ToolCaller, dict[str, str]]:
+def harness_limits() -> list[ParameterSet]:
+    """The result limits of each harness in the catalog, as the build passes them to the server."""
+    return [
+        pytest.param(harness.result_limits, id=harness.name)
+        for harness in (load_yaml(Harness, path) for path in sorted((Path(__file__).parents[1] / "catalog" / "harnesses").glob("*.yaml")))
+    ]
+
+
+def fits(page: str, limits: Sequence[ResultLimit]) -> bool:
+    return all(measure(page) <= budget for budget, measure in page_measures(limits, AtlasSettings().bytes_per_token))
+
+
+def summarized_repo(
+    tmp_path: Path, files: int, result_limits: Sequence[ResultLimit] = ()
+) -> tuple[ToolCaller, dict[str, str]]:
     """A tracked repo of `files` files, each with a stored summary of the length the summarizer writes."""
     data_dir = tmp_path / "data"
     root = write_files(tmp_path / "etl", {f"models/table_{n:05}.sql": f"select {n}\n" for n in range(files)})
-    call_tool = make_caller(data_dir)
+    call_tool = make_caller(data_dir, result_limits)
     base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
     call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
     call_tool(
@@ -815,21 +834,24 @@ def summarized_repo(tmp_path: Path, files: int) -> tuple[ToolCaller, dict[str, s
     return call_tool, base
 
 
+@pytest.mark.parametrize("limits", harness_limits())
 @pytest.mark.parametrize("files", [10, 1000, 4000])
-def test_each_page_of_summaries_fits_one_tool_result(tmp_path: Path, files: int) -> None:
+def test_each_page_of_summaries_fits_one_tool_result(
+    tmp_path: Path, files: int, limits: Sequence[ResultLimit]
+) -> None:
     """
-    Arrange: a tracked repository of a growing number of files, each with a stored summary.
+    Arrange: a tracked repository of a growing number of files, each with a stored summary, on a server given
+    one harness's result limits.
     Act: read every page of atlas_file_summaries.
-    Assert: each page fits the result limit of the settings, and the pages together give every summary once.
+    Assert: each page fits every limit of the harness, and the pages together give every summary once.
     """
-    call_tool, base = summarized_repo(tmp_path, files)
-    limit = AtlasSettings().result_chars
+    call_tool, base = summarized_repo(tmp_path, files, limits)
 
     pages = [call_tool("atlas_file_summaries", {**base, "batch_tokens": 90000})]
     while (last := pages[-1].splitlines()[-1]).startswith("page "):
         pages.append(call_tool("atlas_file_summaries", {**base, "batch_tokens": 90000, "page": len(pages) + 1}))
 
-    assert all(len(page) <= limit for page in pages)
+    assert all(fits(page, limits) for page in pages)
     assert sum(line.startswith("models/") for page in pages for line in page.splitlines()) == files
     assert not last.startswith("page ")
 
@@ -847,15 +869,20 @@ def test_a_page_past_the_last_is_refused(tmp_path: Path) -> None:
     assert "1 pages" in refused
 
 
-def test_each_page_of_a_large_batch_fits_one_tool_result(tmp_path: Path, call_tool: ToolCaller) -> None:
+@pytest.mark.parametrize("limits", harness_limits())
+def test_each_page_of_a_large_batch_fits_one_tool_result(tmp_path: Path, limits: Sequence[ResultLimit]) -> None:
     """
-    Arrange: a tracked repository with one file that fits a batch but not one tool result.
+    Arrange: a tracked repository with one file of non-ASCII text that fits a batch but not one tool result, on
+    a server given one harness's result limits.
     Act: read every page of its batch.
-    Assert: each page fits the result limit, and the pages together give every line of the file in order.
+    Assert: each page fits every limit of the harness, and the pages together give every line of the file in
+    order.
     """
-    limit = AtlasSettings().result_chars
-    lines = [f"select {n} as column_{n} from crm.customer" for n in range(limit // 10)]
+    largest = max(budget for budget, _ in page_measures(limits, AtlasSettings().bytes_per_token))
+    line = "select {} as größe_{} from crm.kunde"
+    lines = [line.format(n, n) for n in range(2 * largest // len(line.encode()))]
     root = write_files(tmp_path / "etl", {"big.sql": "\n".join(lines) + "\n"})
+    call_tool = make_caller(tmp_path / "data", limits)
     base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl", "batch_tokens": 90000}
     call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
     batch = {**base, "first": "big.sql", "last": "big.sql"}
@@ -866,8 +893,24 @@ def test_each_page_of_a_large_batch_fits_one_tool_result(tmp_path: Path, call_to
 
     given = [line for page in pages for line in page.splitlines() if not line.startswith(("page ", "== "))]
     assert len(pages) > 1
-    assert all(len(page) <= limit for page in pages)
+    assert all(fits(page, limits) for page in pages)
     assert given == lines
+
+
+def test_a_limit_set_in_the_environment_replaces_the_documented_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: a limit with an environment variable, unset, then set to a number, then set to text.
+    Act: read its value each time.
+    Assert: the default, then the number, then the default again.
+    """
+    limit = ResultLimit(unit=ResultUnit.bytes, variable="HARNESS_RESULT_BYTES", default=100, source="test")
+    monkeypatch.delenv("HARNESS_RESULT_BYTES", raising=False)
+    unset = limit.value()
+    monkeypatch.setenv("HARNESS_RESULT_BYTES", "4096")
+    number = limit.value()
+    monkeypatch.setenv("HARNESS_RESULT_BYTES", "big")
+
+    assert (unset, number, limit.value()) == (100, 4096, 100)
 
 
 def test_stored_summaries_are_reused_until_the_file_changes(tmp_path: Path) -> None:

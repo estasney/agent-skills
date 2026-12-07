@@ -1,10 +1,11 @@
+import json
 from pathlib import Path
 from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt
 
-from agent_skills_mcp.settings import ToolGroup
+from agent_skills_mcp.settings import ResultLimit, ToolGroup
 
 
 class Strict(BaseModel):
@@ -114,6 +115,12 @@ class Harness(Strict):
         description="Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it.",
     )
     agents: AgentLayout = Field(description="Where subagent files go and which model each tier runs on")
+    result_limits: list[ResultLimit] = Field(
+        min_length=1,
+        description="The harness's documented limits on one text tool result, each with the environment variable "
+        "that changes it, if any. The server reads that variable at run time and pages long results to fit every "
+        "limit.",
+    )
     variables: Variables
 
 
@@ -123,13 +130,22 @@ class McpServer(Strict):
     args: list[str] = Field(
         default_factory=list,
         description="`{plugin_root}` becomes the harness's `plugin_root` variable. "
-        "`{tool_groups}` becomes the plugin's tool groups, separated by commas.",
+        "`{tool_groups}` becomes the plugin's tool groups, separated by commas. "
+        "`{result_limits}` becomes the harness's result limits as JSON.",
     )
     env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
 
-    def build_manifest_entry(self, plugin_root: str, tool_groups: list[ToolGroup]) -> dict[str, object]:
+    def build_manifest_entry(
+        self, plugin_root: str, tool_groups: list[ToolGroup], result_limits: list[ResultLimit]
+    ) -> dict[str, object]:
+        limits = json.dumps([limit.model_dump(mode="json", exclude_none=True) for limit in result_limits])
+
         def expand(text: str) -> str:
-            return text.replace("{plugin_root}", plugin_root).replace("{tool_groups}", ",".join(tool_groups))
+            return (
+                text.replace("{plugin_root}", plugin_root)
+                .replace("{tool_groups}", ",".join(tool_groups))
+                .replace("{result_limits}", limits)
+            )
 
         return {
             "type": self.type,

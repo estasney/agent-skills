@@ -22,7 +22,10 @@
         "--no-python-downloads",
         "agent-skills-mcp",
         "--tool-groups=atlas"
-      ]
+      ],
+      "env": {
+        "AGENT_SKILLS_RESULT_LIMITS": "[{\"unit\": \"bytes\", \"variable\": \"COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES\", \"default\": 20480, \"source\": \"docs.github.com/en/copilot/concepts/agents/copilot-cli/context-management\"}]"
+      }
     }
   }
 }

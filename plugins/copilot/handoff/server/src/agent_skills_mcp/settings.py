@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -31,6 +32,38 @@ class ToolGroup(StrEnum):
     vexicon = "vexicon"
 
 
+class ResultUnit(StrEnum):
+    """What a harness counts to decide that a tool result is too large to show the agent."""
+
+    characters = "characters"
+    bytes = "bytes"
+    tokens = "tokens"
+
+
+class ResultLimit(Model):
+    """
+    One limit of the harness on one text tool result. Over it, the harness saves the result to a file and shows
+    the agent only its path.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    unit: ResultUnit
+    variable: str | None = Field(
+        default=None, description="Environment variable that the harness reads for the limit, if it has one."
+    )
+    default: PositiveInt = Field(description="The limit that the harness documents for when `variable` is unset.")
+    source: str = Field(description="Where the harness documents the limit.")
+
+    def value(self) -> int:
+        """The live value of `variable` if it is set to a positive whole number, else the documented default."""
+        match self.variable and os.environ.get(self.variable, "").strip():
+            case str() as text if text.isdigit() and int(text) > 0:
+                return int(text)
+            case _:
+                return self.default
+
+
 class AtlasSettings(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -42,12 +75,6 @@ class AtlasSettings(Model):
         default=40, description="The most keys of declared things that the result of a task claim lists."
     )
     listed_problems: PositiveInt = Field(default=20, description="The most problems that a refusal lists.")
-    result_chars: PositiveInt = Field(
-        default=50_000,
-        description="The most characters of one page of atlas_file_summaries or atlas_file_texts. Claude Code saves "
-        "a longer text result of a tool to a file and shows the agent only its path "
-        "(code.claude.com/docs/en/mcp, 'Character limit for text results').",
-    )
     listed_matches: PositiveInt = Field(default=50, description="The most keys that atlas_find lists.")
     listed_concept_matches: PositiveInt = Field(
         default=3, description="The most existing concepts that atlas_concept_matches lists for one proposal."
@@ -133,6 +160,11 @@ class ServerSettings(BaseSettings):
     vexicon_requirement: str | None = None
     tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
     atlas: AtlasSettings = Field(default_factory=AtlasSettings)
+    result_limits: tuple[ResultLimit, ...] = Field(
+        default=(),
+        description="The harness's limits on one text tool result, from the harness's MCP config. Paged tools "
+        "keep each page within every one. None: one page holds the whole result.",
+    )
 
     @classmethod
     def settings_customise_sources(
