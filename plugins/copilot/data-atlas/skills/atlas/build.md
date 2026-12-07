@@ -25,7 +25,7 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
    1. Call `atlas_add_datasets` for each tracked system.
    2. Repeat steps 5 to 7.
 9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims. When a task failed, offer to retry the failed tasks (see Failed tasks).
-10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Resolve them as in Connections, steps 2 to 5.
+10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Resolve them as in Connections, steps 2 to 5. If `atlas_map_connections` says that units wait to be extracted again, run this build once more: it reads only those units.
 
 A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
 

@@ -332,7 +332,9 @@ type BatchTokens = Annotated[
 def atlas_file_texts(
     project: ProjectId,
     key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
-    files: Annotated[list[RepoFile], Field(min_length=1, description="The files of one batch of atlas_file_summaries.")],
+    files: Annotated[
+        list[RepoFile], Field(min_length=1, description="The files of one batch of atlas_file_summaries.")
+    ],
     batch_tokens: BatchTokens,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
@@ -490,8 +492,9 @@ def atlas_map_connections(
     """
     Record which system each connection in code reaches, so that every extract and review task attributes a
     statement to the system it runs on. Code often picks the system only by the connection it uses, and defines
-    that connection in another file. Each system must be tracked first. Returns every mapped connection. Reads no
-    file and starts no build.
+    that connection in another file. Each system must be tracked first. A unit that was extracted before, and that
+    names a connection whose system or scope this call adds, changes or forgets, waits to be extracted again; no
+    other unit does. Returns every mapped connection and the count of such units. Reads no file and starts no build.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -512,13 +515,21 @@ def atlas_map_connections(
     match service.map_connections(mapped, forget or (), datetime.now(UTC)):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case ConnectionMap(connections=listed, forgotten=forgotten):
+        case ConnectionMap(connections=listed, forgotten=forgotten, units=units, lines=lines):
             return ToolResult(
                 content="\n".join(
                     (
                         *((f"Forgot {forgotten} connections.",) if forget else ()),
                         *(describe_connection(item) for item in listed),
                         *(() if listed else ("No connection is mapped.",)),
+                        *(
+                            (
+                                f"{units} extracted units ({lines} lines) name a connection that changed and wait "
+                                "to be extracted again. Run the build.",
+                            )
+                            if units
+                            else ()
+                        ),
                     )
                 )
             )

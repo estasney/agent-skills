@@ -28,7 +28,7 @@ from sqlalchemy.sql import Subquery
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim
-from agent_skills_mcp.atlas.units import Reader, SourceUnit, Window, numbered_lines
+from agent_skills_mcp.atlas.units import Reader, SourceUnit, Window, names_identifier, numbered_lines
 from agent_skills_mcp.settings import AtlasSettings
 
 TaskId = NewType("TaskId", int)
@@ -617,6 +617,26 @@ def reopen_done_extracts(documents: Sequence[str], batch: str) -> Update:
     )
 
 
+def reopen_extracts(task_ids: Sequence[int]) -> Update:
+    """The done extract tasks wait again, each in its own batch."""
+    return (
+        update(orm.Task)
+        .where(orm.Task.id.in_(task_ids), orm.Task.kind == TaskKind.extract, orm.Task.state == TaskState.done)
+        .values(
+            state=TaskState.pending,
+            lease=None,
+            worker_name=None,
+            worker_model=None,
+            leased_at=None,
+            attempts=0,
+            retries=0,
+            problems=None,
+            to_judge=None,
+            accepted=None,
+        )
+    )
+
+
 def supersede_done_reviews(documents: Sequence[str]) -> Update:
     """Done review tasks on the latest revisions of the documents can be planned again."""
     return (
@@ -757,6 +777,30 @@ class LedgerTransaction:
         self.connection.execute(reopen_done_extracts(listed, batch))
         self.connection.execute(supersede_done_reviews(listed))
         return len(spans), sum(last - first + 1 for first, last in spans)
+
+    def reopen_naming(self, identifiers: Sequence[str]) -> tuple[int, int]:
+        """
+        Extract again the done units, on the latest revisions of their documents, whose lines name one of the
+        identifiers. Each waits in its own batch, and the done reviews of its document can be planned again.
+        Returns the counts of reopened extract tasks and of their lines.
+        """
+        done = self.connection.execute(
+            select(orm.Task.id, orm.Task.document, orm.Task.first_line, orm.Task.last_line, orm.Document.text)
+            .join(
+                orm.Document,
+                and_(orm.Document.document == orm.Task.document, orm.Document.revision == orm.Task.revision),
+            )
+            .where(orm.Task.kind == TaskKind.extract, orm.Task.state == TaskState.done, on_latest_revision())
+        ).all()
+        naming = [
+            (task, document, last - first + 1)
+            for task, document, first, last, text in done
+            if any(names_identifier(numbered_lines(text)[first - 1 : last], identifier) for identifier in identifiers)
+        ]
+        if naming:
+            self.connection.execute(reopen_extracts([task for task, _, _ in naming]))
+            self.connection.execute(supersede_done_reviews(sorted({document for _, document, _ in naming})))
+        return len(naming), sum(lines for _, _, lines in naming)
 
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))

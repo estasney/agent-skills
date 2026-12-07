@@ -213,6 +213,9 @@ class ConnectionMap:
 
     connections: tuple[MappedConnection, ...]
     forgotten: int
+    units: int = 0
+    """Done extract units that name a changed connection and wait again."""
+    lines: int = 0
 
 
 @dataclass(frozen=True)
@@ -540,6 +543,11 @@ def named_claims(judgments: Iterable[Judgment]) -> set[str]:
     return named
 
 
+def reach_of(mapped: MappedConnection | None) -> tuple[str, str | None] | None:
+    """What decides the dataset keys of a statement on the connection. None: not mapped."""
+    return None if mapped is None else (mapped.system, mapped.scope)
+
+
 def withdrawn_folders(connection: Connection) -> list[str]:
     """Document folders of the keys that no project tracks any more. Their documents wait for no plan."""
     return [folder for key in sorted(read_withdrawn_keys(connection)) for folder in list_document_folders(key)]
@@ -699,9 +707,17 @@ class AtlasService:
             unknown = sorted({item.system for item in mapped if item.system not in declared})
             if unknown:
                 return Refused(tuple(f"{key} is not declared: track the source first" for key in unknown))
+            before = {item.identifier: item for item in read_connections(connection, self.project)}
             forgotten = delete_connections(connection, self.project, forget) if forget else 0
             write_connections(connection, self.project, mapped, now)
-            return ConnectionMap(connections=tuple(read_connections(connection, self.project)), forgotten=forgotten)
+            after = {item.identifier: item for item in read_connections(connection, self.project)}
+            changed = sorted(
+                identifier
+                for identifier in before.keys() | after.keys()
+                if reach_of(before.get(identifier)) != reach_of(after.get(identifier))
+            )
+            units, lines = self.ledger.transaction(connection).reopen_naming(changed) if changed else (0, 0)
+            return ConnectionMap(connections=tuple(after.values()), forgotten=forgotten, units=units, lines=lines)
 
     def list_connections(self) -> list[MappedConnection]:
         with self.writer.begin() as connection:

@@ -1,4 +1,6 @@
 import hashlib
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -68,3 +70,9 @@ def numbered_lines(text: str) -> list[str]:
     if lines[-1] == "":
         lines.pop()
     return [line.removesuffix("\r") for line in lines]
+
+
+def names_identifier(lines: Sequence[str], identifier: str) -> bool:
+    """A line holds the identifier as a whole word: no letter, digit or underscore touches it."""
+    whole = re.compile(rf"(?<!\w){re.escape(identifier)}(?!\w)")
+    return any(whole.search(line) for line in lines)
