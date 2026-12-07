@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import accumulate
 from pathlib import Path, PurePosixPath
 from typing import assert_never
 
@@ -297,15 +298,23 @@ class RepoFiles:
 
 
 @dataclass(frozen=True)
+class SummaryBatch:
+    """Files that one summarizer reads whole in one call, and their estimated tokens."""
+
+    files: tuple[str, ...]
+    tokens: int
+
+
+@dataclass(frozen=True)
 class RepoSummaries:
     """
     The files below a folder of a repo against the stored summaries: `summarized` holds the files whose summary
-    matches their content, `unsummarized` the files without a summary or changed since, `not_text` the files
-    that are not text.
+    matches their content, `unsummarized` the files without a summary or changed since, packed into batches,
+    `not_text` the files that are not text.
     """
 
     summarized: tuple[tuple[str, str], ...]
-    unsummarized: tuple[str, ...]
+    unsummarized: tuple[SummaryBatch, ...]
     not_text: tuple[str, ...]
     skipped: tuple[PurePosixPath, ...]
 
@@ -317,11 +326,25 @@ class SummariesRecorded:
 
 
 @dataclass(frozen=True)
-class FileHead:
-    """The first lines of a file. None: missing, outside the repo or not text."""
+class WholeText:
+    text: str
+
+
+@dataclass(frozen=True)
+class PartText:
+    """The lines of a file that fit one batch, when the whole file does not."""
+
+    text: str
+    lines: int
+    total_lines: int
+
+
+@dataclass(frozen=True)
+class FileText:
+    """The text of a file. None: missing, outside the repo or not text."""
 
     path: str
-    lines: tuple[str, ...] | None
+    content: WholeText | PartText | None
 
 
 @dataclass(frozen=True)
@@ -344,6 +367,35 @@ class ConceptCandidates:
 def text_of_file(path: Path) -> str | None:
     """None if not UTF-8."""
     return text_of_bytes(path.read_bytes())
+
+
+def tokens_of(data: bytes, bytes_per_token: int) -> int:
+    """An estimate of the tokens of a file's text, rounded up."""
+    return -(-len(data) // bytes_per_token)
+
+
+def pack_batches(sizes: Sequence[tuple[str, int]], budget: int) -> list[SummaryBatch]:
+    """
+    Pack files, in their order, into batches of at most `budget` estimated tokens, so that files of one folder
+    share a batch. A file larger than the budget gets a batch of its own.
+    """
+    batches: list[SummaryBatch] = []
+    for path, tokens in sizes:
+        match batches:
+            case [*_, SummaryBatch(files=files, tokens=used)] if used + tokens <= budget:
+                batches[-1] = SummaryBatch((*files, path), used + tokens)
+            case _:
+                batches.append(SummaryBatch((path,), tokens))
+    return batches
+
+
+def part_of_text(text: str, budget_bytes: int) -> WholeText | PartText:
+    """The whole text, or its first whole lines that fit `budget_bytes`."""
+    if len(text.encode("utf-8")) <= budget_bytes:
+        return WholeText(text)
+    lines = text.splitlines(keepends=True)
+    kept = sum(1 for total in accumulate(len(line.encode("utf-8")) for line in lines) if total <= budget_bytes)
+    return PartText("".join(lines[:kept]), kept, len(lines))
 
 
 def text_of_bytes(data: bytes) -> str | None:
@@ -664,28 +716,30 @@ class AtlasService:
             case _:
                 return Refused((f"{key} is not a tracked repo",))
 
-    def file_heads(self, key: str, files: Sequence[str], lines: int) -> list[FileHead] | Refused:
-        """The first lines of files of a tracked repo. Writes nothing."""
-        match self.select_tracked([key]):
+    def file_texts(self, key: str, files: Sequence[str], batch_tokens: int) -> list[FileText] | Refused:
+        """
+        The whole text of files of a tracked repo. A file larger than one batch gives its first lines that fit
+        `batch_tokens`. Writes nothing.
+        """
+        match self.repo_root(key):
             case Refused() as refused:
                 return refused
-            case [TrackedItem(root=Path() as root)]:
+            case root:
                 pass
-            case _:
-                return Refused((f"{key} is not a tracked repo",))
         resolved_root = root.resolve()
+        budget_bytes = batch_tokens * self.settings.bytes_per_token
 
-        def head(relative: str) -> FileHead:
+        def read(relative: str) -> FileText:
             path = root / relative
             if not path.is_file() or not path.resolve().is_relative_to(resolved_root):
-                return FileHead(relative, None)
+                return FileText(relative, None)
             match text_of_file(path):
                 case None:
-                    return FileHead(relative, None)
+                    return FileText(relative, None)
                 case text:
-                    return FileHead(relative, tuple(text.splitlines()[:lines]))
+                    return FileText(relative, part_of_text(text, budget_bytes))
 
-        return [head(relative) for relative in files]
+        return [read(relative) for relative in files]
 
     def repo_root(self, key: str) -> Path | Refused:
         match self.select_tracked([key]):
@@ -696,10 +750,11 @@ class AtlasService:
             case _:
                 return Refused((f"{key} is not a tracked repo",))
 
-    def file_summaries(self, key: str, folder: PurePosixPath | None) -> RepoSummaries | Refused:
+    def file_summaries(self, key: str, folder: PurePosixPath | None, batch_tokens: int) -> RepoSummaries | Refused:
         """
         The stored summaries of the files below a folder of a tracked repo, and the files to summarize: new, or
-        changed since their summary. Reads each file to compare its digest. Writes nothing.
+        changed since their summary, packed into batches of at most `batch_tokens` estimated tokens. Reads each
+        file to compare its digest. Writes nothing.
         """
         match self.repo_root(key):
             case Refused() as refused:
@@ -718,7 +773,16 @@ class AtlasService:
         }
         return RepoSummaries(
             summarized=tuple(fresh.items()),
-            unsummarized=tuple(path for path in texts if path not in fresh),
+            unsummarized=tuple(
+                pack_batches(
+                    [
+                        (path, tokens_of(data, self.settings.bytes_per_token))
+                        for path, data in texts.items()
+                        if path not in fresh
+                    ],
+                    batch_tokens,
+                )
+            ),
             not_text=tuple(path for path in contents if path not in texts),
             skipped=listing.skipped,
         )

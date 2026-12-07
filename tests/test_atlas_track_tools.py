@@ -669,28 +669,76 @@ def test_track_repo_refuses_wildcards(tmp_path: Path, call_tool: ToolCaller, fil
     assert call_tool("atlas_tracked", base).splitlines()[0] == "Nothing is tracked."
 
 
-def test_file_heads_gives_the_first_lines_of_each_file(tmp_path: Path, call_tool: ToolCaller) -> None:
+def test_file_texts_gives_each_whole_file(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: a tracked repository with a SQL file of three lines and a file that is not text.
-    Act: ask for the first two lines of the SQL file, the binary file and a missing file.
-    Assert: each file after its `==` line; the SQL file cut to two lines; the others marked as not read.
+    Act: ask for the text of the SQL file, the binary file and a missing file.
+    Assert: each file after its `==` line; the SQL file whole; the others marked as not read.
     """
     root = write_files(tmp_path / "etl", {"load.sql": "select id\nfrom crm.customer\nwhere active\n"})
     (root / "blob.bin").write_bytes(b"\x00\xff")
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool("atlas_track_repo", {**base, "path": str(root)})
 
-    heads = call_tool(
-        "atlas_file_heads",
-        {**base, "key": "codebase:etl", "files": ["load.sql", "blob.bin", "gone.sql"], "lines": 2},
+    texts = call_tool(
+        "atlas_file_texts",
+        {**base, "key": "codebase:etl", "files": ["load.sql", "blob.bin", "gone.sql"], "batch_tokens": 1000},
     )
 
-    assert heads.splitlines() == [
+    assert texts.splitlines() == [
         "== load.sql",
         "select id",
         "from crm.customer",
+        "where active",
         "== blob.bin: missing, outside the repo or not text",
         "== gone.sql: missing, outside the repo or not text",
+    ]
+
+
+def test_a_file_larger_than_a_batch_gives_the_lines_that_fit(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with a file of three 10-byte lines.
+    Act: ask for its text with a batch of 7 tokens, 21 bytes at 3 bytes per token.
+    Assert: the first two lines, and the `==` line says that the file is larger than one batch.
+    """
+    root = write_files(tmp_path / "etl", {"big.sql": "select 01\nselect 02\nselect 03\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root)})
+
+    texts = call_tool("atlas_file_texts", {**base, "key": "codebase:etl", "files": ["big.sql"], "batch_tokens": 7})
+
+    assert texts.splitlines() == [
+        "== big.sql: lines 1 to 2 of 3; the whole file is larger than one batch",
+        "select 01",
+        "select 02",
+    ]
+
+
+def test_files_to_summarize_are_packed_into_batches_by_size(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with files of 30, 30, 30 and 90 bytes, 10, 10, 10 and 30 tokens.
+    Act: list the summaries with a batch of 20 tokens.
+    Assert: two files share a batch, the third starts the next one, and the file larger than a batch is alone.
+    """
+    root = write_files(
+        tmp_path / "etl",
+        {"a.sql": "x" * 29 + "\n", "b.sql": "y" * 29 + "\n", "c.sql": "z" * 29 + "\n", "d.sql": "w" * 89 + "\n"},
+    )
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+    call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
+
+    listed = call_tool("atlas_file_summaries", {**base, "batch_tokens": 20})
+
+    assert listed.splitlines() == [
+        "0 files with a summary, 4 to summarize in 3 batches, 0 not text.",
+        "to summarize:",
+        "batch 1, about 20 tokens:",
+        "a.sql",
+        "b.sql",
+        "batch 2, about 10 tokens:",
+        "c.sql",
+        "batch 3, about 30 tokens:",
+        "d.sql",
     ]
 
 
@@ -714,22 +762,23 @@ def test_stored_summaries_are_reused_until_the_file_changes(tmp_path: Path) -> N
         {**base, "summaries": {"load.sql": "loads customers", "log.py": "logging setup", "gone.sql": "x"}},
     )
     later = make_caller(data_dir)
-    reused = later("atlas_file_summaries", base)
+    reused = later("atlas_file_summaries", {**base, "batch_tokens": 1000})
     (root / "load.sql").write_text("select id, name from crm.customer\n", encoding="utf-8")
     write_files(root, {"etl/orders.sql": "select * from orders\n"})
-    refreshed = later("atlas_file_summaries", base)
+    refreshed = later("atlas_file_summaries", {**base, "batch_tokens": 1000})
 
     assert stored == "Stored 2 summaries. Not stored, missing or not text: gone.sql"
     assert reused.splitlines() == [
-        "2 files with a summary, 0 to summarize, 1 not text.",
+        "2 files with a summary, 0 to summarize in 0 batches, 1 not text.",
         "load.sql: loads customers",
         "log.py: logging setup",
         "not text: blob.bin",
     ]
     assert refreshed.splitlines() == [
-        "1 files with a summary, 2 to summarize, 1 not text.",
+        "1 files with a summary, 2 to summarize in 1 batches, 1 not text.",
         "log.py: logging setup",
         "to summarize:",
+        "batch 1, about 19 tokens:",
         "load.sql",
         "etl/orders.sql",
         "not text: blob.bin",
@@ -750,8 +799,8 @@ def test_a_new_summary_replaces_the_stale_one(tmp_path: Path, call_tool: ToolCal
 
     call_tool("atlas_record_summaries", {**base, "summaries": {"load.sql": "new"}})
 
-    assert call_tool("atlas_file_summaries", base).splitlines() == [
-        "1 files with a summary, 0 to summarize, 0 not text.",
+    assert call_tool("atlas_file_summaries", {**base, "batch_tokens": 1000}).splitlines() == [
+        "1 files with a summary, 0 to summarize in 0 batches, 0 not text.",
         "load.sql: new",
     ]
 
@@ -764,7 +813,7 @@ def test_summaries_of_an_untracked_key_are_refused(tmp_path: Path, call_tool: To
     """
     base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
 
-    listed = refusal(call_tool, "atlas_file_summaries", base)
+    listed = refusal(call_tool, "atlas_file_summaries", {**base, "batch_tokens": 1000})
     stored = refusal(call_tool, "atlas_record_summaries", {**base, "summaries": {"a.sql": "x"}})
 
     assert "codebase:etl" in listed
