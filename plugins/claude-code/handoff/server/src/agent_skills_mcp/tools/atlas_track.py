@@ -1,5 +1,6 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from math import floor
 from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
 
@@ -31,7 +32,7 @@ from agent_skills_mcp.atlas.service import (
 from agent_skills_mcp.atlas.tracking import FileCount, MappedConnection, TrackedItem, join_names
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.settings import ResultLimit, ResultUnit, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
 
@@ -239,21 +240,62 @@ def describe_summaries(found: RepoSummaries) -> list[str]:
     ]
 
 
-def page_of(lines: Sequence[str], number: int, budget: int) -> str | Refused:
+type Measure = Callable[[str], int]
+
+
+def utf8_length(text: str) -> int:
+    return len(text.encode())
+
+
+def page_measures(limits: Sequence[ResultLimit], bytes_per_token: float) -> list[tuple[int, Measure]]:
     """
-    Page `number` of the lines, each page at most `budget` characters with its closing line. A line longer than
-    a page is cut to fit it. Every page but the last ends with a line that names the next page.
+    Each limit as a budget and the measure of text it counts. The server cannot count tokens, so a token limit
+    becomes UTF-8 bytes at `bytes_per_token`, the tokenizer's low end, which overestimates the tokens.
+    """
+
+    def measure(limit: ResultLimit) -> tuple[int, Measure]:
+        match limit.unit:
+            case ResultUnit.characters:
+                return limit.value(), len
+            case ResultUnit.bytes:
+                return limit.value(), utf8_length
+            case ResultUnit.tokens:
+                return floor(limit.value() * bytes_per_token), utf8_length
+
+    return [measure(limit) for limit in limits]
+
+
+def cut_to_fit(line: str, room: Sequence[tuple[int, Measure]]) -> str:
+    """The line, or its longest start that fits every budget with a closing `…`."""
+    if all(measure(line) <= budget for budget, measure in room):
+        return line
+    low, high = 0, len(line)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if all(measure(f"{line[:middle]}…") <= budget for budget, measure in room):
+            low = middle
+        else:
+            high = middle - 1
+    return f"{line[:low]}…"
+
+
+def page_of(lines: Sequence[str], number: int, measures: Sequence[tuple[int, Measure]]) -> str | Refused:
+    """
+    Page `number` of the lines, each page with its closing line within every budget of `measures`. A line longer
+    than a page is cut to fit it. Every page but the last ends with a line that names the next page.
     """
     closing = "page {} of {}: call again with `page: {}` for the rest."
-    room = budget - len(closing.format(len(lines), len(lines), len(lines))) - 1
+    longest = closing.format(len(lines), len(lines), len(lines))
+    room = [(budget - measure(longest) - measure("\n"), measure) for budget, measure in measures]
     pages: list[list[str]] = [[]]
-    used = 0
-    for line in (line if len(line) <= room else f"{line[: room - 1]}…" for line in lines):
-        if pages[-1] and used + len(line) + 1 > room:
+    used = [0 for _ in room]
+    for line in (cut_to_fit(line, room) for line in lines):
+        sizes = [measure(f"{line}\n") for _, measure in room]
+        if pages[-1] and any(spent + size > budget for spent, size, (budget, _) in zip(used, sizes, room, strict=True)):
             pages.append([])
-            used = 0
+            used = [0 for _ in room]
         pages[-1].append(line)
-        used += len(line) + 1
+        used = [spent + size for spent, size in zip(used, sizes, strict=True)]
     if number > len(pages):
         return Refused((f"page {number} does not exist: there are {len(pages)} pages",))
     more = (closing.format(number, len(pages), number + 1),) if number < len(pages) else ()
@@ -420,7 +462,7 @@ def atlas_file_texts(
 
 
 def paged(lines: Sequence[str], page: int, settings: ServerSettings) -> ToolResult:
-    match page_of(lines, page, settings.atlas.result_chars):
+    match page_of(lines, page, page_measures(settings.result_limits, settings.atlas.bytes_per_token)):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case str() as content:

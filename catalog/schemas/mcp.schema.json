@@ -14,7 +14,7 @@
           "type": "string"
         },
         "args": {
-          "description": "`{plugin_root}` becomes the harness's `plugin_root` variable. `{tool_groups}` becomes the plugin's tool groups, separated by commas.",
+          "description": "`{plugin_root}` becomes the harness's `plugin_root` variable. `{tool_groups}` becomes the plugin's tool groups, separated by commas. `{result_limits}` becomes the harness's result limits as JSON.",
           "items": {
             "type": "string"
           },

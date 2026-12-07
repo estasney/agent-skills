@@ -24,6 +24,14 @@ agents:
     # Claude Haiku 5.5 bills a prompt of up to 100,000 tokens at its base rate and a larger one at 5 times it.
     # 100,000 less 10,000 held for the subagent's system prompt, tool definitions and its own messages.
     small_batch_tokens: 90000
+result_limits:
+  # docs.github.com/en/copilot/concepts/agents/copilot-cli/context-management: tool output, MCP tools included,
+  # larger than 20 KiB goes to a temporary file and the model gets its path and a preview.
+  # COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES sets it in UTF-8 bytes.
+  - unit: bytes
+    variable: COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES
+    default: 20480
+    source: docs.github.com/en/copilot/concepts/agents/copilot-cli/context-management
 variables:
   plugin_root: '${PLUGIN_ROOT}'
   skill_dir_note: 'Replace `<skill dir>` with the directory that holds this SKILL.md.'

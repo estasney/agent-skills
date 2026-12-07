@@ -72,7 +72,9 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
 def mcp_servers(catalog: Path, harness: Harness, server: ServerUse, plugin: str) -> dict[str, object]:
     config = load_yaml(McpConfig, catalog / "mcp.yaml")
     return {
-        name.replace("{plugin}", plugin): entry.build_manifest_entry(harness.variables.plugin_root, server.tool_groups)
+        name.replace("{plugin}", plugin): entry.build_manifest_entry(
+            harness.variables.plugin_root, server.tool_groups, harness.result_limits
+        )
         for name, entry in config.servers.items()
     }
 

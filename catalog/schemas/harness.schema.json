@@ -61,6 +61,56 @@
       "title": "ModelTiers",
       "type": "object"
     },
+    "ResultLimit": {
+      "additionalProperties": false,
+      "description": "One limit of the harness on one text tool result. Over it, the harness saves the result to a file and shows\nthe agent only its path.",
+      "properties": {
+        "unit": {
+          "$ref": "#/$defs/ResultUnit"
+        },
+        "variable": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Environment variable that the harness reads for the limit, if it has one.",
+          "title": "Variable"
+        },
+        "default": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "description": "The limit that the harness documents for when `variable` is unset.",
+          "title": "Default"
+        },
+        "source": {
+          "description": "Where the harness documents the limit.",
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit",
+        "default",
+        "source"
+      ],
+      "title": "ResultLimit",
+      "type": "object"
+    },
+    "ResultUnit": {
+      "description": "What a harness counts to decide that a tool result is too large to show the agent.",
+      "enum": [
+        "characters",
+        "bytes",
+        "tokens"
+      ],
+      "title": "ResultUnit",
+      "type": "string"
+    },
     "ServerHooks": {
       "additionalProperties": false,
       "properties": {
@@ -224,6 +274,15 @@
       "$ref": "#/$defs/AgentLayout",
       "description": "Where subagent files go and which model each tier runs on"
     },
+    "result_limits": {
+      "description": "The harness's documented limits on one text tool result, each with the environment variable that changes it, if any. The server reads that variable at run time and pages long results to fit every limit.",
+      "items": {
+        "$ref": "#/$defs/ResultLimit"
+      },
+      "minItems": 1,
+      "title": "Result Limits",
+      "type": "array"
+    },
     "variables": {
       "$ref": "#/$defs/Variables"
     }
@@ -235,6 +294,7 @@
     "marketplace",
     "plugins",
     "agents",
+    "result_limits",
     "variables"
   ],
   "title": "Harness",
