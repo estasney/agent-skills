@@ -30,12 +30,12 @@ A refresh is the same steps. Changed files wait for a plan. Gone files make thei
 
 You decide the batches and the slices.
 
-1. Call `atlas_map`. It lists each document that waits for a plan, with its line count and what it is about. Nothing listed: no extract is needed, go on with Review.
+1. Call `atlas_map`. It lists each document that waits for a plan, with its line count and what it is about. A document that is planned in part also lists its waiting lines. Nothing listed: no extract is needed, go on with Review.
 2. For each root with code, read its structure with the repo-tree skill. Read the dependencies between files: imports, the tables that SQL reads and writes, and the config that names jobs.
 3. Group files that depend on each other into one batch, in the order a reader needs them: a model before the code that uses it, a source table's SQL before the SQL that reads it. One worker works one batch.
 4. Cut a long file into slices at the borders of its functions, classes or statements. Each slice must make sense alone. Keep a short file whole.
 5. Keep each batch small enough for one worker to finish with a clear context.
-6. Call `atlas_plan` with the batches. Each document that you name needs every non-blank line in exactly one slice. A document that you leave out waits for a later plan. Refused: fix the listed problems and call it again.
+6. Call `atlas_plan` with the batches. Each document that you name needs every waiting non-blank line in exactly one slice, and no slice over a line that is not waiting. A document that you leave out waits for a later plan. Refused: fix the listed problems and call it again.
 
 ## Subagents
 

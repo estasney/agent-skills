@@ -371,7 +371,10 @@ def test_untrack_keeps_claims_and_documents(tmp_path: Path, call_tool: ToolCalle
     listed = call_tool("atlas_tracked", base).splitlines()
     again = refusal(call_tool, "atlas_untrack", {**base, "key": "codebase:etl"})
 
-    assert untracked == "Untracked codebase:etl. Its claims, documents and tasks stay."
+    assert (
+        untracked
+        == "Untracked codebase:etl. Its claims, documents and done tasks stay. Deleted 0 open or failed tasks."
+    )
     assert listed[0] == "Nothing is tracked."
     assert listed[-1] == claims
     assert read_documents(tmp_path) == documents

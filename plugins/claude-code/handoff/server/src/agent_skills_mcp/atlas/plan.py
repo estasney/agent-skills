@@ -38,7 +38,7 @@ def line_ranges(numbers: Iterable[int]) -> str:
 
 
 def slice_problems(document: Unplanned, slices: Sequence[Slice]) -> list[str]:
-    """Slices in range, apart, and over every non-blank line."""
+    """Slices in range, apart, off the planned lines, and over every waiting line."""
     count = len(document.lines)
     name = document.document
     problems = [
@@ -53,7 +53,10 @@ def slice_problems(document: Unplanned, slices: Sequence[Slice]) -> list[str]:
         if after.first_line <= before.last_line
     )
     covered = {line for piece in slices for line in range(piece.first_line, piece.last_line + 1)}
-    missing = [number for number, line in enumerate(document.lines, start=1) if line.strip() and number not in covered]
+    planned = covered & document.planned
+    if planned:
+        problems.append(f"{name} lines {line_ranges(planned)} are planned already")
+    missing = [number for number in document.waiting if number not in covered]
     if missing:
         problems.append(f"{name} lines {line_ranges(missing)} are in no slice")
     return problems
