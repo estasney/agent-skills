@@ -187,22 +187,17 @@ class NamespaceDeclaration(Declaration):
 
 
 class DatasetDeclaration(Declaration):
-
     kind: Literal["dataset"]
-    ref: DatasetRef = Field(
-        description="dataset:<system>/<name>/..."
-    )
+    ref: DatasetRef = Field(description="dataset:<system>/<name>/...")
 
 
 class FieldDeclaration(Declaration):
-
     kind: Literal["field"]
     ref: FieldRef
     data_type: OptionalCopy = Field(default=None, description="As the system reports it.")
 
 
 class ProcessDeclaration(Declaration):
-
     kind: Literal["process"]
     ref: ProcessRef = Field(
         description="process:system:<system>/<name>/... or process:codebase:<codebase>/<path>/<name>/..."
@@ -216,7 +211,6 @@ class ConceptDeclaration(Declaration):
 
 
 class RuleDeclaration(Declaration):
-
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="The rule and why, copied from the source.")
@@ -232,7 +226,6 @@ class Name(AtlasRecord):
 
 
 class Description(AtlasRecord):
-
     kind: Literal["description"]
     subject: Ref
     text: Text = Field(description="Copied from the source.")
@@ -256,7 +249,6 @@ class Derivation(AtlasRecord):
 
 
 class Access(AtlasRecord):
-
     kind: Literal["access"]
     process: ProcessRef
     asset: DataRef
@@ -283,7 +275,6 @@ class Meaning(AtlasRecord):
 
 
 class ConceptRelation(AtlasRecord):
-
     kind: Literal["concept_relation"]
     subject: ConceptRef
     relation: ConceptRelationKind
@@ -314,7 +305,6 @@ class Relationship(AtlasRecord):
 
 
 class RuleScope(AtlasRecord):
-
     kind: Literal["rule_scope"]
     rule: RuleRef
     scope: ScopeRef
@@ -343,7 +333,9 @@ class Formula(AtlasRecord):
     kind: Literal["formula"]
     concept: ConceptRef
     expression: Text = Field(description="The computation as the source writes it.")
-    inputs: tuple[FieldRef, ...] = Field(min_length=1, )
+    inputs: tuple[FieldRef, ...] = Field(
+        min_length=1,
+    )
 
 
 class Gap(AtlasRecord):

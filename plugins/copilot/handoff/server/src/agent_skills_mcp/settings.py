@@ -42,6 +42,12 @@ class AtlasSettings(Model):
         default=40, description="The most keys of declared things that the result of a task claim lists."
     )
     listed_problems: PositiveInt = Field(default=20, description="The most problems that a refusal lists.")
+    result_chars: PositiveInt = Field(
+        default=50_000,
+        description="The most characters of one page of atlas_file_summaries or atlas_file_texts. Claude Code saves "
+        "a longer text result of a tool to a file and shows the agent only its path "
+        "(code.claude.com/docs/en/mcp, 'Character limit for text results').",
+    )
     listed_matches: PositiveInt = Field(default=50, description="The most keys that atlas_find lists.")
     listed_concept_matches: PositiveInt = Field(
         default=3, description="The most existing concepts that atlas_concept_matches lists for one proposal."

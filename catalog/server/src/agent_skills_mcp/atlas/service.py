@@ -367,10 +367,10 @@ class PartText:
 
 @dataclass(frozen=True)
 class FileText:
-    """The text of a file. None: missing, outside the repo or not text."""
+    """The text of a file to summarize."""
 
     path: str
-    content: WholeText | PartText | None
+    content: WholeText | PartText
 
 
 @dataclass(frozen=True)
@@ -856,30 +856,41 @@ class AtlasService:
             case _:
                 return Refused((f"{key} is not a tracked repo",))
 
-    def file_texts(self, key: str, files: Sequence[str], batch_tokens: int) -> list[FileText] | Refused:
+    def file_texts(
+        self, key: str, folder: PurePosixPath | None, first: str, last: str, batch_tokens: int
+    ) -> list[FileText] | Refused:
         """
-        The whole text of files of a tracked repo. A file larger than one batch gives its first lines that fit
-        `batch_tokens`. Writes nothing.
+        The whole text of the files of one batch of `file_summaries`: the files from `first` to `last` below the
+        folder, in listing order, that have no summary or changed since it. A file larger than one batch gives its
+        first lines that fit `batch_tokens`. Writes nothing.
         """
         match self.repo_root(key):
             case Refused() as refused:
                 return refused
             case root:
                 pass
-        resolved_root = root.resolve()
+        paths = [path.as_posix() for path in list_files_below(root, folder, self.settings.generated_names).files]
+        missing = [path for path in (first, last) if path not in paths]
+        if missing:
+            return Refused(tuple(f"{path} is not a file of {key} below {folder or 'the root'}" for path in missing))
+        start, end = paths.index(first), paths.index(last)
+        if end < start:
+            return Refused((f"{last} comes before {first}: pass the first and last file of one batch",))
+        with self.writer.begin() as connection:
+            stored = read_summaries(connection, key)
         budget_bytes = int(batch_tokens * self.settings.bytes_per_token)
 
-        def read(relative: str) -> FileText:
-            path = root / relative
-            if not path.is_file() or not path.resolve().is_relative_to(resolved_root):
-                return FileText(relative, None)
-            match text_of_file(path):
+        def read(relative: str) -> FileText | None:
+            data = (root / relative).read_bytes()
+            match text_of_bytes(data):
                 case None:
-                    return FileText(relative, None)
+                    return None
+                case _ if relative in stored and stored[relative].digest == digest_of(data):
+                    return None
                 case text:
                     return FileText(relative, part_of_text(text, budget_bytes))
 
-        return [read(relative) for relative in files]
+        return [found for relative in paths[start : end + 1] if (found := read(relative)) is not None]
 
     def repo_root(self, key: str) -> Path | Refused:
         match self.select_tracked([key]):

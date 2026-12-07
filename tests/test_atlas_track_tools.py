@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from tests.atlas_db import Atlases, locate_project, plan_all
 from tests.conftest import run
 
@@ -710,30 +710,41 @@ def test_track_repo_refuses_wildcards(tmp_path: Path, call_tool: ToolCaller, fil
     assert call_tool("atlas_tracked", base).splitlines()[0] == "Nothing is tracked."
 
 
-def test_file_texts_gives_each_whole_file(tmp_path: Path, call_tool: ToolCaller) -> None:
+def test_file_texts_gives_each_file_of_a_batch_whole(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
-    Arrange: a tracked repository with a SQL file of three lines and a file that is not text.
-    Act: ask for the text of the SQL file, the binary file and a missing file.
-    Assert: each file after its `==` line; the SQL file whole; the others marked as not read.
+    Arrange: a tracked repository with two SQL files, a file that is not text and a file with a summary.
+    Act: ask for the text of the batch from the first to the last SQL file.
+    Assert: each SQL file whole after its `==` line; the file that is not text and the summarized file are left out.
     """
-    root = write_files(tmp_path / "etl", {"load.sql": "select id\nfrom crm.customer\nwhere active\n"})
-    (root / "blob.bin").write_bytes(b"\x00\xff")
-    base = {"project": locate_project(call_tool, tmp_path)}
-    call_tool("atlas_track_repo", {**base, "path": str(root)})
-
-    texts = call_tool(
-        "atlas_file_texts",
-        {**base, "key": "codebase:etl", "files": ["load.sql", "blob.bin", "gone.sql"], "batch_tokens": 1000},
+    root = write_files(
+        tmp_path / "etl",
+        {"a.sql": "select id\nfrom crm.customer\n", "b.sql": "select 1\n", "c.sql": "where active\n"},
     )
+    (root / "b.bin").write_bytes(b"\x00\xff")
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+    call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
+    call_tool("atlas_record_summaries", {**base, "summaries": {"b.sql": "selects one"}})
 
-    assert texts.splitlines() == [
-        "== load.sql",
-        "select id",
-        "from crm.customer",
-        "where active",
-        "== blob.bin: missing, outside the repo or not text",
-        "== gone.sql: missing, outside the repo or not text",
-    ]
+    texts = call_tool("atlas_file_texts", {**base, "first": "a.sql", "last": "c.sql", "batch_tokens": 1000})
+
+    assert texts.splitlines() == ["== a.sql", "select id", "from crm.customer", "== c.sql", "where active"]
+
+
+def test_a_batch_outside_the_listing_is_refused(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with two SQL files.
+    Act: ask for a batch that names a missing file, and one whose last file comes before its first.
+    Assert: both are refused and name the problem.
+    """
+    root = write_files(tmp_path / "etl", {"a.sql": "select 1\n", "b.sql": "select 2\n"})
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl", "batch_tokens": 1000}
+    call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
+
+    missing = refusal(call_tool, "atlas_file_texts", {**base, "first": "a.sql", "last": "gone.sql"})
+    reversed_ = refusal(call_tool, "atlas_file_texts", {**base, "first": "b.sql", "last": "a.sql"})
+
+    assert "gone.sql" in missing
+    assert "b.sql" in reversed_
 
 
 def test_a_file_larger_than_a_batch_gives_the_lines_that_fit(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -746,7 +757,10 @@ def test_a_file_larger_than_a_batch_gives_the_lines_that_fit(tmp_path: Path, cal
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool("atlas_track_repo", {**base, "path": str(root)})
 
-    texts = call_tool("atlas_file_texts", {**base, "key": "codebase:etl", "files": ["big.sql"], "batch_tokens": 8})
+    texts = call_tool(
+        "atlas_file_texts",
+        {**base, "key": "codebase:etl", "first": "big.sql", "last": "big.sql", "batch_tokens": 8},
+    )
 
     assert texts.splitlines() == [
         "== big.sql: lines 1 to 2 of 3; the whole file is larger than one batch",
@@ -759,7 +773,8 @@ def test_files_to_summarize_are_packed_into_batches_by_size(tmp_path: Path, call
     """
     Arrange: a tracked repository with files of 30, 30, 30 and 90 bytes, 12, 12, 12 and 34 tokens.
     Act: list the summaries with a batch of 24 tokens.
-    Assert: two files share a batch, the third starts the next one, and the file larger than a batch is alone.
+    Assert: two files share a batch, the third starts the next one, and the file larger than a batch is alone;
+    each batch is named by its first and last file.
     """
     root = write_files(
         tmp_path / "etl",
@@ -771,16 +786,88 @@ def test_files_to_summarize_are_packed_into_batches_by_size(tmp_path: Path, call
     listed = call_tool("atlas_file_summaries", {**base, "batch_tokens": 24})
 
     assert listed.splitlines() == [
-        "0 files with a summary, 4 to summarize in 3 batches, 0 not text.",
-        "to summarize:",
-        "batch 1, about 24 tokens:",
-        "a.sql",
-        "b.sql",
-        "batch 2, about 12 tokens:",
-        "c.sql",
-        "batch 3, about 34 tokens:",
-        "d.sql",
+        "0 files with a summary, 4 to summarize in 3 batches of about 70 tokens in all, 0 not text.",
+        "to summarize, each batch by its first and last file:",
+        "batch 1, 2 files, about 24 tokens: first a.sql last b.sql",
+        "batch 2, 1 files, about 12 tokens: first c.sql last c.sql",
+        "batch 3, 1 files, about 34 tokens: first d.sql last d.sql",
     ]
+
+
+def summarized_repo(tmp_path: Path, files: int) -> tuple[ToolCaller, dict[str, str]]:
+    """A tracked repo of `files` files, each with a stored summary of the length the summarizer writes."""
+    data_dir = tmp_path / "data"
+    root = write_files(tmp_path / "etl", {f"models/table_{n:05}.sql": f"select {n}\n" for n in range(files)})
+    call_tool = make_caller(data_dir)
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+    call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
+    call_tool(
+        "atlas_record_summaries",
+        {
+            **base,
+            "summaries": {
+                f"models/table_{n:05}.sql": "Defines the crm.customer table: id, name, region and the date the "
+                "account opened; read by the nightly revenue rollup."
+                for n in range(files)
+            },
+        },
+    )
+    return call_tool, base
+
+
+@pytest.mark.parametrize("files", [10, 1000, 4000])
+def test_each_page_of_summaries_fits_one_tool_result(tmp_path: Path, files: int) -> None:
+    """
+    Arrange: a tracked repository of a growing number of files, each with a stored summary.
+    Act: read every page of atlas_file_summaries.
+    Assert: each page fits the result limit of the settings, and the pages together give every summary once.
+    """
+    call_tool, base = summarized_repo(tmp_path, files)
+    limit = AtlasSettings().result_chars
+
+    pages = [call_tool("atlas_file_summaries", {**base, "batch_tokens": 90000})]
+    while (last := pages[-1].splitlines()[-1]).startswith("page "):
+        pages.append(call_tool("atlas_file_summaries", {**base, "batch_tokens": 90000, "page": len(pages) + 1}))
+
+    assert all(len(page) <= limit for page in pages)
+    assert sum(line.startswith("models/") for page in pages for line in page.splitlines()) == files
+    assert not last.startswith("page ")
+
+
+def test_a_page_past_the_last_is_refused(tmp_path: Path) -> None:
+    """
+    Arrange: a tracked repository with few enough summaries for one page.
+    Act: ask for page 2.
+    Assert: refused, naming the number of pages.
+    """
+    call_tool, base = summarized_repo(tmp_path, 3)
+
+    refused = refusal(call_tool, "atlas_file_summaries", {**base, "batch_tokens": 90000, "page": 2})
+
+    assert "1 pages" in refused
+
+
+def test_each_page_of_a_large_batch_fits_one_tool_result(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with one file that fits a batch but not one tool result.
+    Act: read every page of its batch.
+    Assert: each page fits the result limit, and the pages together give every line of the file in order.
+    """
+    limit = AtlasSettings().result_chars
+    lines = [f"select {n} as column_{n} from crm.customer" for n in range(limit // 10)]
+    root = write_files(tmp_path / "etl", {"big.sql": "\n".join(lines) + "\n"})
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl", "batch_tokens": 90000}
+    call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
+    batch = {**base, "first": "big.sql", "last": "big.sql"}
+
+    pages = [call_tool("atlas_file_texts", batch)]
+    while pages[-1].splitlines()[-1].startswith("page "):
+        pages.append(call_tool("atlas_file_texts", {**batch, "page": len(pages) + 1}))
+
+    given = [line for page in pages for line in page.splitlines() if not line.startswith(("page ", "== "))]
+    assert len(pages) > 1
+    assert all(len(page) <= limit for page in pages)
+    assert given == lines
 
 
 def test_stored_summaries_are_reused_until_the_file_changes(tmp_path: Path) -> None:
@@ -810,19 +897,19 @@ def test_stored_summaries_are_reused_until_the_file_changes(tmp_path: Path) -> N
 
     assert stored == "Stored 2 summaries. Not stored, missing or not text: gone.sql"
     assert reused.splitlines() == [
-        "2 files with a summary, 0 to summarize in 0 batches, 1 not text.",
+        "2 files with a summary, 0 to summarize in 0 batches of about 0 tokens in all, 1 not text.",
         "load.sql: loads customers",
         "log.py: logging setup",
-        "not text: blob.bin",
+        "not text:",
+        "blob.bin",
     ]
     assert refreshed.splitlines() == [
-        "1 files with a summary, 2 to summarize in 1 batches, 1 not text.",
+        "1 files with a summary, 2 to summarize in 1 batches of about 21 tokens in all, 1 not text.",
         "log.py: logging setup",
-        "to summarize:",
-        "batch 1, about 21 tokens:",
-        "load.sql",
-        "etl/orders.sql",
-        "not text: blob.bin",
+        "to summarize, each batch by its first and last file:",
+        "batch 1, 2 files, about 21 tokens: first load.sql last etl/orders.sql",
+        "not text:",
+        "blob.bin",
     ]
 
 
@@ -841,7 +928,7 @@ def test_a_new_summary_replaces_the_stale_one(tmp_path: Path, call_tool: ToolCal
     call_tool("atlas_record_summaries", {**base, "summaries": {"load.sql": "new"}})
 
     assert call_tool("atlas_file_summaries", {**base, "batch_tokens": 1000}).splitlines() == [
-        "1 files with a summary, 0 to summarize in 0 batches, 0 not text.",
+        "1 files with a summary, 0 to summarize in 0 batches of about 0 tokens in all, 0 not text.",
         "load.sql: new",
     ]
 

@@ -199,8 +199,6 @@ def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
 
 def describe_text(found: FileText) -> list[str]:
     match found.content:
-        case None:
-            return [f"== {found.path}: missing, outside the repo or not text"]
         case WholeText(text=text):
             return [f"== {found.path}", *text.splitlines()]
         case PartText(text=text, lines=lines, total_lines=total):
@@ -213,29 +211,53 @@ def describe_text(found: FileText) -> list[str]:
 
 
 def describe_summaries(found: RepoSummaries) -> list[str]:
-    """Stored summaries that match their file, then the files to summarize and the files that are not text."""
+    """
+    The counts, the stored summaries that match their file, then each batch to summarize by its first and last
+    file, then the files that are not text and the folders the listing skipped, one per line.
+    """
+    tokens = sum(batch.tokens for batch in found.unsummarized)
+    files = sum(len(batch.files) for batch in found.unsummarized)
     return [
-        f"{len(found.summarized)} files with a summary, {sum(len(batch.files) for batch in found.unsummarized)} "
-        f"to summarize in {len(found.unsummarized)} batches, "
-        f"{len(found.not_text)} not text.",
+        f"{len(found.summarized)} files with a summary, {files} to summarize in {len(found.unsummarized)} batches "
+        f"of about {tokens} tokens in all, {len(found.not_text)} not text.",
         *(f"{path}: {summary}" for path, summary in found.summarized),
-        *(("to summarize:",) if found.unsummarized else ()),
+        *(("to summarize, each batch by its first and last file:",) if found.unsummarized else ()),
         *(
-            line
+            f"batch {number}, {len(batch.files)} files, about {batch.tokens} tokens: "
+            f"first {batch.files[0]} last {batch.files[-1]}"
             for number, batch in enumerate(found.unsummarized, start=1)
-            for line in (f"batch {number}, about {batch.tokens} tokens:", *batch.files)
         ),
-        *((f"not text: {', '.join(found.not_text)}",) if found.not_text else ()),
+        *(("not text:",) if found.not_text else ()),
+        *found.not_text,
         *(
-            (
-                "Not listed, as test, vendored, generated, build, dot or .gitignore folders, or ignored files: "
-                f"{', '.join(map(str, found.skipped))}",
-            )
+            ("not listed, as test, vendored, generated, build, dot or .gitignore folders, or ignored files:",)
             if found.skipped
             else ()
         ),
+        *map(str, found.skipped),
         *describe_generated(found.generated),
     ]
+
+
+def page_of(lines: Sequence[str], number: int, budget: int) -> str | Refused:
+    """
+    Page `number` of the lines, each page at most `budget` characters with its closing line. A line longer than
+    a page is cut to fit it. Every page but the last ends with a line that names the next page.
+    """
+    closing = "page {} of {}: call again with `page: {}` for the rest."
+    room = budget - len(closing.format(len(lines), len(lines), len(lines))) - 1
+    pages: list[list[str]] = [[]]
+    used = 0
+    for line in (line if len(line) <= room else f"{line[: room - 1]}…" for line in lines):
+        if pages[-1] and used + len(line) + 1 > room:
+            pages.append([])
+            used = 0
+        pages[-1].append(line)
+        used += len(line) + 1
+    if number > len(pages):
+        return Refused((f"page {number} does not exist: there are {len(pages)} pages",))
+    more = (closing.format(number, len(pages), number + 1),) if number < len(pages) else ()
+    return "\n".join((*pages[number - 1], *more))
 
 
 def select_items(service: AtlasService, keys: list[str] | None, limit: int) -> list[TrackedItem] | ToolResult:
@@ -342,20 +364,40 @@ type BatchTokens = Annotated[
 ]
 
 
+type Page = Annotated[
+    PositiveInt, Field(description="The page to give. A result that has more ends with the next page's number.")
+]
+type FirstFile = Annotated[
+    RepoFile, Field(description="The first file of one batch, as atlas_file_summaries names it.")
+]
+type LastFile = Annotated[RepoFile, Field(description="The last file of that batch, as atlas_file_summaries names it.")]
+type SummaryFolder = Annotated[
+    RepoFile | None,
+    Field(description="A folder relative to the directory. Leave out for the whole repo."),
+]
+
+
 @plain_tool
 def atlas_file_texts(
     project: ProjectId,
     key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
-    files: Annotated[
-        list[RepoFile], Field(min_length=1, description="The files of one batch of atlas_file_summaries.")
-    ],
+    first: FirstFile,
+    last: LastFile,
+    folder: Annotated[
+        RepoFile | None,
+        Field(description="The folder passed to the atlas_file_summaries call that named the batch, if any."),
+    ] = None,
+    page: Page = 1,
+    *,
     batch_tokens: BatchTokens,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    The whole text of files of a tracked repository, each after a line `== <path>`, to summarize what each file
-    does. A file larger than one batch gives only its first lines, and its `==` line says so. Writes nothing.
+    The whole text of the files of one batch of atlas_file_summaries, each after a line `== <path>`, to summarize
+    what each file does. A file larger than one batch gives only its first lines, and its `==` line says so. One
+    page fits one tool result: a page may stop inside a file, and the next page goes on with its lines. Writes
+    nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -364,11 +406,25 @@ def atlas_file_texts(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    match service.file_texts(key, files, batch_tokens):
+    below = None if folder is None else PurePosixPath(folder)
+    match service.file_texts(key, below, first, last, batch_tokens):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case list() as texts:
-            return ToolResult(content="\n".join(line for found in texts for line in describe_text(found)))
+            lines = [line for found in texts for line in describe_text(found)] or [
+                "Every file of the batch has a summary."
+            ]
+            return paged(lines, page, settings)
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def paged(lines: Sequence[str], page: int, settings: ServerSettings) -> ToolResult:
+    match page_of(lines, page, settings.atlas.result_chars):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case str() as content:
+            return ToolResult(content=content)
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -377,9 +433,8 @@ def atlas_file_texts(
 def atlas_file_summaries(
     project: ProjectId,
     key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
-    folder: Annotated[
-        RepoFile | None, Field(description="A folder relative to the directory. Leave out for the whole repo.")
-    ] = None,
+    folder: SummaryFolder = None,
+    page: Page = 1,
     *,
     batch_tokens: BatchTokens,
     settings: ServerSettings = GetServerSettingsDep,
@@ -387,9 +442,9 @@ def atlas_file_summaries(
 ) -> ToolResult:
     """
     The stored summaries of the files of a tracked repository, from this or an earlier session, each as
-    `<path>: <summary>`. Then, after `to summarize:`, the files without a summary or changed since it was written,
-    packed into batches of at most `batch_tokens` estimated tokens: summarize only those, one summarizer for each
-    batch. Writes nothing.
+    `<path>: <summary>`. Then, after `to summarize`, the files without a summary or changed since it was written,
+    packed into batches of at most `batch_tokens` estimated tokens, each named by its first and last file: one
+    summarizer for each batch. One page fits one tool result: read every page. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -403,7 +458,7 @@ def atlas_file_summaries(
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case RepoSummaries() as found:
-            return ToolResult(content="\n".join(describe_summaries(found)))
+            return paged(describe_summaries(found), page, settings)
         case _ as unreachable:
             assert_never(unreachable)
 
