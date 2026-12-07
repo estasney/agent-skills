@@ -155,8 +155,8 @@ def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
         *((f"{unlisted} more not listed: list one folder at a time.",) if unlisted > 0 else ()),
         *(
             (
-                "Not listed, as test, vendored, generated, build or dot folders. List one with `folder`; its files "
-                f"can be chosen like any other: {', '.join(path.as_posix() for path in skipped)}",
+                "Not listed, as test, vendored, generated, build, dot or .gitignore folders, or ignored files. List a "
+                f"folder with `folder`; its files can be chosen like any other, and an ignored file by name: {', '.join(path.as_posix() for path in skipped)}",
             )
             if skipped
             else ()
@@ -181,7 +181,10 @@ def describe_summaries(found: RepoSummaries) -> list[str]:
         *(("to summarize:", *found.unsummarized) if found.unsummarized else ()),
         *((f"not text: {', '.join(found.not_text)}",) if found.not_text else ()),
         *(
-            (f"Not listed, as test, vendored, generated, build or dot folders: {', '.join(map(str, found.skipped))}",)
+            (
+                "Not listed, as test, vendored, generated, build, dot or .gitignore folders, or ignored files: "
+                f"{', '.join(map(str, found.skipped))}",
+            )
             if found.skipped
             else ()
         ),

@@ -573,6 +573,49 @@ def test_estimate_and_read_skip_a_repo_without_files(tmp_path: Path, call_tool: 
     assert [document for document, _ in read_documents(tmp_path)] == ["codebase:etl/a.sql"]
 
 
+@pytest.mark.parametrize("tree", ["git", "plain"])
+def test_list_files_below_skips_and_names_what_gitignore_ignores(tmp_path: Path, tree: str) -> None:
+    """
+    Arrange: a root, in a git work tree or not, with a .gitignore that ignores a folder and `*.log` but keeps one
+    log, and a nested .gitignore that ignores one more file.
+    Act: list the files of the root, walk its files, and choose files by pattern.
+    Assert: ignored files and folders are not listed nor walked, and are named as skipped; a named ignored file is
+    read.
+    """
+    import subprocess
+
+    from agent_skills_mcp.atlas import service
+    from agent_skills_mcp.atlas.tracking import list_files_below, walk_files
+
+    root = write_files(
+        tmp_path / "repo",
+        {
+            ".gitignore": "out/\n*.log\n!keep.log\n",
+            "etl/.gitignore": "local.sql\n",
+            "etl/a.sql": "",
+            "etl/local.sql": "",
+            "out/b.sql": "",
+            "run.log": "",
+            "keep.log": "",
+        },
+    )
+    if tree == "git":
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+
+    listing = list_files_below(root, None)
+
+    assert [path.as_posix() for path in listing.files] == [".gitignore", "keep.log", "etl/.gitignore", "etl/a.sql"]
+    assert sorted(path.as_posix() for path in listing.skipped) == [
+        *([".git"] if tree == "git" else []),
+        "etl/local.sql",
+        "out",
+        "run.log",
+    ]
+    assert [path.as_posix() for path in walk_files(root)] == [".gitignore", "keep.log", "etl/.gitignore", "etl/a.sql"]
+    assert service.files_below(root, "**/*.sql", excluding=True) == [root / "etl/a.sql"]
+    assert service.files_below(root, "etl/local.sql", excluding=True) == [root / "etl/local.sql"]
+
+
 def test_repo_files_lists_the_files_and_the_chosen_ones(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: a repository without chosen files, and a source.
