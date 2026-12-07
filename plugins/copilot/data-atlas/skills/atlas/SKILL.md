@@ -36,6 +36,7 @@ The text the user wrote with the request, if any.
 | A name the user uses for a tracked thing | `atlas_declare` with a name statement. |
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims and done tasks stay, and how many open or failed tasks it deleted. |
+| Reset or clear a build ("clear the failed build", "start the build again") | Say in one sentence what `atlas_reset` deletes (tasks, relink batches, worker claims and verdicts, file summaries) and that it cannot be undone, and wait for the go. Then call `atlas_reset` and show its counts. |
 | How much to build? | `atlas_estimate`. Show its lines. |
 | Build, refresh | Read `build.md` in this skill's directory and follow it. |
 | Find concepts | Find concepts, below. |

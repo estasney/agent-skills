@@ -42,6 +42,7 @@ from agent_skills_mcp.atlas.search import ThingIndex, build_paused_stamp, read_d
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasService,
+    BuildReset,
     CatalogImported,
     DatasetsAdded,
     Extracted,
@@ -1746,3 +1747,56 @@ def test_untrack_deletes_unfinished_tasks_and_track_plans_their_lines_again(
     assert replanned == Planned(tasks=1, batches=1)
     assert late == WrongTask(held.lease, None)
     assert fresh.lease > held.lease
+
+
+def test_reset_deletes_tasks_worker_claims_and_summaries_and_keeps_declarations(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a tracked repo whose source file has extracted claims reviewed by a verifier, and a stored file
+    summary.
+    Act: reset the build.
+    Assert: the tasks, worker claims, worker verdicts and summaries are gone; the system, codebase and concept stay
+    declared; the file waits for a plan again and plans again.
+    """
+    service, _ = sourced_atlas(tmp_path, atlas_databases)
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+    service.submit_findings(review.lease, load_findings(), now())
+    service.track_repo(tmp_path / "etl", "etl", ["*.sql"], None, now())
+    service.record_summaries("codebase:etl", {"load.sql": "Loads customers."}, now())
+
+    result = service.reset_build()
+
+    assert result == BuildReset(tasks=2, claims=4, verdicts=4, summaries=1)
+    assert claims_by(service, "atlas-extractor") == []
+    assert verdicts_by(service, "atlas-verifier") == []
+    with service.writer.connect() as connection:
+        assert connection.scalar(select(orm.Task.id)) is None
+        assert connection.scalar(select(orm.FileSummary.path)) is None
+        things = set(connection.scalars(select(orm.Thing.key)))
+    assert {"system:shop", "codebase:etl", "concept:customer"} <= things
+    assert "field:shop/crm/customer/id" not in things
+    assert [found.document for found in service.unplanned()] == ["codebase:etl/load.sql"]
+    match service.plan(batches_of(service.unplanned(), max_lines=40)):
+        case Planned(tasks=count):
+            assert count == 1
+        case other:
+            pytest.fail(f"expected a plan, got {other}")
+
+
+def test_reset_of_an_untracked_project_deletes_nothing(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: an atlas that tracks nothing, with declarations only.
+    Act: reset the build.
+    Assert: every count is zero and the declarations stay.
+    """
+    service = declared_atlas(tmp_path / "atlas", atlas_databases)
+    with service.writer.connect() as connection:
+        before = set(connection.scalars(select(orm.Thing.key)))
+
+    result = service.reset_build()
+
+    assert result == BuildReset(tasks=0, claims=0, verdicts=0, summaries=0)
+    with service.writer.connect() as connection:
+        assert set(connection.scalars(select(orm.Thing.key))) == before

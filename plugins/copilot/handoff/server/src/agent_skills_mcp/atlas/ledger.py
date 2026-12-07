@@ -667,6 +667,12 @@ class LedgerTransaction:
             )
         )
 
+    def delete_tasks_below(self, folders: Sequence[str]) -> int:
+        """Delete every task, in any state, on documents in the folders, with its leases. The count of tasks."""
+        tasks = select(orm.Task.id).where(below(orm.Task.document, folders))
+        self.connection.execute(delete(orm.Lease).where(orm.Lease.task.in_(tasks)))
+        return self.connection.execute(delete(orm.Task).where(orm.Task.id.in_(tasks))).rowcount
+
     def delete_unfinished_below(self, folders: Sequence[str]) -> int:
         """
         Delete the open and failed tasks on documents in the folders, with their leases. Their lines wait for a plan

@@ -54,6 +54,7 @@ from agent_skills_mcp.atlas.index import (
     kept_claims,
     latest_revision,
     processes_and_rules_declared_by,
+    remove_extracted_claims,
     required_rules,
     rules_in_scope,
     things_named_in,
@@ -115,6 +116,7 @@ from agent_skills_mcp.atlas.tracking import (
     TrackedItem,
     compile_pattern,
     count_field_words,
+    delete_summaries,
     digest_of,
     is_glossary_like,
     list_document_folders,
@@ -244,6 +246,16 @@ class JudgmentsRecorded:
 class Untracked:
     deleted_tasks: int
     """Open and failed tasks deleted. Zero while another project tracks the key."""
+
+
+@dataclass(frozen=True)
+class BuildReset:
+    """Counts of what a reset deleted."""
+
+    tasks: int
+    claims: int
+    verdicts: int
+    summaries: int
 
 
 class TrackState(StrEnum):
@@ -1045,6 +1057,27 @@ class AtlasService:
                     windows.append(holding.window)
             planned = tasks.plan_reviews(dict.fromkeys(windows))
             return ReviewsPlanned(planned.new_tasks, planned.unknown_units + unplaced)
+
+    def reset_build(self) -> BuildReset:
+        """
+        Delete every task on the documents of what this project tracks, with relink batches and pending reviews,
+        the claims that agents extracted from passages, the verdicts of agents and the stored file summaries of the
+        tracked repos. Keeps documents, readings, tracking and the declarations of people and scripts. Concept
+        matches and link candidates are read from claims, so they follow. Every document of those tasks waits for a
+        plan again.
+        """
+        with self.writer.begin() as connection:
+            if self.before is None:
+                self.before = read_database_stamp(connection)
+            tracked = read_tracked(connection, self.project)
+            folders = [folder for item in tracked for folder in list_document_folders(item.key)]
+            deleted_tasks = self.ledger.transaction(connection).delete_tasks_below(folders)
+            removed = remove_extracted_claims(connection, self.project)
+            summaries = delete_summaries(connection, [item.key for item in tracked if item.key.startswith("codebase:")])
+        self.ended = True
+        return BuildReset(
+            tasks=deleted_tasks, claims=removed.claims, verdicts=removed.verdicts, summaries=summaries
+        )
 
     def build_running(self) -> bool:
         """A task is open."""
