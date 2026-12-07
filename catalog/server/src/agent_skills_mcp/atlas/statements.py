@@ -148,11 +148,13 @@ class Cause(StrEnum):
     source_unavailable: source not available.
     decided_at_run_time: built at run time.
     not_parsed: source did not parse.
+    unknown_connection: the unit does not show which system the statement runs on.
     """
 
     source_unavailable = "source_unavailable"
     decided_at_run_time = "decided_at_run_time"
     not_parsed = "not_parsed"
+    unknown_connection = "unknown_connection"
 
 
 class Declaration(AtlasRecord):

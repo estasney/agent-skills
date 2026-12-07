@@ -4,16 +4,17 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
 from agent_skills_mcp.atlas.claims import State
-from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.refs import SystemRef, key_of
 from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     AtlasService,
     CatalogImported,
+    ConnectionMap,
     FileText,
     MissingRowsFile,
     NoPatterns,
@@ -27,7 +28,7 @@ from agent_skills_mcp.atlas.service import (
     Untracked,
     WholeText,
 )
-from agent_skills_mcp.atlas.tracking import FileCount, TrackedItem
+from agent_skills_mcp.atlas.tracking import FileCount, MappedConnection, TrackedItem, join_names
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile
 from agent_skills_mcp.settings import ServerSettings
@@ -103,6 +104,43 @@ def describe_tracked(item: TrackedItem) -> str:
             return f"{item.key} rows file {rows_file}"
         case TrackedItem(root=root):
             return f"{item.key} {root}"
+
+
+type ScopeNames = Annotated[
+    list[Annotated[str, Field(min_length=1)]],
+    Field(
+        description="The names that start the path of each dataset it holds, outermost first, as the system spells "
+        "them. As many levels as are known."
+    ),
+]
+
+
+class ConnectionMapping(BaseModel):
+    """How code names one connection, and what that connection reaches."""
+
+    identifier: Annotated[
+        str,
+        Field(
+            min_length=1,
+            description="The name that code uses when it opens or picks the connection, spelled as the code that "
+            "runs statements spells it: a variable, an attribute, a setting, a profile, a decorator argument.",
+        ),
+    ]
+    system: SystemRef
+    scope: ScopeNames = []
+    note: Annotated[
+        str | None,
+        Field(description="How you resolved it: the file and line that shows it, or the user's words."),
+    ] = None
+
+
+def describe_scopes(item: TrackedItem) -> str:
+    return f", scopes {', '.join(item.scopes)}" if item.scopes else ""
+
+
+def describe_connection(item: MappedConnection) -> str:
+    note = "" if item.note is None else f" ({item.note})"
+    return f"connection {item.identifier} = {item.reaches}{note}"
 
 
 def describe_owner(item: TrackedItem) -> str:
@@ -398,13 +436,20 @@ def atlas_track_source(
         Field(description="Absolute path of a catalog rows file to import at build time, if there is one."),
     ] = None,
     owner: Owner = None,
+    scopes: Annotated[
+        list[ScopeNames] | None,
+        Field(
+            description="The parts of the source in use, when the user or the code names them. Each is a list of "
+            "names. Leave out to keep the scopes it has; an empty list clears them."
+        ),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Track a data source: declare it as a system and record the rows file of its catalog, if any. Reads no file
-    and starts no build.
+    Track a data source: declare it as a system and record the rows file of its catalog, if any, and the parts of
+    it in use, if known. Reads no file and starts no build. Again for a tracked source: updates what is given.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -413,14 +458,65 @@ def atlas_track_source(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_source(name, catalog_path, owner, datetime.now(UTC))
+    result = service.track_source(name, catalog_path, owner, datetime.now(UTC), scopes)
     follow(index, service)
     match result:
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case system:
             rows = "" if catalog_path is None else f", with the rows file {catalog_path} to import at build time"
-            return ToolResult(content=f"Tracked {key_of(system)}{rows}. Nothing was read.")
+            parts = "" if not scopes else f", scopes {', '.join(sorted(join_names(names) for names in scopes))}"
+            return ToolResult(content=f"Tracked {key_of(system)}{rows}{parts}. Nothing was read.")
+
+
+@plain_tool
+def atlas_map_connections(
+    project: ProjectId,
+    connections: Annotated[
+        list[ConnectionMapping] | None,
+        Field(description="Connections to add, or to replace by identifier. Leave out to list them."),
+    ] = None,
+    forget: Annotated[list[str] | None, Field(description="Identifiers to forget.")] = None,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    Record which system each connection in code reaches, so that every extract and review task attributes a
+    statement to the system it runs on. Code often picks the system only by the connection it uses, and defines
+    that connection in another file. Each system must be tracked first. Returns every mapped connection. Reads no
+    file and starts no build.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    mapped = [
+        MappedConnection(
+            identifier=item.identifier.strip(),
+            system=key_of(item.system),
+            scope=join_names(item.scope) or None,
+            note=(item.note or "").strip() or None,
+        )
+        for item in connections or ()
+    ]
+    match service.map_connections(mapped, forget or (), datetime.now(UTC)):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case ConnectionMap(connections=listed, forgotten=forgotten):
+            return ToolResult(
+                content="\n".join(
+                    (
+                        *((f"Forgot {forgotten} connections.",) if forget else ()),
+                        *(describe_connection(item) for item in listed),
+                        *(() if listed else ("No connection is mapped.",)),
+                    )
+                )
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @plain_tool
@@ -432,13 +528,15 @@ def atlas_tracked(
     """
     List what the atlas tracks, from the database alone: each repository and source with its path, state
     (tracked: nothing read yet, building: open tasks, built) and owner if any, the declared concepts with their
-    definitions, and the claim counts by state.
+    definitions, and the claim counts by state. A source shows the parts of it in use, if set. Then each mapped
+    connection: an identifier in code and the start of the key of each dataset it reaches.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
             listed = service.list_tracked()
+            connections = service.list_connections()
         case _ as unreachable:
             assert_never(unreachable)
     return ToolResult(
@@ -446,10 +544,11 @@ def atlas_tracked(
             (
                 *(
                     f"{describe_tracked(thing.item)} {thing.state}{describe_patterns(thing.item)}"
-                    f"{describe_owner(thing.item)}"
+                    f"{describe_scopes(thing.item)}{describe_owner(thing.item)}"
                     for thing in listed.things
                 ),
                 *(() if listed.things else ("Nothing is tracked.",)),
+                *(describe_connection(item) for item in connections),
                 *(f"{concept}: {definition}" for concept, definition in listed.concepts),
                 *(() if listed.concepts else ("No concept is declared.",)),
                 "claims: " + ", ".join(f"{state} {listed.claims[state]}" for state in State),
@@ -587,6 +686,7 @@ ATLAS_TRACK_TOOLS: list[Tool] = [
     atlas_file_summaries,
     atlas_record_summaries,
     atlas_track_source,
+    atlas_map_connections,
     atlas_tracked,
     atlas_untrack,
     atlas_estimate,

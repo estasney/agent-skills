@@ -20,6 +20,15 @@ The message that starts you gives the project id, the task kind, your model name
 
 `atlas_claim_task` names what the unit is about and lists the declared things that the unit names, by key, with the rules in scope for each listed dataset. Use those keys. For a condition that a listed rule states, use that rule. For another name, call `atlas_find`. Declare a dataset, field, process or rule only if neither has it. Write each reference as its key: the kind, a colon, and the names joined by `/`, such as `field:shop/crm/customer/id`. Inside a name, `/` is written `%2F` and `%` is written `%25`. A process in code has the codebase as home and as names the segments of the file's relative path, then the function or class names, such as `process:codebase:etl/jobs/load_orders.py/load_orders`. A routine that a file creates in a database has the system as home and its qualified name, split at the dots, as path.
 
+## Which system
+
+Code often shows the system of a statement only by the connection it runs on, and defines that connection in another file. Never take the system from the look of the SQL, from a name that resembles a system, or from what other units use.
+
+1. `atlas_claim_task` lists `connections`: each an identifier in code and the start of the key of each dataset it reaches. A statement that runs on a listed identifier, also through an alias, a parameter or an attribute that the unit shows to be that identifier: its datasets start with that key. Names that the statement itself writes before the table follow the start, and do not repeat a name that the start already ends with.
+2. A unit that itself shows the system, such as a connection opened in the unit with a literal target, or a rendering of a dataset: use what it shows.
+3. `scopes` lists the parts of each system in use. A dataset key of that system starts with one of them. If the statement fits several and the unit does not show which, treat the system as not shown.
+4. Else the system is not shown. Do not declare the dataset and do not state an access or a derivation for it. State one gap for each such statement: `subject` the process, `missing` `access`, `cause` `unknown_connection`, and quote the line that names the connection, or the line of the statement if none does.
+
 ## What to state
 
 A batch named after a concept key, such as `concept:churn`, extracts a unit again because that concept was added or changed after the unit was extracted. State what the unit shows about that concept first, then anything else that the unit shows.
@@ -37,7 +46,7 @@ A batch named after a concept key, such as `concept:churn`, extracts a unit agai
 1. One statement per finding. Findings can share lines.
 2. Cite only lines that the unit shows. Copy the quote from those lines without changes.
 3. Mention only declared things, or datasets, fields, processes and rules that you declare in the same submission. You cannot declare systems, codebases or concepts. Spell a new name as the source spells it.
-4. State only what the cited lines show. If the unit does not show a source, a process or a meaning, leave it out or state a gap.
+4. State only what the cited lines show. If the unit does not show a source, a process or a meaning, leave it out or state a gap. If it does not show the system, see Which system.
 
 ## Final message
 
