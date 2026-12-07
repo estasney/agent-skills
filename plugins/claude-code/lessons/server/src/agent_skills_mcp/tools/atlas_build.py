@@ -29,10 +29,11 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
-from agent_skills_mcp.atlas.refs import HomeRef, SystemRef
+from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef
+from agent_skills_mcp.atlas.relink import LinkCandidate
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
-from agent_skills_mcp.atlas.search import Stamp, ThingIndex
+from agent_skills_mcp.atlas.search import Stamp, ThingIndex, ThingKind, find_keys
 from agent_skills_mcp.atlas.service import (
     Assignment,
     AtlasProgress,
@@ -44,6 +45,7 @@ from agent_skills_mcp.atlas.service import (
     JudgmentsRecorded,
     Planned,
     Refusal,
+    Relinked,
     Reviewed,
     SourcesAdded,
     WrongTask,
@@ -471,6 +473,106 @@ def atlas_add_datasets(
             assert_never(result)
 
 
+def link_candidate_lines(candidate: LinkCandidate) -> list[str]:
+    return [
+        f"{candidate.document} | about {candidate.about} | {candidate.units} units | {'; '.join(candidate.reasons)}",
+        *(f"  {number}: {line.strip()[:160]}" for number, line in candidate.lines),
+    ]
+
+
+@plain_tool
+async def atlas_concept_links(
+    project: ProjectId,
+    concept: Annotated[ConceptRef, Field(description="The key of a declared concept, such as concept:churn.")],
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    List the processed documents that a concept added or changed after a build may relate to: files and dataset
+    renderings with done extract units whose lines name the concept, or whose dataset or fields a search by name,
+    description or meaning matched. Costs no model. Returns per document `document | about | units | reasons` and
+    a few matching lines. Pass the documents that relate to atlas_relink.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match await asyncio.to_thread(service.concept_texts, concept):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case tuple() as texts:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    kinds = [ThingKind.dataset, ThingKind.field]
+    found = [await find_keys(writer, index, text, kinds, settings.atlas.listed_matches) for text in texts]
+    keys = list(dict.fromkeys(key for each in found for key in (*each.substring, *each.meaning)))
+    match await asyncio.to_thread(service.link_candidates, concept, keys):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case []:
+            return ToolResult(
+                content="No processed document names the concept or holds a dataset or field that matches it."
+            )
+        case list() as candidates:
+            shown = candidates[: settings.atlas.listed_matches]
+            cut = len(candidates) - len(shown)
+            return ToolResult(
+                content="\n".join(
+                    [
+                        *(line for candidate in shown for line in link_candidate_lines(candidate)),
+                        *([f"({cut} more documents cut.)"] if cut else []),
+                        *(
+                            ["Search by meaning was not available."]
+                            if not all(each.available for each in found)
+                            else []
+                        ),
+                    ]
+                )
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+@plain_tool
+def atlas_relink(
+    project: ProjectId,
+    concept: Annotated[ConceptRef, Field(description="The key of a declared concept, such as concept:churn.")],
+    documents: Annotated[
+        list[str],
+        Field(min_length=1, description="Documents from atlas_concept_links that relate to the concept."),
+    ],
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    Extract the done units of the documents again, so that the concept added or changed after they were extracted
+    is related to them. Only the units of the documents wait again, in one batch named after the concept key; their
+    reviews can be planned again. Other documents are not touched. Returns the batch and the counts.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match service.relink(concept, documents):
+        case Relinked(batch=batch, documents=count, units=units, lines=lines):
+            return ToolResult(
+                content=f"Opened {units} extract units ({lines} lines) of {count} documents in batch {batch}. "
+                f"Run extractors on batch {batch}, then atlas_plan_reviews and verifiers."
+            )
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
 @plain_tool
 def atlas_map(
     project: ProjectId,
@@ -711,6 +813,8 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_import_catalog,
     atlas_add_sources,
     atlas_add_datasets,
+    atlas_concept_links,
+    atlas_relink,
     atlas_map,
     atlas_plan,
     atlas_plan_reviews,

@@ -10,6 +10,7 @@ agents:
   - atlas-verifier
   - atlas-summarizer
   - atlas-matcher
+  - atlas-linker
 server:
   tool_groups:
     - atlas

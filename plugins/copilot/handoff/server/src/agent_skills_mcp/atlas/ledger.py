@@ -573,6 +573,54 @@ def supersede_other_revisions(document: str, revision: str) -> Update:
     )
 
 
+def on_latest_revision() -> ColumnElement[bool]:
+    """The task's revision is its document's latest."""
+    latest = latest_revisions()
+    return (
+        orm.Task.revision == select(latest.c.revision).where(latest.c.document == orm.Task.document).scalar_subquery()
+    )
+
+
+def reopen_done_extracts(documents: Sequence[str], batch: str) -> Update:
+    """Done extract tasks on the latest revisions of the documents wait again, in one batch."""
+    return (
+        update(orm.Task)
+        .where(
+            orm.Task.kind == TaskKind.extract,
+            orm.Task.state == TaskState.done,
+            orm.Task.document.in_(documents),
+            on_latest_revision(),
+        )
+        .values(
+            state=TaskState.pending,
+            lease=None,
+            worker_name=None,
+            worker_model=None,
+            leased_at=None,
+            attempts=0,
+            retries=0,
+            problems=None,
+            to_judge=None,
+            accepted=None,
+            batch=batch,
+        )
+    )
+
+
+def supersede_done_reviews(documents: Sequence[str]) -> Update:
+    """Done review tasks on the latest revisions of the documents can be planned again."""
+    return (
+        update(orm.Task)
+        .where(
+            orm.Task.kind == TaskKind.review,
+            orm.Task.state == TaskState.done,
+            orm.Task.document.in_(documents),
+            on_latest_revision(),
+        )
+        .values(state=TaskState.superseded)
+    )
+
+
 def dropped_problems(dropped: Sequence[str]) -> dict[str, list[str]]:
     """Keep earlier problems when nothing dropped."""
     return {"problems": list(dropped)} if dropped else {}
@@ -627,6 +675,24 @@ class LedgerTransaction:
         unfinished = unfinished_below(folders)
         self.connection.execute(delete(orm.Lease).where(orm.Lease.task.in_(unfinished)))
         return self.connection.execute(delete(orm.Task).where(orm.Task.id.in_(unfinished))).rowcount
+
+    def reopen(self, documents: Sequence[str], batch: str) -> tuple[int, int]:
+        """
+        Extract the done units of the documents' latest revisions again, in the batch. Their done reviews can be
+        planned again. Returns the counts of reopened extract tasks and of their lines.
+        """
+        listed = sorted(set(documents))
+        spans = self.connection.execute(
+            select(orm.Task.first_line, orm.Task.last_line).where(
+                orm.Task.kind == TaskKind.extract,
+                orm.Task.state == TaskState.done,
+                orm.Task.document.in_(listed),
+                on_latest_revision(),
+            )
+        ).all()
+        self.connection.execute(reopen_done_extracts(listed, batch))
+        self.connection.execute(supersede_done_reviews(listed))
+        return len(spans), sum(last - first + 1 for first, last in spans)
 
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))

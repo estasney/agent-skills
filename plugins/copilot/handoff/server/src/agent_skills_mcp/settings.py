@@ -60,6 +60,9 @@ class AtlasSettings(Model):
     listed_words: PositiveInt = Field(
         default=50, description="The most words of field names that atlas_concept_candidates lists."
     )
+    link_lines: PositiveInt = Field(
+        default=3, description="The most matching lines that atlas_concept_links shows for one document."
+    )
     query_rows: PositiveInt = Field(default=50, description="The most rows of one SQL statement of an agent.")
     query_line_width: PositiveInt = Field(
         default=300, description="The most characters of one row of an agent's SQL result before the row is cut."
