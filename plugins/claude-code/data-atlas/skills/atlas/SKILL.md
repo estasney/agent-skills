@@ -23,6 +23,7 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 6. Build tools take `project`: call `atlas_locate` once with your working directory's absolute path. Never ask for the id.
 7. Never ask who is responsible for a repo or source. Pass `owner`, free text, only when they say it.
 8. `atlas_estimate` or `atlas_read_tracked` names a repo whose files are not chosen: choose them first (Files), then call the tool again.
+9. The user never has to name every concept up front, or get one right the first time. The atlas proposes concepts from the summaries, and the user can add or change a concept at any time (Concepts).
 
 ## Routing
 
@@ -31,7 +32,7 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 | Add a repo ("add my billing repo") | Resolve the path (Repos), then choose the files (Files). |
 | Read more or less of a repo ("also the Java under core", "skip the yaml") | Change the files (Files). |
 | Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the user gives a catalog rows file, `owner` only if they say who is responsible. |
-| Add a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the user's words, `origin` `user`, `agent` Claude, `model` your model name. |
+| Add or change a concept ("add concept churn, a customer who ended a subscription") | `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the user's words, `origin` `user`, `agent` Claude, `model` your model name. Then relate files to it (Concepts, step 6). |
 | A name the user uses for a tracked thing | `atlas_declare` with a name statement. |
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims and done tasks stay, and how many open or failed tasks it deleted. |
@@ -51,14 +52,26 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 
 Summaries choose a repo's files, and the user can change the choice at any time. Never choose a file by a pattern, a wildcard, a suffix or a folder or file name: a name does not tell what a file does. Never ask the user to pick files one by one.
 
-1. Call `atlas_track_repo` with `path`. Pass `name` only if the user gives one, `owner` only if they say who is responsible ("add billing repo, owner payments team"). If the user names the files, pass them as `files` and go to step 6.
-2. The result lists the file paths and names the folders it did not enter, such as tests or vendor. In one line, tell the user how many files there are and that a short summary of each costs one small model pass. Wait for the go. This is the only question.
+1. Call `atlas_track_repo` with `path`. Pass `name` only if the user gives one, `owner` only if they say who is responsible ("add billing repo, owner payments team"). If the user names the files, pass them as `files` and go to step 7.
+2. The result lists the file paths and names the folders it did not enter, such as tests or vendor. In one line, tell the user how many files there are and that a short summary of each costs one small model pass. Wait for the go. This is the only question about files.
 3. Split the paths into batches of at most 50. For each batch, start `data-atlas:atlas-summarizer` with the Agent tool. Its prompt holds only the project id, the repo key and the batch. Start the batches in parallel. Each returns one line for each file: the path and what the file does. The summarizer runs on a small model: never read or summarize the files yourself.
-4. Choose from the summaries only: they come from each file's content. Choose the files that define or change data, such as schemas, queries, models, transformations and glossaries. Leave out a file whose summary names no data. A file without a summary, such as one not read, is not chosen; summarize it again or name it in step 6.
-5. Call `atlas_track_repo` again with the same `path` and `name`, and with `files`: each a path relative to the repo's directory, as listed. Do not ask first.
-6. Tell the user in a few short, plain sentences what you noticed in the repo, then what you chose because of it. Name what the summaries show, not file patterns. Do not list every file. For example: "A small model read the start of each of the 352 files. I see a lot of SQLAlchemy ORM models in app/models/ and Alembic migrations in migrations/, so I chose those 42 files. I left out 310: mostly logging, the CLI and UI components in web/. I did not list tests/ and vendor/. Tell me to add or drop anything, at any time."
+4. Settle the concepts and the setup with the user (Concepts, steps 1 to 5). If the user says to go on without them, go on.
+5. Choose from the summaries only: they come from each file's content. Choose the files that define or change data, such as schemas, queries, models, transformations and glossaries. Also choose each file whose summary matches a declared concept by meaning, from all summaries. Leave out a file whose summary names no data and no concept. A file without a summary, such as one not read, is not chosen; summarize it again or name it in step 7.
+6. Call `atlas_track_repo` again with the same `path` and `name`, and with `files`: each a path relative to the repo's directory, as listed. Do not ask first.
+7. Tell the user in a few short, plain sentences what you noticed in the repo, then what you chose because of it. Name what the summaries show, not file patterns. Do not list every file. For example: "A small model read the start of each of the 352 files. I see a lot of SQLAlchemy ORM models in app/models/ and Alembic migrations in migrations/, so I chose those 42 files. I left out 310: mostly logging, the CLI and UI components in web/. I did not list tests/ and vendor/. Tell me to add or drop anything, at any time." Then name each declared concept that no summary matches, with an open question, such as "I found nothing about churn. Where does it live?"
 
-The user can change the files at any time, also after a build: "also read tests/fixtures/schema.sql", "drop logging_utils.py", "summarize core/ too", "what did you leave out in etl/?". Call `atlas_repo_files` with the key. It gives the path, the chosen files and the files of the repo; pass `folder` for one folder, a folder it did not list included. Use the files the user names as they are, also in a folder it did not list. For a folder or an ask that names no file, summarize its files as in step 3 and choose as in step 4. To show what was left out, give the summaries of the files the user asks about. Then do steps 5 and 6 with the full new list. For `name`, pass the part of the key after `codebase:`.
+The user can change the files at any time, also after a build: "also read tests/fixtures/schema.sql", "drop logging_utils.py", "summarize core/ too", "what did you leave out in etl/?". Call `atlas_repo_files` with the key. It gives the path, the chosen files and the files of the repo; pass `folder` for one folder, a folder it did not list included. Use the files the user names as they are, also in a folder it did not list. For a folder or an ask that names no file, summarize its files as in step 3 and choose as in step 5. To show what was left out, give the summaries of the files the user asks about. Then do steps 6 and 7 with the full new list. For `name`, pass the part of the key after `codebase:`.
+
+## Concepts
+
+The order is: add the repo, summarize its files, settle the concepts and the setup, then relate files to the concepts and build. Concepts can change at any later time.
+
+1. Propose concepts from the summaries: the business things the data is about, each with a few words of meaning and how many files suggest it. Leave out concepts already declared (`atlas_tracked`). Do not declare them yet.
+2. Find the setup that the quality of the atlas depends on and that the files alone cannot show. This is context, such as how the tracked sources and systems relate and differ, what each is for, environments, conventions, or preprocessing and config that change what the data means. Look at what the summaries and `atlas_tracked` show, and ask only about what they leave open.
+3. Ask about the concepts and the setup in one short message of open questions, so that the user can give the structure in their own words. Never offer flat yes or no choices, such as "add these?": the true answer often has more parts. Say that nothing has to be complete now.
+4. The user settles the concepts: keep, rename, merge, split, define again or add. Ask a short follow-up only when an answer is not clear enough to record.
+5. Record with `atlas_declare`, with the user's words as `content`, `origin` `user`: a concept declaration for each settled concept, and declarations, names, descriptions, concept relations and rule scopes for the setup. Track a source that the user names with `atlas_track_source`.
+6. Relate files to a concept that is new or changed after the files were chosen. For each tracked repo, match the concept against the summaries of all files, left-out files too. Summaries from this session: use them. None: call `atlas_repo_files`, tell the user that summarizing the left-out files costs one small model pass, wait for the go, and summarize them as in Files step 3. Add the matching files as in Files steps 6 and 7. The next build extracts only the added files: unchanged files cost nothing. No summary matches: ask where the concept lives, as in Files step 7.
 
 ## Introduce a new repo
 
