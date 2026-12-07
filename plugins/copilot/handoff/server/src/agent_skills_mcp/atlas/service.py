@@ -335,13 +335,14 @@ class RepoSummaries:
     """
     The files below a folder of a repo against the stored summaries: `summarized` holds the files whose summary
     matches their content, `unsummarized` the files without a summary or changed since, packed into batches,
-    `not_text` the files that are not text.
+    `not_text` the files that are not text, `generated` the machine-generated files that no summary pass reads.
     """
 
     summarized: tuple[tuple[str, str], ...]
     unsummarized: tuple[SummaryBatch, ...]
     not_text: tuple[str, ...]
     skipped: tuple[PurePosixPath, ...]
+    generated: tuple[PurePosixPath, ...]
 
 
 @dataclass(frozen=True)
@@ -846,12 +847,12 @@ class AtlasService:
         return [item for item in tracked if item.key in keys]
 
     def list_repo_files(self, key: str, folder: PurePosixPath | None) -> RepoFiles | Refused:
-        """The files of a tracked repo, and the excluded folders it skipped. Reads no file content."""
+        """The files of a tracked repo, the excluded folders it skipped and its generated files. Reads file headers."""
         match self.select_tracked([key]):
             case Refused() as refused:
                 return refused
             case [TrackedItem(root=Path() as root) as item]:
-                return RepoFiles(item, list_files_below(root, folder))
+                return RepoFiles(item, list_files_below(root, folder, self.settings.generated_names))
             case _:
                 return Refused((f"{key} is not a tracked repo",))
 
@@ -900,7 +901,7 @@ class AtlasService:
                 return refused
             case root:
                 pass
-        listing = list_files_below(root, folder)
+        listing = list_files_below(root, folder, self.settings.generated_names)
         with self.writer.begin() as connection:
             stored = read_summaries(connection, key)
         contents = {path.as_posix(): (root / path).read_bytes() for path in listing.files}
@@ -924,6 +925,7 @@ class AtlasService:
             ),
             not_text=tuple(path for path in contents if path not in texts),
             skipped=listing.skipped,
+            generated=listing.generated,
         )
 
     def record_summaries(

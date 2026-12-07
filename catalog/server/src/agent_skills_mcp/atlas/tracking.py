@@ -4,6 +4,7 @@ import subprocess
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path, PurePosixPath
 
 from pathspec import GitIgnoreSpec
@@ -177,23 +178,78 @@ def walk_files(root: Path) -> Iterator[PurePosixPath]:
         yield from (relative / name for name in sorted(files) if not is_ignored(str(relative / name)))
 
 
+def read_generated_attributes(root: Path, names: Sequence[str]) -> dict[str, bool]:
+    """
+    The `linguist-generated` git attribute of each relative path that sets it: True when set or true, False when
+    unset or false. Empty if the root is not in a git work tree or git is missing.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "check-attr", "-z", "--stdin", "linguist-generated"],
+            input="\0".join(names).encode(),
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return {}
+    if done.returncode != 0:
+        return {}
+    fields = done.stdout.decode().split("\0")
+    return {
+        path: value in ("set", "true")
+        for path, value in zip(fields[0::3], fields[2::3], strict=False)
+        if value in ("set", "true", "unset", "false")
+    }
+
+
+def has_generated_header(path: Path) -> bool:
+    """
+    Whether the header of the file, its lines before the first blank one, carries a generated marker: `@generated`
+    (the marker Cargo, Poetry and Meta tools write) or `DO NOT EDIT` (Go's `Code generated ... DO NOT EDIT.` rule,
+    go.dev/s/generatedcode, also written by protoc and yarn). Reads no line after the header.
+    """
+    marker = re.compile(rb"(?:^|\W)@generated\b|\bDO NOT EDIT\b")
+    try:
+        with path.open("rb") as stream:
+            return any(marker.search(line) for line in takewhile(bytes.strip, stream))
+    except OSError:
+        return False
 @dataclass(frozen=True)
 class RepoListing:
-    """Files below a folder, and the folders below it that the walk did not enter and the files it ignored."""
+    """
+    Files below a folder, the folders below it that the walk did not enter and the files it ignored, and the files
+    that are machine-generated.
+    """
 
     files: tuple[PurePosixPath, ...]
     skipped: tuple[PurePosixPath, ...]
+    generated: tuple[PurePosixPath, ...]
 
 
-def list_files_below(root: Path, folder: PurePosixPath | None) -> RepoListing:
+def is_generated(
+    root: Path, path: PurePosixPath, generated_names: frozenset[str], attributes: Mapping[str, bool]
+) -> bool:
+    """
+    The `linguist-generated` attribute decides when a .gitattributes sets it. Otherwise a file is generated when its
+    name is one of `generated_names` or its header carries a generated marker.
+    """
+    match attributes.get(path.as_posix()):
+        case bool() as stated:
+            return stated
+        case None:
+            return path.name in generated_names or has_generated_header(root / path)
+
+
+def list_files_below(root: Path, folder: PurePosixPath | None, generated_names: frozenset[str]) -> RepoListing:
     """
     Relative paths of the files below the root, or below one folder of it, and what was skipped: the excluded, dot
     and ignored folders that were not entered, then the files that .gitignore ignores. A named folder is entered
-    even if excluded or ignored. Reads no file.
+    even if excluded or ignored. Machine-generated files, see `is_generated`, are listed apart. Reads the header of
+    each file that git attributes do not decide.
     """
     excluded = list_excluded_directories()
     is_ignored = read_ignore_rules(root)
-    files: list[PurePosixPath] = []
+    found: list[PurePosixPath] = []
     skipped: list[PurePosixPath] = []
     ignored_files: list[PurePosixPath] = []
     for directory, directories, names in (root if folder is None else root / folder).walk():
@@ -206,8 +262,14 @@ def list_files_below(root: Path, folder: PurePosixPath | None) -> RepoListing:
         skipped.extend(relative / name for name in sorted(left))
         directories[:] = sorted(name for name in directories if name not in left)
         for name in sorted(names):
-            (ignored_files if is_ignored(str(relative / name)) else files).append(relative / name)
-    return RepoListing(tuple(files), (*skipped, *ignored_files))
+            (ignored_files if is_ignored(str(relative / name)) else found).append(relative / name)
+    attributes = read_generated_attributes(root, [path.as_posix() for path in found])
+    generated = {path for path in found if is_generated(root, path, generated_names, attributes)}
+    return RepoListing(
+        tuple(path for path in found if path not in generated),
+        (*skipped, *ignored_files),
+        tuple(path for path in found if path in generated),
+    )
 
 
 def split_name_words(name: str) -> list[str]:
