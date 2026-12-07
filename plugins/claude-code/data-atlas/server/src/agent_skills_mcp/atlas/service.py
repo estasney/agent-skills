@@ -2,6 +2,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from itertools import accumulate
+from math import ceil
 from pathlib import Path, PurePosixPath
 from typing import assert_never
 
@@ -385,9 +386,9 @@ def text_of_file(path: Path) -> str | None:
     return text_of_bytes(path.read_bytes())
 
 
-def tokens_of(data: bytes, bytes_per_token: int) -> int:
+def tokens_of(data: bytes, bytes_per_token: float) -> int:
     """An estimate of the tokens of a file's text, rounded up."""
-    return -(-len(data) // bytes_per_token)
+    return ceil(len(data) / bytes_per_token)
 
 
 def pack_batches(sizes: Sequence[tuple[str, int]], budget: int) -> list[SummaryBatch]:
@@ -759,7 +760,7 @@ class AtlasService:
             case root:
                 pass
         resolved_root = root.resolve()
-        budget_bytes = batch_tokens * self.settings.bytes_per_token
+        budget_bytes = int(batch_tokens * self.settings.bytes_per_token)
 
         def read(relative: str) -> FileText:
             path = root / relative

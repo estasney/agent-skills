@@ -692,14 +692,14 @@ def test_file_texts_gives_each_whole_file(tmp_path: Path, call_tool: ToolCaller)
 def test_a_file_larger_than_a_batch_gives_the_lines_that_fit(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: a tracked repository with a file of three 10-byte lines.
-    Act: ask for its text with a batch of 7 tokens, 21 bytes at 3 bytes per token.
+    Act: ask for its text with a batch of 8 tokens, 21 bytes at 2.7 bytes per token.
     Assert: the first two lines, and the `==` line says that the file is larger than one batch.
     """
     root = write_files(tmp_path / "etl", {"big.sql": "select 01\nselect 02\nselect 03\n"})
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool("atlas_track_repo", {**base, "path": str(root)})
 
-    texts = call_tool("atlas_file_texts", {**base, "key": "codebase:etl", "files": ["big.sql"], "batch_tokens": 7})
+    texts = call_tool("atlas_file_texts", {**base, "key": "codebase:etl", "files": ["big.sql"], "batch_tokens": 8})
 
     assert texts.splitlines() == [
         "== big.sql: lines 1 to 2 of 3; the whole file is larger than one batch",
@@ -710,8 +710,8 @@ def test_a_file_larger_than_a_batch_gives_the_lines_that_fit(tmp_path: Path, cal
 
 def test_files_to_summarize_are_packed_into_batches_by_size(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
-    Arrange: a tracked repository with files of 30, 30, 30 and 90 bytes, 10, 10, 10 and 30 tokens.
-    Act: list the summaries with a batch of 20 tokens.
+    Arrange: a tracked repository with files of 30, 30, 30 and 90 bytes, 12, 12, 12 and 34 tokens.
+    Act: list the summaries with a batch of 24 tokens.
     Assert: two files share a batch, the third starts the next one, and the file larger than a batch is alone.
     """
     root = write_files(
@@ -721,17 +721,17 @@ def test_files_to_summarize_are_packed_into_batches_by_size(tmp_path: Path, call
     base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
     call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
 
-    listed = call_tool("atlas_file_summaries", {**base, "batch_tokens": 20})
+    listed = call_tool("atlas_file_summaries", {**base, "batch_tokens": 24})
 
     assert listed.splitlines() == [
         "0 files with a summary, 4 to summarize in 3 batches, 0 not text.",
         "to summarize:",
-        "batch 1, about 20 tokens:",
+        "batch 1, about 24 tokens:",
         "a.sql",
         "b.sql",
-        "batch 2, about 10 tokens:",
+        "batch 2, about 12 tokens:",
         "c.sql",
-        "batch 3, about 30 tokens:",
+        "batch 3, about 34 tokens:",
         "d.sql",
     ]
 
@@ -772,7 +772,7 @@ def test_stored_summaries_are_reused_until_the_file_changes(tmp_path: Path) -> N
         "1 files with a summary, 2 to summarize in 1 batches, 1 not text.",
         "log.py: logging setup",
         "to summarize:",
-        "batch 1, about 19 tokens:",
+        "batch 1, about 21 tokens:",
         "load.sql",
         "etl/orders.sql",
         "not text: blob.bin",

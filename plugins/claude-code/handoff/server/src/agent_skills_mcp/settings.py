@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 from platformdirs import user_data_dir
-from pydantic import ConfigDict, Field, PositiveInt
+from pydantic import ConfigDict, Field, PositiveFloat, PositiveInt
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -63,11 +63,13 @@ class AtlasSettings(Model):
     link_lines: PositiveInt = Field(
         default=3, description="The most matching lines that atlas_concept_links shows for one document."
     )
-    bytes_per_token: PositiveInt = Field(
-        default=3,
+    bytes_per_token: PositiveFloat = Field(
+        default=2.7,
         description="UTF-8 bytes of file text counted as one token when files are packed into summary batches. "
-        "Claude tokenizers average 3.5 to 4 bytes per token on code and prose; 3 errs toward more tokens, so a "
-        "batch stays inside its budget.",
+        "The server cannot call the token counting API, so this is the tokenizer's low end: the previous Claude "
+        "tokenizer averages about 3.5 bytes per token on code, and Claude 4.7 and later models, Haiku 5.5 "
+        "included, make about 30% more tokens for the same text (platform.claude.com/docs/en/about-claude/pricing). "
+        "3.5 / 1.3 is about 2.7.",
     )
     query_rows: PositiveInt = Field(default=50, description="The most rows of one SQL statement of an agent.")
     query_line_width: PositiveInt = Field(
