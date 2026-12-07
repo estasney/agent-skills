@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas.refs import (
     ConceptRef,
     DatasetRef,
     FieldRef,
+    NamespaceRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -31,6 +32,7 @@ from agent_skills_mcp.atlas.statements import (
     Gap,
     Meaning,
     Name,
+    NamespaceDeclaration,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
@@ -43,7 +45,8 @@ from agent_skills_mcp.atlas.units import SourceUnit
 
 # Agents cannot declare systems, codebases or concepts.
 type ExtractedStatement = Annotated[
-    DatasetDeclaration
+    NamespaceDeclaration
+    | DatasetDeclaration
     | FieldDeclaration
     | ProcessDeclaration
     | RuleDeclaration
@@ -246,7 +249,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
     match ref:
         case DatasetRef() | FieldRef():
             return dataset_of(ref)
-        case SystemRef() | CodebaseRef() | ProcessRef() | ConceptRef() | RuleRef():
+        case SystemRef() | CodebaseRef() | NamespaceRef() | ProcessRef() | ConceptRef() | RuleRef():
             return None
         case _:
             assert_never(ref)

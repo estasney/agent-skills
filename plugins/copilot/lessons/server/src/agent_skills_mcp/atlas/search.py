@@ -25,6 +25,7 @@ from agent_skills_mcp.atlas.refs import (
     ConceptRef,
     DatasetRef,
     FieldRef,
+    NamespaceRef,
     ProcessRef,
     RuleRef,
     SystemRef,
@@ -48,6 +49,7 @@ from agent_skills_mcp.atlas.statements import (
     Match,
     Meaning,
     Name,
+    NamespaceDeclaration,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
@@ -59,6 +61,7 @@ from agent_skills_mcp.atlas.statements import (
 class ThingKind(StrEnum):
     system = "system"
     codebase = "codebase"
+    namespace = "namespace"
     dataset = "dataset"
     field = "field"
     process = "process"
@@ -138,7 +141,7 @@ def split_name_words(name: str) -> list[str]:
 def list_own_names(ref: AnyRef) -> tuple[str, ...]:
     """Names below the home."""
     match ref:
-        case DatasetRef() | ProcessRef():
+        case NamespaceRef() | DatasetRef() | ProcessRef():
             return ref.path
         case FieldRef():
             return (*ref.path, ref.field)
@@ -150,7 +153,7 @@ def list_own_names(ref: AnyRef) -> tuple[str, ...]:
 
 def find_system(ref: AnyRef) -> str | None:
     match ref:
-        case SystemRef() | DatasetRef() | FieldRef():
+        case SystemRef() | NamespaceRef() | DatasetRef() | FieldRef():
             return ref.system
         case ProcessRef(home=SystemRef(system=system)):
             return system
@@ -193,6 +196,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
             case (
                 SystemDeclaration()
                 | CodebaseDeclaration()
+                | NamespaceDeclaration()
                 | DatasetDeclaration()
                 | ProcessDeclaration()
                 | FieldDeclaration()
@@ -231,7 +235,7 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
                 return [words, *([definitions[concept]] if concept in definitions else [])]
             case DatasetRef():
                 return [words]
-            case SystemRef() | CodebaseRef() | ProcessRef() | ConceptRef() | RuleRef():
+            case SystemRef() | CodebaseRef() | NamespaceRef() | ProcessRef() | ConceptRef() | RuleRef():
                 return []
             case _:
                 assert_never(ref)

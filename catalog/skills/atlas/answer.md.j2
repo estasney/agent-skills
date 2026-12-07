@@ -19,7 +19,7 @@ A state that a person decided names the person. Name the person when you use the
 
 ## Steps
 
-1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the user.
+1. Find the things. Call `atlas_find` with the words of the question, not only its names. Names and descriptions that hold the text come first, then matches by meaning. If a concept is in the result, call `atlas_concept` on it before `atlas_about`. If a name matches several keys, choose by system and path, or ask the user. When the question names a source, pass its key as `within`: a system includes the systems that are part of it, and a namespace the datasets below it.
 2. Call `atlas_about` with each key. For a dataset it also lists the fields, with their types, that a query needs, and the relationships of its fields, which give the join paths.
 3. Follow the lineage with `atlas_upstream` and `atlas_downstream`. A gap means the trace stops there.
 4. For a query, call `atlas_rules` for each dataset it reads. Apply each `required` rule in the query, and name it.

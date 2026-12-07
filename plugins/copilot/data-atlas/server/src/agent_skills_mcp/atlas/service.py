@@ -662,17 +662,25 @@ class AtlasService:
         owner: str | None,
         now: AwareDatetime,
         scopes: Sequence[Sequence[str]] | None = None,
+        part_of: str | None = None,
     ) -> SystemRef | Refused:
-        """Declare and track a system. Each scope is the first names of the dataset paths in use. Reads no file."""
+        """
+        Declare and track a system, as part of another declared system if given. Each scope is the first names of
+        the dataset paths in use. Reads no file.
+        """
         try:
             system = SystemRef(kind="system", system=parse_bare_name(parse_slug(name)))
+            parent = None if part_of is None else SystemRef(kind="system", system=parse_bare_name(parse_slug(part_of)))
         except ValueError:
-            return Refused((f"{name} holds no letter or digit",))
+            return Refused((f"{name} or {part_of} holds no letter or digit",))
+        if parent == system:
+            return Refused((f"{key_of(system)} cannot be part of itself",))
         key = key_of(system)
         report = Report(kind="report", origin="user", content=f"Track the source {key}.")
         script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
-            match self.declare_in(connection, [SystemDeclaration(kind="system", ref=system)], report, script, now):
+            declaration = SystemDeclaration(kind="system", ref=system, part_of=parent)
+            match self.declare_in(connection, [declaration], report, script, now):
                 case Refused() as refused:
                     return refused
                 case Accepted():

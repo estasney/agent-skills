@@ -99,3 +99,21 @@ def rule_scopes_select(scopes: Sequence[str], ignored_document: str | None) -> S
         .where(view.c.scope.in_(scopes), citing_other_than(ignored_document))
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
+
+
+def under_path(namespace_key: str) -> ColumnElement[bool]:
+    """Datasets whose key path starts with the namespace's path, at any depth."""
+    prefix = f"dataset:{namespace_key.removeprefix('namespace:')}/"
+    return func.substr(orm.Thing.key, 1, len(prefix)) == prefix
+
+
+def under_path_select(namespace_key: str) -> Select[str]:
+    return select(orm.Thing.key).where(under_path(namespace_key))
+
+
+def inside_select(key: str) -> Select[str]:
+    """Keys of the things inside the thing, at any depth: through containers, and for a namespace its key path."""
+    seeds = (orm.Thing.key == key) | under_path(key) if key.startswith("namespace:") else orm.Thing.key == key
+    start = select(orm.Thing.key).where(seeds).cte("inside", recursive=True)
+    reached = start.union(select(orm.Thing.key).join(start, orm.Thing.container == start.c.key))
+    return select(reached.c.key).where(reached.c.key != key)

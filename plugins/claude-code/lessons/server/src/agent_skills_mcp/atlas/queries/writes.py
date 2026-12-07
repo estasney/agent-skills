@@ -6,7 +6,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
-from agent_skills_mcp.atlas.refs import container_of, key_of, name_of
+from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Access,
     ConceptRelation,
@@ -19,6 +19,7 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     Relationship,
     RuleScope,
+    SystemDeclaration,
 )
 from agent_skills_mcp.atlas.units import DocumentText
 
@@ -77,7 +78,11 @@ def statement_inserts(claim: Claim) -> list[Insert]:
     statement = claim.statement
     match statement:
         case Declaration():
-            container = container_of(statement.ref)
+            match statement:
+                case SystemDeclaration(part_of=SystemRef() as part_of):
+                    container = part_of
+                case _:
+                    container = container_of(statement.ref)
             return [
                 sqlite_insert(orm.Thing)
                 .values(

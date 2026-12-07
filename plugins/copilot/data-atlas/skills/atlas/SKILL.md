@@ -30,7 +30,7 @@ The text the user wrote with the request, if any.
 |---|---|
 | Add a repo ("add my billing repo") | Resolve the path (Repos), then choose the files (Files). |
 | Read more or less of a repo ("also the Java under core", "skip the yaml") | Change the files (Files). |
-| Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the user gives a catalog rows file, `owner` only if they say who is responsible, `scopes` when the user names the parts in use ("only the sales schema of erp"). Then Connections, below. |
+| Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the user gives a catalog rows file, `owner` only if they say who is responsible, `scopes` when the user names the parts in use ("only the sales schema of erp"), and `part_of` with the tracked source that holds it, such as the server of a database, if the user says so. Then Connections, below. |
 | Which connection reaches which source ("the reporting engine is the warehouse", "what does this connection point at?") | Connections, below. |
 | Add or change a concept ("add concept churn, a customer who ended a subscription") | Match it first (Match concepts). Unless it is the same as a declared concept, `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the user's words, `origin` `user`, `agent` Copilot, `model` your model name. Then relate files to it (Concepts, steps 7 and 8). |
 | The atlas missed something ("you missed churn", "refunds are in billing/ somewhere", "there is more about X") | Missed, below. |

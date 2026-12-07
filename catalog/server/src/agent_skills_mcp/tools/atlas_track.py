@@ -443,6 +443,13 @@ def atlas_track_source(
             "names. Leave out to keep the scopes it has; an empty list clears them."
         ),
     ] = None,
+    part_of: Annotated[
+        str | None,
+        Field(
+            description="The name of a tracked source that holds this one, such as the server or platform of a "
+            "database. Lookups on that source then include this one."
+        ),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -458,7 +465,7 @@ def atlas_track_source(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_source(name, catalog_path, owner, datetime.now(UTC), scopes)
+    result = service.track_source(name, catalog_path, owner, datetime.now(UTC), scopes, part_of)
     follow(index, service)
     match result:
         case Refused(problems=problems):

@@ -29,7 +29,14 @@ from agent_skills_mcp.atlas.queries.concepts import (
     build_meaning_gaps_select,
     build_relationships_between_select,
 )
-from agent_skills_mcp.atlas.queries.lineage import downstream_select, rule_scopes_select, rule_walk, upstream_select
+from agent_skills_mcp.atlas.queries.lineage import (
+    downstream_select,
+    inside_select,
+    rule_scopes_select,
+    rule_walk,
+    under_path_select,
+    upstream_select,
+)
 from agent_skills_mcp.atlas.queries.search import build_mentioned_keys_select
 from agent_skills_mcp.atlas.queries.writes import (
     build_claim_insert,
@@ -38,7 +45,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     statement_inserts,
     utc_text,
 )
-from agent_skills_mcp.atlas.refs import Ref, key_of
+from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
 from agent_skills_mcp.atlas.statements import (
     AccessMode,
     RuleScope,
@@ -278,11 +285,33 @@ def add_records(
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
-    """The thing and its containers, nearest first."""
+    """The thing and its containers, nearest first. Stops at a cycle."""
     chain = [thing]
-    while chain[-1] in containers:
+    while chain[-1] in containers and containers[chain[-1]] not in chain:
         chain.append(containers[chain[-1]])
     return chain
+
+
+def with_key_paths(containers: Mapping[str, str]) -> dict[str, str]:
+    """Containers, with each dataset in the namespaces its key path names, then the system."""
+    enclosing = dict(containers)
+    pending = list(containers)
+    while pending:
+        inner = pending.pop()
+        match parse_key(inner):
+            case DatasetRef() | NamespaceRef() as ref if (outer := enclosing_of(ref)) is not None:
+                outer_key = key_of(outer)
+                if outer_key not in enclosing:
+                    pending.append(outer_key)
+                enclosing[inner] = outer_key
+            case _:
+                pass
+    return enclosing
+
+
+def things_inside(connection: Connection, key: str) -> set[str]:
+    """Keys of the things inside the thing, at any depth, so that a system includes its parts."""
+    return set(connection.scalars(inside_select(key)))
 
 
 def nearest_scopes(graph: RuleGraph, by_scope: Mapping[str, Sequence[Found]]) -> list[Found]:
@@ -333,7 +362,9 @@ def rules_reaching(graph: RuleGraph) -> list[RuleInForce]:
 def rules_in_force(connection: Connection, key: str, ignored_document: str | None = None) -> list[RuleInForce]:
     """Rules in force for a thing."""
     walk = rule_walk(key, ignored_document)
-    containers = {inner: outer for inner, outer in connection.execute(walk.containers) if outer is not None}
+    containers = with_key_paths(
+        {inner: outer for inner, outer in connection.execute(walk.containers) if outer is not None}
+    )
     sources: defaultdict[str, list[str]] = defaultdict(list)
     for target, source in connection.execute(walk.sources):
         sources[target].append(source)
@@ -490,6 +521,17 @@ def find_things(connection: Connection, text: str) -> list[str]:
     return list(connection.scalars(select(found.c.key).order_by(found.c.key)))
 
 
+def datasets_in_namespace(connection: Connection, key: str) -> list[str]:
+    """Datasets whose key path puts them right in the namespace. None for another kind."""
+    if not key.startswith("namespace:"):
+        return []
+    return [
+        dataset
+        for dataset in connection.scalars(under_path_select(key))
+        if (outer := enclosing_of(parse_key(dataset))) is not None and key_of(outer) == key
+    ]
+
+
 def contents_of(connection: Connection, key: str) -> list[Contained]:
     """Contained things with data types."""
     rows = connection.execute(
@@ -502,7 +544,7 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
             & (orm.Claim.kind == orm.Thing.kind)
             & orm.Claim.state.in_(State.in_force_values),
         )
-        .where(orm.Thing.container == key)
+        .where((orm.Thing.container == key) | orm.Thing.key.in_(datasets_in_namespace(connection, key)))
         .order_by(orm.Thing.key, orm.Claim.recorded, orm.Claim.id)
     )
     data_types: defaultdict[str, list[str]] = defaultdict(list)

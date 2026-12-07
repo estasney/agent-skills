@@ -15,6 +15,7 @@ from agent_skills_mcp.atlas.refs import (
     DataRef,
     DatasetRef,
     FieldRef,
+    NamespaceRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -37,6 +38,7 @@ type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 type AnyStatement = (
     SystemDeclaration
     | CodebaseDeclaration
+    | NamespaceDeclaration
     | DatasetDeclaration
     | FieldDeclaration
     | ProcessDeclaration
@@ -164,11 +166,26 @@ class Declaration(AtlasRecord):
 class SystemDeclaration(Declaration):
     kind: Literal["system"]
     ref: SystemRef
+    part_of: SystemRef | SkipJsonSchema[None] = Field(
+        default=None, description="The system that holds this one, such as the server or platform of a database."
+    )
+
+    @model_validator(mode="after")
+    def not_own_part(self) -> Self:
+        if self.part_of == self.ref:
+            raise ValueError("a system cannot be part of itself")
+        return self
 
 
 class CodebaseDeclaration(Declaration):
     kind: Literal["codebase"]
     ref: CodebaseRef
+
+
+class NamespaceDeclaration(Declaration):
+    kind: Literal["namespace"]
+    ref: NamespaceRef
+    level: OptionalCopy = Field(default=None, description="Such as database or schema.")
 
 
 class DatasetDeclaration(Declaration):
@@ -326,7 +343,7 @@ class RuleScope(AtlasRecord):
         match self.scope:
             case SystemRef():
                 return self
-            case DatasetRef() | FieldRef():
+            case NamespaceRef() | DatasetRef() | FieldRef():
                 if self.having_field is not None:
                     raise ValueError("having_field needs a system scope")
                 return self
@@ -355,6 +372,8 @@ class Gap(AtlasRecord):
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
     """Must be declared first."""
     match statement:
+        case SystemDeclaration(part_of=SystemRef() as part_of):
+            return (part_of,)
         case Declaration():
             container = container_of(statement.ref)
             return () if container is None else (container,)
