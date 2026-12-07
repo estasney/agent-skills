@@ -1,6 +1,6 @@
 {
   "name": "jb-db-parser",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Load the database metadata a JetBrains IDE has introspected into SQLite and query it.",
   "author": {
     "name": "estasney",
