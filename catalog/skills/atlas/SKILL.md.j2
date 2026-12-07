@@ -60,6 +60,16 @@ The patterns of a repo come from the repo itself. Never use a fixed list of fold
 
 To read more or less of a tracked repo, call `atlas_repo_files` with its key. It gives the path, the patterns and the layout. Change the patterns as the user says, then do steps 3 and 4 with the full new list. For `name`, pass the part of the key after `codebase:`.
 
+## Introduce a new repo
+
+After you add a repo, tell the user what it is. Never open with what the atlas lacks, such as "no concepts yet".
+
+1. Read the repo's README, or its top-level docs or package description if it has no README. Read at most three files.
+2. Say in one or two sentences what the repo is and what it is used for.
+3. Record that with `atlas_declare`: one description statement with `subject` the repo's key and `text` copied from the file, `origin` the file's absolute path, `content` the copied text, `agent` {{ agent_name }}, `model` your model name. No file says what the repo is: skip the record and ask the user in one short question.
+4. Name three to five candidate concepts that the files suggest, each with a few words of meaning. Do not declare them.
+5. Offer two next steps: declare any of the candidates, or find more concepts (Find concepts).
+
 ## Find concepts
 
 Only when the user asks.
