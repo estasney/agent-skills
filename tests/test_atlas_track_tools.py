@@ -649,3 +649,80 @@ def test_file_heads_gives_the_first_lines_of_each_file(tmp_path: Path, call_tool
         "== blob.bin: missing, outside the repo or not text",
         "== gone.sql: missing, outside the repo or not text",
     ]
+
+
+def test_stored_summaries_are_reused_until_the_file_changes(tmp_path: Path) -> None:
+    """
+    Arrange: a tracked repository with two SQL files and a file that is not text; summaries stored for both SQL
+    files and for a missing file.
+    Act: list the summaries from a new server, change one SQL file, add a file and list them again.
+    Assert: the first list gives both summaries and nothing to summarize; the missing file is not stored; after
+    the change, the changed and the new file are to summarize and the unchanged one keeps its summary.
+    """
+    data_dir = tmp_path / "data"
+    root = write_files(tmp_path / "etl", {"load.sql": "select id from crm.customer\n", "log.py": "import logging\n"})
+    (root / "blob.bin").write_bytes(b"\x00\xff")
+    first = make_caller(data_dir)
+    base = {"project": locate_project(first, tmp_path), "key": "codebase:etl"}
+    first("atlas_track_repo", {"project": base["project"], "path": str(root)})
+
+    stored = first(
+        "atlas_record_summaries",
+        {**base, "summaries": {"load.sql": "loads customers", "log.py": "logging setup", "gone.sql": "x"}},
+    )
+    later = make_caller(data_dir)
+    reused = later("atlas_file_summaries", base)
+    (root / "load.sql").write_text("select id, name from crm.customer\n", encoding="utf-8")
+    write_files(root, {"etl/orders.sql": "select * from orders\n"})
+    refreshed = later("atlas_file_summaries", base)
+
+    assert stored == "Stored 2 summaries. Not stored, missing or not text: gone.sql"
+    assert reused.splitlines() == [
+        "2 files with a summary, 0 to summarize, 1 not text.",
+        "load.sql: loads customers",
+        "log.py: logging setup",
+        "not text: blob.bin",
+    ]
+    assert refreshed.splitlines() == [
+        "1 files with a summary, 2 to summarize, 1 not text.",
+        "log.py: logging setup",
+        "to summarize:",
+        "load.sql",
+        "etl/orders.sql",
+        "not text: blob.bin",
+    ]
+
+
+def test_a_new_summary_replaces_the_stale_one(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repository with a summary stored for a file that then changed.
+    Act: store a new summary for it and list the summaries.
+    Assert: the new summary is listed and nothing is left to summarize.
+    """
+    root = write_files(tmp_path / "etl", {"load.sql": "select 1\n"})
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+    call_tool("atlas_track_repo", {"project": base["project"], "path": str(root)})
+    call_tool("atlas_record_summaries", {**base, "summaries": {"load.sql": "old"}})
+    (root / "load.sql").write_text("select 2\n", encoding="utf-8")
+
+    call_tool("atlas_record_summaries", {**base, "summaries": {"load.sql": "new"}})
+
+    assert call_tool("atlas_file_summaries", base).splitlines() == [
+        "1 files with a summary, 0 to summarize, 0 not text.",
+        "load.sql: new",
+    ]
+
+
+def test_summaries_of_an_untracked_key_are_refused(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a project that tracks nothing.
+    Act: list and store summaries for a key it does not track.
+    Assert: both calls are refused.
+    """
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+
+    listed = refusal(call_tool, "atlas_file_summaries", base)
+    stored = refusal(call_tool, "atlas_record_summaries", {**base, "summaries": {"a.sql": "x"}})
+
+    assert "codebase:etl" in listed
+    assert "codebase:etl" in stored

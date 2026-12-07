@@ -1,6 +1,7 @@
+import hashlib
 import re
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -236,3 +237,47 @@ def list_glossary_documents(connection: Connection) -> list[str]:
         select(orm.Document.document).where(orm.Document.text != "").distinct().order_by(orm.Document.document)
     )
     return [document for document in documents if is_glossary_like(PurePosixPath(document).name)]
+
+
+@dataclass(frozen=True)
+class StoredSummary:
+    digest: str
+    summary: str
+
+
+def digest_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def read_summaries(connection: Connection, key: str) -> dict[str, StoredSummary]:
+    """The stored summaries of a repo by relative path."""
+    rows = connection.execute(
+        select(orm.FileSummary.path, orm.FileSummary.digest, orm.FileSummary.summary).where(
+            orm.FileSummary.key == key
+        )
+    )
+    return {path: StoredSummary(digest, summary) for path, digest, summary in rows}
+
+
+def write_summaries(
+    connection: Connection, key: str, summaries: Mapping[str, StoredSummary], now: AwareDatetime
+) -> None:
+    """Add or replace the summary of each path."""
+    if not summaries:
+        return
+    added = insert(orm.FileSummary).values(
+        [
+            {"key": key, "path": path, "digest": stored.digest, "summary": stored.summary, "written": utc_text(now)}
+            for path, stored in summaries.items()
+        ]
+    )
+    connection.execute(
+        added.on_conflict_do_update(
+            index_elements=[orm.FileSummary.key, orm.FileSummary.path],
+            set_={
+                "digest": added.excluded.digest,
+                "summary": added.excluded.summary,
+                "written": added.excluded.written,
+            },
+        )
+    )

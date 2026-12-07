@@ -442,6 +442,17 @@ class Tracked(Base):
     untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
 
 
+class FileSummary(Base):
+    __tablename__ = "file_summary"
+    __table_args__ = ({"comment": "A small model's one-line summary of a file of a tracked repo, kept across sessions."},)
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name>.")
+    path: Mapped[str] = mapped_column(Text, primary_key=True, comment="Relative to the root of the codebase.")
+    digest: Mapped[str] = mapped_column(Text, comment="SHA-256 of the file's bytes when it was summarized.")
+    summary: Mapped[str] = mapped_column(Text)
+    written: Mapped[str] = mapped_column(Text)
+
+
 def readable_tables() -> list[Table]:
     """FK order."""
     readable = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Readable)}
