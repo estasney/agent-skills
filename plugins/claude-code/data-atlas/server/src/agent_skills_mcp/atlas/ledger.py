@@ -129,6 +129,16 @@ class FailedTask:
 
 
 @dataclass(frozen=True)
+class RecordedRefusal:
+    """One refused submission of a task."""
+
+    lease: LeaseId
+    attempt: int
+    worker: Agent
+    problems: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class SupersededTask:
     """Revision changed."""
 
@@ -670,6 +680,7 @@ class LedgerTransaction:
     def delete_tasks_below(self, folders: Sequence[str]) -> int:
         """Delete every task, in any state, on documents in the folders, with its leases. The count of tasks."""
         tasks = select(orm.Task.id).where(below(orm.Task.document, folders))
+        self.connection.execute(delete(orm.Refusal).where(orm.Refusal.task.in_(tasks)))
         self.connection.execute(delete(orm.Lease).where(orm.Lease.task.in_(tasks)))
         return self.connection.execute(delete(orm.Task).where(orm.Task.id.in_(tasks))).rowcount
 
@@ -679,8 +690,55 @@ class LedgerTransaction:
         again. Done and superseded tasks stay. Returns the count of deleted tasks.
         """
         unfinished = unfinished_below(folders)
+        self.connection.execute(delete(orm.Refusal).where(orm.Refusal.task.in_(unfinished)))
         self.connection.execute(delete(orm.Lease).where(orm.Lease.task.in_(unfinished)))
         return self.connection.execute(delete(orm.Task).where(orm.Task.id.in_(unfinished))).rowcount
+
+    def requeue_failed(self, folders: Sequence[str], task_ids: Sequence[TaskId] = ()) -> int:
+        """
+        Failed tasks on the latest revisions of documents in the folders wait again in their batches, with fresh
+        attempts and their retry. `task_ids`: only these; empty means every failed task. Claims and the refusal
+        records stay. Returns the count of requeued tasks.
+        """
+        chosen = (orm.Task.id.in_(list(task_ids)),) if task_ids else ()
+        return self.connection.execute(
+            update(orm.Task)
+            .where(orm.Task.state == TaskState.failed, below(orm.Task.document, folders), on_latest_revision(), *chosen)
+            .values(
+                state=TaskState.pending,
+                lease=None,
+                worker_name=None,
+                worker_model=None,
+                leased_at=None,
+                attempts=0,
+                retries=0,
+                problems=None,
+                to_judge=None,
+                accepted=None,
+            )
+        ).rowcount
+
+    def refusals(self, task_id: TaskId) -> tuple[RecordedRefusal, ...]:
+        """The task's refused submissions, oldest first."""
+        return tuple(
+            RecordedRefusal(
+                lease=LeaseId(row.lease),
+                attempt=row.attempt,
+                worker=Agent(kind="agent", name=row.worker_name, model=row.worker_model),
+                problems=tuple(row.problems),
+            )
+            for row in self.connection.execute(
+                select(
+                    orm.Refusal.lease,
+                    orm.Refusal.attempt,
+                    orm.Refusal.worker_name,
+                    orm.Refusal.worker_model,
+                    orm.Refusal.problems,
+                )
+                .where(orm.Refusal.task == task_id)
+                .order_by(orm.Refusal.id)
+            )
+        )
 
     def reopen(self, documents: Sequence[str], batch: str) -> tuple[int, int]:
         """
@@ -772,6 +830,16 @@ class LedgerTransaction:
             case _:
                 assert_never(task)
         self.change(task, unchanged(task).values(state=state, attempts=attempts, problems=list(problems), **kept))
+        self.connection.execute(
+            insert(orm.Refusal).values(
+                task=task.id,
+                lease=task.lease,
+                attempt=attempts,
+                worker_name=task.worker.name,
+                worker_model=task.worker.model,
+                problems=list(problems),
+            )
+        )
         match self.task(task.id):
             case ClaimedTask() | JudgingTask() | FailedTask() as refused:
                 return refused

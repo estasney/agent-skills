@@ -24,7 +24,7 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
 8. Give fields a meaning. Skip this step when `atlas_tracked` lists no concept.
    1. Call `atlas_add_datasets` for each tracked system.
    2. Repeat steps 5 to 7.
-9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims.
+9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims. When a task failed, offer to retry the failed tasks (see Failed tasks).
 10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Resolve them as in Connections, steps 2 to 5.
 
 A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
@@ -48,7 +48,15 @@ Start a subagent with the Agent tool. The extractor is `data-atlas:atlas-extract
 2. A worker pulls the tasks of its batch until none is left. The build does not depend on how many run at once: start as many as the harness allows, one is enough. Each time a worker finishes, call `atlas_progress` and start a worker for the next open batch that no worker holds. Stop when no batch of the kind is open.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. Claimed or judging tasks left after every worker finished were abandoned. Tell the user. Start a worker for that batch after the `lease` time.
-5. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 6). A task that fails again, or a failed review task, stays failed: report it, and do not retry it.
+5. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 6). A task that fails again, or a failed review task, stays failed until the user asks for a retry (see Failed tasks).
+
+## Failed tasks
+
+A failed task keeps the claims of the work that finished. Never call `atlas_reset` to clear a failed task.
+
+1. To show why a task failed, select its refusals with `atlas_query`: `select attempt, worker_model, problems from refusal where task = :task order by id` with `parameters` `{"task": <task id>}`. Each refused submission has one row.
+2. Only when the user asks for a retry, or agrees to one, call `atlas_requeue_failed`. Pass `tasks` to retry only some. The tasks wait again in their batches with fresh attempts and the verifier's retry.
+3. Then do steps 6 and 7 again, and report as in step 9.
 
 ## Decisions
 

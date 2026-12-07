@@ -387,7 +387,7 @@ class Task(Base):
         Integer, default=0, comment="Times another agent took the task again after it failed. An extract task gets one."
     )
     problems: Mapped[list[str] | None] = mapped_column(
-        JSON(none_as_null=True), comment="Problems of the latest refused submission."
+        JSON(none_as_null=True), comment="Problems of the latest refused submission. The refusal table keeps each."
     )
     to_judge: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Claim ids a judging verifier must judge."
@@ -409,6 +409,25 @@ class Lease(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"))
+
+
+class Refusal(Base):
+    __tablename__ = "refusal"
+    __table_args__ = (
+        Index("refusal_by_task", "task", "id"),
+        {
+            "comment": "One refused submission of a task, kept after the task is retried. The latest is last.",
+            "sqlite_autoincrement": True,
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"))
+    lease: Mapped[int] = mapped_column(Integer, comment="The lease the refused submission came under.")
+    attempt: Mapped[int] = mapped_column(Integer, comment="The task's refused submissions so far, this one counted.")
+    worker_name: Mapped[str] = mapped_column(Text)
+    worker_model: Mapped[str] = mapped_column(Text)
+    problems: Mapped[list[str]] = mapped_column(JSON, comment="Why the submission was refused.")
 
 
 class SourceMatch(Base):

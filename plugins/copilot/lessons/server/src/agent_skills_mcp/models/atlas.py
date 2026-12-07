@@ -6,7 +6,7 @@ from pydantic import AfterValidator, Field
 
 from agent_skills_mcp.atlas.agent_sql import SqlParameter
 from agent_skills_mcp.atlas.base import Text
-from agent_skills_mcp.atlas.ledger import LeaseId
+from agent_skills_mcp.atlas.ledger import LeaseId, TaskId
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.models.names import Slug
 
@@ -41,6 +41,7 @@ RepoFile = Annotated[
 AgentName = Annotated[Slug, AfterValidator(parse_slug), Field(description="Your agent name, such as atlas-extractor.")]
 ModelName = Annotated[Text, Field(description="The model you run on, such as haiku.")]
 SubmittedTaskId = Annotated[LeaseId, Field(description="The task id that your atlas_claim_task call printed.")]
+FailedTaskId = Annotated[TaskId, Field(ge=1, description="A task id that atlas_progress lists on a failed task.")]
 ThingKey = Annotated[
     str,
     Field(

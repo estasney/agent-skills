@@ -63,6 +63,7 @@ from agent_skills_mcp.deps import (
 from agent_skills_mcp.models.atlas import (
     AbsolutePath,
     AgentName,
+    FailedTaskId,
     GlobPattern,
     ModelName,
     ProjectId,
@@ -218,13 +219,15 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
     claims = ", ".join(f"{state} {progress.claims[state]}" for state in State)
     failed = progress.tasks.failed
     failed_lines = (
-        f"failed {task.kind} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}"
+        f"failed {task.kind} task {task.id} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}"
         f"{' (one retry left)' if task.retryable else ''}: "
         + "; ".join(task.problems[:1])
         + (f" (and {len(task.problems) - 1} more problems)" if len(task.problems) > 1 else "")
         for task in failed[:limit]
     )
     more = (f"({len(failed) - limit} more failed tasks)",) if len(failed) > limit else ()
+    stuck = sum(not task.retryable for task in failed)
+    requeue = (f"atlas_requeue_failed can put {stuck} failed tasks with no retry left back in their batches",) if stuck else ()
     return "\n".join(
         (
             *(f"{kind}: {text or 'none'}" for kind, text in by_kind.items()),
@@ -236,6 +239,7 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
             ),
             *failed_lines,
             *more,
+            *requeue,
         )
     )
 
@@ -854,6 +858,34 @@ def atlas_record_verdicts(
 
 
 @plain_tool
+def atlas_requeue_failed(
+    project: ProjectId,
+    tasks: Annotated[
+        list[FailedTaskId] | None,
+        Field(description="Only these failed tasks. Left out: every failed task of what this project tracks."),
+    ] = None,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    Only when the person asks to retry failed tasks, or agrees to it. Puts failed tasks back in their batches as
+    open tasks, with fresh attempts and the verifier's retry. Keeps every claim, every done task and the record of
+    each refused submission, which the refusal table holds. Returns the count.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    count = service.requeue_failed(tasks or ())
+    return ToolResult(
+        content=f"Requeued {count} failed tasks. Call atlas_progress, then run workers for the open batches."
+    )
+
+
+@plain_tool
 def atlas_reset(
     project: ProjectId,
     settings: ServerSettings = GetServerSettingsDep,
@@ -900,5 +932,6 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_submit_findings,
     atlas_submit_judgments,
     atlas_record_verdicts,
+    atlas_requeue_failed,
     atlas_reset,
 ]

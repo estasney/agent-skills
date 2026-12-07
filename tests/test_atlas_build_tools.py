@@ -530,7 +530,8 @@ def test_progress_shows_failed_tasks_with_a_retry_apart() -> None:
     """
     Arrange: two failed extract tasks of one batch, one with its retry left and one failed for good.
     Act: write the progress text.
-    Assert: the batch is listed for a retry by the verifier, and only the retryable task says it has a retry left.
+    Assert: the batch is listed for a retry by the verifier, and only the retryable task says it has a retry left, and the
+    task with no retry left is offered for a requeue.
     """
     unit = SourceUnit(document="codebase:etl/load.sql", revision="0", first_line=1, lines=("select 1",))
     progress = AtlasProgress(
@@ -551,8 +552,9 @@ def test_progress_shows_failed_tasks_with_a_retry_apart() -> None:
         "review: none",
         "claims: unverified 0, upheld 0, rejected 0, contested 0, stale 0",
         "retry extract batch etl with the verifier: 1",
-        "failed extract codebase:etl/load.sql L1-L1 (one retry left): findings.0: bad quote",
-        "failed extract codebase:etl/load.sql L1-L1: findings.0: bad quote",
+        "failed extract task 1 codebase:etl/load.sql L1-L1 (one retry left): findings.0: bad quote",
+        "failed extract task 2 codebase:etl/load.sql L1-L1: findings.0: bad quote",
+        "atlas_requeue_failed can put 1 failed tasks with no retry left back in their batches",
     ]
 
 
@@ -600,3 +602,16 @@ def test_reset_reports_its_counts(tmp_path: Path, call_tool: ToolCaller) -> None
     assert answer == (
         "Deleted 0 tasks, 0 claims, 0 verdicts and 0 file summaries. Call atlas_map, then atlas_plan."
     )
+
+
+def test_requeue_reports_its_count(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a located project that tracks nothing.
+    Act: call atlas_requeue_failed for every failed task, then for one task id.
+    Assert: both answer with a zero count and name the next steps.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    answers = [call_tool("atlas_requeue_failed", base), call_tool("atlas_requeue_failed", {**base, "tasks": [7]})]
+
+    assert answers == ["Requeued 0 failed tasks. Call atlas_progress, then run workers for the open batches."] * 2
