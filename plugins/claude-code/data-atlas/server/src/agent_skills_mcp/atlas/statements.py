@@ -108,11 +108,13 @@ class Match(StrEnum):
 
 class ConceptRelationKind(StrEnum):
     """
+    same_as: one concept under two names.
     narrower_than: each subject instance is an other instance.
     attribute_of: subject is a property of the other.
     related_to: linked otherwise.
     """
 
+    same_as = "same_as"
     narrower_than = "narrower_than"
     attribute_of = "attribute_of"
     related_to = "related_to"
