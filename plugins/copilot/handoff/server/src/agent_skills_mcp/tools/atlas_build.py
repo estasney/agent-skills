@@ -30,7 +30,7 @@ from agent_skills_mcp.atlas.ledger import (
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef
-from agent_skills_mcp.atlas.relink import LinkCandidate
+from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
 from agent_skills_mcp.atlas.search import Stamp, ThingIndex, ThingKind, find_keys
@@ -480,19 +480,48 @@ def link_candidate_lines(candidate: LinkCandidate) -> list[str]:
     ]
 
 
+def link_search_lines(search: LinkSearch, listed: int, *, meaning: bool) -> list[str]:
+    shown = search.candidates[:listed]
+    cut = len(search.candidates) - len(shown)
+    return [
+        *(line for candidate in shown for line in link_candidate_lines(candidate)),
+        *([f"({cut} more documents cut.)"] if cut else []),
+        *(
+            []
+            if search.candidates
+            else ["No extracted document names the concept or holds a dataset or field that matches it."]
+        ),
+        *(
+            f"Not extracted: {path}. Add it to its repo's files; the next build extracts it."
+            for path in search.not_extracted
+        ),
+        f"Searched {search.searched} extracted documents for: {'; '.join(search.texts) or 'no name'}.",
+        *([] if meaning else ["Search by meaning was not available."]),
+    ]
+
+
 @plain_tool
 async def atlas_concept_links(
     project: ProjectId,
     concept: Annotated[ConceptRef, Field(description="The key of a declared concept, such as concept:churn.")],
+    named: Annotated[
+        list[str] | None,
+        Field(
+            description="Files or folders the user says hold the concept, as paths relative to a repo, such as "
+            "etl/churn.sql or etl/. Their documents come first. Leave out when the user named none."
+        ),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    List the processed documents that a concept added or changed after a build may relate to: files and dataset
-    renderings with done extract units whose lines name the concept, or whose dataset or fields a search by name,
-    description or meaning matched. Costs no model. Returns per document `document | about | units | reasons` and
-    a few matching lines. Pass the documents that relate to atlas_relink.
+    List the processed documents that a concept may relate to, such as one added or changed after a build or one
+    the user says the atlas missed: files and dataset renderings with done extract units that the user named,
+    whose lines name the concept, or whose dataset or fields a search by name, description or meaning matched.
+    Costs no model. Returns per document `document | about | units | reasons` and a few matching lines, then the
+    named paths that are not extracted yet and where the search looked. Pass the documents that relate to
+    atlas_relink.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -511,29 +540,12 @@ async def atlas_concept_links(
     kinds = [ThingKind.dataset, ThingKind.field]
     found = [await find_keys(writer, index, text, kinds, settings.atlas.listed_matches) for text in texts]
     keys = list(dict.fromkeys(key for each in found for key in (*each.substring, *each.meaning)))
-    match await asyncio.to_thread(service.link_candidates, concept, keys):
+    match await asyncio.to_thread(service.link_candidates, concept, keys, named or []):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case []:
-            return ToolResult(
-                content="No processed document names the concept or holds a dataset or field that matches it."
-            )
-        case list() as candidates:
-            shown = candidates[: settings.atlas.listed_matches]
-            cut = len(candidates) - len(shown)
-            return ToolResult(
-                content="\n".join(
-                    [
-                        *(line for candidate in shown for line in link_candidate_lines(candidate)),
-                        *([f"({cut} more documents cut.)"] if cut else []),
-                        *(
-                            ["Search by meaning was not available."]
-                            if not all(each.available for each in found)
-                            else []
-                        ),
-                    ]
-                )
-            )
+        case LinkSearch() as search:
+            meaning = all(each.available for each in found)
+            return ToolResult(content="\n".join(link_search_lines(search, settings.atlas.listed_matches, meaning=meaning)))
         case _ as unreachable:
             assert_never(unreachable)
 

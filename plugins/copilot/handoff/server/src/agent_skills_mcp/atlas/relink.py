@@ -25,6 +25,19 @@ class LinkCandidate:
 
 
 @dataclass(frozen=True)
+class LinkSearch:
+    """The candidates for a concept, and where the search looked."""
+
+    candidates: tuple[LinkCandidate, ...]
+    searched: int
+    """Processed documents searched."""
+    texts: tuple[str, ...]
+    """The names that the search looked for."""
+    not_extracted: tuple[str, ...]
+    """Paths the user named that match no processed document."""
+
+
+@dataclass(frozen=True)
 class ProcessedDocument:
     document: str
     about: str
@@ -83,21 +96,38 @@ def phrase_in(phrase: Sequence[str], words: Sequence[str]) -> bool:
     return size > 0 and any(tuple(words[start : start + size]) == tuple(phrase) for start in range(len(words)))
 
 
+def names_document(document: str, named: str) -> bool:
+    """A path the user named is the document's path, its end, or a folder that holds it."""
+    path = document.partition(":")[2] or document
+    wanted = named.strip().strip("/")
+    return bool(wanted) and (
+        document == named.strip()
+        or path == wanted
+        or path.endswith(f"/{wanted}")
+        or path.startswith(f"{wanted}/")
+        or f"/{wanted}/" in path
+    )
+
+
 def find_link_candidates(
     documents: Iterable[ProcessedDocument],
     names: Sequence[str],
     by_meaning: Mapping[str, Sequence[str]],
     shown_lines: int,
-) -> list[LinkCandidate]:
+    named: Sequence[str] = (),
+) -> LinkSearch:
     """
-    Documents whose lines name the concept, then dataset renderings whose dataset or fields a meaning search
-    matched. `by_meaning` maps a dataset key to the field names that matched, empty when the dataset matched.
+    Documents the user named, then documents whose lines name the concept, then dataset renderings whose dataset
+    or fields a meaning search matched. `by_meaning` maps a dataset key to the field names that matched, empty when
+    the dataset matched. `named` holds paths or folders the user named: their documents come first.
     """
+    listed = list(documents)
     phrases = [words for words in (words_of(name.replace("-", " ")) for name in names) if words]
-    found: list[LinkCandidate] = []
-    for document in documents:
+    found: list[tuple[bool, LinkCandidate]] = []
+    for document in listed:
+        by_user = any(names_document(document.document, path) for path in named)
         lines = list(enumerate(numbered_lines(document.text), start=1))
-        named = [(number, line) for number, line in lines if any(phrase_in(p, words_of(line)) for p in phrases)]
+        matched = [(number, line) for number, line in lines if any(phrase_in(p, words_of(line)) for p in phrases)]
         fields = by_meaning.get(document.document)
         meant = (
             []
@@ -107,7 +137,8 @@ def find_link_candidates(
             ]
         )
         reasons = [
-            *(["names the concept"] if named else []),
+            *(["named by the user"] if by_user else []),
+            *(["names the concept"] if matched else []),
             *(
                 [f"meaning match: {', '.join(fields)}" if fields else "meaning match: dataset"]
                 if fields is not None
@@ -116,6 +147,14 @@ def find_link_candidates(
         ]
         if not reasons:
             continue
-        shown = tuple(dict.fromkeys([*named, *meant]))[:shown_lines]
-        found.append(LinkCandidate(document.document, document.about, document.units, tuple(reasons), shown))
-    return found
+        shown = tuple(dict.fromkeys([*matched, *meant]))[:shown_lines]
+        found.append((by_user, LinkCandidate(document.document, document.about, document.units, tuple(reasons), shown)))
+    not_extracted = tuple(
+        path for path in dict.fromkeys(named) if not any(names_document(d.document, path) for d in listed)
+    )
+    return LinkSearch(
+        candidates=tuple(candidate for _, candidate in sorted(found, key=lambda pair: not pair[0])),
+        searched=len(listed),
+        texts=tuple(names),
+        not_extracted=not_extracted,
+    )

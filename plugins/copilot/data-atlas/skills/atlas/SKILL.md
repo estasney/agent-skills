@@ -22,6 +22,7 @@ The text the user wrote with the request, if any.
 7. Never ask who is responsible for a repo or source. Pass `owner`, free text, only when they say it.
 8. `atlas_estimate` or `atlas_read_tracked` names a repo whose files are not chosen: choose them first (Files), then call the tool again.
 9. The user never has to name every concept up front, or get one right the first time. The atlas proposes concepts from the summaries, and the user can add or change a concept at any time (Concepts).
+10. The user's word that the atlas missed something is enough to look again (Missed). Never answer only that the atlas holds nothing about it.
 
 ## Routing
 
@@ -31,6 +32,7 @@ The text the user wrote with the request, if any.
 | Read more or less of a repo ("also the Java under core", "skip the yaml") | Change the files (Files). |
 | Add a source or database ("add source warehouse") | `atlas_track_source` with `name`. Pass `catalog_path` only if the user gives a catalog rows file, `owner` only if they say who is responsible. |
 | Add or change a concept ("add concept churn, a customer who ended a subscription") | Match it first (Match concepts). Unless it is the same as a declared concept, `atlas_declare` with one concept declaration, `ref` `concept:<bare name>`, `definition` and `content` the user's words, `origin` `user`, `agent` Copilot, `model` your model name. Then relate files to it (Concepts, steps 7 and 8). |
+| The atlas missed something ("you missed churn", "refunds are in billing/ somewhere", "there is more about X") | Missed, below. |
 | A name the user uses for a tracked thing | `atlas_declare` with a name statement. |
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims and done tasks stay, and how many open or failed tasks it deleted. |
@@ -78,6 +80,21 @@ The order is: add the repo, summarize its files, settle the concepts and the set
    3. Tell the user in one line how many documents relate, with a few of them, and that extracting them again for the concept costs one small model pass on each, then one review. Wait for the go.
    4. Call `atlas_relink` with the concept key and the documents. It opens only their units again, in a batch named after the concept key.
    5. Run extractors on that batch, then Review, as in steps 4 and 5 of `build.md`. Report as in step 7 of `build.md`.
+
+## Missed
+
+The user says that the atlas missed X, maybe in a file or area Y. Their word is the trigger: do not ask them to prove it, and never stop at "the atlas holds nothing about X".
+
+1. Make X a concept. Call `atlas_find` with X. A declared concept that is X: use its key. Else match X (Match concepts) and declare it as in Routing, with the user's words. Do not ask first: declaring only tracks.
+2. Files the user names win. For each named file or folder, call `atlas_repo_files` with the repo's key and `folder`. A named file that is not chosen: add it as in Files step 6, without a summary. A named folder: summarize its files left to summarize as in Files step 3, and add each file whose summary matches X.
+3. Look past the named files as in Concepts step 7: match X against the summaries of all files, left-out files too, and add the files that match.
+4. Find the extracted documents: start `atlas-linker` with the task tool. Its prompt holds only the project id, the concept key and the paths the user named. It keeps every document that the user named.
+5. Tell the user in one short message what you will extract: the extracted documents to extract again for X (count and a few names), and the files added in steps 2 and 3 (count and a few names). Call `atlas_estimate` and show its lines for the added files. Say that each document costs one small model pass, then one review. Wait for the go.
+6. Extract.
+   1. Extracted documents: `atlas_relink` with the concept key and the documents, then extractors on that batch and Review, as in steps 4 and 5 of `build.md`.
+   2. Added files: Build as in `build.md` steps 2 to 5.
+7. Report what was found: call `atlas_concept` with the key, and `atlas_about` on the things it names. Give the claims that are new, each with its citation and state.
+8. Still nothing, in step 4 or after step 7: say where you looked, from the linker's `Searched` line and the summaries you matched: the repos and folders, how many summaries and extracted documents, and the names searched for. Then ask where X lives, in an open question, such as "Which file, folder or table holds churn?". With the answer, go back to step 2.
 
 ## Match concepts
 

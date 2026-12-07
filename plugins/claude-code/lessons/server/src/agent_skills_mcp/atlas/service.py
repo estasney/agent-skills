@@ -80,7 +80,7 @@ from agent_skills_mcp.atlas.ledger import (
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import (
-    LinkCandidate,
+    LinkSearch,
     find_link_candidates,
     read_concept_names,
     read_processed_documents,
@@ -918,8 +918,13 @@ class AtlasService:
         texts: list[str] = [*names, *([definition] if definition else [])]
         return tuple(dict.fromkeys(texts))
 
-    def link_candidates(self, concept: ConceptRef, meaning_keys: Sequence[str]) -> list[LinkCandidate] | Refused:
-        """Processed documents that name the concept, or that render a dataset or field a meaning search matched."""
+    def link_candidates(
+        self, concept: ConceptRef, meaning_keys: Sequence[str], named: Sequence[str] = ()
+    ) -> LinkSearch | Refused:
+        """
+        Processed documents the user named, that name the concept, or that render a dataset or field a meaning
+        search matched; with where the search looked.
+        """
         key = key_of(concept)
         with self.writer.begin() as connection:
             if key not in declared_keys(connection):
@@ -929,6 +934,7 @@ class AtlasService:
                 read_concept_names(connection, key),
                 read_rendering_names(connection, meaning_keys),
                 self.settings.link_lines,
+                named,
             )
 
     def relink(self, concept: ConceptRef, documents: Sequence[str]) -> Relinked | Refused:
