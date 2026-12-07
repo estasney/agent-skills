@@ -138,20 +138,27 @@ def describe_patterns(item: TrackedItem) -> str:
 
 
 def describe_repo_files(found: RepoFiles, limit: int) -> list[str]:
-    """The chosen files, then the files of the repo, at most `limit` of them."""
+    """The chosen files, the files of the repo, at most `limit` of them, and the folders the listing skipped."""
     match found.item.patterns:
         case None:
             chosen = ["No files are chosen: nothing of this repo is read until they are."]
         case tuple() as paths:
             chosen = [f"chosen: {', '.join(paths)}"]
-    if not found.files:
-        return [*chosen, "No file below the directory."]
-    unlisted = len(found.files) - limit
+    files = found.listing.files
+    unlisted = len(files) - limit
+    skipped = found.listing.skipped
     return [
         *chosen,
-        f"{len(found.files)} files:",
-        *(path.as_posix() for path in found.files[:limit]),
+        *((f"{len(files)} files:", *(path.as_posix() for path in files[:limit])) if files else ("No file listed.",)),
         *((f"{unlisted} more not listed: list one folder at a time.",) if unlisted > 0 else ()),
+        *(
+            (
+                "Not listed, as test, vendored, generated, build or dot folders. List one with `folder`; its files "
+                f"can be chosen like any other: {', '.join(path.as_posix() for path in skipped)}",
+            )
+            if skipped
+            else ()
+        ),
     ]
 
 
@@ -240,8 +247,9 @@ def atlas_repo_files(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    The file paths of a tracked repository, to choose the files to read, and its chosen files if set. Skips test,
-    vendored, generated and build folders. Reads no file content.
+    The file paths of a tracked repository, to choose the files to read, and its chosen files if set. Names the
+    test, vendored, generated, build and dot folders it does not enter; pass one as `folder` to list it. Reads no
+    file content.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

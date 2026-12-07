@@ -91,9 +91,29 @@ def walk_files(root: Path) -> Iterator[PurePosixPath]:
         yield from (PurePosixPath((directory / name).relative_to(root).as_posix()) for name in sorted(files))
 
 
-def list_files_below(root: Path, folder: PurePosixPath | None) -> list[PurePosixPath]:
-    """Relative paths of the files below the root, or below one folder of it. Reads no file."""
-    return [path for path in walk_files(root) if folder is None or path.is_relative_to(folder)]
+@dataclass(frozen=True)
+class RepoListing:
+    """Files below a folder, and the folders below it that the walk did not enter."""
+
+    files: tuple[PurePosixPath, ...]
+    skipped: tuple[PurePosixPath, ...]
+
+
+def list_files_below(root: Path, folder: PurePosixPath | None) -> RepoListing:
+    """
+    Relative paths of the files below the root, or below one folder of it, and the excluded and dot folders that
+    were not entered. A named folder is entered even if excluded. Reads no file.
+    """
+    excluded = list_excluded_directories()
+    files: list[PurePosixPath] = []
+    skipped: list[PurePosixPath] = []
+    for directory, directories, names in (root if folder is None else root / folder).walk():
+        relative = PurePosixPath(directory.relative_to(root).as_posix())
+        directories.sort()
+        skipped.extend(relative / name for name in directories if name.startswith(".") or name in excluded)
+        directories[:] = [name for name in directories if not name.startswith(".") and name not in excluded]
+        files.extend(relative / name for name in sorted(names))
+    return RepoListing(tuple(files), tuple(skipped))
 
 
 def split_name_words(name: str) -> list[str]:

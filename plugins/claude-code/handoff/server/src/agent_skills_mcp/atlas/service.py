@@ -103,6 +103,7 @@ from agent_skills_mcp.atlas.submission import (
 )
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
+    RepoListing,
     TrackedItem,
     compile_pattern,
     count_field_words,
@@ -259,7 +260,7 @@ class RepoEstimate:
 @dataclass(frozen=True)
 class RepoFiles:
     item: TrackedItem
-    files: tuple[PurePosixPath, ...]
+    listing: RepoListing
 
 
 @dataclass(frozen=True)
@@ -299,9 +300,13 @@ def text_of_file(path: Path) -> str | None:
 
 
 def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Path]:
-    """Follows symlinks. `excluding`: none in an excluded directory."""
+    """Follows symlinks. A pattern without wildcard names one file. `excluding`: none in an excluded directory."""
     resolved_root = root.resolve()
     # Excluding walks the tree itself, so an excluded directory is never entered.
+    if not any(char in pattern for char in "*?"):
+        # One named file: read wherever it is, an excluded directory included.
+        found: Iterable[Path] = (root / pattern,)
+        return [path for path in found if path.is_file() and path.resolve().is_relative_to(resolved_root)]
     wanted = compile_pattern(pattern)
     found = (
         (root / relative for relative in walk_files(root) if wanted.fullmatch(relative.as_posix()))
@@ -593,12 +598,12 @@ class AtlasService:
         return [item for item in tracked if item.key in keys]
 
     def list_repo_files(self, key: str, folder: PurePosixPath | None) -> RepoFiles | Refused:
-        """The files of a tracked repo, outside excluded directories. Reads no file content."""
+        """The files of a tracked repo, and the excluded folders it skipped. Reads no file content."""
         match self.select_tracked([key]):
             case Refused() as refused:
                 return refused
             case [TrackedItem(root=Path() as root) as item]:
-                return RepoFiles(item, tuple(list_files_below(root, folder)))
+                return RepoFiles(item, list_files_below(root, folder))
             case _:
                 return Refused((f"{key} is not a tracked repo",))
 

@@ -15,7 +15,7 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 
 ## Rules
 
-1. Adding only tracks. It writes to the database only: no build, no model pass, no spend.
+1. Adding only tracks. It writes to the database only: no build and no spend, except the file summaries that the user said go to (Files).
 2. Never start a build unless the user asked for a build in this turn.
 3. Before a build, call `atlas_estimate`, show its lines, and wait for the user's go.
 4. An unclear ask: ask one short question. Never guess a build.
@@ -49,16 +49,16 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 
 ## Files
 
-A repo's files are chosen one by one, never by a pattern, a wildcard, a suffix or a folder or file name. A name does not tell what a file does: `logging_utils.py` and `customer_model.py` can both be wrong.
+The user decides which files of a repo are read. Summaries only propose. Never choose a file by a pattern, a wildcard, a suffix or a folder or file name, and never leave a file out without the user seeing it: a name does not tell what a file does.
 
 1. Call `atlas_track_repo` with `path`. Pass `name` only if the user gives one, `owner` only if they say who is responsible ("add billing repo, owner payments team"). If the user names the files, pass them as `files` and go to step 6.
-2. The result lists the file paths. Tell the user how many files there are, and that a short summary of each costs one small model pass. Offer that they name the files instead. Wait for the go or for the files.
+2. The result lists the file paths and names the folders it did not enter, such as tests or vendor. Tell the user how many files there are and which folders were not listed, and that a short summary of each file costs one small model pass. Offer that they name the files instead. Wait for the go or for the files.
 3. Split the paths into batches of at most 50. For each batch, start `data-atlas:atlas-summarizer` with the Agent tool. Its prompt holds only the project id, the repo key and the batch. Start the batches in parallel. Each returns one line for each file: the path and what the file does.
-4. From the summaries, choose the files that define or change data, such as schemas, queries, models, transformations and glossaries. Leave out a file whose summary names no data. Never choose a file from its name alone.
-5. Call `atlas_track_repo` again with the same `path` and `name`, and with `files`: each a path relative to the repo's directory, as listed.
-6. Tell the user in one or two plain sentences what will be read, for example "12 SQL views and the 4 load jobs below etl/". Do not ask for a confirmation: tracking spends nothing.
+4. Propose: show the user two lists, each file with its summary. First the files that seem to define or change data, such as schemas, queries, models, transformations and glossaries. Then all the others. Ask the user to add or remove files. Wait for their answer.
+5. Call `atlas_track_repo` again with the same `path` and `name`, and with `files`: the list the user agreed to, each a path relative to the repo's directory.
+6. Tell the user in one or two plain sentences what will be read, for example "12 SQL views and the 4 load jobs below etl/".
 
-To read more or less of a tracked repo, call `atlas_repo_files` with its key. It gives the path, the chosen files and the files of the repo; pass `folder` for one folder. If the user names files, use them. Otherwise summarize the files the ask covers, as in step 3, and choose from the summaries. Then do steps 5 and 6 with the full new list. For `name`, pass the part of the key after `codebase:`.
+The user can change the files at any time, also after a build: "also read tests/fixtures/schema.sql", "drop logging_utils.py", "summarize core/ too". Call `atlas_repo_files` with the key. It gives the path, the chosen files and the files of the repo; pass `folder` for one folder, a folder it did not list included. Use the files the user names as they are, also in a folder it did not list. For a folder or an ask that names no file, summarize its files as in step 3 and propose as in step 4. Then do steps 5 and 6 with the full new list. For `name`, pass the part of the key after `codebase:`.
 
 ## Introduce a new repo
 

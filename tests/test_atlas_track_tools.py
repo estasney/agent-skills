@@ -276,11 +276,10 @@ def test_read_tracked_equals_add_sources_and_import(tmp_path: Path) -> None:
 
 def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
-    Arrange: a tracked repository with SQL and Python files chosen, read once, then one file changed and one added, and SQL
-    files in excluded directories.
+    Arrange: a tracked repository with SQL and Python files chosen, read once, then one file changed and one added, and
+    SQL files and a README that are not chosen.
     Act: estimate.
-    Assert: one new, one changed and one unchanged file; the excluded directories and the README are not
-    counted; the tokens are the characters divided by 4, for each pass; nothing was written.
+    Assert: one new, one changed and one unchanged file; the files not chosen are not counted; the tokens are the characters divided by 4, for each pass; nothing was written.
     """
     root = write_files(
         tmp_path / "etl",
@@ -296,7 +295,7 @@ def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_to
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool(
         "atlas_track_repo",
-        {**base, "path": str(root), "files": ["a.sql", "b.sql", "models.py", "node_modules/x/c.sql", "tests/t.sql"]},
+        {**base, "path": str(root), "files": ["a.sql", "b.sql", "models.py"]},
     )
     read = call_tool("atlas_read_tracked", base)
     write_files(root, {"a.sql": "select 10\nfrom one\n", "models.py": "class Customer: ...\n"})
@@ -479,19 +478,21 @@ def test_excluded_directory_is_not_entered(tmp_path: Path, monkeypatch: pytest.M
     assert seen == ["load.sql"]
 
 
-def test_list_files_below_skips_excluded_and_dot_directories(tmp_path: Path) -> None:
+def test_list_files_below_names_the_folders_it_skips(tmp_path: Path) -> None:
     """
     Arrange: a root with SQL below two folders, a Makefile at the root, and SQL in excluded and dot directories.
-    Act: list the files of the root, and of one folder.
-    Assert: relative paths, the files of a folder before those of its subfolders, without the excluded and dot directories; the folder holds only its own files.
+    Act: list the files of the root, of one folder, and of an excluded folder.
+    Assert: relative paths, the files of a folder before those of its subfolders; the excluded and dot folders are
+    named as skipped, not hidden; a named excluded folder is listed.
     """
-    from agent_skills_mcp.atlas.tracking import list_files_below
+    from agent_skills_mcp.atlas.tracking import RepoListing, list_files_below
 
     root = write_files(
         tmp_path / "repo",
         {
             "etl/jobs/a.sql": "",
             "etl/c.sql": "",
+            "etl/tests/t.sql": "",
             "core/M.java": "",
             "Makefile": "",
             "node_modules/q.sql": "",
@@ -499,11 +500,32 @@ def test_list_files_below_skips_excluded_and_dot_directories(tmp_path: Path) -> 
         },
     )
 
-    everything = [path.as_posix() for path in list_files_below(root, None)]
-    etl = [path.as_posix() for path in list_files_below(root, PurePosixPath("etl"))]
+    def listed(folder: str | None) -> tuple[list[str], list[str]]:
+        match list_files_below(root, None if folder is None else PurePosixPath(folder)):
+            case RepoListing(files=files, skipped=skipped):
+                return [path.as_posix() for path in files], [path.as_posix() for path in skipped]
 
-    assert everything == ["Makefile", "core/M.java", "etl/c.sql", "etl/jobs/a.sql"]
-    assert etl == ["etl/c.sql", "etl/jobs/a.sql"]
+    assert listed(None) == (
+        ["Makefile", "core/M.java", "etl/c.sql", "etl/jobs/a.sql"],
+        [".git", "node_modules", "etl/tests"],
+    )
+    assert listed("etl") == (["etl/c.sql", "etl/jobs/a.sql"], ["etl/tests"])
+    assert listed("etl/tests") == (["etl/tests/t.sql"], [])
+
+
+def test_named_file_in_an_excluded_folder_is_read(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a repository with a SQL file below tests/ and one below node_modules/.
+    Act: choose the file below tests/, then read the tracked repo.
+    Assert: the named file is read; the other is not.
+    """
+    root = write_files(tmp_path / "etl", {"tests/schema.sql": "select 1\n", "node_modules/x.sql": "select 2\n"})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["tests/schema.sql"]})
+
+    call_tool("atlas_read_tracked", base)
+
+    assert [document for document, _ in read_documents(tmp_path)] == ["codebase:etl/tests/schema.sql"]
 
 
 def test_track_repo_without_files_keeps_the_earlier_ones(tmp_path: Path, call_tool: ToolCaller) -> None:
