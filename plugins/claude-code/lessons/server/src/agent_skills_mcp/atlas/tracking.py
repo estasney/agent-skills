@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from pydantic import AwareDatetime
-from sqlalchemy import Connection, func, select, update
+from sqlalchemy import Connection, delete, func, select, update
 from sqlalchemy.dialects.sqlite import insert
 
 from agent_skills_mcp.atlas import orm
@@ -257,6 +257,11 @@ def read_summaries(connection: Connection, key: str) -> dict[str, StoredSummary]
         )
     )
     return {path: StoredSummary(digest, summary) for path, digest, summary in rows}
+
+
+def delete_summaries(connection: Connection, keys: Sequence[str]) -> int:
+    """Delete the stored file summaries of the repos. The count of summaries."""
+    return connection.execute(delete(orm.FileSummary).where(orm.FileSummary.key.in_(keys))).rowcount
 
 
 def write_summaries(

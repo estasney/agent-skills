@@ -585,3 +585,18 @@ def test_finding_that_parses_beside_one_that_does_not_is_accepted(tmp_path: Path
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement"]
     assert again == "Accepted 0 claims. Task done."
     assert len(records_by(tmp_path, orm.Claim, "atlas-extractor")) == 1
+
+
+def test_reset_reports_its_counts(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a located project that tracks nothing.
+    Act: call atlas_reset.
+    Assert: it answers with zero counts and names the next tools.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    answer = call_tool("atlas_reset", base)
+
+    assert answer == (
+        "Deleted 0 tasks, 0 claims, 0 verdicts and 0 file summaries. Call atlas_map, then atlas_plan."
+    )
