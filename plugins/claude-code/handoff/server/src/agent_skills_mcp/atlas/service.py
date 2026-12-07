@@ -134,7 +134,7 @@ from agent_skills_mcp.atlas.tracking import (
     walk_files,
     write_summaries,
 )
-from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision, numbered_lines
+from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -426,7 +426,7 @@ def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Pa
 
 
 def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mapping[str, str]) -> FileCount:
-    """New, changed and unchanged files, and the size of the new and changed."""
+    """New, changed and unchanged files."""
     paths = {path for pattern in patterns for path in files_below(root, pattern, excluding=True)}
     texts = {
         f"{home_key}/{path.relative_to(root).as_posix()}": text
@@ -437,14 +437,7 @@ def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mappin
     changed = [
         text for document, text in texts.items() if document in seen and seen[document] != document_revision(text)
     ]
-    to_read = [*new, *changed]
-    return FileCount(
-        new=len(new),
-        changed=len(changed),
-        unchanged=len(texts) - len(to_read),
-        lines=sum(len(numbered_lines(text)) for text in to_read),
-        characters=sum(len(text) for text in to_read),
-    )
+    return FileCount(new=len(new), changed=len(changed), unchanged=len(texts) - len(new) - len(changed))
 
 
 def readings_of(

@@ -205,9 +205,7 @@ def test_track_repo_again_updates_its_path_and_files(tmp_path: Path, call_tool: 
 
     assert again == f"Tracked codebase:etl at {second} with 1 files. Nothing was read."
     assert [line for line in listed.splitlines() if line.startswith("codebase:")] == [f"codebase:etl {second} tracked"]
-    assert estimate.splitlines()[0].startswith(
-        "codebase:etl: 1 new, 0 changed, 0 unchanged files; read 1 files, 1 lines"
-    )
+    assert estimate.splitlines()[0] == "codebase:etl: 1 new, 0 changed, 0 unchanged files"
 
 
 def test_track_source_records_its_rows_file_without_reading_it(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -279,7 +277,7 @@ def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_to
     Arrange: a tracked repository with SQL and Python files chosen, read once, then one file changed and one added, and
     SQL files and a README that are not chosen.
     Act: estimate.
-    Assert: one new, one changed and one unchanged file; the files not chosen are not counted; the tokens are the characters divided by 4, for each pass; nothing was written.
+    Assert: one new, one changed and one unchanged file; the files not chosen are not counted; no token numbers; nothing was written.
     """
     root = write_files(
         tmp_path / "etl",
@@ -304,14 +302,10 @@ def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_to
     estimate = call_tool("atlas_estimate", {**base, "keys": ["codebase:etl"]})
 
     assert read.splitlines()[0] == "codebase:etl: read 2 files, skipped 0 that are not text, 0 gone"
-    characters = len("select 10\nfrom one\n") + len("class Customer: ...\n")
-    assert estimate.splitlines()[:2] == [
-        f"codebase:etl: 1 new, 1 changed, 1 unchanged files; read 2 files, 3 lines: about {characters // 4} tokens "
-        f"for the extract pass (small model) and {characters // 4} for the review pass (top model)",
-        f"total: read 2 files, 3 lines: about {characters // 4} tokens for the extract pass (small model) and "
-        f"{characters // 4} for the review pass (top model)",
+    assert estimate.splitlines() == [
+        "codebase:etl: 1 new, 1 changed, 1 unchanged files",
+        "total: 2 files to read",
     ]
-    assert "prompts" in estimate.splitlines()[2]
     assert read_documents(tmp_path) == before
 
 
@@ -544,7 +538,7 @@ def test_track_repo_without_files_keeps_the_earlier_ones(tmp_path: Path, call_to
 
     assert again == f"Tracked codebase:etl at {root} with 1 files. Nothing was read."
     assert files.splitlines()[1] == "chosen: a.sql"
-    assert estimate.splitlines()[0].startswith("codebase:etl: 1 new, 0 changed, 0 unchanged files; read 1 files")
+    assert estimate.splitlines()[0] == "codebase:etl: 1 new, 0 changed, 0 unchanged files"
 
 
 def test_estimate_and_read_skip_a_repo_without_files(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -568,7 +562,7 @@ def test_estimate_and_read_skip_a_repo_without_files(tmp_path: Path, call_tool: 
     read = call_tool("atlas_read_tracked", base).splitlines()
 
     assert estimate[1] == unset
-    assert estimate[2].startswith("total: read 1 files, 1 lines")
+    assert estimate[2] == "total: 1 files to read"
     assert read[:2] == ["codebase:etl: read 1 files, skipped 0 that are not text, 0 gone", unset]
     assert [document for document, _ in read_documents(tmp_path)] == ["codebase:etl/a.sql"]
 

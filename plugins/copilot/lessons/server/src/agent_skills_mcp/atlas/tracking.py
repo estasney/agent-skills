@@ -33,8 +33,6 @@ class FileCount:
     new: int
     changed: int
     unchanged: int
-    lines: int
-    characters: int
 
 
 def list_excluded_directories() -> frozenset[str]:

@@ -19,7 +19,7 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 
 1. Adding only tracks. It writes to the database only: no build and no spend, except the file summaries that the user said go to (Files).
 2. Never start a build unless the user asked for a build in this turn.
-3. Before a build, call `atlas_estimate`, show its lines, and wait for the user's go.
+3. Before a build, call `atlas_estimate`. Tell the user in one or two plain sentences which repos and how many files you will scan, and which declared concepts you will link them to. Do not show tool lines or give token or cost numbers. Wait for the user's go.
 4. An unclear ask: ask one short question. Never guess a build.
 5. Never ask the user to run a command, edit a file or restart.
 6. Build tools take `project`: call `atlas_locate` once with your working directory's absolute path. Never ask for the id.
@@ -41,7 +41,7 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 | What is tracked? | `atlas_tracked`. Show its lines. |
 | Stop tracking | `atlas_untrack` with the key. Say that its claims and done tasks stay, and how many open or failed tasks it deleted. |
 | Reset or clear a build ("clear the failed build", "start the build again") | Say in one sentence what `atlas_reset` deletes (tasks, relink batches, worker claims and verdicts, file summaries) and that it cannot be undone, and wait for the go. Then call `atlas_reset` and show its counts. |
-| How much to build? | `atlas_estimate`. Show its lines. |
+| How much to build? | `atlas_estimate`. Say it as Rule 3 does. |
 | Build, refresh | Read `build.md` in this skill's directory and follow it. |
 | Find concepts | Find concepts, below. |
 | Find concepts that are the same under other names ("are any concepts duplicates?") | Match concepts, below, without `proposals`. |
@@ -100,7 +100,7 @@ The user says that the atlas missed X, maybe in a file or area Y. Their word is 
 2. Files the user names win. For each named file or folder, call `atlas_repo_files` with the repo's key and `folder`. A named file that is not chosen: add it as in Files step 6, without a summary. A named folder: summarize its files left to summarize as in Files step 3, and add each file whose summary matches X.
 3. Look past the named files as in Concepts step 7: match X against the summaries of all files, left-out files too, and add the files that match.
 4. Find the extracted documents: start `{{ subagent | replace("{name}", "atlas-linker") }}` with {{ subagent_tool }}. Its prompt holds only the project id, the concept key and the paths the user named. It keeps every document that the user named.
-5. Tell the user in one short message what you will extract: the extracted documents to extract again for X (count and a few names), and the files added in steps 2 and 3 (count and a few names). Call `atlas_estimate` and show its lines for the added files. Say that each document costs one small model pass, then one review. Wait for the go.
+5. Tell the user in one short message what you will extract: the extracted documents to extract again for X (count and a few names), and the files added in steps 2 and 3 (count and a few names). Wait for the go.
 6. Extract.
    1. Extracted documents: `atlas_relink` with the concept key and the documents, then extractors on that batch and Review, as in steps 4 and 5 of `build.md`.
    2. Added files: Build as in `build.md` steps 2 to 5.
