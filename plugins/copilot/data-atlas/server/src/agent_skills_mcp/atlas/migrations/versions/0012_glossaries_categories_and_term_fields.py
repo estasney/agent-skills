@@ -10,7 +10,6 @@ import hashlib
 import json
 import re
 from collections.abc import Sequence
-from datetime import UTC, datetime
 
 import sqlalchemy as sa
 from alembic import op
@@ -108,8 +107,14 @@ def upgrade() -> None:
         sqlite_strict=True,
     )
     connection = op.get_bind()
-    recorded = datetime.now(UTC).isoformat(timespec="microseconds")
+    store_latest = connection.execute(sa.text("select max(recorded) from claim")).scalar_one()
     for (project,) in connection.execute(sa.text("select id from project order by id")).all():
+        project_latest = connection.execute(
+            sa.text("select max(recorded) from claim where project = :project"), {"project": project}
+        ).scalar_one()
+        # The time of the latest claim of the project, else of the store, else the creation time of this revision:
+        # a migration reads no clock, so two migrations of one store give equal stores.
+        recorded = project_latest or store_latest or "2026-12-08T09:00:00.000000+00:00"
         key, claim, record, bare = default_glossary_rows(project, recorded)
         values = {"project": project, "key": key, "claim": claim, "record": record, "bare": bare, "at": recorded}
         connection.execute(sa.text("insert into default_glossary (project, glossary) values (:project, :key)"), values)
