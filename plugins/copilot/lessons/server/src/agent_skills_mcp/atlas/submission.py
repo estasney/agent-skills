@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
+    ClassificationRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
@@ -28,17 +29,23 @@ from agent_skills_mcp.atlas.statements import (
     Access,
     AnyStatement,
     CategoryDeclaration,
+    ClassificationAssignment,
     ConceptCategory,
     ConceptRelation,
     DatasetDeclaration,
+    DatasetIndex,
     Derivation,
     Description,
     FieldDeclaration,
+    ForeignKey,
     Formula,
     Gap,
+    KindOfSystem,
     Meaning,
     Name,
     NamespaceDeclaration,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
@@ -50,7 +57,7 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
-# Agents cannot declare systems, codebases, concepts or glossaries, or put a concept in a glossary.
+# Agents cannot declare systems, codebases, concepts, glossaries or classifications, or put a concept in a glossary.
 type ExtractedStatement = Annotated[
     NamespaceDeclaration
     | DatasetDeclaration
@@ -67,6 +74,12 @@ type ExtractedStatement = Annotated[
     | ConceptCategory
     | Abbreviation
     | Usage
+    | KindOfSystem
+    | Owner
+    | PrimaryKey
+    | ForeignKey
+    | DatasetIndex
+    | ClassificationAssignment
     | Relationship
     | RuleScope
     | Formula
@@ -274,6 +287,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
             | RuleRef()
             | GlossaryRef()
             | CategoryRef()
+            | ClassificationRef()
         ):
             return None
         case _:

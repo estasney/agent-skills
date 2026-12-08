@@ -31,16 +31,22 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyStatement,
+    ClassificationAssignment,
     ConceptCategory,
     ConceptGlossary,
     ConceptRelation,
+    DatasetIndex,
     Declaration,
     Derivation,
     Description,
+    ForeignKey,
     Formula,
     Gap,
+    KindOfSystem,
     Meaning,
     Name,
+    Owner,
+    PrimaryKey,
     Relationship,
     RuleScope,
     RuleStatus,
@@ -110,6 +116,12 @@ def find_expected_key(statement: AnyStatement) -> str | None:
             | ConceptCategory()
             | Abbreviation()
             | Usage()
+            | KindOfSystem()
+            | Owner()
+            | PrimaryKey()
+            | ForeignKey()
+            | DatasetIndex()
+            | ClassificationAssignment()
             | Gap()
         ):
             return None

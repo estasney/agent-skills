@@ -22,6 +22,7 @@ from agent_skills_mcp.atlas.queries.search import (
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
+    ClassificationRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
@@ -41,22 +42,29 @@ from agent_skills_mcp.atlas.statements import (
     Access,
     AnyStatement,
     CategoryDeclaration,
+    ClassificationAssignment,
+    ClassificationDeclaration,
     CodebaseDeclaration,
     ConceptCategory,
     ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
+    DatasetIndex,
     Derivation,
     Description,
     FieldDeclaration,
+    ForeignKey,
     Formula,
     Gap,
     GlossaryDeclaration,
+    KindOfSystem,
     Match,
     Meaning,
     Name,
     NamespaceDeclaration,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
@@ -77,6 +85,7 @@ class ThingKind(StrEnum):
     rule = "rule"
     glossary = "glossary"
     category = "category"
+    classification = "classification"
 
 
 def hash_entry_id(key: str) -> str:
@@ -155,7 +164,9 @@ def list_own_names(ref: AnyRef) -> tuple[str, ...]:
             return ref.path
         case FieldRef():
             return (*ref.path, ref.field)
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef():
+        case (
+            SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef() | ClassificationRef()
+        ):
             return (name_of(ref),)
         case _:
             assert_never(ref)
@@ -167,7 +178,15 @@ def find_system(ref: AnyRef) -> str | None:
             return ref.system
         case ProcessRef(home=SystemRef(system=system)):
             return system
-        case ProcessRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef():
+        case (
+            ProcessRef()
+            | CodebaseRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+        ):
             return None
         case _:
             assert_never(ref)
@@ -203,8 +222,15 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 key_of(ref) == key
             ):
                 names.append(name)
+            case ClassificationDeclaration(ref=ref, name=name, description=description) if key_of(ref) == key:
+                names.append(name)
+                descriptions.append(description)
             case Abbreviation(concept=concept, text=text) if key_of(concept) == key:
                 names.append(text)
+            case Owner(subject=subject, text=text) if key_of(subject) == key:
+                details.append(text)
+            case KindOfSystem(subject=subject, system_kind=system_kind) if key_of(subject) == key:
+                details.append(system_kind.replace("_", " "))
             case Usage(concept=concept, text=text) if key_of(concept) == key:
                 details.append(text)
             case Formula(concept=concept, expression=expression) if key_of(concept) == key:
@@ -222,6 +248,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | RuleDeclaration()
                 | GlossaryDeclaration()
                 | CategoryDeclaration()
+                | ClassificationDeclaration()
                 | Name()
                 | Description()
                 | Derivation()
@@ -232,6 +259,12 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | ConceptCategory()
                 | Abbreviation()
                 | Usage()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
                 | Relationship()
                 | RuleScope()
                 | Formula()
@@ -268,6 +301,7 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
                 | RuleRef()
                 | GlossaryRef()
                 | CategoryRef()
+                | ClassificationRef()
             ):
                 return []
             case _:

@@ -4,27 +4,34 @@ from typing import assert_never
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlValue, TableDescription
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.datasets import DescribedDataset
-from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.refs import FieldRef, key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyStatement,
     CategoryDeclaration,
+    ClassificationAssignment,
+    ClassificationDeclaration,
     CodebaseDeclaration,
     ConceptCategory,
     ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
+    DatasetIndex,
     Derivation,
     Description,
     FieldDeclaration,
+    ForeignKey,
     Formula,
     Gap,
     GlossaryDeclaration,
+    KindOfSystem,
     Meaning,
     Name,
     NamespaceDeclaration,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
@@ -36,6 +43,11 @@ from agent_skills_mcp.atlas.statements import (
 
 def one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def key_list(fields: Sequence[FieldRef]) -> str:
+    """The dataset of the fields, then their names in order."""
+    return f"{key_of(fields[0].container)} ({', '.join(field.field for field in fields)})"
 
 
 def describe(statement: AnyStatement) -> str:
@@ -62,6 +74,8 @@ def describe(statement: AnyStatement) -> str:
         case CategoryDeclaration():
             parent = "" if statement.parent is None else f" in {key_of(statement.parent)}"
             text = f"declared {key_of(statement.ref)} named {statement.name!r}{parent}"
+        case ClassificationDeclaration():
+            text = f"declared {key_of(statement.ref)} named {statement.name!r}: {statement.description}"
         case Name():
             text = f"{key_of(statement.subject)} is named {statement.name!r}"
         case Description():
@@ -87,6 +101,21 @@ def describe(statement: AnyStatement) -> str:
             text = f"{key_of(statement.concept)} is abbreviated {statement.text!r}"
         case Usage():
             text = f"{key_of(statement.concept)} usage: {statement.text}"
+        case KindOfSystem():
+            text = f"{key_of(statement.subject)} is a {statement.system_kind}"
+        case Owner():
+            text = f"{key_of(statement.subject)} is owned by {statement.text!r}"
+        case PrimaryKey():
+            text = f"primary key of {key_list(statement.fields)}"
+        case ForeignKey():
+            name = "" if statement.name is None else f" named {statement.name!r}"
+            text = f"foreign key {key_list(statement.fields)} references {key_list(statement.references)}{name}"
+        case DatasetIndex():
+            unique = "unique index" if statement.unique else "index"
+            text = f"{unique} {statement.name!r} on {key_list(statement.fields)}"
+        case ClassificationAssignment():
+            propagates = ", propagates" if statement.propagate else ""
+            text = f"{key_of(statement.target)} is classified {key_of(statement.classification)}{propagates}"
         case Relationship():
             pairs = " and ".join(
                 f"{key_of(left)} = {key_of(right)}" for left, right in zip(statement.left, statement.right, strict=True)

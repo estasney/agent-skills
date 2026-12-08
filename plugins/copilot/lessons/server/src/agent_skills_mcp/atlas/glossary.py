@@ -14,21 +14,28 @@ from agent_skills_mcp.atlas.statements import (
     Access,
     AnyStatement,
     CategoryDeclaration,
+    ClassificationAssignment,
+    ClassificationDeclaration,
     CodebaseDeclaration,
     ConceptCategory,
     ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
+    DatasetIndex,
     Derivation,
     Description,
     FieldDeclaration,
+    ForeignKey,
     Formula,
     Gap,
     GlossaryDeclaration,
+    KindOfSystem,
     Meaning,
     Name,
     NamespaceDeclaration,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
@@ -117,6 +124,13 @@ def submitted_glossary_facts(statements: Mapping[int, AnyStatement]) -> Submitte
                 | ConceptRelation()
                 | Abbreviation()
                 | Usage()
+                | ClassificationDeclaration()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
                 | Join()
                 | RuleScope()
                 | Formula()
