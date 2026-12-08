@@ -29,8 +29,8 @@ from agent_skills_mcp.atlas.queries.concepts import (
     build_category_parents_select,
     build_field_data_types_select,
     build_home_glossaries_select,
+    build_joins_between_select,
     build_meaning_gaps_select,
-    build_relationships_between_select,
     build_stated_glossaries_select,
 )
 from agent_skills_mcp.atlas.queries.lineage import (
@@ -705,8 +705,8 @@ def count_assets(connection: Connection, concepts: Iterable[str]) -> dict[str, i
     return dict(connection.execute(build_asset_counts_select(sorted(set(concepts)))).all())
 
 
-def read_relationships_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
-    return read_found(connection.execute(build_relationships_between_select(sorted(set(datasets)))))
+def read_joins_between(connection: Connection, datasets: Iterable[str]) -> list[Found]:
+    return read_found(connection.execute(build_joins_between_select(sorted(set(datasets)))))
 
 
 def read_meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:

@@ -52,6 +52,7 @@ from tests.test_atlas_export import (
     shop,
 )
 from tests.test_atlas_index import ann, indexed, recorded
+from tests.test_atlas_lookup_tools import list_facts_under
 from tests.test_atlas_submission import glossary_grounding, on_line_one, submit
 
 
@@ -1136,6 +1137,79 @@ def test_about_a_dataset_shows_its_keys_and_the_foreign_keys_in_both_directions(
     assert "unique index 'ix_email' on dataset:crm/public/customer (email)" in customer
     assert foreign_key in customer
     assert foreign_key in orders
+
+
+def catalog_with_a_foreign_key(*more: Payload) -> list[Claim]:
+    """
+    The keyed catalog of the shop imported, with the system declared and a concept that a column of each of the two
+    tables stores, and the claims that `more` states. The catalog states a foreign key from orders to store and no
+    join.
+    """
+    orders, store = ("shop", "sales", "orders"), ("shop", "crm", "store")
+    payloads: list[Payload] = [
+        {"kind": "system", "ref": system("shop")},
+        {"kind": "concept", "ref": concept("store"), "definition": "A shop of the chain."},
+        {"kind": "meaning", "asset": field(*orders, "store_no"), "concept": concept("store"), "match": "exact"},
+        {"kind": "meaning", "asset": field(*store, "store_no"), "concept": concept("store"), "match": "exact"},
+        *more,
+    ]
+    return [
+        *(from_script(payload) for payload in payloads),
+        *imported(run(rows_file(*keyed_rows()), catalog_day())).claims,
+    ]
+
+
+def test_a_foreign_key_without_a_join_statement_gives_a_join_line(call_tool: ToolCaller, data_dir: Path) -> None:
+    """
+    Arrange: an imported catalog with a foreign key from orders to store and no join statement, and a concept that
+    both tables store.
+    Act: ask about the orders table and about the concept.
+    Assert: each answer has the many-to-one join of the foreign key, cited by the foreign key claim, marked as a
+    foreign key with its constraint name.
+    """
+    joined = (
+        "join field:shop/sales/orders/store_no = field:shop/crm/store/store_no and "
+        "field:shop/sales/orders/region = field:shop/crm/store/region (many_to_one)"
+    )
+    fill(data_dir, catalog_with_a_foreign_key())
+
+    about = call_tool("atlas_about", {"key": "dataset:shop/sales/orders"})
+    concept_text = call_tool("atlas_concept", {"key": "concept:store"})
+
+    about_line = next(line for line in about.splitlines() if line.startswith(joined))
+    assert "foreign key 'fk_orders_store'" in about_line
+    assert list_facts_under(concept_text, "joins:") == [f"  {joined}"]
+    assert "foreign key 'fk_orders_store'" in next(
+        line for line in concept_text.splitlines() if "(many_to_one)" in line
+    )
+
+
+def test_a_join_and_a_foreign_key_on_the_same_fields_give_one_line_that_cites_both(
+    call_tool: ToolCaller, data_dir: Path
+) -> None:
+    """
+    Arrange: the imported catalog with its foreign key, and a join statement that pairs the same fields from the
+    referenced side as one_to_many.
+    Act: ask for the concept.
+    Assert: one join line, which cites the join claim and the foreign key claim.
+    """
+    orders, store = ("shop", "sales", "orders"), ("shop", "crm", "store")
+    join: Payload = {
+        "kind": "relationship",
+        "left": [field(*store, "region"), field(*store, "store_no")],
+        "right": [field(*orders, "region"), field(*orders, "store_no")],
+        "cardinality": "one_to_many",
+    }
+    claims = catalog_with_a_foreign_key(join)
+    fill(data_dir, claims)
+
+    text = call_tool("atlas_concept", {"key": "concept:store"})
+
+    (line,) = [line for line in text.splitlines() if "(many_to_one)" in line]
+    cited = {claim.id for claim in claims if claim.statement.kind in ("relationship", "foreign_key")}
+    assert len(cited) == 2
+    assert all(claim_id in line for claim_id in cited)
+    assert "foreign key 'fk_orders_store'" in line
 
 
 def test_about_a_system_shows_its_kind_and_owner_and_an_asset_its_classification(

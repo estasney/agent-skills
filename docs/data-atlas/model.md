@@ -139,9 +139,11 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 ### 4.4 Foreign keys and joins
 1. A foreign key is a constraint that a source states. A relationship statement, a join, says that records of two datasets match on paired fields.
 2. A foreign key is evidence for a join from its dataset to the dataset that it refers to, with the cardinality `many_to_one`.
-3. The atlas never creates a join from a foreign key. An agent or a person states the join as its own statement, with its own evidence.
+3. The atlas never creates a relationship claim from a foreign key. An agent or a person states the join as its own statement, with its own evidence.
 4. The catalog import writes a foreign key statement for each foreign key row. Imports before migration 0013 wrote a relationship with the cardinality `many_to_one` instead. Those claims stay. A reading keeps each one while its quote occurs in the rows file (section 7).
-5. `atlas_about` on a dataset shows its joins and its foreign keys apart. `atlas_concept` lists joins only.
+5. Every lookup that answers how two datasets join lists each foreign key in force as a `many_to_one` join from its fields to the fields that it refers to. The claim of the line is marked as a foreign key, with its constraint name, its claim id, its state and its citation.
+6. A join statement and a foreign key that pair the same fields give one join line, which cites both claims. The line shows the join of the first claim.
+7. `atlas_about` on a dataset also shows each foreign key as a key fact, apart from the join lines.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -454,7 +456,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
-| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. A system shows its kind and owner. An asset or a concept shows its owner and its classifications. A dataset also shows the joins of its fields, its primary key, its indexes, and the foreign keys from it and to it. For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. |
+| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. A system shows its kind and owner. An asset or a concept shows its owner and its classifications. A dataset also shows the joins of its fields, its primary key, its indexes, and the foreign keys from it and to it. Each foreign key in force also shows as a join (section 4.4). For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. |
 | `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | atlas skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | atlas skill | The rules in force for a thing, with status, declaration and deciding scopes. |
@@ -479,7 +481,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
     4. `formula:` each formula, with its expression and input fields.
     5. `stored in:` each meaning, by match: exact, narrower, broader, related. A field shows its data type. A narrower match shows its restriction. At most `listed_assets` lines.
     6. `rules:` the required rules in force (section 13) of each dataset of a listed asset or a formula input, with the expression. Rules that hold are left out and counted in one line.
-    7. `joins:` each relationship in force between two of those datasets. Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed. A foreign key is not a join (section 4.4) and is not listed.
+    7. `joins:` each relationship in force between two of those datasets, and each foreign key in force between two of them as a join (section 4.4). Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
     8. `not known:` no asset, no formula, and each gap of meaning on one of those datasets or its fields.
 3. Only claims in force are shown. The last line counts the rejected claims about the concept.
 4. Parts 6 and 7 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
