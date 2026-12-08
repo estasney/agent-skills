@@ -36,6 +36,7 @@ from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypesDef
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Rejected, Report, Script, State, Upheld
 from agent_skills_mcp.atlas.confidence import author_of, confidence
+from agent_skills_mcp.atlas.glossary import returns_to
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
     CodebaseRef,
@@ -103,8 +104,8 @@ class StoreSnapshot:
 
     claims: tuple[StoredClaim, ...]
     documents: tuple[StoredDocument, ...]
-    default_glossaries: Mapping[str, str]
-    """By project id, the key of the default glossary of the project."""
+    default_glossaries: Mapping[str, GlossaryRef]
+    """By project id, the default glossary of the project. A fact of the project: it needs no claim."""
     latest: datetime | None
     """The time of the latest claim, verdict or reading. None for an empty store."""
 
@@ -907,17 +908,65 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRev
 
 @dataclass(frozen=True)
 class Placed:
-    """The claims that are not rejected: each with its shape, or among the claims whose things are not exported."""
+    """
+    The claims that are not rejected: each with its shape, among the claims whose things are not exported, or among
+    the category declarations whose parent chain returns to their own category.
+    """
 
     shaped: tuple[tuple[Scored, Shape], ...]
     unplaced: tuple[Scored, ...]
+    cyclic: tuple[Scored, ...]
     declared: Mapping[str, Ref]
     present: frozenset[str]
 
 
-def place(scored: Sequence[Scored]) -> Placed:
-    declared: dict[str, Ref] = {}
-    for item in scored:
+def category_parents(scored: Iterable[Scored]) -> dict[str, frozenset[str]]:
+    """By category key, the parents that its declarations give."""
+    parents: defaultdict[str, set[str]] = defaultdict(set)
+    for statement in (item.stored.claim.statement for item in scored):
+        if isinstance(statement, CategoryDeclaration) and statement.parent is not None:
+            parents[key_of(statement.ref)].add(key_of(statement.parent))
+    return {category: frozenset(held) for category, held in parents.items()}
+
+
+def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]]) -> bool:
+    """A category declaration whose parent chain returns to its own category."""
+    match statement:
+        case CategoryDeclaration(ref=ref, parent=CategoryRef() as parent):
+            return returns_to(key_of(ref), key_of(parent), parents)
+        case (
+            Declaration()
+            | Name()
+            | Description()
+            | Derivation()
+            | Access()
+            | Meaning()
+            | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
+            | Join()
+            | RuleScope()
+            | Formula()
+            | Gap()
+        ):
+            return False
+        case _:
+            assert_never(statement)
+
+
+def place(scored: Sequence[Scored], default_glossaries: Mapping[str, GlossaryRef]) -> Placed:
+    """
+    The default glossary of each project is in the export without a claim. A category declaration that closes a
+    parent cycle declares nothing.
+    """
+    parents = category_parents(scored)
+    cyclic = tuple(item for item in scored if closes_cycle(item.stored.claim.statement, parents))
+    cyclic_ids = {item.stored.claim.id for item in cyclic}
+    kept = [item for item in scored if item.stored.claim.id not in cyclic_ids]
+    declared: dict[str, Ref] = {key_of(glossary): glossary for glossary in default_glossaries.values()}
+    for item in kept:
         match item.stored.claim.statement:
             case Declaration() as declaration:
                 declared[key_of(declaration.ref)] = declaration.ref
@@ -941,10 +990,11 @@ def place(scored: Sequence[Scored]) -> Placed:
             case _:
                 assert_never(item.stored.claim.statement)
     present = present_keys(declared)
-    shapes = [(item, shape_of(item.stored.claim.statement, present)) for item in scored]
+    shapes = [(item, shape_of(item.stored.claim.statement, present)) for item in kept]
     return Placed(
         shaped=tuple((item, shape) for item, shape in shapes if shape is not None),
         unplaced=tuple(item for item, shape in shapes if shape is None),
+        cyclic=cyclic,
         declared=declared,
         present=present,
     )
@@ -967,58 +1017,99 @@ def resolve_slots(
     return resolved
 
 
-@dataclass(frozen=True)
-class Anchor:
-    """
-    The glossary of a term: the one that its glossary statements give, or else the default glossary of the project
-    of its best declaration, which `by_default` names.
-    """
+@dataclass
+class TermClaims:
+    """The claims of the export that the glossary of a term depends on."""
 
-    glossary: Node
-    by_default: Scored | None
+    declarations: defaultdict[Node, list[Scored]] = field(default_factory=lambda: defaultdict(list))
+    categorizations: list[tuple[Scored, ConceptCategory]] = field(default_factory=list)
+
+
+def term_claims(shaped: Iterable[tuple[Scored, Shape]], conflicted: AbstractSet[ClaimId]) -> TermClaims:
+    """The concept declarations that are not in conflict, and every concept category claim."""
+    found = TermClaims()
+    for item, _ in shaped:
+        match item.stored.claim.statement:
+            case ConceptDeclaration(ref=ref) if item.stored.claim.id not in conflicted:
+                found.declarations[element(ref)].append(item)
+            case ConceptCategory() as categorization:
+                found.categorizations.append((item, categorization))
+            case (
+                Declaration()
+                | Name()
+                | Description()
+                | Derivation()
+                | Access()
+                | Meaning()
+                | ConceptRelation()
+                | ConceptGlossary()
+                | Abbreviation()
+                | Usage()
+                | Join()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                pass
+            case _:
+                assert_never(item.stored.claim.statement)
+    return found
+
+
+def stated_anchor(outcomes: Iterable[tuple[Resolved, tuple[Scored, ...]]]) -> Link | None:
+    """The anchor that the glossary statements of a term resolve to, if any."""
+    for outcome, _ in outcomes:
+        match outcome.values.get("anchor"):
+            case Link() as anchor:
+                return anchor
+            case None:
+                pass
+            case str() as text:
+                raise TypeError(f"the anchor of a term is a relationship, not the text {text!r}")
+            case _ as other:
+                assert_never(other)
+    return None
 
 
 def term_anchors(
-    placed: Placed,
+    declarations: Mapping[Node, Sequence[Scored]],
     resolved: Mapping[Node | Link, Sequence[tuple[Resolved, tuple[Scored, ...]]]],
-    conflicted: AbstractSet[ClaimId],
-    default_glossaries: Mapping[str, str],
+    default_glossaries: Mapping[str, GlossaryRef],
     kinds: Mapping[DocumentRevision, SourceKind],
-) -> dict[Node, Anchor]:
-    """The glossary of each term of the export. A term whose default glossary is not in the export has none."""
-    anchors: dict[Node, Anchor] = {}
-    declarations: defaultdict[Node, list[Scored]] = defaultdict(list)
-    for item, _ in placed.shaped:
-        if isinstance(item.stored.claim.statement, ConceptDeclaration) and item.stored.claim.id not in conflicted:
-            declarations[element(item.stored.claim.statement.ref)].append(item)
+) -> dict[Node, Link]:
+    """
+    The anchor of each term of the export: the one that its glossary statements give, or else the anchor to the
+    default glossary of the project of its best declaration.
+    """
+    anchors: dict[Node, Link] = {}
     for node, declaring in sorted(declarations.items()):
-        stated = [
-            value.end1
-            for outcome, _ in resolved.get(node, ())
-            if isinstance(value := outcome.values.get("anchor"), Link)
-        ]
-        if stated:
-            anchors[node] = Anchor(stated[0], None)
-            continue
-        best = min(declaring, key=lambda scored: scored.order(kinds, RankKind.meaning))
-        glossary = default_glossaries.get(best.stored.project)
-        if glossary is not None and glossary in placed.present:
-            anchors[node] = Anchor(Node(StandardEntity.glossary, glossary), best)
+        stated = stated_anchor(resolved.get(node, ()))
+        if stated is None:
+            best = min(declaring, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            glossary = element(default_glossaries[best.stored.project])
+            stated = Link(StandardRelation.term_anchor, glossary, node)
+        anchors[node] = stated
     return anchors
 
 
 def misfiled_categorizations(
-    shaped: Iterable[tuple[Scored, Shape]], anchors: Mapping[Node, Anchor]
+    categorizations: Iterable[tuple[Scored, ConceptCategory]], anchors: Mapping[Node, Link]
 ) -> frozenset[ClaimId]:
     """The claims that put a term in a category of a glossary that is not the glossary of the term."""
-    misfiled: set[ClaimId] = set()
-    for item, _ in shaped:
-        statement = item.stored.claim.statement
-        if isinstance(statement, ConceptCategory):
-            anchor = anchors.get(element(statement.concept))
-            if anchor is None or anchor.glossary.qualified_name != key_of(statement.category.container):
-                misfiled.add(item.stored.claim.id)
-    return frozenset(misfiled)
+    return frozenset(
+        item.stored.claim.id
+        for item, categorization in categorizations
+        if anchors[element(categorization.concept)].end1 != element(categorization.category.container)
+    )
+
+
+def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef]) -> dict[Node, NodeSpec]:
+    """The entity of each default glossary, named by the first project id that has it."""
+    specs: dict[Node, NodeSpec] = {}
+    for project, glossary in sorted(default_glossaries.items()):
+        node = element(glossary)
+        specs.setdefault(node, NodeSpec(node, attributes=(("name", project),)))
+    return specs
 
 
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
@@ -1031,11 +1122,12 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         for stored in ordered
         if (value := confidence(author_of(stored.claim), stored.verdicts, stored.state)) is not None
     ]
-    placed = place(scored)
+    placed = place(scored, snapshot.default_glossaries)
     resolved = resolve_slots(placed.shaped, kinds)
     in_conflict = {claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted}
-    anchors = term_anchors(placed, resolved, in_conflict, snapshot.default_glossaries, kinds)
-    conflicted = in_conflict | misfiled_categorizations(placed.shaped, anchors)
+    terms = term_claims(placed.shaped, in_conflict)
+    anchors = term_anchors(terms.declarations, resolved, snapshot.default_glossaries, kinds)
+    conflicted = in_conflict | misfiled_categorizations(terms.categorizations, anchors)
     exported = [(item, shape) for item, shape in placed.shaped if item.stored.claim.id not in conflicted]
 
     collected = Collected()
@@ -1050,9 +1142,10 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         container = container_link(ref, placed.present)
         if container is not None:
             collected.links[container].extend(collected.declared_by[node])
-    for node, anchor in anchors.items():
-        if anchor.by_default is not None:
-            collected.links[Link(StandardRelation.term_anchor, anchor.glossary, node)].append(anchor.by_default)
+    for node, spec in default_glossary_specs(snapshot.default_glossaries).items():
+        collected.specs.setdefault(node, spec)
+    for anchor in anchors.values():
+        collected.links.setdefault(anchor, [])
 
     nodes = sorted(collected.specs, key=lambda node: (creation_tier(node.type_name), node.qualified_name))
     entities = tuple(entity_of(collected.specs[node], collected, kinds) for node in nodes)
@@ -1061,6 +1154,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         [
             *((stored.claim, NotExportedReason.rejected) for stored in rejected),
             *((item.stored.claim, NotExportedReason.container_not_in_force) for item in placed.unplaced),
+            *((item.stored.claim, NotExportedReason.conflict) for item in placed.cyclic),
             *(
                 (item.stored.claim, NotExportedReason.conflict)
                 for item, _ in placed.shaped

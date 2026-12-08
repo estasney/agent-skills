@@ -5,6 +5,8 @@ import zipfile
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
+from typing import assert_never
 from uuid import UUID
 
 import pytest
@@ -56,6 +58,7 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
 )
 from agent_skills_mcp.atlas.confidence import Author, author_of, confidence
+from agent_skills_mcp.atlas.refs import GlossaryRef
 from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, SourceKind, StoredDocument
 from agent_skills_mcp.atlas.statements import ConceptRelation, ConceptRelationKind
 from agent_skills_mcp.atlas.units import Reader
@@ -112,7 +115,7 @@ def snapshot_of(*claims: StoredClaim, documents: Sequence[StoredDocument] | None
     return StoreSnapshot(
         claims=claims,
         documents=documents_of(claims) if documents is None else tuple(documents),
-        default_glossaries={"shop-0000": "glossary:shop-0000"},
+        default_glossaries={"shop-0000": GlossaryRef.model_validate(glossary("shop-0000"))},
         latest=max((stored.claim.recorded for stored in claims), default=None),
     )
 
@@ -1274,37 +1277,59 @@ def test_glossaries_and_categories_come_before_terms_in_the_entity_order() -> No
     assert [entity.type_name for entity in export.entities[: len(order)]] == order
 
 
+class Ends(StrEnum):
+    """Which concept of a relation is end 1 of its relationship."""
+
+    sorted = "sorted"
+    subject = "subject"
+    other = "other"
+
+
 @pytest.mark.parametrize(
-    ("kind", "type_name", "expected"),
+    ("kind", "type_name", "first"),
     [
-        pytest.param(ConceptRelationKind.related, StandardRelation.related_term, ("concept:buyer", "concept:party")),
-        pytest.param(ConceptRelationKind.synonym, StandardRelation.synonym, ("concept:buyer", "concept:party")),
-        pytest.param(ConceptRelationKind.same_as, StandardRelation.synonym, ("concept:buyer", "concept:party")),
-        pytest.param(ConceptRelationKind.antonym, StandardRelation.antonym, ("concept:buyer", "concept:party")),
-        pytest.param(
-            ConceptRelationKind.preferred_term, StandardRelation.preferred_term, ("concept:party", "concept:buyer")
-        ),
-        pytest.param(
-            ConceptRelationKind.replacement, StandardRelation.replacement_term, ("concept:party", "concept:buyer")
-        ),
-        pytest.param(ConceptRelationKind.translation, StandardRelation.translation, ("concept:buyer", "concept:party")),
-        pytest.param(ConceptRelationKind.parent_concept, StandardRelation.is_a, ("concept:party", "concept:buyer")),
-        pytest.param(ConceptRelationKind.valid_value, StandardRelation.valid_value, ("concept:buyer", "concept:party")),
-        pytest.param(ConceptRelationKind.attribute, CustomRelation.term_attribute, ("concept:party", "concept:buyer")),
+        pytest.param(ConceptRelationKind.related, StandardRelation.related_term, Ends.sorted),
+        pytest.param(ConceptRelationKind.synonym, StandardRelation.synonym, Ends.sorted),
+        pytest.param(ConceptRelationKind.same_as, StandardRelation.synonym, Ends.sorted),
+        pytest.param(ConceptRelationKind.antonym, StandardRelation.antonym, Ends.sorted),
+        pytest.param(ConceptRelationKind.preferred_term, StandardRelation.preferred_term, Ends.other),
+        pytest.param(ConceptRelationKind.replacement, StandardRelation.replacement_term, Ends.other),
+        pytest.param(ConceptRelationKind.translation, StandardRelation.translation, Ends.subject),
+        pytest.param(ConceptRelationKind.parent_concept, StandardRelation.is_a, Ends.other),
+        pytest.param(ConceptRelationKind.valid_value, StandardRelation.valid_value, Ends.subject),
+        pytest.param(ConceptRelationKind.attribute, CustomRelation.term_attribute, Ends.other),
+    ],
+)
+@pytest.mark.parametrize(
+    ("subject", "other"),
+    [
+        pytest.param("buyer", "party", id="subject-sorts-first"),
+        pytest.param("party", "buyer", id="subject-sorts-last"),
     ],
 )
 def test_each_relation_kind_maps_to_its_relationship_type_with_its_ends(
-    kind: ConceptRelationKind, type_name: str, expected: tuple[str, str]
+    kind: ConceptRelationKind, type_name: str, first: Ends, subject: str, other: str
 ) -> None:
     """
-    Arrange: the shop and one relation of the kind, with concept:buyer as subject and concept:party as other.
+    Arrange: the shop and one relation of the kind, once with a subject that sorts before the other concept and once
+    with one that sorts after it.
     Act: export.
-    Assert: one relationship of the type, with the ends in the order of its type definition.
+    Assert: one relationship of the type. A symmetric kind has its ends in key order in both cases; a directed kind
+    has the end that its direction names as end 1, so its ends swap with the subject.
     """
     relation = read_in(
-        {"kind": "concept_relation", "subject": concept("buyer"), "relation": kind.value, "other": concept("party")},
+        {"kind": "concept_relation", "subject": concept(subject), "relation": kind.value, "other": concept(other)},
         "etl/glossary.md",
     )
+    match first:
+        case Ends.sorted:
+            expected = ("concept:buyer", "concept:party")
+        case Ends.subject:
+            expected = (f"concept:{subject}", f"concept:{other}")
+        case Ends.other:
+            expected = (f"concept:{other}", f"concept:{subject}")
+        case _:
+            assert_never(first)
 
     export = exported(*(held(claim) for claim in [*shop(), relation]))
 
@@ -1416,3 +1441,129 @@ def test_the_gap_report_counts_terms_without_abbreviation_or_usage_and_glossarie
     assert lacking[StandardEntity.term, "usage"] == 2
     assert lacking[StandardEntity.glossary, "shortDescription"] == 1
     assert not any(type_name == StandardEntity.category for type_name, _ in lacking)
+
+
+def anchor_counts(export: AtlasExport, type_name: str, anchor: str) -> dict[str, int]:
+    """For each entity of the type, the number of anchors that end on it."""
+    counts = {
+        name: 0
+        for item in export.entities
+        if item.type_name == type_name and isinstance(name := item.attributes["qualifiedName"], str)
+    }
+    for link in relationships(export, anchor):
+        counts[ends(link)[1]] += 1
+    return counts
+
+
+def test_a_term_keeps_the_default_glossary_when_its_declaration_claim_is_rejected() -> None:
+    """
+    Arrange: the shop, whose default glossary declaration is rejected.
+    Act: export.
+    Assert: the default glossary is still an entity, named by the project id, without state or confidence, and each
+    term has exactly one anchor, to it.
+    """
+    claims = [held(claim) for claim in shop()]
+    claims[0] = held(shop()[0], State.rejected, [rejection(Person(kind="person", name="ann"))])
+
+    export = exported(*claims)
+
+    default = entity(export, "glossary:shop-0000")
+    assert default.attributes["name"] == "shop-0000"
+    assert default.custom_attributes == {}
+    assert anchor_counts(export, StandardEntity.term, StandardRelation.term_anchor) == {
+        "concept:buyer": 1,
+        "concept:customer": 1,
+        "concept:party": 1,
+    }
+    assert {ends(link)[0] for link in relationships(export, StandardRelation.term_anchor)} == {"glossary:shop-0000"}
+
+
+def test_the_default_glossary_needs_no_claim() -> None:
+    """
+    Arrange: the shop without the declaration of its default glossary.
+    Act: export.
+    Assert: the default glossary is an entity named by the project id, and each term is anchored to it.
+    """
+    export = exported(*(held(claim) for claim in shop()[1:]))
+
+    assert entity(export, "glossary:shop-0000").attributes["name"] == "shop-0000"
+    assert anchor_counts(export, StandardEntity.term, StandardRelation.term_anchor) == {
+        "concept:buyer": 1,
+        "concept:customer": 1,
+        "concept:party": 1,
+    }
+
+
+def test_each_term_and_each_category_has_exactly_one_anchor() -> None:
+    """
+    Arrange: the shop, one claim of each statement kind, the glossary statements and one claim of each relation kind.
+    Act: export.
+    Assert: each term and each category has exactly one anchor.
+    """
+    relations = [
+        read_in(
+            {
+                "kind": "concept_relation",
+                "subject": concept("buyer"),
+                "relation": kind.value,
+                "other": concept("party"),
+            },
+            "etl/glossary.md",
+        )
+        for kind in ConceptRelationKind
+    ]
+    export = exported(*(held(claim) for claim in [*shop(), *statements(), *glossary_statements(), *relations]))
+
+    terms = anchor_counts(export, StandardEntity.term, StandardRelation.term_anchor)
+    categories = anchor_counts(export, StandardEntity.category, StandardRelation.category_anchor)
+    assert set(terms.values()) == {1}
+    assert set(categories.values()) == {1}
+    assert len(terms) == 3
+    assert len(categories) == 2
+
+
+def test_a_glossary_statement_that_names_a_glossary_not_in_the_export_leaves_the_default_glossary() -> None:
+    """
+    Arrange: the shop, and a glossary statement of a term that names a glossary that no claim declares.
+    Act: export.
+    Assert: the statement is listed with the reason container not in force, and the term is anchored to the default
+    glossary.
+    """
+    stray = from_user({"kind": "concept_glossary", "concept": concept("customer"), "glossary": glossary("sales")})
+
+    export = exported(*(held(claim) for claim in [*shop(), stray]))
+
+    assert reasons(export) == {stray.id: NotExportedReason.container_not_in_force}
+    assert ("glossary:shop-0000", "concept:customer") in [
+        ends(link) for link in relationships(export, StandardRelation.term_anchor)
+    ]
+
+
+def test_categories_that_are_parents_of_each_other_are_not_exported() -> None:
+    """
+    Arrange: a glossary with two categories, each declared with the other as its parent, and a term in one of them.
+    Act: export.
+    Assert: no hierarchy link is written, both declarations are listed with the reason conflict, and the term's
+    category statement is listed with the reason container not in force.
+    """
+    sales = from_user({"kind": "glossary", "ref": glossary("sales"), "name": "Sales"})
+    party = from_user(
+        {"kind": "category", "ref": category("sales", "party"), "name": "Party", "parent": category("sales", "buyer")}
+    )
+    buyer = from_user(
+        {"kind": "category", "ref": category("sales", "buyer"), "name": "Buyer", "parent": category("sales", "party")}
+    )
+    moved = from_user({"kind": "concept_glossary", "concept": concept("customer"), "glossary": glossary("sales")})
+    filed = from_user(
+        {"kind": "concept_category", "concept": concept("customer"), "category": category("sales", "buyer")}
+    )
+
+    export = exported(*(held(claim) for claim in [*shop(), sales, party, buyer, moved, filed]))
+
+    assert relationships(export, StandardRelation.category_hierarchy) == []
+    assert reasons(export) == {
+        party.id: NotExportedReason.conflict,
+        buyer.id: NotExportedReason.conflict,
+        filed.id: NotExportedReason.container_not_in_force,
+    }
+    assert validate(export.entities, export.relationships, registry(), CustomAttributeLimits()) == ()
