@@ -13,7 +13,7 @@
 3. An agent never returns free text as a result. A field that needs a judgment is a reference to a declared thing or a member of a closed list.
 4. A field is free text only where it copies the source: a name, a description, a definition, an expression, a data type, a quote.
 5. Closed lists come from standards where one exists: OpenLineage for transformations, SKOS for meaning matches.
-6. No record has a confidence score. A claim has a state that its verdicts and readings decide. The export computes a confidence when it reads a claim (section 15.2).
+6. The atlas gives no score and no level to a claim. It has no measurement for one. A claim has a state that its verdicts and readings decide. A claim is defended by its support: the sources that state it and the verdicts on it (section 15.2). Where one answer must come first, a stated rule of precedence orders the claims (section 15.4).
 7. Records are append-only. A claim is never edited. A verdict, a reading or a new claim follows it.
 8. Scripts do exact work. Agents do only the work that needs reading and judgment.
 9. A model of the small tier extracts. A model of the top tier verifies. The verifier reads the source before it sees a claim.
@@ -118,10 +118,10 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
     3. `message_stream`: topics or queues.
     4. `interface`: an API that serves data.
     5. `application`: a program that keeps its own data.
-2. A system has one kind. The kind is a single-valued field with the rank for structure (section 15.4).
+2. A system has one kind. The kind is a single-valued field with the source order for structure (section 15.4).
 3. An agent states a kind as a finding with a passage. A person and a script state it with a report or a passage.
 4. The catalog import states a kind only from the system row of its rows file. An export query of a relational catalog writes `relational_database` there. No code guesses a kind.
-5. An owner is text copied from the source: a person, a team or any name. It is a single-valued field of a system, a dataset or a codebase, with the rank for structure. An agent, a person and a script can state it.
+5. An owner is text copied from the source: a person, a team or any name. It is a single-valued field of a system, a dataset or a codebase, with the source order for structure. An agent, a person and a script can state it.
 6. The `owner` of a tracked thing (section 8.1) is a note of the tracking. It is not an owner statement. The export does not read it.
 7. A primary key, a foreign key and an index each name fields in order. Each list holds at least one field. All fields of one list belong to one dataset. A list names each field once. The two lists of a foreign key have the same length.
 8. The dataset of a key or an index is the dataset of its fields. The statement mentions its fields, and through them their datasets.
@@ -131,7 +131,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 12. A classification has a name and a description, both in its declaration. A name or a description statement cannot be about a classification.
 13. Only a person declares a classification. The declaration is a controlled statement. A finding of a classification declaration does not parse.
 14. A classification assignment puts a declared classification on a concept or an asset: a system, a namespace, a dataset or a field. `propagate` says whether Atlas passes the classification to the entities that the lineage of the entity reaches. It is false unless the statement says true.
-15. `propagate` is a single-valued field of the pair of classification and target, with the rank for meaning.
+15. `propagate` is a single-valued field of the pair of classification and target, with the source order for meaning.
 16. An agent can state a classification assignment as a finding with a passage. A person states one with a report.
 17. A system kind statement can give the product: the database product or platform as the source gives it, such as PostgreSQL. The product is text copied from the source, so the comparison key leaves it out (section 11.1).
 18. The product is single-valued together with the kind. A kind statement without a product leaves the product to the next claim in agreement (section 15.4).
@@ -150,7 +150,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 2. A person has an optional role, as text that the user or the source gives, and an authority from a closed list: `authoritative`, `informed`, `unknown`.
 3. Without an authority statement a person has the authority `unknown`.
 4. The role and the authority are single-valued statements. Section 8.4 says which claim gives each.
-5. Only the user states an authority. The boundary refuses an authority statement whose author is not a person (section 15.2).
+5. Only the user states an authority. The boundary refuses an authority statement that a person did not state (section 15.4).
 6. The user and an agent with evidence state a role.
 7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name.
 
@@ -262,7 +262,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     3. A file of a document source: the kind of the source.
     4. A transcript: `transcript`.
     5. A dataset rendering: `rendering`.
-5. A kind that the code does not know is stored and exported as given. It has no rank, so it ranks last, equal with a rendering and with every other kind without a rank (section 15.4).
+5. A kind that the code does not know is stored and exported as given. The source orders do not name it, so it comes after each kind that they name, equal with a rendering and with every other kind that they do not name (section 15.4).
 6. Migration 0014 gave each earlier document revision the kind that the export derived from it before, by the rule that item 4 and its first, second and fifth points give, with the addition that any document that a script read is `catalog`. No export changed.
 
 ### 8.3 Document sources
@@ -297,9 +297,9 @@ One database holds the atlas of every project. Systems and datasets are shared b
 21. A label that the user listed and that no line has still gets its person, with the role and authority that the user gave.
 22. A person rejected the declaration of a person when its declaration claim has a verdict of rejection. The person key of a label may name such a person. The registration then records no role and no authority for the label. The label still ends the turn before it. Its lines belong to no turn and have no speaker.
 23. A registration writes the tracked row, the reading, the person claims, the turns and the coverage in one transaction. A label without a declared person stops none of these writes.
-24. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
+24. The standing name of a person is the name of its latest declaration in force. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
 25. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
-26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. A person without a role or authority claim in force keeps the single-value choice of section 15.4.
+26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. Its entry names the claim of the standing value as the selected claim. A person without a role or authority claim in force keeps the single-value choice of section 15.4.
 27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
 28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
 29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
@@ -569,11 +569,12 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path, and the statements not exported beside it (section 15). Returns counts. Reads the atlas only. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7). Writes nothing. |
 
-1. Results are lines of text. A fact that several claims state is one line, with each claim's id, state and citation. A state that a person's verdict decided names the person. An unverified state names its producer.
+1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, the speakers of a transcript passage with their role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
 5. The atlas skill tells an agent not to use a stale claim as a fact.
+6. A lookup gives its best answer and shows its sources. A single-valued field with more than one value in force shows the selected value first, then each other value in the order of the rule, each with its support. The single-value choice of section 15.4 orders most fields. The latest claim in force comes first for the role and the authority of a person, as for its standing (section 8.4). No conflict waits for the user.
 
 ### 14.1 Lookup by concept
 1. `atlas_concept` takes a concept key. An unknown key gets the answer of the other lookup tools. A key of another kind is refused with a line that names `atlas_about`.
@@ -639,7 +640,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. |
 | Concept glossary | `AtlasGlossaryTermAnchor` from the glossary to the term. |
 | Concept without a concept glossary in force | `AtlasGlossaryTermAnchor` from the default glossary of the project of its best declaration (section 4.2). |
-| Default glossary of a project | `AtlasGlossary`, for each project, also when its declaration claim is rejected or absent. Without a declaration in the export, its name is the project id, and it carries no state and no confidence. |
+| Default glossary of a project | `AtlasGlossary`, for each project, also when its declaration claim is rejected or absent. Without a declaration in the export, its name is the project id, and it carries no state. |
 | Concept category | `AtlasGlossaryTermCategorization` from the category, end 1, to the term, end 2. It carries `status` and `description`. |
 | Abbreviation | `abbreviation` of the term. |
 | Usage | `usage` of the term. |
@@ -663,7 +664,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Derivation without a known process | As above, with the custom attribute `known_process` `false`. |
 | Access to a dataset | `inputs` (read) or `outputs` (write) of the process. |
 | Access to a field | `dataatlas_process_field_inputs` or `dataatlas_process_field_outputs`. |
-| Meaning | `AtlasGlossarySemanticAssignment`. The match is its `description`. The restriction is its `expression`. It also carries `status`, `source`, `confidence` and `createdBy`. |
+| Meaning | `AtlasGlossarySemanticAssignment`. The match is its `description`. The restriction is its `expression`. It also carries `status`, `source` and `createdBy`. |
 | Concept relation `same_as` or `synonym` | `AtlasGlossarySynonym`, ends in qualified name order. |
 | Concept relation `related_to` | `AtlasGlossaryRelatedTerm`, ends in qualified name order. |
 | Concept relation `antonym` | `AtlasGlossaryAntonym`, ends in qualified name order. |
@@ -682,7 +683,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 
 1. The qualified name of a thing is its key. A statement entity takes a qualified name from its statement: `join:`, `rule_scope:`, `formula:`, `gap:` and `derivation:`. A join and a formula end with a digest of the statement.
 2. Each glossary relation between two terms carries `status`, `source` and `description`. A term categorization carries `status` and `description`: its type has no `source`. An anchor and a category hierarchy link carry nothing. `source` is the citation of the claim: `<document>@<revision>#L<first>-L<last>`, or `report of <origin>`. The `description` of a term relation is the quote.
-3. Each entity that a claim states carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity and an evidence entity take them from their own claims. A source carries neither: no statement states it. A default glossary without a declaration in the export carries neither.
+3. Each entity that a claim states carries `state` in its `customAttributes`. It comes from its best declaration, by the single-value choice with the source order for structure. A statement entity and an evidence entity take it from their own claims. A source carries none: no statement states it. A default glossary without a declaration in the export carries none. No custom attribute and no relationship attribute has the key `confidence` or `verification`.
 4. A producer is written by role: `script <name>`, `agent <name>` or `person`. A person's name is never written.
 5. A system whose `part_of` system is not in the export gets no `dataatlas_system_parts`. The claim is still exported.
 6. A same-as relation is exported as a synonym. Merging is not part of the export yet.
@@ -723,7 +724,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
 
 #### 15.1.2 Relational systems
-1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim competes with confidence 0. A system is relational when the selected kind is `relational_database`.
+1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim comes after each claim in force by the state step. A system is relational when the selected kind is `relational_database`.
 2. A relational system is `rdbms_instance`. Its first namespace level is `rdbms_db`, linked to it by `rdbms_instance_databases`. Each dataset is `rdbms_table`. Each field is `rdbms_column`, linked to its table by `rdbms_table_columns`.
 3. A table whose first namespace is in the export is in that database, by `rdbms_db_tables`.
 4. A table without a namespace in the export is a table without a database. `dataatlas_instance_tables` links the instance to it. The relational model has no relationship for this.
@@ -748,27 +749,20 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 2. Its type name is `dataatlas_classification_` and the bare name of the classification, with each `-` written as `_`.
 3. Atlas permits a letter, then letters, digits, `_`, ` ` and `.` in a classification type name. A bare name has no `_`, so two classifications never share a type name.
 4. Its description is the description of the declaration. Its `options` hold the declared name under `name`. Its entity types are `Asset` and `AtlasGlossaryTerm`. Its service type is `data_atlas`, and its version `1.0`.
-5. The name and the description are single-valued fields with the rank for meaning.
+5. The name and the description are single-valued fields with the source order for meaning.
 6. A classification declaration states no entity. Its evidence entity supports no entity.
 7. A classification assignment in the export is a classification on the entity of its target, with `propagate`. An entity holds each classification once, in type name order.
 
-### 15.2 Confidence
-The export computes a confidence for each claim when it reads the claim. The first row that applies gives the value.
+### 15.2 Support
+The atlas gives no score and no level to a claim. The answer to the question "why does the atlas say this" is the support of the claim.
 
-| Order | Condition | Confidence |
-|---|---|---|
-| 1 | The claim is rejected | none |
-| 2 | The claim is stale | 0 |
-| 3 | A person stated the claim, or the latest verdict of a person upholds it | 100 |
-| 4 | The claim is contested | 20 |
-| 5 | A verdict upholds it with method `reproduced` | 90 |
-| 6 | A verdict upholds it with method `stated` | 80 |
-| 7 | A verdict upholds it with method `implied` | 60 |
-| 8 | A script produced it and it has no verdict | 95 |
-| 9 | An agent produced it and it has no verdict | 40 |
-
-1. A person stated a claim when a person produced it, or when its evidence is a report with origin `user`.
-2. An upheld claim takes the highest method among its upholding verdicts.
+1. The support lists the evidence of the claim. A passage shows the source, the kind of the cited revision, the revision, the lines and the quote. A passage of a transcript also shows each person who speaks in its lines, with the name, the role and the authority of the standing of the person (section 8.4). A person without an authority claim in force shows the authority `unknown`. A report shows who reported it and their words.
+2. The support lists each verdict on the claim, in the order the atlas recorded them: who gave it, what it decided, and its method or its reason.
+3. The support shows the state of the claim.
+4. One pure function builds the support from stored values: the claim, its state, its verdicts, the kinds of the document revisions, the turns of the transcripts and the standing of each person.
+5. Each lookup that shows a fact shows the support of each claim that states it (section 14, item 1).
+6. In the export, each evidence entity and each source entity is related to the entity that it supports (section 15.1). The export writes the support, not a measure of it.
+7. The Atlas attribute `confidence` of a term assignment stays empty. The atlas has no measured value for it, and a guessed value would state a precision that no source gives.
 
 ### 15.3 States in the export
 
@@ -780,28 +774,28 @@ The export computes a confidence for each claim when it reads the claim. The fir
 | stale | `OBSOLETE` | Yes |
 | rejected | none | No |
 
-An Atlas entity has no such status. An entity that a claim states carries `state` and `confidence` in its `customAttributes` (section 15.1, item 3).
+An Atlas entity has no such status. An entity that a claim states carries `state` in its `customAttributes` (section 15.1, item 3).
 
 ### 15.4 One value for a single-valued field
-1. A single-valued field with more than one claim in force gets one value. The export selects the highest confidence, then the smallest rank number, then the highest speaker authority, then the earliest time, then the smallest claim id.
-2. The speaker authority orders `authoritative`, then `informed`, then `unknown`. Evidence that is not a transcript passage, and a transcript passage with no speaker, count as `unknown`. A passage that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
-3. A stale claim competes with confidence 0.
-4. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
+1. A single-valued field with more than one claim in force gets one value. The single-value choice selects, in this order:
+    1. A claim that a person stated or upheld. A person stated a claim when a person produced it, or when its evidence is a report with origin `user`. A person upheld a claim when the latest verdict of a person upholds it.
+    2. The state, in the order `upheld`, `unverified`, `contested`, `stale`.
+    3. The source order of the field.
+    4. The authority of the speaker, in the order `authoritative`, `informed`, `unknown`.
+    5. The earliest recorded time.
+    6. The smallest claim id.
+2. The choice is a rule of precedence. It is not a score and not a measure of how likely a claim is correct.
+3. Evidence that is not a transcript passage, and a transcript passage with no speaker, count as authority `unknown`. A passage that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
+4. Each other claim with another value is not exported, with the reason conflict. Its entry names the claim that gave the value and the step that decided between the two: the first step at which they differ. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
 5. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
-5. A report has rank 0. The rank of a passage comes from the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind:
+6. There are two source orders. Each is a rule of precedence, not a measure of how likely a source is correct:
+    1. For structure: `catalog`, `code`, `document`, `transcript`. A catalog records what exists.
+    2. For meaning: `document`, `transcript`, `catalog`, `code`. A document records what people mean.
+7. A report comes before every kind in both orders. A kind that an order does not name comes after each kind that it names: a rendering, and a kind that the code does not know. Kinds that an order does not name are equal.
+8. The kind of a passage is the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind.
+9. The single-valued fields and their source order:
 
-| Kind | What it states | Rank for structure | Rank for meaning |
-|---|---|---|---|
-| catalog | The assets that exist, with types and keys | 1 | 3 |
-| code | What the system does: structure, queries, transformations | 2 | 4 |
-| document | Written definitions and rules | 3 | 1 |
-| transcript | What a person believes or decides | 4 | 2 |
-| rendering | A dataset rendering that the atlas wrote | none | none |
-
-6. A kind without a rank comes last: a rendering, and a kind that the code does not know. Kinds without a rank are equal in rank.
-7. The single-valued fields and their rank kind:
-
-| Field | Statement | Rank |
+| Field | Statement | Source order |
 |---|---|---|
 | `partOf` of a system | System declaration | structure |
 | `level` of a namespace | Namespace declaration | structure |
@@ -825,16 +819,20 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `isUnique` or `is_unique`, and the fields of an index | Index | structure |
 | `name`, `description` of a classification type | Classification declaration | meaning |
 | `propagate` of a classification on an entity | Classification assignment | meaning |
-| `state`, `confidence` of an entity | Its declarations | structure |
-| `status`, `source`, `confidence` of a glossary relation | Its claims | meaning |
+| `state` of an entity | Its declarations | structure |
+| `status`, `source` of a glossary relation | Its claims | meaning |
 
 ### 15.5 Statements not exported
 1. Each claim is in the export or in the list of statements not exported, never in both.
 2. The list gives one reason for each claim:
     1. `rejected`: the claim is rejected.
-    2. `conflict`: another claim gave the single-valued field another value (section 15.4), a concept category places the term in a category of another glossary than the glossary of the term in the export, or a category declaration closes a parent cycle (section 15.1, item 9).
+    2. `conflict`: another claim gave the single-valued field another value (section 15.4), a concept category places the term in a category of another glossary than the glossary of the term in the export, or a category declaration closes a parent cycle (section 15.1, item 9). The entry says what decided it, as a closed list of causes:
+        1. `single-value choice`: the selected claim and the step of section 15.4 that decided.
+        2. `standing`: the selected claim, the latest role or authority claim in force of the person (section 8.4).
+        3. `parent cycle`: no claim is selected.
+        4. `other glossary`: the glossary of the term. The anchor of a term may come from the default glossary without a claim, so the entry names the glossary and not a claim.
     3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
-3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order.
+3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, or `glossary`, as its cause gives them.
 
 ### 15.6 Archive and determinism
 1. The archive has the layout of an Atlas export archive: `atlas-export-info.json`, `atlas-export-order.json`, `atlas-typesdef.json`, and one `<guid>.json` per entity.
@@ -978,8 +976,9 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Search index of things: entries, stamp, port, sync, `atlas_find` order and reasons | `atlas/search.py`, `atlas/queries/search.py` |
 | Vexicon adapter of the search index | `vexicon_search.py` |
 | Question set | `atlas/evaluate.py` |
-| Confidence of a claim | `atlas/confidence.py` |
-| Source kinds and ranks, the kind of a file of a repo | `atlas/sources.py` |
+| Support of a claim | `atlas/support.py` |
+| Single-value choice, its steps, and the single-valued field of a statement | `atlas/precedence.py` |
+| Source kinds, the source orders, the standing of a person, the kind of a file of a repo | `atlas/sources.py` |
 | Reader names and versions, due readers | `atlas/units.py`, `atlas/readers.py` |
 | Transcript parser: labels and turns | `atlas/transcripts.py` |
 | Coverage of a read: parts, statuses, reasons, the table | `atlas/coverage.py` |
