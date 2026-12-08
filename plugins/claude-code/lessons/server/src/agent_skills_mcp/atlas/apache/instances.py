@@ -1,6 +1,6 @@
 """
 The instances of Apache Atlas as an export archive of tag `release-2.5.0` holds them in JSON: `AtlasEntity`,
-`AtlasRelatedObjectId`, `AtlasRelationship`, `AtlasEntity.AtlasEntityWithExtInfo` and
+`AtlasClassification`, `AtlasRelatedObjectId`, `AtlasRelationship`, `AtlasEntity.AtlasEntityWithExtInfo` and
 `AtlasExportResult` of `intg/src/main/java/org/apache/atlas/model/`.
 """
 
@@ -62,6 +62,17 @@ class RelatedObjectId(ObjectId):
     relationship_attributes: Struct
 
 
+class Classification(Struct):
+    """
+    `AtlasClassification`: a classification type on one entity. `propagate` says whether Atlas passes it to the
+    entities that the lineage of the entity reaches.
+    """
+
+    entity_guid: str
+    entity_status: EntityStatus = EntityStatus.active
+    propagate: bool
+
+
 class Entity(Struct):
     """
     `AtlasEntity`. `relationship_attributes` holds each relationship end of the entity under the name of its end:
@@ -72,6 +83,7 @@ class Entity(Struct):
     status: EntityStatus = EntityStatus.active
     relationship_attributes: dict[str, RelatedObjectId | list[RelatedObjectId]] = Field(default_factory=dict)
     custom_attributes: dict[str, str] = Field(default_factory=dict)
+    classifications: tuple[Classification, ...] = ()
 
 
 class Relationship(Struct):

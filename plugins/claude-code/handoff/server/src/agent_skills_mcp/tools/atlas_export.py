@@ -59,6 +59,7 @@ def gap_lines(report: GapReport) -> list[str]:
         ),
         ("datasets and fields without a term:", [f"  {key}" for key in report.assets_without_term]),
         ("terms without a dataset or field:", [f"  {key}" for key in report.terms_without_asset]),
+        ("relational datasets without a primary key:", [f"  {key}" for key in report.tables_without_primary_key]),
         (
             "gaps in force:",
             [f"  {describe(stored.claim.statement)} | {stored.claim.id} {stored.state}" for stored in report.gaps],
@@ -107,8 +108,8 @@ def atlas_export_gaps(
     """
     What the atlas lacks for an Apache Atlas export, in parts: validation failures and missing required fields,
     each as `element attribute: problem`; recommended fields with how many elements of a type lack each; datasets
-    and fields without a term; terms without a dataset or field; and the gap statements in force, where a trace
-    stops. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
+    and fields without a term; terms without a dataset or field; datasets of a relational database without a
+    primary key; and the gap statements in force, where a trace stops. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
     """
     if refusal := empty_atlas_refusal(reader):
         return refusal

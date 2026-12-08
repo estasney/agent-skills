@@ -11,7 +11,6 @@ from sqlalchemy import Connection, Select, func, select, union_all
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.apache.archive import archive_bytes
-from agent_skills_mcp.atlas.apache.custom import custom_types
 from agent_skills_mcp.atlas.apache.gaps import GapReport, gap_report
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim, StoreSnapshot, build_export
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
@@ -92,8 +91,8 @@ class Exported:
 def export_store(connection: Connection, release: AtlasRelease, limits: CustomAttributeLimits) -> Exported:
     """Read the store and map it. Reads the packaged model files of the release."""
     snapshot = read_snapshot(connection)
-    registry = TypeRegistry.of([*release.standard_types(), custom_types()])
     export = build_export(snapshot, release)
+    registry = TypeRegistry.of([*release.standard_types(), export.types])
     failures = validate(export.entities, export.relationships, registry, limits)
     return Exported(
         export=export, failures=failures, gaps=gap_report(export, failures, snapshot.claims), registry=registry
