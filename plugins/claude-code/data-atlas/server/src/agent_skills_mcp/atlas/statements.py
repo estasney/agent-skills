@@ -125,10 +125,10 @@ class ConceptRelationKind(StrEnum):
     antonym: opposite meaning.
     preferred_term: use subject, not other.
     replacement: subject replaces other.
-    translation: other in another language.
-    narrower_than: a kind of other.
-    valid_value: a value of other.
-    attribute_of: a property of other.
+    translation: subject is other in another language.
+    narrower_than: subject is a kind of other.
+    valid_value: subject is a value of other.
+    attribute_of: subject is a property of other.
     same_as: one concept, two keys.
     """
 
@@ -249,9 +249,8 @@ class GlossaryDeclaration(Declaration):
     name: Text
 
 
+# A group of terms in the glossary of its key. No docstring: the schema of each submission tool would carry it.
 class CategoryDeclaration(Declaration):
-    """Groups terms of its glossary."""
-
     kind: Literal["category"]
     ref: CategoryRef
     name: Text
@@ -347,25 +346,22 @@ class ConceptGlossary(AtlasRecord):
     glossary: GlossaryRef
 
 
+# The concept is in a category of its own glossary.
 class ConceptCategory(AtlasRecord):
-    """In a category of its glossary."""
-
     kind: Literal["concept_category"]
     concept: ConceptRef
     category: CategoryRef
 
 
+# The short form of the concept's name.
 class Abbreviation(AtlasRecord):
-    """Short form of its name."""
-
     kind: Literal["abbreviation"]
     concept: ConceptRef
     text: Text = Field(description="Copied from the source.")
 
 
+# How the concept is used.
 class Usage(AtlasRecord):
-    """How it is used."""
-
     kind: Literal["usage"]
     concept: ConceptRef
     text: Text = Field(description="Copied from the source.")

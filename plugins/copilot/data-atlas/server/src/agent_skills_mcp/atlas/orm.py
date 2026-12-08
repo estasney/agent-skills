@@ -286,9 +286,10 @@ class ConceptRelation(Readable):
     relation: Mapped[str] = mapped_column(
         Text,
         comment=(
-            "Reads subject <relation> other: related_to, synonym, antonym, preferred_term (subject is used in place "
-            "of other), replacement (subject replaces other), translation (subject translates other), narrower_than "
-            "(other is the parent concept), valid_value (subject is a value of other), attribute_of or same_as."
+            "Reads subject <relation> other: related_to, synonym, antonym, preferred_term (use subject, not other), "
+            "replacement (subject replaces other), translation (subject is other in another language), "
+            "narrower_than (subject is a kind of other, the parent concept), valid_value (subject is a value of "
+            "other), attribute_of (subject is a property of other) or same_as (one concept, two keys)."
         ),
     )
     other: Mapped[str] = mapped_column(Text)
