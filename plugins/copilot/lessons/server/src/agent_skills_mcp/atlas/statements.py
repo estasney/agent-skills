@@ -2,7 +2,7 @@ import json
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from enum import Enum, StrEnum
+from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
 from pydantic import Field, model_validator
@@ -326,6 +326,9 @@ class AuthorityLevel(StrEnum):
     authoritative = "authoritative"
     informed = "informed"
     unknown = "unknown"
+
+    precedence = nonmember((authoritative, informed, unknown))
+    """The order of the single-value choice: the speaker with more authority first."""
 
 
 class PersonRole(AtlasRecord):

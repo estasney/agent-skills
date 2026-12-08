@@ -11,7 +11,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import assert_never
+from typing import Literal, assert_never
 from uuid import NAMESPACE_URL, uuid5
 
 from agent_skills_mcp.atlas.apache.custom import (
@@ -41,8 +41,8 @@ from agent_skills_mcp.atlas.apache.instances import (
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypesDef
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Rejected, Report, Script, State, Upheld
-from agent_skills_mcp.atlas.confidence import author_of, confidence
 from agent_skills_mcp.atlas.glossary import returns_to
+from agent_skills_mcp.atlas.precedence import Precedence, Step, single_valued_field
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
     CodebaseRef,
@@ -64,13 +64,10 @@ from agent_skills_mcp.atlas.refs import (
 )
 from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
-    Rank,
-    RankKind,
+    SourceOrder,
     Standing,
     StoredDocument,
     StoredTurn,
-    credence,
-    speakers_in,
     standings,
 )
 from agent_skills_mcp.atlas.statements import (
@@ -116,6 +113,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
 )
 from agent_skills_mcp.atlas.statements import Relationship as Join
+from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Support, support_of
 
 
 @dataclass(frozen=True)
@@ -152,9 +150,51 @@ class NotExportedReason(StrEnum):
 
 @dataclass(frozen=True)
 class NotExported:
+    """A claim that is not exported for a reason other than a conflict."""
+
     claim: ClaimId
     kind: str
-    reason: NotExportedReason
+    reason: Literal[NotExportedReason.rejected, NotExportedReason.container_not_in_force]
+
+
+@dataclass(frozen=True)
+class Chosen:
+    """The single-value choice selected another claim for the field, at the step that decided between the two."""
+
+    selected: ClaimId
+    step: Step
+
+
+@dataclass(frozen=True)
+class Superseded:
+    """The latest claim in force, the selected one, gives the person another role or authority."""
+
+    selected: ClaimId
+
+
+@dataclass(frozen=True)
+class ParentCycle:
+    """The category declaration closes a parent cycle. No claim of the cycle is selected."""
+
+
+@dataclass(frozen=True)
+class OtherGlossary:
+    """The concept category places the term in a category of another glossary than `glossary`, that of the term."""
+
+    glossary: str
+
+
+type ConflictCause = Chosen | Superseded | ParentCycle | OtherGlossary
+
+
+@dataclass(frozen=True)
+class InConflict:
+    """A claim that is not exported because of a conflict, with what decided it."""
+
+    claim: ClaimId
+    kind: str
+    cause: ConflictCause
+    reason: Literal[NotExportedReason.conflict] = NotExportedReason.conflict
 
 
 @dataclass(frozen=True)
@@ -167,7 +207,7 @@ class AtlasExport:
     entities: tuple[Entity, ...]
     relationships: tuple[Relationship, ...]
     exported: tuple[ClaimId, ...]
-    not_exported: tuple[NotExported, ...]
+    not_exported: tuple[NotExported | InConflict, ...]
     info: ExportResult
     types: TypesDef
 
@@ -229,7 +269,6 @@ class Slot:
     """
 
     target: Target
-    applies: RankKind
     values: SlotValues
 
 
@@ -255,29 +294,19 @@ class Shape:
 
 
 @dataclass(frozen=True)
-class Scored:
-    """A claim that is not rejected, with its confidence."""
+class Candidate:
+    """A claim that is not rejected, with its support."""
 
     stored: StoredClaim
-    confidence: int
-    speakers: tuple[str, ...]
-    """The keys of the persons who speak in the lines of its passage."""
-    credence: int
-    """The authority step of its evidence: 0 authoritative, 1 informed, 2 unknown."""
+    support: Support
 
-    def order(self, kinds: Mapping[DocumentRevision, str], applies: RankKind) -> tuple[int, Rank, int, str, str]:
-        """
-        The highest confidence first, then the smallest rank number, then the highest speaker authority, then the
-        earliest time.
-        """
-        claim = self.stored.claim
-        return (
-            -self.confidence,
-            Rank.of(claim.evidence, kinds, applies),
-            self.credence,
-            claim.recorded.isoformat(),
-            claim.id,
-        )
+
+def field_order(candidate: Candidate) -> SourceOrder:
+    """The source order of the single-valued field that the statement of a candidate gives a value."""
+    field = single_valued_field(candidate.stored.claim.statement)
+    if field is None:
+        raise ValueError(f"the claim {candidate.stored.claim.id} gives no single-valued field a value")
+    return field.order
 
 
 def export_guid(*names: str) -> str:
@@ -518,30 +547,30 @@ def declaration_slot(statement: Declaration, node: Node, placement: Placement) -
     match statement:
         case SystemDeclaration(part_of=SystemRef() as part_of) if key_of(part_of) in placement.present:
             part = Link(CustomRelation.system_parts, placement.node(part_of), node)
-            return Slot(node, RankKind.structure, (("partOf", part),))
+            return Slot(node, (("partOf", part),))
         case NamespaceDeclaration(level=str() as level) if node.type_name is RdbmsEntity.database:
-            return Slot(node, RankKind.structure, (("level", Custom(level)),))
+            return Slot(node, (("level", Custom(level)),))
         case NamespaceDeclaration(level=str() as level):
-            return Slot(node, RankKind.structure, (("level", level),))
+            return Slot(node, (("level", level),))
         case FieldDeclaration(data_type=str() as data_type):
-            return Slot(node, RankKind.structure, (("data_type", data_type),))
+            return Slot(node, (("data_type", data_type),))
         case ConceptDeclaration(definition=definition):
-            return Slot(node, RankKind.meaning, (("longDescription", definition),))
+            return Slot(node, (("longDescription", definition),))
         case RuleDeclaration(description=description, expression=expression):
-            return Slot(node, RankKind.meaning, (("description", description), ("expression", expression)))
+            return Slot(node, (("description", description), ("expression", expression)))
         case GlossaryDeclaration(name=name):
-            return Slot(node, RankKind.meaning, (("name", name),))
+            return Slot(node, (("name", name),))
         case CategoryDeclaration(name=name, parent=parent):
             held_by = (
                 Link(StandardRelation.category_hierarchy, placement.node(parent), node)
                 if parent is not None and key_of(parent) in placement.present
                 else None
             )
-            return Slot(node, RankKind.meaning, (("name", name), ("parentCategory", held_by)))
+            return Slot(node, (("name", name), ("parentCategory", held_by)))
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
             return None
         case PersonDeclaration(name=name):
-            return Slot(node, RankKind.meaning, (("name", name),))
+            return Slot(node, (("name", name),))
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration() | ClassificationDeclaration():
             return None
         case _:
@@ -574,11 +603,7 @@ def derivation_shape(statement: Derivation, placement: Placement) -> Shape:
             Link(StandardRelation.process_outputs, doer, target),
             *done_by,
         ),
-        slot=Slot(
-            doer,
-            RankKind.structure,
-            (("transformation", statement.transformation.value), ("expression", statement.expression)),
-        ),
+        slot=Slot(doer, (("transformation", statement.transformation.value), ("expression", statement.expression))),
         supports=(doer,),
     )
 
@@ -687,7 +712,7 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
         keyed = set(statement.fields)
         columns = placement.fields.get(key_of(dataset), ())
         return Shape(
-            slot=Slot(held, RankKind.structure, (("primary_key", field_names(statement.fields)),)),
+            slot=Slot(held, (("primary_key", field_names(statement.fields)),)),
             supports=(held,),
             sets=tuple((placement.node(column), "isPrimaryKey", column in keyed) for column in columns),
         )
@@ -698,7 +723,7 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
             Link(CustomRelation.dataset_primary_key, held, key),
             *positioned_links(CustomRelation.primary_key_fields, key, statement.fields, placement),
         ),
-        slot=Slot(key, RankKind.structure, (("fields", field_names(statement.fields)),)),
+        slot=Slot(key, (("fields", field_names(statement.fields)),)),
         supports=(key,),
     )
 
@@ -749,7 +774,7 @@ def foreign_key_shape(statement: ForeignKey, placement: Placement) -> Shape:
     return Shape(
         nodes=(NodeSpec(key, custom=custom),),
         links=links,
-        slot=Slot(key, RankKind.structure, ((name_attribute, statement.name),)),
+        slot=Slot(key, ((name_attribute, statement.name),)),
         supports=(key,),
     )
 
@@ -776,7 +801,7 @@ def index_shape(statement: DatasetIndex, placement: Placement) -> Shape:
     return Shape(
         nodes=(NodeSpec(index, attributes=(("name", statement.name),)),),
         links=links,
-        slot=Slot(index, RankKind.structure, ((unique, statement.unique), ("fields", field_names(statement.fields)))),
+        slot=Slot(index, ((unique, statement.unique), ("fields", field_names(statement.fields)))),
         supports=(index,),
     )
 
@@ -818,7 +843,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
     match statement:
         case ClassificationDeclaration(ref=ref, name=name, description=description):
             definition = Definition(classification_type_name(ref))
-            return Shape(slot=Slot(definition, RankKind.meaning, (("name", name), ("description", description))))
+            return Shape(slot=Slot(definition, (("name", name), ("description", description))))
         case Declaration():
             spec = declaration_spec(statement.ref, placement)
             return Shape(
@@ -830,7 +855,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             return Shape(names=((placement.node(subject), name),), supports=(placement.node(subject),))
         case Description(subject=subject, text=text):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, RankKind.meaning, ((described_attribute(subject), text),)), supports=(node,))
+            return Shape(slot=Slot(node, ((described_attribute(subject), text),)), supports=(node,))
         case Derivation():
             return derivation_shape(statement, placement)
         case Access():
@@ -838,23 +863,23 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
         case Meaning(asset=asset, concept=concept, match=match, restriction=restriction):
             term, held = placement.node(concept), placement.node(asset)
             link = Link(StandardRelation.semantic_assignment, term, held)
-            slot = Slot(link, RankKind.meaning, (("description", match.value), ("expression", restriction)))
+            slot = Slot(link, (("description", match.value), ("expression", restriction)))
             return Shape(links=(link,), slot=slot, supports=(term, held))
         case ConceptRelation():
             return concept_relation_shape(statement, placement)
         case ConceptGlossary(concept=concept, glossary=glossary):
             term = placement.node(concept)
             anchor = Link(StandardRelation.term_anchor, placement.node(glossary), term)
-            return Shape(slot=Slot(term, RankKind.meaning, (("anchor", anchor),)), supports=(term,))
+            return Shape(slot=Slot(term, (("anchor", anchor),)), supports=(term,))
         case ConceptCategory(concept=concept, category=category):
             term, group = placement.node(concept), placement.node(category)
             return Shape(links=(Link(StandardRelation.term_categorization, group, term),), supports=(term, group))
         case Abbreviation(concept=concept, text=text):
             term = placement.node(concept)
-            return Shape(slot=Slot(term, RankKind.meaning, (("abbreviation", text),)), supports=(term,))
+            return Shape(slot=Slot(term, (("abbreviation", text),)), supports=(term,))
         case Usage(concept=concept, text=text):
             term = placement.node(concept)
-            return Shape(slot=Slot(term, RankKind.meaning, (("usage", text),)), supports=(term,))
+            return Shape(slot=Slot(term, (("usage", text),)), supports=(term,))
         case KindOfSystem(subject=system, system_kind=system_kind, product=product):
             node = placement.node(system)
             if node.type_name is RdbmsEntity.instance:
@@ -864,16 +889,16 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 )
             else:
                 values = (("kind", system_kind.value), ("product", product))
-            return Shape(slot=Slot(node, RankKind.structure, values), supports=(node,))
+            return Shape(slot=Slot(node, values), supports=(node,))
         case Owner(subject=subject, text=text):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, RankKind.structure, (("owner", text),)), supports=(node,))
+            return Shape(slot=Slot(node, (("owner", text),)), supports=(node,))
         case PersonRole(subject=subject, role=role):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, RankKind.meaning, (("role", role),)), supports=(node,))
+            return Shape(slot=Slot(node, (("role", role),)), supports=(node,))
         case Authority(subject=subject, authority=authority):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, RankKind.meaning, (("authority", authority.value),)), supports=(node,))
+            return Shape(slot=Slot(node, (("authority", authority.value),)), supports=(node,))
         case PrimaryKey():
             return primary_key_shape(statement, placement)
         case ForeignKey():
@@ -883,7 +908,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
         case ClassificationAssignment(classification=classification, target=target, propagate=propagate):
             node = placement.node(target)
             tag = Tag(node, classification_type_name(classification))
-            return Shape(slot=Slot(tag, RankKind.meaning, (("propagate", propagate),)), supports=(node,))
+            return Shape(slot=Slot(tag, (("propagate", propagate),)), supports=(node,))
         case Join(left=left, right=right, cardinality=cardinality):
             left_keys, right_keys = [key_of(ref) for ref in left], [key_of(ref) for ref in right]
             sides = f"{key_of(left[0].container)}={key_of(right[0].container)}"
@@ -892,7 +917,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 *positioned_links(CustomRelation.join_left, join, left, placement),
                 *positioned_links(CustomRelation.join_right, join, right, placement),
             )
-            slot = Slot(join, RankKind.structure, (("cardinality", cardinality.value),))
+            slot = Slot(join, (("cardinality", cardinality.value),))
             return Shape(nodes=(NodeSpec(join),), links=fields, slot=slot, supports=(join,))
         case RuleScope(rule=rule, scope=scope, status=status, having_field=having_field):
             having = "" if having_field is None else f"#{having_field}"
@@ -904,7 +929,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                     Link(CustomRelation.rule_scopes, placement.node(rule), scoped),
                     Link(CustomRelation.rule_scope_target, placement.node(scope), scoped),
                 ),
-                slot=Slot(scoped, RankKind.meaning, (("status", status.value),)),
+                slot=Slot(scoped, (("status", status.value),)),
                 supports=(scoped,),
             )
         case Formula(concept=concept, expression=expression, inputs=inputs):
@@ -950,31 +975,40 @@ def same_value(one: SlotValue, other: SlotValue) -> bool:
 
 @dataclass(frozen=True)
 class Resolved:
-    """The values that the export writes for one slot, and the claims whose values differ from them."""
+    """
+    The values that the export writes for one slot, and by claim id the cause of each claim whose values differ
+    from them.
+    """
 
     values: dict[str, SlotValue]
-    conflicted: tuple[ClaimId, ...]
+    conflicted: dict[ClaimId, Chosen]
 
 
-def resolve(candidates: Sequence[tuple[Scored, SlotValues]]) -> Resolved:
+def resolve(candidates: Sequence[tuple[Candidate, SlotValues]], order: SourceOrder) -> Resolved:
     """
-    The single-value choice for one slot, with the candidates best first. The first gives the values. A later
-    candidate that gives another value to a field is in conflict. A field that the values leave empty takes the
-    value of the first later candidate in agreement that gives one.
+    The single-value choice for one slot, with the candidates best first in the source order of the slot. The
+    first gives the values. A later candidate that gives another value to a field is in conflict with the candidate
+    that gave the value. A field that the values leave empty takes the value of the first later candidate in
+    agreement that gives one.
     """
     values: dict[str, SlotValue] = {}
-    conflicted: list[ClaimId] = []
-    for scored, slot_values in candidates:
+    given_by: dict[str, Candidate] = {}
+    conflicted: dict[ClaimId, Chosen] = {}
+    for candidate, slot_values in candidates:
         given = {name: value for name, value in slot_values if value is not None}
-        if any(name in values and not same_value(values[name], value) for name, value in given.items()):
-            conflicted.append(scored.stored.claim.id)
+        differing = [name for name, value in given.items() if name in values and not same_value(values[name], value)]
+        if differing:
+            selected = given_by[differing[0]]
+            step = Precedence.of(selected.support, order).deciding_step(Precedence.of(candidate.support, order))
+            conflicted[candidate.stored.claim.id] = Chosen(selected.stored.claim.id, step)
             continue
+        given_by = {**dict.fromkeys(given, candidate), **given_by}
         values = {**given, **values}
-    return Resolved(values=values, conflicted=tuple(conflicted))
+    return Resolved(values=values, conflicted=conflicted)
 
 
-def evidence_spec(scored: Scored) -> NodeSpec:
-    claim = scored.stored.claim
+def evidence_spec(candidate: Candidate) -> NodeSpec:
+    claim = candidate.stored.claim
     match claim.evidence:
         case Passage() as passage:
             cited: tuple[tuple[str, str], ...] = (
@@ -1014,8 +1048,8 @@ class Collected:
     """What the exported claims add up to, before it becomes entities and relationships."""
 
     specs: dict[Node, NodeSpec] = field(default_factory=dict)
-    declared_by: defaultdict[Node, list[Scored]] = field(default_factory=lambda: defaultdict(list))
-    links: defaultdict[Link, list[Scored]] = field(default_factory=lambda: defaultdict(list))
+    declared_by: defaultdict[Node, list[Candidate]] = field(default_factory=lambda: defaultdict(list))
+    links: defaultdict[Link, list[Candidate]] = field(default_factory=lambda: defaultdict(list))
     names: defaultdict[Node, set[str]] = field(default_factory=lambda: defaultdict(set))
     attributes: defaultdict[Node | Link, dict[str, AttributeValue]] = field(default_factory=lambda: defaultdict(dict))
     custom: defaultdict[Node, dict[str, str]] = field(default_factory=lambda: defaultdict(dict))
@@ -1024,38 +1058,37 @@ class Collected:
     speakers: defaultdict[Node, list[Node]] = field(default_factory=lambda: defaultdict(list))
     """The persons who speak in the passage of each evidence entity."""
 
-    def add_claim(self, scored: Scored, shape: Shape, kinds: Mapping[DocumentRevision, str]) -> None:
+    def add_claim(self, candidate: Candidate, shape: Shape) -> None:
         """The claim's own entities, relationships and names, and its evidence and source."""
         for spec in shape.nodes:
             self.specs.setdefault(spec.node, spec)
-            self.declared_by[spec.node].append(scored)
+            self.declared_by[spec.node].append(candidate)
         for link in shape.links:
-            self.links[link].append(scored)
+            self.links[link].append(candidate)
         for node, name in shape.names:
             self.names[node].add(name)
         for node, attribute, value in shape.sets:
             self.attributes[node][attribute] = value
-        claim = scored.stored.claim
-        evidence = evidence_spec(scored)
+        claim = candidate.stored.claim
+        evidence = evidence_spec(candidate)
         self.specs[evidence.node] = evidence
-        self.declared_by[evidence.node].append(scored)
+        self.declared_by[evidence.node].append(candidate)
         self.attributes[evidence.node].update(evidence_numbers(claim))
         for supported in shape.supports:
-            self.links[Link(support_relation(supported.type_name), supported, evidence.node)].append(scored)
-        match claim.evidence:
-            case Passage(document=document, revision=revision):
+            self.links[Link(support_relation(supported.type_name), supported, evidence.node)].append(candidate)
+        match candidate.support.evidence:
+            case CitedPassage(source=document, kind=kind, speakers=speakers):
                 source = Node(CustomEntity.source, f"source:{document}")
-                kind = kinds[DocumentRevision(document, revision)]
                 self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind))))
-                self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(scored)
-                for person in scored.speakers:
-                    self.speakers[evidence.node].append(Node(CustomEntity.person, person))
-            case Report():
+                self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(candidate)
+                for speaker in speakers:
+                    self.speakers[evidence.node].append(Node(CustomEntity.person, speaker.person))
+            case CitedReport():
                 pass
             case _:
-                assert_never(claim.evidence)
+                assert_never(candidate.support.evidence)
 
-    def add_resolved(self, target: Target, values: Mapping[str, SlotValue], scored: Sequence[Scored]) -> None:
+    def add_resolved(self, target: Target, values: Mapping[str, SlotValue], agreeing: Sequence[Candidate]) -> None:
         """
         The values of one slot: text and booleans as attributes, a custom value as a custom attribute, and a link
         as a relationship that the slot's claims support. A classification keeps its propagate flag, and a
@@ -1074,7 +1107,7 @@ class Collected:
                 for name, value in values.items():
                     match value:
                         case Link():
-                            self.links[value].extend(scored)
+                            self.links[value].extend(agreeing)
                         case str() | bool():
                             self.attributes[target][name] = value
                         case Custom(text=text):
@@ -1085,7 +1118,7 @@ class Collected:
                 for name, value in values.items():
                     match value:
                         case Link():
-                            self.links[value].extend(scored)
+                            self.links[value].extend(agreeing)
                         case str() | bool():
                             self.attributes[target][name] = value
                         case Custom():
@@ -1148,18 +1181,18 @@ def object_id(node: Node) -> ObjectId:
     )
 
 
-def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[DocumentRevision, str]) -> Entity:
+def entity_of(spec: NodeSpec, collected: Collected) -> Entity:
     """
-    An entity with the state and the confidence of its best declaration, by the single-value choice with the
-    rank for structure, its names and its custom values, in its custom attributes, and its classifications.
+    An entity with the state of its best declaration, by the single-value choice with the source order for
+    structure, its names and its custom values, in its custom attributes, and its classifications.
     """
     node = spec.node
     guid = export_guid(node.type_name, node.qualified_name)
     custom = dict(spec.custom) | collected.custom.get(node, {})
     declaring = collected.declared_by.get(node, [])
     if declaring:
-        best = min(declaring, key=lambda scored: scored.order(kinds, RankKind.structure))
-        custom |= {"state": best.stored.state.value, "confidence": str(best.confidence)}
+        best = min(declaring, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.structure).steps)
+        custom["state"] = best.stored.state.value
     names = collected.names.get(node, set())
     if names:
         custom["names"] = json.dumps(sorted(names), ensure_ascii=False)
@@ -1180,21 +1213,20 @@ def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[DocumentRevis
     )
 
 
-def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRevision, str]) -> Relationship:
+def relationship_of(link: Link, collected: Collected) -> Relationship:
     """
     A relationship. A glossary relation carries the status, the source and the quote of its best claim, by the
-    single-value choice with the rank for meaning; a term assignment carries its confidence and producer instead of
-    the quote. A side of a join and a field of a custom key or index carry the places of the field.
+    single-value choice with the source order for meaning; a term assignment carries its producer instead of the
+    quote. A side of a join and a field of a custom key or index carry the places of the field.
     """
     attributes: dict[str, AttributeValue] = dict(collected.attributes.get(link, {}))
     supporting = collected.links[link]
     match link.type_name:
         case StandardRelation.semantic_assignment:
-            best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            best = min(supporting, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
             attributes |= {
                 "status": term_relation_status(best.stored.state).value,
                 "source": citation(best.stored.claim),
-                "confidence": best.confidence,
                 "createdBy": producer_role(best.stored.claim),
             }
         case (
@@ -1208,14 +1240,14 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRev
             | StandardRelation.valid_value
             | CustomRelation.term_attribute
         ):
-            best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            best = min(supporting, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
             attributes |= {
                 "status": term_relation_status(best.stored.state).value,
                 "source": citation(best.stored.claim),
                 "description": evidence_text(best.stored.claim),
             }
         case StandardRelation.term_categorization:
-            best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            best = min(supporting, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
             attributes |= {
                 "status": term_relation_status(best.stored.state).value,
                 "description": evidence_text(best.stored.claim),
@@ -1291,17 +1323,17 @@ class Placed:
     the category declarations whose parent chain returns to their own category.
     """
 
-    shaped: tuple[tuple[Scored, Shape], ...]
-    unplaced: tuple[Scored, ...]
-    cyclic: tuple[Scored, ...]
+    shaped: tuple[tuple[Candidate, Shape], ...]
+    unplaced: tuple[Candidate, ...]
+    cyclic: tuple[Candidate, ...]
     declared: Mapping[str, NamedRef]
     placement: Placement
 
 
-def category_parents(scored: Iterable[Scored]) -> dict[str, frozenset[str]]:
+def category_parents(candidates: Iterable[Candidate]) -> dict[str, frozenset[str]]:
     """By category key, the parents that its declarations give."""
     parents: defaultdict[str, set[str]] = defaultdict(set)
-    for statement in (item.stored.claim.statement for item in scored):
+    for statement in (item.stored.claim.statement for item in candidates):
         if isinstance(statement, CategoryDeclaration) and statement.parent is not None:
             parents[key_of(statement.ref)].add(key_of(statement.parent))
     return {category: frozenset(held) for category, held in parents.items()}
@@ -1342,25 +1374,21 @@ def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]])
             assert_never(statement)
 
 
-def place(
-    scored: Sequence[Scored],
-    default_glossaries: Mapping[str, GlossaryRef],
-    kinds: Mapping[DocumentRevision, str],
-) -> Placed:
+def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, GlossaryRef]) -> Placed:
     """
     The default glossary of each project is in the export without a claim. A category declaration that closes a
     parent cycle declares nothing. The single-value choice among the kind claims of a system selects its kind, and
     the system is relational when the selected kind is relational database. The single-value choice among the
     claims of one foreign key selects its constraint name.
     """
-    parents = category_parents(scored)
-    cyclic = tuple(item for item in scored if closes_cycle(item.stored.claim.statement, parents))
+    parents = category_parents(candidates)
+    cyclic = tuple(item for item in candidates if closes_cycle(item.stored.claim.statement, parents))
     cyclic_ids = {item.stored.claim.id for item in cyclic}
-    kept = [item for item in scored if item.stored.claim.id not in cyclic_ids]
+    kept = [item for item in candidates if item.stored.claim.id not in cyclic_ids]
     declared: dict[str, NamedRef] = {key_of(glossary): glossary for glossary in default_glossaries.values()}
     classifications: set[str] = set()
-    system_kinds: defaultdict[str, list[tuple[Scored, SlotValues]]] = defaultdict(list)
-    foreign_keys: list[tuple[Scored, ForeignKey]] = []
+    system_kinds: defaultdict[str, list[tuple[Candidate, SlotValues]]] = defaultdict(list)
+    foreign_keys: list[tuple[Candidate, ForeignKey]] = []
     for item in kept:
         match item.stored.claim.statement:
             case ClassificationDeclaration(ref=ref):
@@ -1414,24 +1442,25 @@ def place(
                 pass
             case _:
                 assert_never(ref)
-    foreign_key_names: defaultdict[str, list[tuple[Scored, SlotValues]]] = defaultdict(list)
+    foreign_key_names: defaultdict[str, list[tuple[Candidate, SlotValues]]] = defaultdict(list)
     for item, foreign_key in foreign_keys:
         if all(key_of(ref) in present for ref in mentioned_by(foreign_key)):
             foreign_key_names[foreign_key_identity(foreign_key)].append((item, (("name", foreign_key.name),)))
 
-    def selected(candidates: Sequence[tuple[Scored, SlotValues]], name: str) -> SlotValue | None:
-        ordered = sorted(candidates, key=lambda candidate: candidate[0].order(kinds, RankKind.structure))
-        return resolve(ordered).values.get(name)
+    def selected(competing: Sequence[tuple[Candidate, SlotValues]], name: str) -> SlotValue | None:
+        order = field_order(competing[0][0])
+        ordered = sorted(competing, key=lambda entry: Precedence.of(entry[0].support, order).steps)
+        return resolve(ordered, order).values.get(name)
 
     placement = Placement(
         present=present,
         relational=frozenset(
             system
-            for system, candidates in system_kinds.items()
-            if system in present and selected(candidates, "kind") == SystemKind.relational_database.value
+            for system, competing in system_kinds.items()
+            if system in present and selected(competing, "kind") == SystemKind.relational_database.value
         ),
         named_foreign_keys=frozenset(
-            identity for identity, candidates in foreign_key_names.items() if selected(candidates, "name") is not None
+            identity for identity, competing in foreign_key_names.items() if selected(competing, "name") is not None
         ),
         fields={dataset: tuple(held) for dataset, held in fields.items()},
     )
@@ -1446,17 +1475,21 @@ def place(
 
 
 def resolve_slots(
-    shaped: Iterable[tuple[Scored, Shape]], kinds: Mapping[DocumentRevision, str]
-) -> dict[Target, list[tuple[Resolved, tuple[Scored, ...]]]]:
-    """Each slot of each target, resolved, with the claims that agree with its values."""
-    slots: defaultdict[tuple[Target, tuple[str, ...]], list[tuple[Scored, Slot]]] = defaultdict(list)
+    shaped: Iterable[tuple[Candidate, Shape]],
+) -> dict[Target, list[tuple[Resolved, tuple[Candidate, ...]]]]:
+    """
+    Each slot of each target, resolved in the source order of the field that the statements of its claims give a
+    value, with the claims that agree with its values.
+    """
+    slots: defaultdict[tuple[Target, tuple[str, ...]], list[tuple[Candidate, Slot]]] = defaultdict(list)
     for item, shape in shaped:
         if shape.slot is not None:
             slots[shape.slot.target, tuple(name for name, _ in shape.slot.values)].append((item, shape.slot))
-    resolved: defaultdict[Target, list[tuple[Resolved, tuple[Scored, ...]]]] = defaultdict(list)
-    for (target, _), candidates in slots.items():
-        ordered = sorted(candidates, key=lambda candidate: candidate[0].order(kinds, candidate[1].applies))
-        outcome = resolve([(item, slot.values) for item, slot in ordered])
+    resolved: defaultdict[Target, list[tuple[Resolved, tuple[Candidate, ...]]]] = defaultdict(list)
+    for (target, _), competing in slots.items():
+        order = field_order(competing[0][0])
+        ordered = sorted(competing, key=lambda entry: Precedence.of(entry[0].support, order).steps)
+        outcome = resolve([(item, slot.values) for item, slot in ordered], order)
         agreeing = tuple(item for item, _ in ordered if item.stored.claim.id not in outcome.conflicted)
         resolved[target].append((outcome, agreeing))
     return resolved
@@ -1466,12 +1499,12 @@ def resolve_slots(
 class TermClaims:
     """The claims of the export that the glossary of a term depends on."""
 
-    declarations: defaultdict[Node, list[Scored]] = field(default_factory=lambda: defaultdict(list))
-    categorizations: list[tuple[Scored, ConceptCategory]] = field(default_factory=list)
+    declarations: defaultdict[Node, list[Candidate]] = field(default_factory=lambda: defaultdict(list))
+    categorizations: list[tuple[Candidate, ConceptCategory]] = field(default_factory=list)
 
 
 def term_claims(
-    shaped: Iterable[tuple[Scored, Shape]], conflicted: AbstractSet[ClaimId], placement: Placement
+    shaped: Iterable[tuple[Candidate, Shape]], conflicted: AbstractSet[ClaimId], placement: Placement
 ) -> TermClaims:
     """The concept declarations that are not in conflict, and every concept category claim."""
     found = TermClaims()
@@ -1511,7 +1544,7 @@ def term_claims(
     return found
 
 
-def stated_anchor(outcomes: Iterable[tuple[Resolved, tuple[Scored, ...]]]) -> Link | None:
+def stated_anchor(outcomes: Iterable[tuple[Resolved, tuple[Candidate, ...]]]) -> Link | None:
     """The anchor that the glossary statements of a term resolve to, if any."""
     for outcome, _ in outcomes:
         match outcome.values.get("anchor"):
@@ -1527,10 +1560,9 @@ def stated_anchor(outcomes: Iterable[tuple[Resolved, tuple[Scored, ...]]]) -> Li
 
 
 def term_anchors(
-    declarations: Mapping[Node, Sequence[Scored]],
-    resolved: Mapping[Target, Sequence[tuple[Resolved, tuple[Scored, ...]]]],
+    declarations: Mapping[Node, Sequence[Candidate]],
+    resolved: Mapping[Target, Sequence[tuple[Resolved, tuple[Candidate, ...]]]],
     default_glossaries: Mapping[str, GlossaryRef],
-    kinds: Mapping[DocumentRevision, str],
     placement: Placement,
 ) -> dict[Node, Link]:
     """
@@ -1541,7 +1573,7 @@ def term_anchors(
     for node, declaring in sorted(declarations.items()):
         stated = stated_anchor(resolved.get(node, ()))
         if stated is None:
-            best = min(declaring, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            best = min(declaring, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
             glossary = placement.node(default_glossaries[best.stored.project])
             stated = Link(StandardRelation.term_anchor, glossary, node)
         anchors[node] = stated
@@ -1549,14 +1581,15 @@ def term_anchors(
 
 
 def misfiled_categorizations(
-    categorizations: Iterable[tuple[Scored, ConceptCategory]], anchors: Mapping[Node, Link], placement: Placement
-) -> frozenset[ClaimId]:
+    categorizations: Iterable[tuple[Candidate, ConceptCategory]], anchors: Mapping[Node, Link], placement: Placement
+) -> dict[ClaimId, OtherGlossary]:
     """The claims that put a term in a category of a glossary that is not the glossary of the term."""
-    return frozenset(
-        item.stored.claim.id
-        for item, categorization in categorizations
-        if anchors[placement.node(categorization.concept)].end1 != placement.node(categorization.category.container)
-    )
+    misfiled: dict[ClaimId, OtherGlossary] = {}
+    for item, categorization in categorizations:
+        glossary = anchors[placement.node(categorization.concept)].end1
+        if glossary != placement.node(categorization.category.container):
+            misfiled[item.stored.claim.id] = OtherGlossary(glossary.qualified_name)
+    return misfiled
 
 
 def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef], placement: Placement) -> dict[Node, NodeSpec]:
@@ -1568,20 +1601,25 @@ def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef], placem
     return specs
 
 
-def superseded_by_standing(scored: Iterable[Scored], standing: Mapping[str, Standing]) -> frozenset[ClaimId]:
+def superseded_by_standing(
+    candidates: Iterable[Candidate], standing: Mapping[str, Standing]
+) -> dict[ClaimId, Superseded]:
     """
     The role and authority claims that give a person another value than the standing of the person, which the
     latest claim in force gives. A person without a standing value keeps the single-value choice.
     """
 
-    def superseded(statement: AnyStatement) -> bool:
+    def standing_claim(statement: AnyStatement) -> ClaimId | None:
+        """The claim of the standing value that the statement differs from, if it differs."""
         match statement:
             case PersonRole(subject=subject, role=role):
                 person = standing.get(key_of(subject))
-                return person is not None and person.role is not None and person.role != role
+                stated = None if person is None else person.role
+                return None if stated is None or stated.value == role else stated.claim
             case Authority(subject=subject, authority=authority):
                 person = standing.get(key_of(subject))
-                return person is not None and person.authority is not None and person.authority != authority
+                level = None if person is None else person.authority
+                return None if level is None or level.value == authority else level.claim
             case (
                 Declaration()
                 | KindOfSystem()
@@ -1605,11 +1643,16 @@ def superseded_by_standing(scored: Iterable[Scored], standing: Mapping[str, Stan
                 | Formula()
                 | Gap()
             ):
-                return False
+                return None
             case _:
                 assert_never(statement)
 
-    return frozenset(item.stored.claim.id for item in scored if superseded(item.stored.claim.statement))
+    superseded: dict[ClaimId, Superseded] = {}
+    for item in candidates:
+        selected = standing_claim(item.stored.claim.statement)
+        if selected is not None:
+            superseded[item.stored.claim.id] = Superseded(selected)
+    return superseded
 
 
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
@@ -1617,35 +1660,37 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     kinds = {DocumentRevision(document.document, document.revision): document.kind for document in snapshot.documents}
     ordered = sorted(snapshot.claims, key=lambda stored: stored.claim.id)
     rejected = [stored for stored in ordered if stored.state is State.rejected]
-    confident = [
-        (stored, value)
-        for stored in ordered
-        if (value := confidence(author_of(stored.claim), stored.verdicts, stored.state)) is not None
-    ]
     standing = standings(stored.claim for stored in ordered if stored.state.in_force)
-    authorities = {person: found.authority for person, found in standing.items() if found.authority is not None}
-    scored = [
-        Scored(stored, value, speakers, credence(speakers, authorities))
-        for stored, value in confident
-        for speakers in (speakers_in(stored.claim.evidence, snapshot.turns),)
+    candidates = [
+        Candidate(stored, support_of(stored.claim, stored.state, stored.verdicts, kinds, snapshot.turns, standing))
+        for stored in ordered
+        if stored.state is not State.rejected
     ]
-    placed = place(scored, snapshot.default_glossaries, kinds)
+    placed = place(candidates, snapshot.default_glossaries)
     superseded = superseded_by_standing((item for item, _ in placed.shaped), standing)
-    resolved = resolve_slots(
-        ((item, shape) for item, shape in placed.shaped if item.stored.claim.id not in superseded), kinds
-    )
-    in_conflict = superseded | {
-        claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted
+    resolved = resolve_slots((item, shape) for item, shape in placed.shaped if item.stored.claim.id not in superseded)
+    in_conflict: dict[ClaimId, ConflictCause] = {
+        **superseded,
+        **{
+            claim: chosen
+            for outcomes in resolved.values()
+            for outcome, _ in outcomes
+            for claim, chosen in outcome.conflicted.items()
+        },
     }
     placement = placed.placement
-    terms = term_claims(placed.shaped, in_conflict, placement)
-    anchors = term_anchors(terms.declarations, resolved, snapshot.default_glossaries, kinds, placement)
-    conflicted = in_conflict | misfiled_categorizations(terms.categorizations, anchors, placement)
+    terms = term_claims(placed.shaped, in_conflict.keys(), placement)
+    anchors = term_anchors(terms.declarations, resolved, snapshot.default_glossaries, placement)
+    conflicted: dict[ClaimId, ConflictCause] = {
+        **in_conflict,
+        **misfiled_categorizations(terms.categorizations, anchors, placement),
+        **{item.stored.claim.id: ParentCycle() for item in placed.cyclic},
+    }
     exported = [(item, shape) for item, shape in placed.shaped if item.stored.claim.id not in conflicted]
 
     collected = Collected()
     for item, shape in exported:
-        collected.add_claim(item, shape, kinds)
+        collected.add_claim(item, shape)
     for target, outcomes in resolved.items():
         for outcome, agreeing in outcomes:
             collected.add_resolved(target, outcome.values, agreeing)
@@ -1668,21 +1713,22 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         collected.links.setdefault(anchor, [])
 
     nodes = sorted(collected.specs, key=lambda node: (creation_tier(node.type_name), node.qualified_name))
-    entities = tuple(entity_of(collected.specs[node], collected, kinds) for node in nodes)
-    relationships = tuple(relationship_of(link, collected, kinds) for link in sorted(collected.links))
-    not_exported = sorted(
-        [
-            *((stored.claim, NotExportedReason.rejected) for stored in rejected),
-            *((item.stored.claim, NotExportedReason.container_not_in_force) for item in placed.unplaced),
-            *((item.stored.claim, NotExportedReason.conflict) for item in placed.cyclic),
-            *(
-                (item.stored.claim, NotExportedReason.conflict)
-                for item, _ in placed.shaped
-                if item.stored.claim.id in conflicted
-            ),
-        ],
-        key=lambda entry: entry[0].id,
-    )
+    entities = tuple(entity_of(collected.specs[node], collected) for node in nodes)
+    relationships = tuple(relationship_of(link, collected) for link in sorted(collected.links))
+    not_exported: list[NotExported | InConflict] = [
+        *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.rejected) for stored in rejected),
+        *(
+            NotExported(
+                item.stored.claim.id, item.stored.claim.statement.kind, NotExportedReason.container_not_in_force
+            )
+            for item in placed.unplaced
+        ),
+        *(
+            InConflict(item.stored.claim.id, item.stored.claim.statement.kind, conflicted[item.stored.claim.id])
+            for item in (*placed.cyclic, *(item for item, _ in placed.shaped))
+            if item.stored.claim.id in conflicted
+        ),
+    ]
     moment = 0 if snapshot.latest is None else int(snapshot.latest.timestamp() * 1000)
     counts: defaultdict[str, int] = defaultdict(int)
     for entity in entities:
@@ -1691,7 +1737,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         entities=entities,
         relationships=relationships,
         exported=tuple(sorted(item.stored.claim.id for item, _ in exported)),
-        not_exported=tuple(NotExported(claim.id, claim.statement.kind, reason) for claim, reason in not_exported),
+        not_exported=tuple(sorted(not_exported, key=lambda entry: entry.claim)),
         info=ExportResult(
             request=ExportRequest(options={"atlasRelease": release.version, "exporter": "data-atlas"}),
             user_name="data-atlas",

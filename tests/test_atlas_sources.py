@@ -8,12 +8,13 @@ from sqlalchemy import func, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.apache.gaps import UnreadPart, gap_report
-from agent_skills_mcp.atlas.apache.mapping import NotExportedReason
+from agent_skills_mcp.atlas.apache.mapping import Chosen
 from agent_skills_mcp.atlas.claims import Claim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
+from agent_skills_mcp.atlas.precedence import Step
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.service import AtlasService, MissingRowsFile, SourcesAdded, TrackedRead
-from agent_skills_mcp.atlas.sources import SourceKind, Standing, StoredTurn, standings
+from agent_skills_mcp.atlas.sources import SourceKind, Standing, Stated, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 from agent_skills_mcp.atlas.transcripts import Turn, parse_transcript
 from agent_skills_mcp.atlas.units import Reader, ReaderName, ReaderVersion
@@ -24,13 +25,13 @@ from tests.atlas_payloads import Payload, dataset
 from tests.conftest import ToolCaller
 from tests.test_atlas_build_tools import finding
 from tests.test_atlas_export import (
+    causes,
     documents_of,
     entity,
     exported,
     from_user,
     held,
     read_in,
-    reasons,
     said_by_user,
     shop,
 )
@@ -257,7 +258,8 @@ def test_the_latest_role_and_authority_in_force_of_each_person_are_its_standing(
     """
     Arrange: claims of the user that give Ann a role and an authority, then another role and authority.
     Act: take the standing of each person.
-    Assert: Ann has the later role and authority, whatever the order of the claims.
+    Assert: Ann has the later role and authority, each with the claim that states it, whatever the order of the
+    claims.
     """
     claims = [
         said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Analyst"}, 1),
@@ -266,7 +268,11 @@ def test_the_latest_role_and_authority_in_force_of_each_person_are_its_standing(
         said_by_user({"kind": "authority", "subject": "person:ann", "authority": "informed"}, 2),
     ]
 
-    assert standings(reversed(claims)) == {"person:ann": Standing("Data engineer", AuthorityLevel.informed)}
+    assert standings(reversed(claims)) == {
+        "person:ann": Standing(
+            None, Stated("Data engineer", claims[2].id), Stated(AuthorityLevel.informed, claims[3].id)
+        )
+    }
 
 
 def test_a_registered_transcript_keeps_its_labels_maps_two_labels_to_one_person_and_cites_its_speaker(
@@ -358,13 +364,14 @@ def spoken_by(person: str, minutes: int) -> Claim:
     return read_in(payload, f"transcript:sync/{person}.txt", minutes=minutes)
 
 
-def test_the_authoritative_speaker_gives_the_single_value_at_equal_confidence_and_rank() -> None:
+def test_the_authoritative_speaker_gives_the_single_value_when_the_earlier_steps_are_equal() -> None:
     """
-    Arrange: two descriptions of one dataset at equal confidence, each in a transcript passage, the earlier spoken
+    Arrange: two descriptions of one dataset by agents, each in a transcript passage, the earlier spoken
     by an informed person and the later by an authoritative one; both persons declared by the user.
     Act: export.
-    Assert: the authoritative speaker's description is the value, the other claim is listed as a conflict, and the
-    evidence of the value is linked to its speaker, who is a person entity with the authority.
+    Assert: the authoritative speaker's description is the value, the other claim is listed as a conflict decided by
+    the authority step, and the evidence of the value is linked to its speaker, who is a person entity with the
+    authority.
     """
     people = [
         from_user({"kind": "person", "ref": "person:ann", "name": "Ann"}),
@@ -383,7 +390,7 @@ def test_the_authoritative_speaker_gives_the_single_value_at_equal_confidence_an
     export = exported(*claims, documents=documents, turns=turns)
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == "ann"
-    assert reasons(export) == {by_bob.id: NotExportedReason.conflict}
+    assert causes(export) == {by_bob.id: Chosen(by_ann.id, Step.authority)}
     assert entity(export, "person:ann").type_name == "dataatlas_person"
     assert entity(export, "person:ann").attributes["authority"] == "authoritative"
     assert entity(export, "person:ann").attributes["name"] == "Ann"
@@ -531,10 +538,10 @@ def test_the_gap_report_part_names_each_unread_part_with_its_reason() -> None:
     ]
 
 
-def test_an_unknown_kind_is_exported_as_given_and_ranks_after_code(data_dir: Path) -> None:
+def test_an_unknown_kind_is_exported_as_given_and_comes_after_code(data_dir: Path) -> None:
     """
-    Arrange: two descriptions of one dataset by agents at the same confidence, the earlier in a document of the
-    kind wiki, the later in a code file.
+    Arrange: two descriptions of one dataset by agents, the earlier in a document of the kind wiki, the later in a
+    code file.
     Act: export.
     Assert: the source of the wiki document has the kind wiki, and the description from code wins.
     """

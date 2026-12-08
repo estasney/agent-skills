@@ -380,8 +380,8 @@ def test_rename_stated_under_two_process_keys_is_one_line_with_one_revision(call
 
     (rename,) = lines_with(text, "<- field:dw/sales/customers/region (identity)")
     assert [claim.split(", ", 1)[1] for claim in claims_of(rename)] == [
-        f"by process:system:bi/jobs/build_mart, bi:jobs/build_mart.sql@{revision()}#L4-L4",
-        "by process:system:bi/build_mart, bi:jobs/build_mart.sql#L4-L4",
+        f'by process:system:bi/jobs/build_mart, bi:jobs/build_mart.sql@{revision()}#L4-L4 (code) "region as region_code"',
+        'by process:system:bi/build_mart, bi:jobs/build_mart.sql#L4-L4 (code) "region as region_code"',
     ]
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}") == 1
 
@@ -401,7 +401,7 @@ def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
     (claim,) = claims_of(computed)
     assert claim.split(" ", 1)[1] == (
         "unverified by agent reader, by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)], "
-        "dw:jobs/load_customers.sql#L12-L12"
+        'dw:jobs/load_customers.sql#L12-L12 (code) "substr(postal_code, 1, 2) as region"'
     )
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
     assert "erp" not in text
@@ -411,13 +411,17 @@ def test_process_that_populates_a_table_is_among_the_claims_about_it(call_tool: 
     """
     Arrange: a job that writes a table, with a verdict that upholds the claim.
     Act: ask about the table.
-    Assert: one line names the job as writer, with the upheld state and the cited line.
+    Assert: one line names the job as writer, with the upheld state, the cited line with the kind of its source and
+    its quote, and the verdict that upheld it.
     """
     text = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     (writes,) = lines_with(text, "writes dataset:dw/sales/customers")
     assert writes.startswith("process:system:dw/jobs/load_customers writes dataset:dw/sales/customers | ")
-    assert claims_of(writes) == [f"{load_writes_customers().id} upheld, dw:jobs/load_customers.sql#L1-L1"]
+    assert claims_of(writes) == [
+        f'{load_writes_customers().id} upheld, dw:jobs/load_customers.sql#L1-L1 (code) "insert into sales.customers", '
+        "upheld by agent verifier (stated)"
+    ]
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
 
 
@@ -452,8 +456,14 @@ def test_columns_with_one_meaning_under_different_names_are_found_by_the_concept
         (line.split(" | ", 1)[0], [claim.split(", ", 1)[1] for claim in claims_of(line)])
         for line in lines_with(text, " stores concept:customer")
     ] == [
-        ("field:crm/public/customer/id stores concept:customer (exact)", ["reported by the data team"]),
-        ("field:erp/main/clients/client_no stores concept:customer (exact)", ["reported by the data team"]),
+        (
+            "field:crm/public/customer/id stores concept:customer (exact)",
+            ['reported by the data team: "stated in a meeting"'],
+        ),
+        (
+            "field:erp/main/clients/client_no stores concept:customer (exact)",
+            ['reported by the data team: "stated in a meeting"'],
+        ),
     ]
 
 
@@ -493,7 +503,9 @@ def test_soft_delete_rule_reaches_downstream_tables(
     lines = text.splitlines()
     assert lines[0] == f"rule:exclude-deleted-records {status}"
     assert lines[1].split(" | ")[0].endswith("[deleted_at is null]")
-    assert [claim.split(", ", 1)[1] for claim in claims_of(lines[1])] == ["reported by the data team"]
+    assert [claim.split(", ", 1)[1] for claim in claims_of(lines[1])] == [
+        'reported by the data team: "stated in a meeting"'
+    ]
     assert len(lines) == 3
     assert lines[2].startswith(f"  decided by rule:exclude-deleted-records {decided_by} | c-")
 
@@ -528,7 +540,7 @@ def test_trace_that_ends_at_a_process_with_a_gap_shows_the_gap(call_tool: ToolCa
     assert gap.startswith(
         "gap: process:system:dw/jobs/score_customers has no known derivation (decided_at_run_time) | "
     )
-    assert gap.endswith(f"dw:jobs/score_customers.py@{revision()}#L18-L18")
+    assert gap.endswith(f'dw:jobs/score_customers.py@{revision()}#L18-L18 (code) "query = build_query(config)"')
 
 
 def test_about_a_process_shows_its_gap(call_tool: ToolCaller, atlas: Path) -> None:
@@ -858,8 +870,8 @@ def test_document_cited_at_two_revisions_keeps_the_revision_on_each_citation(
     text = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     assert [line.rsplit(", ", 1)[1] for line in lines_with(text, "customers.")] == [
-        "dw:README.md@0000000000000001#L1-L1",
-        "dw:README.md@0000000000000002#L1-L1",
+        'dw:README.md@0000000000000001#L1-L1 (code) "All customers."',
+        'dw:README.md@0000000000000002#L1-L1 (code) "Active customers."',
     ]
 
 
@@ -962,7 +974,9 @@ def test_state_that_a_person_decided_names_the_person(call_tool: ToolCaller, atl
     assert "by person" not in rejected
     (writes,) = lines_with(upheld, "writes dataset:dw/sales/customers")
     assert claims_of(writes) == [
-        f"{load_writes_customers().id} upheld by person jane-doe, dw:jobs/load_customers.sql#L1-L1"
+        f"{load_writes_customers().id} upheld by person jane-doe, "
+        'dw:jobs/load_customers.sql#L1-L1 (code) "insert into sales.customers", upheld by agent verifier (stated), '
+        "rejected by person jane-doe (not_stated), upheld by person jane-doe (stated)"
     ]
 
 
@@ -1078,7 +1092,7 @@ def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCa
     ]
 
     assert [lines_with(text, expected) for text in answers] == [
-        [f"{expected} | {joined.id} unverified by script test, reported by the data team"]
+        [f'{expected} | {joined.id} unverified by script test, reported by the data team: "stated in a meeting"']
     ] * 2
 
 

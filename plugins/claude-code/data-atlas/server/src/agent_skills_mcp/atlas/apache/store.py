@@ -14,7 +14,19 @@ from sqlalchemy import Connection, Select, func, select, union_all
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.apache.archive import archive_bytes
 from agent_skills_mcp.atlas.apache.gaps import GapReport, UnreadPart, gap_report
-from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim, StoreSnapshot, build_export
+from agent_skills_mcp.atlas.apache.mapping import (
+    AtlasExport,
+    Chosen,
+    ConflictCause,
+    InConflict,
+    NotExported,
+    OtherGlossary,
+    ParentCycle,
+    StoredClaim,
+    StoreSnapshot,
+    Superseded,
+    build_export,
+)
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure, validate
 from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
@@ -125,15 +137,40 @@ def export_store(connection: Connection, release: AtlasRelease, limits: CustomAt
     )
 
 
+def cause_fields(cause: ConflictCause) -> dict[str, str]:
+    """
+    What decided a conflict: the selected claim and the step of the single-value choice, the selected claim of the
+    standing of a person, a parent cycle, or the glossary of the term.
+    """
+    match cause:
+        case Chosen(selected=selected, step=step):
+            return {"cause": "single-value choice", "selected": selected, "step": step.value}
+        case Superseded(selected=selected):
+            return {"cause": "standing", "selected": selected}
+        case ParentCycle():
+            return {"cause": "parent cycle"}
+        case OtherGlossary(glossary=glossary):
+            return {"cause": "other glossary", "glossary": glossary}
+        case _:
+            assert_never(cause)
+
+
+def not_exported_line(entry: NotExported | InConflict) -> str:
+    """One JSON line: the claim, its statement kind and the reason, and for a conflict what decided it."""
+    fields = {"claim": entry.claim, "kind": entry.kind, "reason": entry.reason.value}
+    match entry:
+        case NotExported():
+            pass
+        case InConflict(cause=cause):
+            fields |= cause_fields(cause)
+        case _:
+            assert_never(entry)
+    return json.dumps(fields, sort_keys=True) + "\n"
+
+
 def write_archive(exported: Exported, path: Path) -> Path:
     """Write the archive at `path`, and the statements not exported beside it as JSON Lines. Returns that file."""
     path.write_bytes(archive_bytes(exported.export, exported.registry))
     listed = path.with_name(f"{path.name}.not-exported.jsonl")
-    listed.write_text(
-        "".join(
-            json.dumps({"claim": entry.claim, "kind": entry.kind, "reason": entry.reason}, sort_keys=True) + "\n"
-            for entry in exported.export.not_exported
-        ),
-        encoding="utf-8",
-    )
+    listed.write_text("".join(not_exported_line(entry) for entry in exported.export.not_exported), encoding="utf-8")
     return listed

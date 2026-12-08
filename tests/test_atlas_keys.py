@@ -829,8 +829,8 @@ def test_a_stale_relational_kind_loses_to_another_kind_and_the_system_keeps_the_
     """
     Arrange: the relational shop with its kind claim stale, and a later claim that says crm is a file store.
     Act: export.
-    Assert: the stale claim competes with confidence 0, so the file store is selected and the stale claim is in
-    conflict. crm, its datasets and its namespaces keep the custom types, and its primary key is a custom entity.
+    Assert: the stale claim comes after a claim in force by the state step, so the file store is selected and the
+    stale claim is in conflict. crm, its datasets and its namespaces keep the custom types, and its primary key is a custom entity.
     """
     stale_kind = from_script(kind_of("crm", "relational_database"))
     other = from_script(kind_of("crm", "file_store"), minutes=1)
