@@ -1,14 +1,41 @@
-"""The kind of a source and its rank."""
+"""The kind of a source, the orders of source kinds, and the standing of a person."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Self, assert_never
 
+from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.refs import key_of
-from agent_skills_mcp.atlas.statements import Authority, AuthorityLevel, PersonRole
+from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
+    Access,
+    Authority,
+    AuthorityLevel,
+    ClassificationAssignment,
+    ConceptCategory,
+    ConceptGlossary,
+    ConceptRelation,
+    DatasetIndex,
+    Declaration,
+    Derivation,
+    Description,
+    ForeignKey,
+    Formula,
+    Gap,
+    KindOfSystem,
+    Meaning,
+    Name,
+    Owner,
+    PersonDeclaration,
+    PersonRole,
+    PrimaryKey,
+    Relationship,
+    RuleScope,
+    Usage,
+)
 
 
 class SourceKind(StrEnum):
@@ -29,11 +56,28 @@ class SourceKind(StrEnum):
     rendering = "rendering"
 
 
-class RankKind(StrEnum):
-    """Which rank of a source applies to a field: for structure or for meaning."""
+class SourceOrder(StrEnum):
+    """
+    The order of source kinds that applies to a single-valued field: for structure or for meaning. Each order is a
+    rule of precedence, not a measure of how likely a source is correct.
+    """
 
     structure = "structure"
     meaning = "meaning"
+
+    @property
+    def kinds(self) -> tuple[SourceKind, ...]:
+        """
+        For structure: catalog, code, document, transcript, because a catalog records what exists. For meaning:
+        document, transcript, catalog, code, because a document records what people mean.
+        """
+        match self:
+            case SourceOrder.structure:
+                return (SourceKind.catalog, SourceKind.code, SourceKind.document, SourceKind.transcript)
+            case SourceOrder.meaning:
+                return (SourceKind.document, SourceKind.transcript, SourceKind.catalog, SourceKind.code)
+            case _:
+                assert_never(self)
 
 
 @dataclass(frozen=True, order=True)
@@ -88,104 +132,93 @@ def speakers_in(evidence: Passage | Report, turns: Sequence[StoredTurn]) -> tupl
 
 
 @dataclass(frozen=True)
-class Standing:
-    """The role and the authority of a person, each from the latest claim in force that states it, if one does."""
+class Stated[T]:
+    """A value of a person and the claim that states it."""
 
-    role: str | None
-    authority: AuthorityLevel | None
+    value: T
+    claim: ClaimId
+
+
+@dataclass(frozen=True)
+class Standing:
+    """
+    The name, the role and the authority of a person, each from the latest claim in force that states it, if one
+    does.
+    """
+
+    name: Stated[str] | None
+    role: Stated[str] | None
+    authority: Stated[AuthorityLevel] | None
 
 
 def standings(claims: Iterable[Claim]) -> dict[str, Standing]:
     """
-    By person key, the role and the authority of each person that the claims give one: of the latest claim that
-    states it, by recorded time, then by claim id. `claims` are the claims in force.
+    By person key, the name, the role and the authority of each person that the claims give one: of the latest
+    claim that states it, by recorded time, then by claim id. `claims` are the claims in force.
     """
-    ordered = sorted(claims, key=lambda claim: (claim.recorded, claim.id))
-    roles = {
-        key_of(claim.statement.subject): claim.statement.role
-        for claim in ordered
-        if isinstance(claim.statement, PersonRole)
-    }
-    authorities = {
-        key_of(claim.statement.subject): claim.statement.authority
-        for claim in ordered
-        if isinstance(claim.statement, Authority)
-    }
-    return {person: Standing(roles.get(person), authorities.get(person)) for person in sorted(roles | authorities)}
-
-
-def credence(speakers: Sequence[str], authorities: Mapping[str, AuthorityLevel]) -> int:
-    """
-    The authority step of the single-value choice, smaller first: authoritative 0, informed 1, unknown 2. A passage
-    with several speakers takes the lowest authority among them; evidence without a speaker counts as unknown.
-    """
-
-    def step(level: AuthorityLevel) -> int:
-        match level:
-            case AuthorityLevel.authoritative:
-                return 0
-            case AuthorityLevel.informed:
-                return 1
-            case AuthorityLevel.unknown:
-                return 2
+    names: dict[str, Stated[str]] = {}
+    roles: dict[str, Stated[str]] = {}
+    authorities: dict[str, Stated[AuthorityLevel]] = {}
+    for claim in sorted(claims, key=lambda claim: (claim.recorded, claim.id)):
+        match claim.statement:
+            case PersonDeclaration(ref=person, name=name):
+                names[key_of(person)] = Stated(name, claim.id)
+            case PersonRole(subject=person, role=role):
+                roles[key_of(person)] = Stated(role, claim.id)
+            case Authority(subject=person, authority=authority):
+                authorities[key_of(person)] = Stated(authority, claim.id)
+            case (
+                Declaration()
+                | Name()
+                | Description()
+                | Derivation()
+                | Access()
+                | Meaning()
+                | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
+                | Relationship()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                pass
             case _:
-                assert_never(level)
+                assert_never(claim.statement)
+    return {
+        person: Standing(names.get(person), roles.get(person), authorities.get(person))
+        for person in sorted(names | roles | authorities)
+    }
 
-    if not speakers:
-        return step(AuthorityLevel.unknown)
-    return max(step(authorities.get(person, AuthorityLevel.unknown)) for person in speakers)
 
-
-@dataclass(frozen=True)
-class Rank:
+@dataclass(frozen=True, order=True)
+class SourcePlace:
     """
-    The rank of a source for one field. A smaller number ranks first. A report has rank 0. A kind without a rank
-    has no number and the lowest rank.
+    Where the evidence of a claim stands in a source order, earlier first: a report, then the kinds that the order
+    names in its order, then each kind that it does not name. Kinds that the order does not name are equal.
     """
 
-    number: int | None
+    after_report: bool
+    unnamed: bool
+    position: int | None
+    """The place of a named kind in the order. None for a report and for a kind that the order does not name."""
 
     @classmethod
-    def of(cls, evidence: Passage | Report, kinds: Mapping[DocumentRevision, str], applies: RankKind) -> Self:
-        match evidence:
-            case Report():
-                return cls(number=0)
-            case Passage(document=document, revision=revision):
-                return cls(number=ranked(kinds[DocumentRevision(document, revision)], applies))
-            case _:
-                assert_never(evidence)
-
-    def __lt__(self, other: Self) -> bool:
-        if self.number is None:
-            return False
-        if other.number is None:
-            return True
-        return self.number < other.number
-
-
-def ranked(kind: str, applies: RankKind) -> int | None:
-    """The rank of a source kind for structure or for meaning, as the table of model.md gives it. None: no rank."""
-    match kind:
-        case SourceKind.catalog:
-            structure, meaning = 1, 3
-        case SourceKind.code:
-            structure, meaning = 2, 4
-        case SourceKind.document:
-            structure, meaning = 3, 1
-        case SourceKind.transcript:
-            structure, meaning = 4, 2
-        case SourceKind.rendering:
-            return None
-        case _:
-            # A kind from the open list that the code does not know.
-            return None
-    match applies:
-        case RankKind.structure:
-            return structure
-        case RankKind.meaning:
-            return meaning
-        case _:
-            assert_never(applies)
+    def of(cls, kind: str | None, order: SourceOrder) -> Self:
+        """The place of a source kind in the order. A report has no kind."""
+        if kind is None:
+            return cls(after_report=False, unnamed=False, position=None)
+        if kind in order.kinds:
+            return cls(after_report=True, unnamed=False, position=order.kinds.index(SourceKind(kind)))
+        return cls(after_report=True, unnamed=True, position=None)
 
 
 def kind_of_repo_file(document: str) -> SourceKind:

@@ -5,8 +5,7 @@ from typing import Annotated
 from pydantic import AwareDatetime, Field
 
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
-from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script
-from agent_skills_mcp.atlas.confidence import Author, author_of
+from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script, stated_by_a_person
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
@@ -87,7 +86,7 @@ def accept_declarations(
     not_the_user = [
         position
         for position, claim in enumerate(claims)
-        if isinstance(claim.statement, Authority) and author_of(claim) is not Author.person
+        if isinstance(claim.statement, Authority) and not stated_by_a_person(claim)
     ]
     if missing or misplaced or not_the_user:
         return Refused(

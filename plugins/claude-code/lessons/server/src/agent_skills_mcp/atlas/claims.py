@@ -49,6 +49,9 @@ class State(StrEnum):
     in_force_values = nonmember(frozenset({unverified, upheld, contested}))
     """State values in force, for SQL."""
 
+    precedence = nonmember((upheld, unverified, contested, stale))
+    """The order of the single-value choice. A rejected claim does not compete."""
+
     @property
     def in_force(self) -> bool:
         return self in State.in_force_values
@@ -176,6 +179,27 @@ class Found:
 
     claim: Claim
     state: State
+
+
+def stated_by_a_person(claim: Claim) -> bool:
+    """
+    A person states a claim as its producer, or through a report whose origin is `user`: the skill records the
+    words of the user that way, with the orchestrating agent or the tracking script as producer.
+    """
+    match claim.evidence:
+        case Report(origin="user"):
+            return True
+        case Report() | Passage():
+            pass
+        case _:
+            assert_never(claim.evidence)
+    match claim.producer:
+        case Person():
+            return True
+        case Script() | Agent():
+            return False
+        case _:
+            assert_never(claim.producer)
 
 
 def compute_claim_id(statement: AnyStatement, evidence: Evidence) -> ClaimId:

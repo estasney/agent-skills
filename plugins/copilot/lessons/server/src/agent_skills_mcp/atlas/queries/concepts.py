@@ -7,19 +7,20 @@ from agent_skills_mcp.atlas.claims import State
 from agent_skills_mcp.atlas.statements import Missing
 
 
-def build_field_data_types_select(keys: Sequence[str]) -> Select[str, str | None]:
+def build_field_declarations_select(keys: Sequence[str]) -> Select[str, str, str | None]:
+    """The declarations of the fields that are not rejected, with their records and states."""
     return (
-        select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
+        select(orm.Thing.key, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Thing)
         .join(orm.Mention, orm.Mention.key == orm.Thing.key)
         .join(
             orm.Claim,
             (orm.Claim.id == orm.Mention.claim)
             & (orm.Claim.kind == orm.Thing.kind)
-            & orm.Claim.state.in_(State.in_force_values),
+            & (orm.Claim.state != State.rejected.value),
         )
         .where(orm.Thing.key.in_(keys), orm.Thing.kind == "field")
-        .order_by(orm.Thing.key, orm.Claim.recorded, orm.Claim.id)
+        .order_by(orm.Thing.key, orm.Claim.id)
     )
 
 

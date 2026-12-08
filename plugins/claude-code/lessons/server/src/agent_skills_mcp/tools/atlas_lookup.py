@@ -13,7 +13,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
-from agent_skills_mcp.atlas.claims import Claim, Found, Passage, Report, State
+from agent_skills_mcp.atlas.base import ClaimId
+from agent_skills_mcp.atlas.claims import Found, Passage, Rejected, Report, State, Upheld
 from agent_skills_mcp.atlas.concept_matches import ConceptMatches, Proposal, find_concept_matches
 from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
@@ -21,7 +22,6 @@ from agent_skills_mcp.atlas.index import (
     claims_about,
     contents_of,
     count_assets,
-    deciding_people,
     downstream_of,
     index_tables,
     joins_and_keys_of_fields,
@@ -30,11 +30,12 @@ from agent_skills_mcp.atlas.index import (
     read_home_glossaries,
     read_joins_between,
     read_meaning_gaps,
+    read_supports,
     rules_in_force,
-    speaker_lines,
     things_inside,
     upstream_of,
 )
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
@@ -96,6 +97,7 @@ from agent_skills_mcp.atlas.statements import (
     Usage,
     declared_by,
 )
+from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Speaker, Support
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
@@ -203,13 +205,68 @@ def bounded(lines: Sequence[Line], limit: int, narrow: str) -> list[Line]:
     return [*lines[:limit], Line(text=f"({len(lines) - limit} more lines cut. {narrow})", stated=())]
 
 
-def rendered(lines: Sequence[Line], decided_by: Mapping[str, str], spoken: Mapping[str, str]) -> str:
+def in_choice_order(
+    stated: Sequence[Stated], field: SingleValuedField, supports: Mapping[ClaimId, Support]
+) -> list[Stated]:
+    """The claims of one single-valued field in the order of the field, as the export orders them."""
+    claims = list(dict.fromkeys(item.found.claim.id for item in stated))
+    places = {
+        support.claim.id: place
+        for place, support in enumerate(in_field_order((supports[claim] for claim in claims), field))
+    }
+    return sorted(stated, key=lambda item: places[item.found.claim.id])
+
+
+def by_precedence(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> list[Line]:
     """
-    Each fact, then its claims as `id state, detail, citation`, separated by semicolons. A state that a person's
-    verdict decided is followed by `by person` and the person's name, from `decided_by` by claim id. An unverified
-    state is followed by its producer, so that a claim of a verifier stands apart from one of an extractor. The first
+    The lines of the values of one single-valued field, and the claims of each, in the order of the rule that
+    selects one value: the selected value first. Each such line takes a place that one of them held.
+    """
+    places: defaultdict[SingleValuedField, list[int]] = defaultdict(list)
+    for place, line in enumerate(lines):
+        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        if field is not None:
+            places[field].append(place)
+    ordered = list(lines)
+    for field, held in places.items():
+        values = [
+            replace(lines[place], stated=tuple(in_choice_order(lines[place].stated, field, supports))) for place in held
+        ]
+        leading = in_choice_order([line.stated[0] for line in values], field, supports)
+        values.sort(key=lambda line: leading.index(line.stated[0]))
+        for place, line in zip(held, values, strict=True):
+            ordered[place] = line
+    return ordered
+
+
+def bounded_in_order(lines: Sequence[Line], supports: Mapping[ClaimId, Support], limit: int, narrow: str) -> list[Line]:
+    """
+    The lines in the order of the rule of each single-valued field, then cut at `limit`. The line of the selected
+    value of each single-valued field is never cut.
+    """
+    ordered = by_precedence(lines, supports)
+    seen: set[SingleValuedField] = set()
+    selected: set[int] = set()
+    for place, line in enumerate(ordered):
+        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        if field is not None and field not in seen:
+            seen.add(field)
+            selected.add(place)
+    kept = [line for place, line in enumerate(ordered) if place < limit or place in selected]
+    if len(kept) == len(ordered):
+        return kept
+    return [*kept, Line(text=f"({len(ordered) - len(kept)} more lines cut. {narrow})", stated=())]
+
+
+def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
+    """
+    Each fact, then the support of each of its claims, separated by semicolons: `id state`, the detail, the
+    citation with the kind of the source and the quote, or the reporter and their words, the speakers of a
+    transcript passage with their role and authority, and each verdict with who gave it and its method or reason.
+    A state that a person's verdict decided is followed by `by person` and the person's name. An unverified state
+    is followed by its producer, so that a claim of a verifier stands apart from one of an extractor. The first
     citation of a document gives its revision and later ones leave it out, unless the result cites the document at
-    two revisions. A citation of a transcript passage is followed by its speakers from `spoken` by claim id.
+    two revisions.
     """
     revisions: defaultdict[str, set[str]] = defaultdict(set)
     for line in lines:
@@ -223,42 +280,58 @@ def rendered(lines: Sequence[Line], decided_by: Mapping[str, str], spoken: Mappi
                     assert_never(stated.found.claim.evidence)
     shown: set[str] = set()
 
-    def citation(claim: Claim) -> str:
-        said = spoken.get(claim.id)
-        return cited(claim) if said is None else f"{cited(claim)}, {said}"
-
-    def cited(claim: Claim) -> str:
-        match claim.evidence:
-            case Passage() as passage if passage.document in shown and len(revisions[passage.document]) == 1:
-                return f"{passage.document}#L{passage.first_line}-L{passage.last_line}"
-            case Passage() as passage:
-                shown.add(passage.document)
-                return cite(claim)
-            case Report():
-                return cite(claim)
+    def cited(support: Support) -> str:
+        match support.evidence:
+            case CitedPassage() as passage:
+                if passage.source in shown and len(revisions[passage.source]) == 1:
+                    place = f"{passage.source}#L{passage.first_line}-L{passage.last_line}"
+                else:
+                    shown.add(passage.source)
+                    place = cite(support.claim)
+                said = " and ".join(spoken(speaker) for speaker in passage.speakers)
+                quoted = f'{place} ({passage.kind}) "{one_line(passage.quote)}"'
+                return quoted if not said else f"{quoted}, said by {said}"
+            case CitedReport(origin=origin, content=content):
+                return f'reported by {one_line(origin)}: "{one_line(content)}"'
             case _:
-                assert_never(claim.evidence)
+                assert_never(support.evidence)
 
-    def state_text(found: Found) -> str:
-        person = decided_by.get(found.claim.id)
+    def spoken(speaker: Speaker) -> str:
+        name = speaker.person if speaker.name is None else speaker.name
+        known = [] if speaker.role is None else [speaker.role]
+        return f"{name} ({', '.join([*known, speaker.authority])})"
+
+    def judged(verdict: Upheld | Rejected) -> str:
+        by = f"{verdict.producer.kind} {verdict.producer.name}"
+        match verdict:
+            case Upheld(method=method):
+                return f"upheld by {by} ({method})"
+            case Rejected(reason=reason):
+                return f"rejected by {by} ({reason})"
+            case _:
+                assert_never(verdict)
+
+    def state_text(support: Support) -> str:
+        person = support.decided_by
         if person is not None:
-            return f"{found.state} by person {person}"
-        match found.state:
+            return f"{support.state} by person {person}"
+        match support.state:
             case State.unverified:
-                producer = found.claim.producer
-                return f"{found.state} by {producer.kind} {producer.name}"
+                producer = support.claim.producer
+                return f"{support.state} by {producer.kind} {producer.name}"
             case State.upheld | State.rejected | State.contested | State.stale:
-                return found.state
+                return support.state
             case _:
-                assert_never(found.state)
+                assert_never(support.state)
 
     def claims(stated: tuple[Stated, ...]) -> str:
         return "; ".join(
             ", ".join(
                 [
-                    f"{item.found.claim.id} {state_text(item.found)}",
+                    f"{item.found.claim.id} {state_text(supports[item.found.claim.id])}",
                     *([item.detail] if item.detail else []),
-                    citation(item.found.claim),
+                    cited(supports[item.found.claim.id]),
+                    *(judged(verdict) for verdict in supports[item.found.claim.id].verdicts),
                 ]
             )
             for item in stated
@@ -268,9 +341,9 @@ def rendered(lines: Sequence[Line], decided_by: Mapping[str, str], spoken: Mappi
 
 
 def answer(index: Connection, lines: Sequence[Line]) -> ToolResult:
-    """The rendered lines, with the person who decided each claim whose state a person's verdict decided."""
-    claim_ids = {stated.found.claim.id for line in lines for stated in line.stated}
-    return ToolResult(content=rendered(lines, deciding_people(index, claim_ids), speaker_lines(index, claim_ids)))
+    """The rendered lines with the support of each claim, the values of a single-valued field in precedence."""
+    supports = read_supports(index, (stated.found for line in lines for stated in line.stated))
+    return ToolResult(content=rendered(by_precedence(lines, supports), supports))
 
 
 def live_claims_about(index: Connection, key: str) -> list[Found]:
@@ -781,7 +854,7 @@ def build_join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
 
 def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) -> list[Line]:
     about = claims_about(index, key)
-    claims = group_concept_claims(found for found in about if found.state.in_force)
+    claims = group_concept_claims(found for found in about if found.state is not State.rejected)
     rejected = sum(found.state is State.rejected for found in about)
     narrow = (
         "Select from the meaning table with atlas_query where concept = :concept, "
@@ -934,7 +1007,7 @@ async def atlas_find(
                 ]
             )
         )
-    return ToolResult(content=rendered([*lines, *unavailable], {}, {}))
+    return ToolResult(content=rendered([*lines, *unavailable], {}))
 
 
 @plain_tool
@@ -975,11 +1048,13 @@ def atlas_about(
                 f"with parameters {json.dumps({'container': key})}.",
             ),
         ]
+        fact_lines = [*facts(("", item) for item in shown), *join_lines("", joins)]
         return answer(
             index,
             [
-                *bounded(
-                    [*facts(("", item) for item in shown), *join_lines("", joins)],
+                *bounded_in_order(
+                    fact_lines,
+                    read_supports(index, (stated.found for line in fact_lines for stated in line.stated)),
                     settings.atlas.listed_facts,
                     "Select from the claim and mention tables with atlas_query to filter by kind, "
                     "with the key and the kind in parameters.",

@@ -380,8 +380,8 @@ def test_rename_stated_under_two_process_keys_is_one_line_with_one_revision(call
 
     (rename,) = lines_with(text, "<- field:dw/sales/customers/region (identity)")
     assert [claim.split(", ", 1)[1] for claim in claims_of(rename)] == [
-        f"by process:system:bi/jobs/build_mart, bi:jobs/build_mart.sql@{revision()}#L4-L4",
-        "by process:system:bi/build_mart, bi:jobs/build_mart.sql#L4-L4",
+        f'by process:system:bi/jobs/build_mart, bi:jobs/build_mart.sql@{revision()}#L4-L4 (code) "region as region_code"',
+        'by process:system:bi/build_mart, bi:jobs/build_mart.sql#L4-L4 (code) "region as region_code"',
     ]
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}") == 1
 
@@ -401,7 +401,7 @@ def test_column_computed_from_part_of_another_shows_its_expression_and_citation(
     (claim,) = claims_of(computed)
     assert claim.split(" ", 1)[1] == (
         "unverified by agent reader, by process:system:dw/jobs/load_customers [substr(postal_code, 1, 2)], "
-        "dw:jobs/load_customers.sql#L12-L12"
+        'dw:jobs/load_customers.sql#L12-L12 (code) "substr(postal_code, 1, 2) as region"'
     )
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
     assert "erp" not in text
@@ -411,13 +411,17 @@ def test_process_that_populates_a_table_is_among_the_claims_about_it(call_tool: 
     """
     Arrange: a job that writes a table, with a verdict that upholds the claim.
     Act: ask about the table.
-    Assert: one line names the job as writer, with the upheld state and the cited line.
+    Assert: one line names the job as writer, with the upheld state, the cited line with the kind of its source and
+    its quote, and the verdict that upheld it.
     """
     text = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     (writes,) = lines_with(text, "writes dataset:dw/sales/customers")
     assert writes.startswith("process:system:dw/jobs/load_customers writes dataset:dw/sales/customers | ")
-    assert claims_of(writes) == [f"{load_writes_customers().id} upheld, dw:jobs/load_customers.sql#L1-L1"]
+    assert claims_of(writes) == [
+        f'{load_writes_customers().id} upheld, dw:jobs/load_customers.sql#L1-L1 (code) "insert into sales.customers", '
+        "upheld by agent verifier (stated)"
+    ]
     assert text.count(f"dw:jobs/load_customers.sql@{revision()}#L") == 1
 
 
@@ -452,8 +456,14 @@ def test_columns_with_one_meaning_under_different_names_are_found_by_the_concept
         (line.split(" | ", 1)[0], [claim.split(", ", 1)[1] for claim in claims_of(line)])
         for line in lines_with(text, " stores concept:customer")
     ] == [
-        ("field:crm/public/customer/id stores concept:customer (exact)", ["reported by the data team"]),
-        ("field:erp/main/clients/client_no stores concept:customer (exact)", ["reported by the data team"]),
+        (
+            "field:crm/public/customer/id stores concept:customer (exact)",
+            ['reported by the data team: "stated in a meeting"'],
+        ),
+        (
+            "field:erp/main/clients/client_no stores concept:customer (exact)",
+            ['reported by the data team: "stated in a meeting"'],
+        ),
     ]
 
 
@@ -493,7 +503,9 @@ def test_soft_delete_rule_reaches_downstream_tables(
     lines = text.splitlines()
     assert lines[0] == f"rule:exclude-deleted-records {status}"
     assert lines[1].split(" | ")[0].endswith("[deleted_at is null]")
-    assert [claim.split(", ", 1)[1] for claim in claims_of(lines[1])] == ["reported by the data team"]
+    assert [claim.split(", ", 1)[1] for claim in claims_of(lines[1])] == [
+        'reported by the data team: "stated in a meeting"'
+    ]
     assert len(lines) == 3
     assert lines[2].startswith(f"  decided by rule:exclude-deleted-records {decided_by} | c-")
 
@@ -528,7 +540,7 @@ def test_trace_that_ends_at_a_process_with_a_gap_shows_the_gap(call_tool: ToolCa
     assert gap.startswith(
         "gap: process:system:dw/jobs/score_customers has no known derivation (decided_at_run_time) | "
     )
-    assert gap.endswith(f"dw:jobs/score_customers.py@{revision()}#L18-L18")
+    assert gap.endswith(f'dw:jobs/score_customers.py@{revision()}#L18-L18 (code) "query = build_query(config)"')
 
 
 def test_about_a_process_shows_its_gap(call_tool: ToolCaller, atlas: Path) -> None:
@@ -858,8 +870,8 @@ def test_document_cited_at_two_revisions_keeps_the_revision_on_each_citation(
     text = call_tool("atlas_about", {"key": "dataset:dw/sales/customers"})
 
     assert [line.rsplit(", ", 1)[1] for line in lines_with(text, "customers.")] == [
-        "dw:README.md@0000000000000001#L1-L1",
-        "dw:README.md@0000000000000002#L1-L1",
+        'dw:README.md@0000000000000001#L1-L1 (code) "All customers."',
+        'dw:README.md@0000000000000002#L1-L1 (code) "Active customers."',
     ]
 
 
@@ -962,7 +974,9 @@ def test_state_that_a_person_decided_names_the_person(call_tool: ToolCaller, atl
     assert "by person" not in rejected
     (writes,) = lines_with(upheld, "writes dataset:dw/sales/customers")
     assert claims_of(writes) == [
-        f"{load_writes_customers().id} upheld by person jane-doe, dw:jobs/load_customers.sql#L1-L1"
+        f"{load_writes_customers().id} upheld by person jane-doe, "
+        'dw:jobs/load_customers.sql#L1-L1 (code) "insert into sales.customers", upheld by agent verifier (stated), '
+        "rejected by person jane-doe (not_stated), upheld by person jane-doe (stated)"
     ]
 
 
@@ -1078,7 +1092,7 @@ def test_about_a_dataset_lists_the_relationships_of_its_fields(call_tool: ToolCa
     ]
 
     assert [lines_with(text, expected) for text in answers] == [
-        [f"{expected} | {joined.id} unverified by script test, reported by the data team"]
+        [f'{expected} | {joined.id} unverified by script test, reported by the data team: "stated in a meeting"']
     ] * 2
 
 
@@ -1302,10 +1316,11 @@ def test_concept_groups_its_assets_by_match_with_type_and_restriction(
     call_tool: ToolCaller, build_churn_atlas: Path
 ) -> None:
     """
-    Arrange: a concept stored by a related, a broader, a narrower and an exact asset, recorded in that order.
+    Arrange: a concept stored by a related, a broader, a narrower and an exact asset, recorded in that order, and a
+    related asset whose claim is stale.
     Act: ask for the concept.
     Assert: the assets come exact, narrower, broader, related, each field with its data type and the narrower
-    match with its restriction.
+    match with its restriction; the stale claim is listed, as the export lists it.
     """
     text = call_tool("atlas_concept", {"key": "concept:churn"})
 
@@ -1313,6 +1328,7 @@ def test_concept_groups_its_assets_by_match_with_type_and_restriction(
         "  exact field:dw/sales/customers/churned_at type timestamp",
         "  narrower field:crm/public/customer/status type varchar(10) where status = 2",
         "  broader dataset:bi/marts/customer_regions",
+        "  related field:crm/public/customer/deleted_at type text",
         "  related field:erp/main/clients/client_no type text",
     ]
 
@@ -1370,11 +1386,14 @@ def test_concept_names_what_is_not_known(call_tool: ToolCaller, build_churn_atla
     assert "stored in:" not in unstored.splitlines()
 
 
-def test_concept_leaves_out_rejected_and_stale_claims(call_tool: ToolCaller, build_churn_atlas: Path) -> None:
+def test_concept_leaves_out_rejected_claims_and_shows_stale_ones(
+    call_tool: ToolCaller, build_churn_atlas: Path
+) -> None:
     """
     Arrange: a rejected meaning of the concept, and a meaning from a note that a later revision dropped.
     Act: ask for the concept.
-    Assert: neither asset is listed, the stale claim is stale, and the last line counts the one rejected claim.
+    Assert: the rejected asset is not listed, the stale meaning is listed with its state stale, as the export lists
+    it, and the last line counts the one rejected claim.
     """
     text = call_tool("atlas_concept", {"key": "concept:churn"})
     state = call_tool(
@@ -1383,7 +1402,8 @@ def test_concept_leaves_out_rejected_and_stale_claims(call_tool: ToolCaller, bui
     )
 
     assert lines_with(text, "postal_code") == []
-    assert lines_with(text, "field:crm/public/customer/deleted_at") == []
+    (stale,) = lines_with(text, "field:crm/public/customer/deleted_at")
+    assert f"{build_stale_churn_meaning().id} stale" in stale
     assert state.splitlines() == ["state", "stale"]
     assert text.splitlines()[-1] == "(1 rejected claims left out)"
 
@@ -1400,7 +1420,8 @@ def test_concept_refuses_a_key_of_another_kind(call_tool: ToolCaller, build_chur
 
 def test_concept_assets_are_cut_and_say_how_to_narrow(data_dir: Path, build_churn_atlas: Path) -> None:
     """
-    Arrange: a concept stored by four assets, and a server whose concept results list one asset.
+    Arrange: a concept stored by five assets, one of them by a stale claim, and a server whose concept results
+    list one asset.
     Act: ask for the concept.
     Assert: the exact asset, a line that says how to select the rest from the meaning table, and rules only for the
     dataset of the listed asset.
@@ -1409,6 +1430,6 @@ def test_concept_assets_are_cut_and_say_how_to_narrow(data_dir: Path, build_chur
 
     assert list_facts_under(text, "stored in:") == ["  exact field:dw/sales/customers/churned_at type timestamp"]
     cut = text.splitlines()[text.splitlines().index("rules:") - 1]
-    assert cut.startswith("(3 more lines cut. Select from the meaning table with atlas_query where concept = :concept")
+    assert cut.startswith("(4 more lines cut. Select from the meaning table with atlas_query where concept = :concept")
     assert '{"concept": "concept:churn"}' in cut
     assert lines_with(text, "requires rule:exclude-deleted-records") == []

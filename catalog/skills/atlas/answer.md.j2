@@ -1,6 +1,6 @@
 # Answer from the atlas
 
-An atlas holds claims about data. Each claim has a state and a citation. Answer from the claims, and show the user what each fact rests on.
+An atlas holds claims about data. Each claim has a state and a support: the sources that state it and the verdicts on it. Answer from the claims, and show the user what each fact rests on.
 
 Lookup tools take no project. No claims: tell the user that nothing is built yet, and that they can add a repo or a source and ask for a build.
 
@@ -33,6 +33,8 @@ A state that a person decided names the person. Name the person when you use the
 
 1. State the answer first.
 2. For each fact you use, give its state and its citation.
-3. A meaning match is a candidate. Answer only from claims.
-4. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.
-5. The atlas holds nothing about a thing the user asks about: say where you looked, then offer to look again in the files ("Missed" in `SKILL.md`) and ask where it lives. The user says the atlas missed it: follow Missed.
+3. A field with one value, such as a description or a data type, can show several values. The first is the selected one: give it as the answer, then name the others with their sources. Do not ask the user to choose.
+4. The user asks why the atlas says something: answer with its support, as the lookup shows it. Name each source with its kind, its lines and its quote, or who reported it and their words; the speakers of a transcript with their role and authority; each verdict with who gave it and how; and the state. The atlas has no score for a claim: never give one.
+5. A meaning match is a candidate. Answer only from claims.
+6. Say what the atlas does not know: a thing it does not hold, a gap, a trace that stops, a field with no meaning. Do not fill it with a guess. If an answer needs the data itself, say so and ask the user before you read it.
+7. The atlas holds nothing about a thing the user asks about: say where you looked, then offer to look again in the files ("Missed" in `SKILL.md`) and ask where it lives. The user says the atlas missed it: follow Missed.

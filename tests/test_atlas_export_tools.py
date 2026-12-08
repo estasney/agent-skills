@@ -1,12 +1,13 @@
 import json
+import zipfile
 from pathlib import Path
 
-from agent_skills_mcp.atlas.claims import Reason, Rejected
+from agent_skills_mcp.atlas.claims import Method, Person, Reason, Rejected, Upheld
 from agent_skills_mcp.settings import ResultLimit, ResultUnit
 from tests.atlas_db import fill
 from tests.atlas_payloads import dataset
 from tests.conftest import ToolCaller
-from tests.test_atlas_export import extractor, moment, read_in, shop, statements
+from tests.test_atlas_export import extractor, from_user, moment, read_in, shop, statements
 from tests.test_atlas_track_tools import make_caller, refusal
 
 
@@ -55,6 +56,77 @@ def test_the_export_counts_what_it_wrote_and_lists_a_rejected_claim(
     assert lines[-1] == "validation: passed"
     listed = (tmp_path / "atlas.zip.not-exported.jsonl").read_text().splitlines()
     assert [json.loads(line) for line in listed] == [{"claim": wrong.id, "kind": "description", "reason": "rejected"}]
+
+
+def keys_in(text: str) -> set[str]:
+    """Every key of every JSON object in the text, at any depth."""
+    keys: set[str] = set()
+
+    def collect(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        keys.update(key for key, _ in pairs)
+        return dict(pairs)
+
+    json.loads(text, object_pairs_hook=collect)
+    return keys
+
+
+def test_an_archive_holds_no_confidence_and_no_verification(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an atlas with the shop and one claim of each statement kind, a term assignment among them, and a
+    verdict of a person that upholds one claim.
+    Act: export it.
+    Assert: no entity, relationship or custom attribute in the archive has a key confidence or verification.
+    """
+    claims = [*shop(), *statements()]
+    verdict = Upheld(
+        outcome="upheld",
+        claim=statements()[0].id,
+        producer=Person(kind="person", name="ann"),
+        recorded=moment(1),
+        method=Method.stated,
+    )
+    fill(data_dir, claims, [verdict])
+    archive = tmp_path / "atlas.zip"
+
+    call_tool("atlas_export", {"path": str(archive)})
+
+    with zipfile.ZipFile(archive) as opened:
+        keys = {key for name in opened.namelist() for key in keys_in(opened.read(name).decode())}
+    assert "customAttributes" in keys
+    assert keys & {"confidence", "verification"} == set()
+
+
+def test_a_conflict_in_the_list_names_the_selected_claim_and_the_deciding_step(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an atlas with the shop, a description of a dataset in the user's words, and an earlier description of
+    it in code.
+    Act: export it.
+    Assert: the list beside the archive has the description in code with the reason conflict, the user's claim as
+    the selected one, and the person step.
+    """
+    subject = dataset("crm", "public", "customer")
+    in_code = read_in({"kind": "description", "subject": subject, "text": "From code."}, "etl/copy.py", minutes=-5)
+    by_user = from_user({"kind": "description", "subject": subject, "text": "The user's words."})
+    fill(data_dir, [*shop(), in_code, by_user])
+    archive = tmp_path / "atlas.zip"
+
+    call_tool("atlas_export", {"path": str(archive)})
+
+    listed = (tmp_path / "atlas.zip.not-exported.jsonl").read_text().splitlines()
+    assert [json.loads(line) for line in listed] == [
+        {
+            "cause": "single-value choice",
+            "claim": in_code.id,
+            "kind": "description",
+            "reason": "conflict",
+            "selected": by_user.id,
+            "step": "person",
+        }
+    ]
 
 
 def test_export_refuses_a_path_whose_folder_does_not_exist(

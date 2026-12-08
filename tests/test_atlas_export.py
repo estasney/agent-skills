@@ -29,6 +29,9 @@ from agent_skills_mcp.atlas.apache.instances import (
 )
 from agent_skills_mcp.atlas.apache.mapping import (
     AtlasExport,
+    Chosen,
+    ConflictCause,
+    InConflict,
     NotExportedReason,
     StoredClaim,
     StoreSnapshot,
@@ -57,17 +60,17 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     State,
     Upheld,
+    stated_by_a_person,
 )
-from agent_skills_mcp.atlas.confidence import Author, author_of, confidence
+from agent_skills_mcp.atlas.precedence import Step
 from agent_skills_mcp.atlas.refs import GlossaryRef
 from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
-    Rank,
-    RankKind,
     SourceKind,
+    SourceOrder,
+    SourcePlace,
     StoredDocument,
     StoredTurn,
-    ranked,
 )
 from agent_skills_mcp.atlas.statements import ConceptRelation, ConceptRelationKind
 from tests.atlas_payloads import Payload, category, concept, dataset, field, glossary, parse, process, rule, system
@@ -153,6 +156,11 @@ def ends(relationship: Relationship) -> tuple[str, str]:
 
 def reasons(export: AtlasExport) -> dict[str, NotExportedReason]:
     return {entry.claim: entry.reason for entry in export.not_exported}
+
+
+def causes(export: AtlasExport) -> dict[str, ConflictCause]:
+    """By claim id, what decided each conflict of the export."""
+    return {entry.claim: entry.cause for entry in export.not_exported if isinstance(entry, InConflict)}
 
 
 def shop() -> list[Claim]:
@@ -277,129 +285,52 @@ def rejection(by: Agent | Person | None = None) -> Rejected:
     )
 
 
-@pytest.mark.parametrize(
-    ("author", "verdicts", "state", "expected"),
-    [
-        pytest.param(
-            Author.person, [rejection(Person(kind="person", name="ann"))], State.rejected, None, id="rejected"
-        ),
-        pytest.param(Author.script, [], State.stale, 0, id="stale"),
-        pytest.param(Author.person, [], State.unverified, 100, id="stated by a person"),
-        pytest.param(
-            Author.agent,
-            [rejection(), upheld(Method.stated, Person(kind="person", name="ann"))],
-            State.upheld,
-            100,
-            id="upheld by a person",
-        ),
-        pytest.param(Author.agent, [rejection(), upheld(Method.stated)], State.contested, 20, id="verdicts disagree"),
-        pytest.param(
-            Author.agent, [upheld(Method.implied), upheld(Method.reproduced)], State.upheld, 90, id="reproduced"
-        ),
-        pytest.param(Author.agent, [upheld(Method.stated)], State.upheld, 80, id="upheld as stated"),
-        pytest.param(Author.agent, [upheld(Method.implied)], State.upheld, 60, id="upheld as implied"),
-        pytest.param(Author.script, [], State.unverified, 95, id="script without verdict"),
-        pytest.param(Author.agent, [], State.unverified, 40, id="agent without verdict"),
-        pytest.param(Author.person, [], State.stale, 0, id="stale before a person"),
-        pytest.param(
-            Author.agent,
-            [rejection(), upheld(Method.stated, Person(kind="person", name="ann"))],
-            State.contested,
-            100,
-            id="a person's latest verdict before contested",
-        ),
-        pytest.param(
-            Author.agent,
-            [upheld(Method.stated, Person(kind="person", name="ann")), rejection(Person(kind="person", name="ann"))],
-            State.rejected,
-            None,
-            id="a person upholds, then rejects",
-        ),
-    ],
-)
-def test_confidence_follows_the_first_row_of_the_table_that_applies(
-    author: Author, verdicts: list[Upheld | Rejected], state: State, expected: int | None
-) -> None:
-    """
-    Arrange: who stated a claim, its verdicts and its state.
-    Act: compute its confidence.
-    Assert: it is the value of the first row of the confidence table that applies.
-    """
-    assert confidence(author, verdicts, state) == expected
-
-
 def test_words_of_the_user_count_as_stated_by_a_person() -> None:
     """
     Arrange: a concept that the agent recorded with the user's words, and one it read in a file.
-    Act: find who stated each.
-    Assert: the user's words count as a person's; the file's as the agent's.
+    Act: find whether a person stated each.
+    Assert: the user's words count as a person's; the file's do not.
     """
     payload: Payload = {"kind": "concept", "ref": concept("churn"), "definition": "A customer who left."}
 
-    assert (author_of(from_user(payload)), author_of(read_in(payload, "a.md"))) == (Author.person, Author.agent)
+    assert (stated_by_a_person(from_user(payload)), stated_by_a_person(read_in(payload, "a.md"))) == (True, False)
 
 
-def test_each_known_kind_has_its_two_ranks_and_an_unknown_kind_has_none() -> None:
+@pytest.mark.parametrize(
+    ("order", "expected"),
+    [
+        pytest.param(SourceOrder.structure, ["report", "catalog", "code", "document", "transcript"], id="structure"),
+        pytest.param(SourceOrder.meaning, ["report", "document", "transcript", "catalog", "code"], id="meaning"),
+    ],
+)
+def test_each_source_order_puts_a_report_first_and_its_kinds_in_order(order: SourceOrder, expected: list[str]) -> None:
     """
-    Arrange: the known kinds and a kind that the code does not know.
-    Act: take the rank of each for structure and for meaning.
-    Assert: the ranks of the rank table, none for a rendering and none for the unknown kind.
+    Arrange: a report and each kind that the source orders name, in reverse order.
+    Act: sort them by their place in one source order.
+    Assert: the report first, then the kinds in the order for structure or for meaning.
     """
-    kinds = [*SourceKind, "wiki"]
-
-    ranks = {kind: (ranked(kind, RankKind.structure), ranked(kind, RankKind.meaning)) for kind in kinds}
-
-    assert ranks == {
-        SourceKind.catalog: (1, 3),
-        SourceKind.code: (2, 4),
-        SourceKind.document: (3, 1),
-        SourceKind.transcript: (4, 2),
-        SourceKind.rendering: (None, None),
-        "wiki": (None, None),
-    }
-
-
-def test_an_unknown_kind_and_a_rendering_are_equal_in_rank() -> None:
-    """
-    Arrange: a passage of a revision of an unknown kind, and one of a rendering.
-    Act: compare their ranks for structure and for meaning, each way.
-    Assert: neither ranks before the other.
-    """
-    kinds = {DocumentRevision("wiki/a", "r1"): "wiki", DocumentRevision("dataset:crm/a", "r1"): SourceKind.rendering}
-    wiki, rendering = (
-        Passage(kind="passage", document=key.document, revision=key.revision, first_line=1, last_line=1, quote="a")
-        for key in kinds
-    )
-
-    orders = [
-        (
-            Rank.of(wiki, kinds, applies) < Rank.of(rendering, kinds, applies),
-            Rank.of(rendering, kinds, applies) < Rank.of(wiki, kinds, applies),
-        )
-        for applies in RankKind
+    kinds: list[str | None] = [
+        *reversed([SourceKind.catalog, SourceKind.code, SourceKind.document, SourceKind.transcript]),
+        None,
     ]
 
-    assert orders == [(False, False), (False, False)]
+    ordered = sorted(kinds, key=lambda kind: SourcePlace.of(kind, order))
+
+    assert [kind or "report" for kind in ordered] == expected
 
 
-def test_a_report_ranks_first_and_a_kind_without_a_rank_last() -> None:
+@pytest.mark.parametrize("order", list(SourceOrder))
+def test_kinds_that_an_order_does_not_name_come_last_and_are_equal(order: SourceOrder) -> None:
     """
-    Arrange: a report, a catalog passage, a code passage and a rendering passage.
-    Act: sort their ranks for structure.
-    Assert: report, catalog, code, rendering.
+    Arrange: a rendering, a kind that the code does not know, and a transcript.
+    Act: compare their places in a source order.
+    Assert: the rendering and the unknown kind are equal, and both come after the transcript.
     """
-    names = {"rows": SourceKind.catalog, "code": SourceKind.code, "rendering": SourceKind.rendering}
-    kinds = {DocumentRevision(name, "r"): kind for name, kind in names.items()}
-    passages = {
-        name: Passage(kind="passage", document=name, revision="r", first_line=1, last_line=1, quote="q")
-        for name in names
-    }
-    ranks = {
-        "report": Rank.of(Report(kind="report", origin="user", content="c"), kinds, RankKind.structure),
-        **{name: Rank.of(passage, kinds, RankKind.structure) for name, passage in passages.items()},
-    }
+    rendering, wiki, transcript = (
+        SourcePlace.of(kind, order) for kind in (SourceKind.rendering, "wiki", SourceKind.transcript)
+    )
 
-    assert sorted(ranks, key=lambda name: ranks[name]) == ["report", "rows", "code", "rendering"]
+    assert (rendering == wiki, transcript < rendering, transcript < wiki) == (True, True, True)
 
 
 def test_each_claim_is_exported_or_listed_once_with_its_reason() -> None:
@@ -524,21 +455,21 @@ def test_each_statement_kind_maps_to_its_atlas_type() -> None:
 
 
 @pytest.mark.parametrize(
-    ("state", "verdicts", "status", "score"),
+    ("state", "verdicts", "status"),
     [
-        pytest.param(State.upheld, [upheld(Method.stated)], "ACTIVE", 80, id="upheld"),
-        pytest.param(State.unverified, [], "DRAFT", 40, id="unverified"),
-        pytest.param(State.stale, [], "OBSOLETE", 0, id="stale"),
+        pytest.param(State.upheld, [upheld(Method.stated)], "ACTIVE", id="upheld"),
+        pytest.param(State.unverified, [], "DRAFT", id="unverified"),
+        pytest.param(State.stale, [], "OBSOLETE", id="stale"),
     ],
 )
-def test_a_term_assignment_carries_match_restriction_status_and_confidence(
-    state: State, verdicts: list[Upheld | Rejected], status: str, score: int
+def test_a_term_assignment_carries_match_restriction_and_status_and_no_confidence(
+    state: State, verdicts: list[Upheld | Rejected], status: str
 ) -> None:
     """
     Arrange: a narrower meaning with a restriction, in one state.
     Act: export.
     Assert: the assignment's description is the match, its expression the restriction, its status follows the
-    state, and its confidence is that of the claim.
+    state, and it has no confidence.
     """
     meaning = read_in(
         {
@@ -555,7 +486,6 @@ def test_a_term_assignment_carries_match_restriction_status_and_confidence(
 
     (assignment,) = relationships(export, StandardRelation.semantic_assignment)
     assert assignment.attributes == {
-        "confidence": score,
         "createdBy": "agent atlas-extractor",
         "description": "narrower",
         "expression": "deleted_at is null",
@@ -593,14 +523,15 @@ def test_the_state_of_a_term_relation_becomes_its_status(state: State, status: s
     (synonym,) = relationships(export, StandardRelation.synonym)
     assert synonym.attributes["status"] == status
     assert entity(export, relation.id).custom_attributes["state"] == state.value
-    assert entity(export, "concept:customer").custom_attributes == {"confidence": "100", "state": "unverified"}
+    assert entity(export, "concept:customer").custom_attributes == {"state": "unverified"}
 
 
-def test_the_highest_confidence_gives_a_single_value() -> None:
+def test_a_report_comes_before_a_passage_of_any_kind() -> None:
     """
-    Arrange: a field declared with data type int by a script and with text by an agent, the agent's earlier.
+    Arrange: a field declared with data type int by a script in a report and with text by an agent in a passage,
+    the agent's earlier.
     Act: export.
-    Assert: the field has int, and the agent's claim is not exported with the reason conflict.
+    Assert: the field has int, and the agent's claim is in conflict with the script's, decided by the source step.
     """
     by_agent = read_in(
         {"kind": "field", "ref": field("crm", "public", "customer", "id"), "data_type": "text"},
@@ -612,15 +543,76 @@ def test_the_highest_confidence_gives_a_single_value() -> None:
 
     assert entity(export, "field:crm/public/customer/id").attributes["data_type"] == "int"
     assert reasons(export) == {by_agent.id: NotExportedReason.conflict}
+    by_script = from_script({"kind": "field", "ref": field("crm", "public", "customer", "id"), "data_type": "int"})
+    assert causes(export) == {by_agent.id: Chosen(by_script.id, Step.source)}
 
 
-def test_equal_confidence_gives_the_value_of_the_smallest_rank_for_the_field() -> None:
+def test_a_claim_that_a_person_stated_comes_before_an_upheld_claim() -> None:
+    """
+    Arrange: a description of a dataset in the user's words, unverified, and a later description by an agent that
+    a verifier upheld.
+    Act: export.
+    Assert: the user's description is the value; the upheld claim is in conflict, decided by the person step.
+    """
+    subject = dataset("crm", "public", "customer")
+    by_user = from_user({"kind": "description", "subject": subject, "text": "The user's words."})
+    upheld_claim = read_in({"kind": "description", "subject": subject, "text": "From code."}, "etl/copy.py", minutes=1)
+
+    export = exported(
+        *(held(claim) for claim in shop()), held(by_user), held(upheld_claim, State.upheld, [upheld(Method.reproduced)])
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "The user's words."
+    assert causes(export) == {upheld_claim.id: Chosen(by_user.id, Step.person)}
+
+
+def test_a_claim_that_a_person_upheld_comes_before_a_claim_that_a_verifier_upheld() -> None:
+    """
+    Arrange: two descriptions of a dataset in one code file, both upheld: the later one by a person, the earlier one
+    by a verifier.
+    Act: export.
+    Assert: the description that the person upheld is the value, decided by the person step.
+    """
+    subject = dataset("crm", "public", "customer")
+    by_verifier = read_in({"kind": "description", "subject": subject, "text": "Earlier."}, "etl/copy.py")
+    by_person = read_in({"kind": "description", "subject": subject, "text": "Later."}, "etl/copy.py", minutes=1)
+
+    export = exported(
+        *(held(claim) for claim in shop()),
+        held(by_verifier, State.upheld, [upheld(Method.reproduced)]),
+        held(by_person, State.upheld, [upheld(Method.stated, Person(kind="person", name="ann"))]),
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "Later."
+    assert causes(export) == {by_verifier.id: Chosen(by_person.id, Step.person)}
+
+
+def test_an_upheld_claim_comes_before_an_earlier_unverified_claim() -> None:
+    """
+    Arrange: two descriptions of a dataset in one code file by agents: an unverified one, and a later one that a
+    verifier upheld.
+    Act: export.
+    Assert: the upheld description is the value; the unverified one is in conflict, decided by the state step.
+    """
+    subject = dataset("crm", "public", "customer")
+    unverified = read_in({"kind": "description", "subject": subject, "text": "Earlier."}, "etl/copy.py")
+    upheld_claim = read_in({"kind": "description", "subject": subject, "text": "Later."}, "etl/copy.py", minutes=1)
+
+    export = exported(
+        *(held(claim) for claim in shop()), held(unverified), held(upheld_claim, State.upheld, [upheld(Method.implied)])
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "Later."
+    assert causes(export) == {unverified.id: Chosen(upheld_claim.id, Step.state)}
+
+
+def test_the_source_order_of_the_field_decides_between_two_agents() -> None:
     """
     Arrange: two descriptions of one dataset by agents, one in a code file and one in a file of the kind document,
     and two data types of one field, one in a catalog definition and one in the file of the kind document.
     Act: export.
-    Assert: the description comes from the markdown file, rank 1 for meaning; the data type from the catalog,
-    rank 1 for structure.
+    Assert: the description comes from the document, first in the order for meaning; the data type from the
+    catalog, first in the order for structure; each other claim is in conflict, decided by the source step.
     """
     subject = dataset("crm", "public", "customer")
     in_code = read_in({"kind": "description", "subject": subject, "text": "From code."}, "codebase:etl/copy.py")
@@ -640,14 +632,17 @@ def test_equal_confidence_gives_the_value_of_the_smallest_rank_for_the_field() -
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == "From the glossary."
     assert entity(export, "field:crm/public/customer/age").attributes["data_type"] == "smallint"
-    assert reasons(export) == {in_code.id: NotExportedReason.conflict, in_notes.id: NotExportedReason.conflict}
+    assert causes(export) == {
+        in_code.id: Chosen(in_text.id, Step.source),
+        in_notes.id: Chosen(in_catalog.id, Step.source),
+    }
 
 
-def test_equal_confidence_and_rank_give_the_earliest_value() -> None:
+def test_equal_person_state_source_and_authority_give_the_earliest_value() -> None:
     """
     Arrange: two descriptions of one dataset in one code file, the second one later.
     Act: export.
-    Assert: the earlier one is the value.
+    Assert: the earlier one is the value, decided by the time step.
     """
     subject = dataset("crm", "public", "customer")
     earlier = read_in({"kind": "description", "subject": subject, "text": "Earlier."}, "etl/copy.py", minutes=1)
@@ -656,7 +651,7 @@ def test_equal_confidence_and_rank_give_the_earliest_value() -> None:
     export = exported(*(held(claim) for claim in shop()), held(later), held(earlier))
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == "Earlier."
-    assert reasons(export) == {later.id: NotExportedReason.conflict}
+    assert causes(export) == {later.id: Chosen(earlier.id, Step.time)}
 
 
 def test_a_derivation_without_a_known_process_is_a_derivation_marked_not_known() -> None:
@@ -737,7 +732,33 @@ def test_a_stale_claim_is_exported_and_loses_to_a_claim_in_force() -> None:
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == "New."
     assert reasons(export) == {stale.id: NotExportedReason.conflict}
-    assert entity(export, stale_name.id).custom_attributes == {"confidence": "0", "state": "stale"}
+    assert entity(export, stale_name.id).custom_attributes == {"state": "stale"}
+
+
+def test_a_claim_upheld_by_a_person_that_became_stale_loses_to_an_unverified_claim_from_the_new_text() -> None:
+    """
+    Arrange: a description of a dataset that a person upheld and whose text later changed, and an unverified
+    description read in the new text.
+    Act: export.
+    Assert: the unverified description is the value, and the state step decided against the stale one.
+    """
+    subject = dataset("crm", "public", "customer")
+    old = read_in({"kind": "description", "subject": subject, "text": "Old."}, "etl/copy.py")
+    new = read_in(
+        {"kind": "description", "subject": subject, "text": "New."},
+        "etl/copy.py",
+        minutes=1,
+        revision="fedcba9876543210",
+    )
+
+    export = exported(
+        *(held(claim) for claim in shop()),
+        held(old, State.stale, [upheld(Method.stated, Person(kind="person", name="ann"))]),
+        held(new),
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "New."
+    assert causes(export) == {old.id: Chosen(new.id, Step.state)}
 
 
 def test_identifiers_are_version_5_uuids_of_type_and_names() -> None:
@@ -1042,11 +1063,11 @@ def test_the_gap_report_lists_failures_lacking_fields_unlinked_assets_and_gaps()
     assert [stored.claim.id for stored in report.gaps] == [gap.id]
 
 
-def test_equal_confidence_rank_and_time_give_the_value_of_the_smaller_claim_id() -> None:
+def test_equal_steps_up_to_the_time_give_the_value_of_the_smaller_claim_id() -> None:
     """
     Arrange: two descriptions of one dataset in one code file, recorded at the same time.
     Act: export.
-    Assert: the value of the claim with the smaller id; the other is in conflict.
+    Assert: the value of the claim with the smaller id; the other is in conflict, decided by the claim id step.
     """
     subject = dataset("crm", "public", "customer")
     by_text = {
@@ -1058,7 +1079,7 @@ def test_equal_confidence_rank_and_time_give_the_value_of_the_smaller_claim_id()
     export = exported(*(held(claim) for claim in shop()), held(second), held(first))
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == first_text
-    assert reasons(export) == {second.id: NotExportedReason.conflict}
+    assert causes(export) == {second.id: Chosen(first.id, Step.claim_id)}
 
 
 def test_an_empty_field_takes_the_value_of_the_next_claim_in_agreement() -> None:
@@ -1140,7 +1161,7 @@ def test_the_kind_of_a_source_follows_the_cited_revision() -> None:
     Arrange: one document at two revisions, the first read by a script, the second by an agent; a data type of a
     field cited in each, the script's revision cited by the later claim.
     Act: export.
-    Assert: the data type from the revision that a script read, rank 1 for structure, wins.
+    Assert: the data type from the revision that a script read, first in the order for structure, wins.
     """
     typed = field("crm", "public", "customer", "age")
     in_rows = read_in({"kind": "field", "ref": typed, "data_type": "smallint"}, "erp/rows", minutes=5, revision="r1")
@@ -1281,8 +1302,7 @@ def test_glossaries_and_categories_map_to_glossary_entities_with_their_links() -
     }
     customer = entity(export, "concept:customer")
     assert (customer.attributes["abbreviation"], customer.attributes["usage"]) == ("CUST", "Count once.")
-    assert sales.custom_attributes["state"] == "unverified"
-    assert sales.custom_attributes["confidence"] == "100"
+    assert sales.custom_attributes == {"state": "unverified"}
 
 
 def test_glossaries_and_categories_come_before_terms_in_the_entity_order() -> None:
@@ -1494,7 +1514,7 @@ def test_a_term_keeps_the_default_glossary_when_its_declaration_claim_is_rejecte
     """
     Arrange: the shop, whose default glossary declaration is rejected.
     Act: export.
-    Assert: the default glossary is still an entity, named by the project id, without state or confidence, and each
+    Assert: the default glossary is still an entity, named by the project id, without a state, and each
     term has exactly one anchor, to it.
     """
     claims = [held(claim) for claim in shop()]
