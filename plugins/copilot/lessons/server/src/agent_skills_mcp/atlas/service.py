@@ -455,11 +455,15 @@ class TrackedRead:
 
 @dataclass(frozen=True)
 class TranscriptRegistered:
-    """A transcript stored with roles: its document, revision, speakers, those numbered, and gone documents."""
+    """
+    A transcript stored with roles: its document, revision, lines whose label was replaced, speakers, those
+    numbered, and gone documents. It names no label.
+    """
 
     key: str
     document: str
     revision: str
+    replaced: int
     speakers: int
     numbered: int
     gone: int
@@ -937,11 +941,13 @@ class AtlasService:
         return key
 
     def track_transcript(
-        self, path: Path, name: str | None, roles: Mapping[str, str], now: AwareDatetime
+        self, path: Path, name: str, roles: Mapping[str, str], now: AwareDatetime
     ) -> TranscriptRegistered | Refused:
         """
         Track a transcript and store it now, each speaker label replaced with its role: a build cannot do it later,
-        as the store never holds the labels. Registering it again reads the file again.
+        as the store never holds the labels. Registering it again reads the file again. The file name can hold a
+        person's name, so the document is named by the source name and the store keeps no path. Only the refusal
+        of a path that cannot be read names the path.
         """
         try:
             data = path.read_bytes()
@@ -949,17 +955,17 @@ class AtlasService:
             return Refused((f"{path} is not a file that can be read",))
         text = text_of_bytes(data)
         if text is None:
-            return Refused((f"{path} is not UTF-8 text",))
+            return Refused(("the transcript is not UTF-8 text",))
         try:
-            key = f"transcript:{parse_bare_name(parse_slug(path.stem if name is None else name))}"
+            key = f"transcript:{parse_bare_name(name)}"
             parsed = parse_transcript(text, Roles.parse(roles))
         except ValueError as error:
             return Refused((str(error),))
-        document = f"{key}/{path.name}"
+        document = f"{key}/transcript"
         script = Script(kind="script", name="add-transcript")
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
-            track(connection, self.project, key, SourceKind.transcript, None, None, None, None, now, None, path)
+            track(connection, self.project, key, SourceKind.transcript, None, None, None, None, now, None, None)
             seen = {found.document: found for found in documents_below(connection, key)}
             current = [self.agent_text(document, parsed.text, key, SourceKind.transcript)]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
@@ -968,6 +974,7 @@ class AtlasService:
             key=key,
             document=document,
             revision=document_revision(parsed.text),
+            replaced=parsed.replaced,
             speakers=len(parsed.speakers),
             numbered=sum(is_numbered_speaker(speaker) for speaker in parsed.speakers),
             gone=gone_count(readings),
@@ -1014,10 +1021,14 @@ class AtlasService:
             return read_connections(connection, self.project)
 
     def untrack(self, key: str, now: AwareDatetime) -> Untracked | Refused:
-        """Once no project tracks it, delete the open and failed tasks of its documents."""
+        """
+        Remove its coverage in this project: only a tracked source has parts to list. Once no project tracks it,
+        delete the open and failed tasks of its documents.
+        """
         with self.writer.begin() as connection:
             if not untrack(connection, self.project, key, now):
                 return Refused((f"{key} is not tracked",))
+            write_coverage(connection, self.project, key, ())
             if key not in read_withdrawn_keys(connection):
                 return Untracked(deleted_tasks=0)
             deleted = self.ledger.transaction(connection).delete_unfinished_below(list_document_folders(key))
@@ -1324,7 +1335,8 @@ class AtlasService:
                 found
                 for folder in folders
                 for found in documents_below(connection, folder)
-                if found.revision != gone and due_readers(found.readers, self.readers.renewed(found.readers))
+                if found.revision != gone
+                and due_readers(found.readers, self.readers.renewed(found.kind, found.reader, found.readers))
             ]
             texts = {found.document: stored_text(connection, found.document, found.revision) for found in due}
             agent_read = [found for found in due if found.reader is Reader.agent]
@@ -1335,7 +1347,7 @@ class AtlasService:
                     found.about,
                     found.kind,
                     found.reader,
-                    self.readers.renewed(found.readers),
+                    self.readers.renewed(found.kind, found.reader, found.readers),
                 )
                 for found in agent_read
             ]

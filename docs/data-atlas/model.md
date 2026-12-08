@@ -207,11 +207,11 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 2. Each reader has a version, a whole number from 1. The column `readers` of a reading holds the version of each reader of the revision, as a JSON object by reader name.
 3. A catalog rows file has the reader `catalog-import`. A transcript has `transcript-parser` and `atlas-extractor`. Every other document has `atlas-extractor`.
 4. A document is due when its latest reading names an older version of one of its readers than the current one, or lacks one of them.
-5. `atlas_read_tracked` reads the due documents of each item again, after it reads the item. A due rows file is imported again from its stored text. Any other due document gets a new reading at its revision, and every task of that revision ends as superseded, done and failed tasks included. The map then lists it, and a plan names its units again.
-6. A transcript is not read again for a new parser version: the store does not hold the speaker labels. `atlas_read_tracked` names such a transcript, and the user registers it again with its roles.
+5. `atlas_read_tracked` reads the due documents of each item again, after it reads the item. A due rows file is imported again from its stored text. Any other due document gets a new reading at its revision, with the current readers of its kind at their current versions, and every task of that revision ends as superseded, done and failed tasks included. The map then lists it, and a plan names its units again.
+6. A transcript is not read again for a new parser version: the store does not hold the speaker labels. Its new reading keeps the recorded version of the parser. `atlas_read_tracked` names such a transcript, and the user registers it again with its roles.
 7. A second build on unchanged sources, with no new reader version, writes no reading, adds no claim and removes none.
 8. The current versions are the defaults of `ReaderVersions` in `atlas/readers.py`. The service takes them through its constructor.
-9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader: `atlas/catalog.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` for the extractor, `atlas/transcripts.py` for the transcript parser. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
+9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader are each file that changes its output: `atlas/catalog.py` and `atlas/units.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` and `atlas/units.py` for the extractor, `atlas/transcripts.py` and `atlas/units.py` for the transcript parser. The digest is of the name and the bytes of each file, in that order. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
 
 ## 8. Projects and documents
 One database holds the atlas of every project. Systems and datasets are shared by projects.
@@ -226,7 +226,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 ### 8.1 Tracked things
 1. The owner tracks repositories and sources. Tracking writes a declaration and a row of the `tracked` table in one transaction. It reads no file and starts no build.
-2. A row has the project, the key (`codebase:<name>`, `system:<name>`, `documents:<name>` or `transcript:<name>`), the kind of the source (section 8.2), the root directory of a codebase, the path of a document source or a transcript, the optional rows file of a system, the patterns of a codebase as JSON, the optional owner, the time added and the time untracked (null while tracked).
+2. A row has the project, the key (`codebase:<name>`, `system:<name>`, `documents:<name>` or `transcript:<name>`), the kind of the source (section 8.2), the root directory of a codebase, the path of a document source, the optional rows file of a system, the patterns of a codebase as JSON, the optional owner, the time added and the time untracked (null while tracked).
 3. `atlas_track_repo` takes an absolute directory path, an optional name and optional patterns. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
 4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The producer is the script `track`, and the report's origin is the text `user`. The tools take no person name.
 5. There are no default patterns: no list of folder names fits every repo. The agent chooses the patterns of each repo from its layout and stores them with a second `atlas_track_repo` call. A repo without patterns stores null: `atlas_track_repo` returns its layout, `atlas_tracked` shows that no file patterns are set, and `atlas_estimate` and `atlas_read_tracked` name it and read nothing of it. An empty list clears the patterns.
@@ -266,18 +266,25 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 ### 8.4 Transcripts
 1. A transcript is a UTF-8 text file. Its locations are line numbers.
-2. `atlas_track_transcript` takes an absolute file path, an optional name and an optional role for each speaker label. The key is `transcript:` and the name, or the file name without its suffix made into a bare name. The document is the key, `/` and the file name.
-3. The tool reads the file and stores it at once, unlike the other tracking tools: the store never holds the labels, so no later build could apply the roles. Registering the transcript again reads the file again with the roles given then.
-4. A labelled line starts with optional spaces or tabs, an optional time in square brackets of digits, `:`, `.` and `,`, the label, optional spaces or tabs, and a colon that a space, a tab or the end of the line follows.
-5. A label starts with a letter and has at most 40 letters, digits, spaces, `_`, `.`, `'` or `-`, in at most four words. A colon that no blank follows, as in a time of day, ends no label.
-6. Labels that differ only in letter case or in spaces name one speaker.
-7. The parser replaces the label of each labelled line with its role. It keeps the time and the spoken text after the colon as they are. A name inside the spoken text stays.
-8. A label without a role becomes `Speaker 1`, `Speaker 2` and so on, numbered in order of first occurrence among the labels without a role.
-9. A line without a label stays as it is. It continues the turn of the speaker above it.
-10. A line whose start has the form of a label is a labelled line, even when it is spoken text, such as a line that starts with `Note:`.
-11. A role must have the form of a label, so the stored text reads as labelled. A role of the form `speaker <number>` is refused, and so are two roles for one label.
-12. The stored text has a line feed after each line. The revision is computed on the stored text, after the replacement. The parser is pure: the same file and the same roles give the same text and the same revision.
-13. The mapping from label to role is never stored. The tool result names the counts of speakers and of numbered speakers, not the labels.
+2. No speaker label reaches the store in any form, and neither does the file name or the path: a file name can hold a person's name.
+3. `atlas_track_transcript` takes an absolute file path, a name that the user chooses and an optional role for each speaker label. The name is a bare name. The key is `transcript:` and the name. The document is the key and `/transcript`.
+4. The tracked row of a transcript has no path: no build reads the file again. No tool result, coverage row, task, claim location or problem of the registration names the file or the path. The refusal of a path that cannot be read names the path.
+5. The tool reads the file and stores it at once, unlike the other tracking tools: the store never holds the labels, so no later build could apply the roles. Registering the transcript again reads the file again with the roles given then.
+6. The parser first puts the text in Unicode normalization form C. A label written with a combining accent is then the same label as one written with a composed accent.
+7. A labelled line starts with optional spaces or tabs, then an optional time, then the label, then a colon that a space, a tab or the end of the line follows.
+8. A time is digits, `:`, `.` and `,` in square brackets, or hours and minutes with optional seconds and fraction followed by a blank.
+9. A label starts with a letter and has at most 60 letters, digits, spaces, `_`, `.`, `,`, `'` or `-`. A colon that no blank follows, as in a time of day, ends no label.
+10. A label may be in square brackets. A note in parentheses may follow it before the colon. A label may be bold: `**` before it and `**` before or after its colon.
+11. A label has at most six words. A matched label of more words is a label only when the user gave it a role.
+12. Labels that differ only in letter case, in spaces or in Unicode composition name one speaker.
+13. The parser replaces the label of each labelled line with its role. The square brackets and the note in parentheses go with the label. It keeps the time, the bold marks and the spoken text after the colon as they are. A name inside the spoken text stays.
+14. A label without a role becomes `Speaker 1`, `Speaker 2` and so on, numbered in order of first occurrence among the labels without a role.
+15. A line without a label stays as it is. It continues the turn of the speaker above it.
+16. A line whose start has the form of a label is a labelled line, even when it is spoken text, such as a line that starts with `Note:`.
+17. A role must have the form of a label of at most six words, so the stored text reads as labelled. A role of the form `speaker <number>` is refused, and so are two roles for one label.
+18. The registration is refused when a label that has a role still starts a stored line after the parse, as when the role of one label is another label with a role.
+19. The parser splits lines at line feeds and removes the carriage return of a CRLF ending. The stored text has a line feed after each line. The revision is computed on the stored text, after the replacement. The parser is pure: the same file and the same roles give the same text and the same revision.
+20. The mapping from label to role is never stored. The tool result states the count of lines whose label was replaced, the count of speakers and the count of numbered speakers. It names no label.
 
 ### 8.5 Coverage
 1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.
@@ -296,6 +303,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 7. A system's coverage lists its rows file and each definition that the import kept. A transcript's coverage is its document, read at registration.
 8. `atlas_coverage` lists the coverage of the project, of every source or of the given keys: first the counts by status, then each source with its parts, read first, then skipped, then failed, each with its reason. It is paged like the other paged tools.
 9. The gap report of the export lists each part that was not read (section 15.7).
+10. `atlas_untrack` removes the coverage of the source in the project. `atlas_coverage` and the gap report list only the parts of sources that are tracked now.
 
 ## 9. Database
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
@@ -912,7 +920,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 37. Joins that catalog imports before migration 0013 wrote from foreign keys stay in force while their quotes occur in the rows file. The same rows file then gives a foreign key and a join for one constraint.
 38. The owner of a tracked thing and an owner statement are two facts. Tracking with an owner writes no owner statement.
 39. Migration 0014 has no downgrade. The earlier schema cannot hold the kinds and the reader versions.
-40. The digest of a reader covers its own files only. A change to a module that a reader calls, such as the statement models, gives the reader no new version. A change of form only, such as a formatter's, gives it one.
+40. The digest of a reader covers its own files and `atlas/units.py` only. A change to another module that a reader calls, such as the statement models, gives the reader no new version. A change of form only, such as a formatter's, gives it one.
 41. The extractor is one prompt for every kind that an agent reads. A new version of it reads every document of an agent again, of every kind. The verifier prompt has no version.
 42. A transcript whose file changes is read only when it is registered again. `atlas_read_tracked` says so for each transcript.
 43. The keys of document sources and transcripts are not things. Two projects that track a source under one key share its documents, as no declaration claims the key for one project.

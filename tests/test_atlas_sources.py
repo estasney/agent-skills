@@ -9,16 +9,18 @@ from sqlalchemy import func, select
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.apache.gaps import UnreadPart, gap_report
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
-from agent_skills_mcp.atlas.readers import ReaderVersions
+from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.service import AtlasService, MissingRowsFile, SourcesAdded, TrackedRead
+from agent_skills_mcp.atlas.sources import SourceKind
 from agent_skills_mcp.atlas.transcripts import Roles, parse_transcript
-from agent_skills_mcp.atlas.units import ReaderName, document_revision, numbered_lines
+from agent_skills_mcp.atlas.units import Reader, ReaderName, ReaderVersion, document_revision, numbered_lines
 from agent_skills_mcp.tools.atlas_export import gap_lines
 from tests.atlas_db import Atlases, locate_project
 from tests.atlas_db import plan_all as plan_with_tools
 from tests.atlas_payloads import dataset
 from tests.conftest import ToolCaller
 from tests.test_atlas_build_tools import finding
+from tests.test_atlas_db import dump
 from tests.test_atlas_export import documents_of, entity, exported, held, read_in, shop
 from tests.test_atlas_service import now, open_service, plan_all, rows_text, service_settings, shop_row_payloads
 from tests.test_atlas_track_tools import refusal, shop_rows, write_files
@@ -93,7 +95,7 @@ def test_a_registered_transcript_is_stored_with_roles_and_a_passage_cites_its_li
     path.write_text(MEETING, encoding="utf-8")
     base = {"project": locate_project(call_tool, data_dir)}
     call_tool("atlas_track_source", {**base, "name": "crm"})
-    arguments = {**base, "path": str(path), "roles": {"Ann Smith": "Data engineer"}}
+    arguments = {**base, "path": str(path), "name": "meeting", "roles": {"Ann Smith": "Data engineer"}}
 
     registered = call_tool("atlas_track_transcript", arguments)
     call_tool("atlas_track_transcript", arguments)
@@ -106,22 +108,122 @@ def test_a_registered_transcript_is_stored_with_roles_and_a_passage_cites_its_li
     with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
         stored = connection.execute(
             select(orm.Document.revision, orm.Document.text, orm.Document.kind).where(
-                orm.Document.document == "transcript:meeting/meeting.txt"
+                orm.Document.document == "transcript:meeting/transcript"
             )
         ).all()
         cited = connection.execute(
             select(orm.Claim.document, orm.Claim.revision, orm.Claim.first_line).where(orm.Claim.kind == "dataset")
         ).one()
     [(revision, text, kind)] = stored
-    assert registered.startswith(f"Tracked transcript:meeting and stored transcript:meeting/meeting.txt@{revision}")
-    assert "2 speakers, 1 of them numbered" in registered
+    assert registered == (
+        f"Tracked transcript:meeting and stored transcript:meeting/transcript@{revision}: 3 lines with a replaced "
+        "label, 2 speakers, 1 of them numbered. Call atlas_map, then atlas_plan, to extract it."
+    )
     assert kind == "transcript"
     assert "Data engineer:" in text
     assert "Speaker 1:" in text
     assert "Bob:" not in text
     assert "Ann Smith:" not in text
-    assert tuple(cited) == ("transcript:meeting/meeting.txt", revision, 1)
+    assert tuple(cited) == ("transcript:meeting/transcript", revision, 1)
     assert quote in numbered_lines(text)[0]
+
+
+def test_a_transcript_file_name_that_holds_a_name_reaches_no_table(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a transcript in a folder and a file whose names hold a person's name, with that person as a label.
+    Act: register it with a role, read the tracked sources, list the tracked things and the coverage.
+    Assert: no row of any table of the store holds the name, and no tool result does.
+    """
+    path = tmp_path / "zelda-notes" / "call-with-zelda.txt"
+    path.parent.mkdir()
+    path.write_text("Zelda: The orders table is in crm.\nBob: Thanks.\n", encoding="utf-8")
+    base = {"project": locate_project(call_tool, data_dir)}
+
+    results = [
+        call_tool("atlas_track_transcript", {**base, "path": str(path), "name": "sync", "roles": {"Zelda": "Owner"}}),
+        call_tool("atlas_read_tracked", base),
+        call_tool("atlas_tracked", base),
+        call_tool("atlas_coverage", base),
+    ]
+
+    with Atlases() as atlases:
+        atlases.open(data_dir)
+    rows = "\n".join(dump(data_dir / "atlas.sqlite"))
+    assert "transcript:sync/transcript" in rows
+    assert "zelda" not in rows.casefold()
+    assert not [result for result in results if "zelda" in result.casefold()]
+
+
+def test_each_label_form_is_replaced_and_a_long_label_only_with_a_role() -> None:
+    """
+    Arrange: a label in square brackets, one with a note in parentheses, one with a comma, a bold label with its
+    colon, a time without brackets, a label of six words, two of seven words with a role for one, and a label
+    alone on a line that ends with a carriage return and a line feed.
+    Act: parse it.
+    Assert: each label is a speaker or its role, the seven-word label without a role stays, the counts of
+    replaced lines and speakers, and each stored line ends with a line feed only.
+    """
+    text = (
+        "[Alice]: Hello.\n"
+        "Alice (PM): Again.\n"
+        "Smith, John: Yes.\n"
+        "**Alice:** Bold.\n"
+        "00:01:02 Smith, John: Late.\n"
+        "one two three four five six: Six.\n"
+        "one two three four five six seven: Seven.\n"
+        "a b c d e f g: Spoken.\n"
+        "Alice:\r\n"
+        "It is done.\r\n"
+    )
+    roles = Roles.parse({"one two three four five six seven": "Lead"})
+
+    parsed = parse_transcript(text, roles)
+
+    assert parsed.text == (
+        "Speaker 1: Hello.\n"
+        "Speaker 1: Again.\n"
+        "Speaker 2: Yes.\n"
+        "**Speaker 1:** Bold.\n"
+        "00:01:02 Speaker 2: Late.\n"
+        "Speaker 3: Six.\n"
+        "Lead: Seven.\n"
+        "a b c d e f g: Spoken.\n"
+        "Speaker 1:\n"
+        "It is done.\n"
+    )
+    assert (parsed.replaced, parsed.speakers) == (8, ("Speaker 1", "Speaker 2", "Speaker 3", "Lead"))
+    assert "\r" not in parsed.text
+
+
+def test_a_decomposed_accent_keeps_one_label_and_one_speaker() -> None:
+    """
+    Arrange: one label written with a composed accent and with a combining accent, and a role given in the
+    composed form.
+    Act: parse it.
+    Assert: both lines get the role, and there is one speaker.
+    """
+    text = "Rene\u0301e: First.\nRen\u00e9e: Second.\n"
+
+    parsed = parse_transcript(text, Roles.parse({"Ren\u00e9e": "Analyst"}))
+
+    assert parsed.text == "Analyst: First.\nAnalyst: Second.\n"
+    assert parsed.speakers == ("Analyst",)
+
+
+def test_a_role_that_is_another_listed_label_is_refused() -> None:
+    """
+    Arrange: two labels with roles, the role of one being the other label.
+    Act: parse it.
+    Assert: refused, without a label in the problem.
+    """
+    roles = Roles.parse({"Alice": "Bob", "Bob": "Lead"})
+
+    with pytest.raises(ValueError, match="still start with a label that has a role") as refused:
+        parse_transcript("Alice: Hi.\nBob: Hello.\n", roles)
+
+    assert "Alice" not in str(refused.value)
 
 
 def test_a_document_source_outside_any_repo_is_read_into_documents_with_tasks(
@@ -179,7 +281,7 @@ def test_coverage_lists_each_part_of_a_repo_with_its_status_and_the_gap_report_l
 ) -> None:
     """
     Arrange: a repo with a chosen SQL file, a chosen file that is not text, a file that no pattern names and an
-    excluded folder.
+    excluded folder; a system whose rows file is missing.
     Act: track it, read it, list its coverage and the gap report.
     Assert: the counts come first, then each part by status with its reason; the excluded folder is skipped as
     excluded; the gap report lists each part that was not read.
@@ -188,37 +290,56 @@ def test_coverage_lists_each_part_of_a_repo_with_its_status_and_the_gap_report_l
     (root / "blob.sql").write_bytes(b"\x00\xff")
     base = {"project": locate_project(call_tool, data_dir)}
     call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["load.sql", "blob.sql"]})
-    call_tool("atlas_track_source", {**base, "name": "shop"})
+    call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(tmp_path / "shop.jsonl")})
     call_tool("atlas_read_tracked", base)
 
     coverage = call_tool("atlas_coverage", base)
     gaps = call_tool("atlas_export_gaps", {})
 
-    assert (
-        coverage.splitlines()
-        == [
-            "read 1, skipped 2, failed 1",
-            "codebase:etl:",
-            "  read codebase:etl/load.sql",
-            "  skipped codebase:etl/notes.txt (not_selected)",
-            "  skipped codebase:etl/tests/ (excluded)",
-            "  failed codebase:etl/blob.sql (not_text)",
-            "system:shop:",
-            "  failed catalog/shop/rows.jsonl (missing)",
-        ]
-        or coverage.splitlines()[0] == "read 1, skipped 2, failed 1"
-    )
-    assert (
-        gaps.splitlines()[-5:]
-        == [
-            "source parts not read:",
-            "  codebase:etl codebase:etl/blob.sql: failed not_text",
-            "  codebase:etl codebase:etl/notes.txt: skipped not_selected",
-            "  codebase:etl codebase:etl/tests/: skipped excluded",
-            "  system:shop catalog/shop/rows.jsonl: failed missing",
-        ]
-        or "source parts not read:" in gaps
-    )
+    assert coverage.splitlines() == [
+        "read 1, skipped 2, failed 2",
+        "codebase:etl:",
+        "  read codebase:etl/load.sql",
+        "  skipped codebase:etl/notes.txt (not_selected)",
+        "  skipped codebase:etl/tests/ (excluded)",
+        "  failed codebase:etl/blob.sql (not_text)",
+        "system:shop:",
+        "  failed catalog/shop/rows.jsonl (missing)",
+    ]
+    assert gaps.splitlines()[-5:] == [
+        "source parts not read:",
+        "  codebase:etl codebase:etl/blob.sql: failed not_text",
+        "  codebase:etl codebase:etl/notes.txt: skipped not_selected",
+        "  codebase:etl codebase:etl/tests/: skipped excluded",
+        "  system:shop catalog/shop/rows.jsonl: failed missing",
+    ]
+
+
+def test_an_untracked_source_leaves_the_coverage_and_the_gap_report(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a read repo with a file that no pattern names, and a tracked system whose rows file is missing.
+    Act: untrack the repo, then list the coverage and the gap report.
+    Assert: both list the parts of the system only.
+    """
+    root = write_files(tmp_path / "etl", {"load.sql": "select 1\n", "notes.txt": "n\n"})
+    base = {"project": locate_project(call_tool, data_dir)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["load.sql"]})
+    call_tool("atlas_track_source", {**base, "name": "shop", "catalog_path": str(tmp_path / "shop.jsonl")})
+    call_tool("atlas_read_tracked", base)
+
+    call_tool("atlas_untrack", {**base, "key": "codebase:etl"})
+    coverage = call_tool("atlas_coverage", base)
+    gaps = call_tool("atlas_export_gaps", {})
+
+    assert coverage.splitlines() == [
+        "read 0, skipped 0, failed 1",
+        "system:shop:",
+        "  failed catalog/shop/rows.jsonl (missing)",
+    ]
+    assert gaps.splitlines()[-2:] == ["source parts not read:", "  system:shop catalog/shop/rows.jsonl: failed missing"]
+    assert "codebase:etl" not in gaps
 
 
 def test_the_gap_report_part_names_each_unread_part_with_its_reason() -> None:
@@ -352,16 +473,39 @@ def test_a_reader_version_names_the_digest_of_its_files() -> None:
     """
     history = json.loads((Path(__file__).parent / "reader_versions.json").read_text(encoding="utf-8"))
     server = Path(__file__).parent.parent / "catalog" / "server" / "src" / "agent_skills_mcp" / "atlas"
+    extractor = Path(__file__).parent.parent / "catalog" / "agents" / "atlas-extractor.md.j2"
     files = {
-        ReaderName.catalog_import: server / "catalog.py",
-        ReaderName.extractor: Path(__file__).parent.parent / "catalog" / "agents" / "atlas-extractor.md.j2",
-        ReaderName.transcript_parser: server / "transcripts.py",
+        ReaderName.catalog_import: (server / "catalog.py", server / "units.py"),
+        ReaderName.extractor: (extractor, server / "units.py"),
+        ReaderName.transcript_parser: (server / "transcripts.py", server / "units.py"),
     }
     current = ReaderVersions()
 
-    digests = {reader: hashlib.sha256(path.read_bytes()).hexdigest() for reader, path in files.items()}
+    digests = {
+        reader: hashlib.sha256(b"".join(f"{path.name}\n".encode() + path.read_bytes() for path in paths)).hexdigest()
+        for reader, paths in files.items()
+    }
     recorded = {reader: {entry["version"]: entry["digest"] for entry in history[reader.value]} for reader in files}
 
     assert {reader: recorded[reader][current.current(reader).version] for reader in files} == digests
     assert all(len(set(versions.values())) == len(versions) for versions in recorded.values())
     assert all(sorted(versions) == list(range(1, len(versions) + 1)) for versions in recorded.values())
+
+
+def test_a_reader_that_a_kind_gained_after_a_reading_is_due_and_the_parser_keeps_its_version() -> None:
+    """
+    Arrange: a reading of a transcript that recorded only the transcript parser, at version 1, and current
+    versions with a newer parser.
+    Act: take the readers of the stored text read again, and the readers due.
+    Assert: the extractor joins at its current version and is due; the parser keeps version 1 and is not due.
+    """
+    recorded = (ReaderVersion(reader=ReaderName.transcript_parser, version=1),)
+    current = ReaderVersions(transcript_parser=2)
+
+    renewed = current.renewed(SourceKind.transcript, Reader.agent, recorded)
+
+    assert renewed == (
+        ReaderVersion(reader=ReaderName.transcript_parser, version=1),
+        ReaderVersion(reader=ReaderName.extractor, version=1),
+    )
+    assert due_readers(recorded, renewed) == (ReaderName.extractor,)

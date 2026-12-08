@@ -4,6 +4,7 @@ the text. It is pure: the same text and the same roles give the same stored text
 """
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Self
@@ -12,23 +13,31 @@ from agent_skills_mcp.atlas.units import numbered_lines
 
 
 def label_grammar() -> str:
-    """
-    A label: a letter, then at most 39 letters, digits, spaces, `_`, `.`, `'` or `-`. It has at most four words.
-    """
-    return r"[^\W\d_][\w.' -]{0,39}?"
+    """A label: a letter, then at most 59 letters, digits, spaces, `_`, `.`, `,`, `'` or `-`."""
+    return r"[^\W\d_][\w.,' -]{0,59}?"
 
 
 def labelled_line() -> re.Pattern[str]:
     """
-    The start of a line that names its speaker: optional blanks, an optional time in square brackets, the label,
-    optional blanks, and a colon that a blank or the end of the line follows.
+    The start of a line that names its speaker: optional blanks; an optional time, in square brackets or followed
+    by a blank; an optional `**`; the label, optionally in square brackets; an optional note in parentheses; the
+    closing `**` before or after the colon when it opened; and a colon that a blank or the end of the line follows.
     """
-    return re.compile(rf"(?P<lead>[ \t]*(?:\[[0-9:.,]+\][ \t]*)?)(?P<label>{label_grammar()})[ \t]*:(?=[ \t]|$)")
+    time = r"\[[0-9:.,]+\][ \t]*|\d{1,2}(?::\d{2}){1,2}(?:[.,]\d+)?[ \t]+"
+    return re.compile(
+        rf"(?P<lead>[ \t]*(?:{time})?)(?P<open>\*\*)?(?P<bracket>\[)?(?P<label>{label_grammar()})(?(bracket)\])"
+        r"(?P<note>[ \t]*\([^()\n]{0,60}\))?(?(open)(?P<mid>\*\*)?)[ \t]*:(?(open)(?(mid)|\*\*))(?=[ \t]|$)"
+    )
+
+
+def word_limit() -> int:
+    """A matched label of more words is a label only when the user gave it a role."""
+    return 6
 
 
 def label_key(label: str) -> str:
-    """Labels that differ only in letter case or blanks name one speaker."""
-    return " ".join(label.split()).casefold()
+    """Labels that differ only in letter case, blanks or Unicode composition name one speaker."""
+    return unicodedata.normalize("NFC", " ".join(unicodedata.normalize("NFC", label).split()).casefold())
 
 
 def is_numbered_speaker(role: str) -> bool:
@@ -47,11 +56,11 @@ class Roles:
         problems: list[str] = []
         by_label: dict[str, str] = {}
         for position, (label, role) in enumerate(sorted(given.items()), start=1):
-            text = " ".join(role.split())
-            if re.fullmatch(label_grammar(), text) is None or len(text.split()) > 4:
+            text = " ".join(unicodedata.normalize("NFC", role).split())
+            if re.fullmatch(label_grammar(), text) is None or len(text.split()) > word_limit():
                 problems.append(
-                    f"role {position}: a role starts with a letter and has at most 40 letters, digits, spaces, "
-                    "'_', '.', \"'\" or '-', in at most four words"
+                    f"role {position}: a role starts with a letter and has at most 60 letters, digits, spaces, "
+                    f"'_', '.', ',', \"'\" or '-', in at most {word_limit()} words"
                 )
             elif is_numbered_speaker(text):
                 problems.append(f"role {position}: 'speaker <number>' is the role of a label without a role")
@@ -64,29 +73,51 @@ class Roles:
 
 @dataclass(frozen=True)
 class ParsedTranscript:
-    """The text to store, and the role of each speaker in order of first occurrence."""
+    """The text to store, the role of each speaker in order of first occurrence, and the count of replaced lines."""
 
     text: str
     speakers: tuple[str, ...]
+    replaced: int
 
 
 def parse_transcript(text: str, roles: Roles) -> ParsedTranscript:
     """
     Replace the label of each labelled line with its role: the role the user gave, else `Speaker <n>`, numbered in
-    order of first occurrence among the labels without a role. A line without a label stays as it is. Lines end
-    with a line feed.
+    order of first occurrence among the labels without a role. The text is in NFC first. Square brackets around
+    the label and a note in parentheses after it go with the label. A line without a label stays as it is. Lines
+    end with a line feed. Raises `ValueError` when a label with a role still starts a stored line, as when a role
+    is another label of the transcript.
     """
     pattern = labelled_line()
     speakers: dict[str, str] = {}
     lines: list[str] = []
-    for line in numbered_lines(text):
+    replaced = 0
+    for line in numbered_lines(unicodedata.normalize("NFC", text)):
         found = pattern.match(line)
-        if found is None or len(found["label"].split()) > 4:
+        if found is None:
             lines.append(line)
             continue
         key = label_key(found["label"])
+        if len(key.split()) > word_limit() and key not in roles.by_label:
+            lines.append(line)
+            continue
         if key not in speakers:
             numbered = sum(1 for label in speakers if label not in roles.by_label)
             speakers[key] = roles.by_label.get(key, f"Speaker {numbered + 1}")
-        lines.append(f"{found['lead']}{speakers[key]}:{line[found.end() :]}")
-    return ParsedTranscript(text="".join(f"{line}\n" for line in lines), speakers=tuple(speakers.values()))
+        parts = found.groupdict("")
+        close = "**" if parts["open"] and not parts["mid"] else ""
+        lines.append(f"{parts['lead']}{parts['open']}{speakers[key]}{parts['mid']}:{close}{line[found.end() :]}")
+        replaced += 1
+    left = sum(
+        1
+        for line in lines
+        if (found := pattern.match(line)) is not None and label_key(found["label"]) in roles.by_label
+    )
+    if left:
+        raise ValueError(
+            f"{left} stored lines would still start with a label that has a role: give roles that are not labels "
+            "of the transcript"
+        )
+    return ParsedTranscript(
+        text="".join(f"{line}\n" for line in lines), speakers=tuple(speakers.values()), replaced=replaced
+    )

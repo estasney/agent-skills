@@ -53,23 +53,24 @@ class ReaderVersions(Model):
             case _:
                 assert_never(reader)
 
-    def renewed(self, recorded: Sequence[ReaderVersion]) -> tuple[ReaderVersion, ...]:
+    def renewed(self, kind: str, reader: Reader, recorded: Sequence[ReaderVersion]) -> tuple[ReaderVersion, ...]:
         """
-        The readers of a stored text read again: each reader that can read the stored text at its current version.
-        The transcript parser keeps its recorded version: the stored text no longer holds the speaker labels, and
-        the store never holds the roles that the user gave for them.
+        The readers of a stored text read again: the current readers of its kind, each at its current version. The
+        transcript parser keeps its recorded version: the stored text no longer holds the speaker labels, and the
+        store never holds the roles that the user gave for them. It is left out when no reading recorded it.
         """
+        parsed = {found.reader: found for found in recorded}
 
-        def again(found: ReaderVersion) -> ReaderVersion:
-            match found.reader:
+        def again(current: ReaderVersion) -> tuple[ReaderVersion, ...]:
+            match current.reader:
                 case ReaderName.catalog_import | ReaderName.extractor:
-                    return self.current(found.reader)
+                    return (current,)
                 case ReaderName.transcript_parser:
-                    return found
+                    return (parsed[current.reader],) if current.reader in parsed else ()
                 case _:
-                    assert_never(found.reader)
+                    assert_never(current.reader)
 
-        return tuple(again(found) for found in recorded)
+        return tuple(found for current in self.readers_of(kind, reader) for found in again(current))
 
 
 def due_readers(recorded: Sequence[ReaderVersion], current: Sequence[ReaderVersion]) -> tuple[ReaderName, ...]:

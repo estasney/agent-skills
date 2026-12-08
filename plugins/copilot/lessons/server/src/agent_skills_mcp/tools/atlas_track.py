@@ -667,8 +667,13 @@ def atlas_track_transcript(
     project: ProjectId,
     path: Annotated[AbsolutePath, Field(description="Absolute path of the transcript, a UTF-8 text file.")],
     name: Annotated[
-        str | None, Field(description="The transcript name. Leave out to use the file name without its suffix.")
-    ] = None,
+        str,
+        Field(
+            pattern=f"^{BARE_NAME_PATTERN}$",
+            description="The source name, which the user chooses, such as weekly-sync. A file name can hold a "
+            "person's name, so the store names the transcript by this name and keeps no path.",
+        ),
+    ],
     roles: Annotated[
         dict[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]] | None,
         Field(
@@ -683,9 +688,9 @@ def atlas_track_transcript(
 ) -> ToolResult:
     """
     Track a transcript and store it now, with each speaker label at the start of a line replaced with a role. A
-    label is a name of at most four words before a colon, after an optional time in square brackets. Its lines
-    wait to be extracted like any document. Again for a tracked transcript: reads the file again with the roles
-    given now.
+    label is a name of at most six words before a colon, after an optional time; it may be in square brackets,
+    have a note in parentheses after it, or be bold with its colon. Its lines wait to be extracted like any
+    document. Again for a tracked transcript: reads the file again with the roles given now.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -699,10 +704,12 @@ def atlas_track_transcript(
     match result:
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case TranscriptRegistered(key=key, document=document, revision=revision, speakers=speakers, numbered=numbered):
+        case TranscriptRegistered(
+            key=key, document=document, revision=revision, replaced=replaced, speakers=speakers, numbered=numbered
+        ):
             return ToolResult(
-                content=f"Tracked {key} and stored {document}@{revision} with {speakers} speakers, {numbered} of "
-                "them numbered. Call atlas_map, then atlas_plan, to extract it."
+                content=f"Tracked {key} and stored {document}@{revision}: {replaced} lines with a replaced label, "
+                f"{speakers} speakers, {numbered} of them numbered. Call atlas_map, then atlas_plan, to extract it."
             )
         case _ as unreachable:
             assert_never(unreachable)
