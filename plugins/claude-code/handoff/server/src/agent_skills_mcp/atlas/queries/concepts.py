@@ -32,11 +32,17 @@ def build_asset_counts_select(concepts: Sequence[str]) -> Select[str, int]:
     )
 
 
-def build_relationships_between_select(datasets: Sequence[str]) -> Select[str, str | None]:
+def build_joins_between_select(datasets: Sequence[str]) -> Select[str, str | None]:
+    """The relationship claims and the foreign key claims whose two datasets are both among `datasets`."""
+    relationships = select(orm.Relationship.claim).where(
+        orm.Relationship.left_dataset.in_(datasets), orm.Relationship.right_dataset.in_(datasets)
+    )
+    foreign_keys = select(orm.ForeignKeyPair.claim).where(
+        orm.ForeignKeyPair.dataset.in_(datasets), orm.ForeignKeyPair.referenced_dataset.in_(datasets)
+    )
     return (
         select(orm.Claim.record, orm.Claim.state)
-        .join(orm.Relationship, orm.Relationship.claim == orm.Claim.id)
-        .where(orm.Relationship.left_dataset.in_(datasets), orm.Relationship.right_dataset.in_(datasets))
+        .where(or_(orm.Claim.id.in_(relationships), orm.Claim.id.in_(foreign_keys)))
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
 

@@ -75,6 +75,7 @@ class TypeDef(AtlasJson):
     description: str | None = None
     service_type: str | None = None
     type_version: str | None = None
+    options: dict[str, str] | None = None
 
 
 class EnumDef(TypeDef):

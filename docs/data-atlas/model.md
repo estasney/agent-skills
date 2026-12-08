@@ -38,6 +38,7 @@
 | Rule | A condition on data. | none | `rule:<rule>` |
 | Glossary | A vocabulary for one domain. | none | `glossary:<glossary>` |
 | Category | A group of terms in one glossary. | Glossary | `category:<glossary>/<category>` |
+| Classification | A label that a person puts on terms and assets, such as personal data. | none | `classification:<classification>` |
 
 The path of a process follows one rule:
 1. A process in a database: its qualified name there, split at the dots. The home is the system.
@@ -62,6 +63,13 @@ A statement can mention only declared things. A declaration needs its container 
 | Concept category | A concept is in a category. | none | How a glossary groups its terms. |
 | Abbreviation | The short form of a concept's name. | none | What an abbreviation means. |
 | Usage | How a concept is used. | none | How to use a term. |
+| Classification declaration | A classification exists, with its name and description. | none | Which labels exist. |
+| System kind | The kind of a system. | system kind | How a system stores its data. |
+| Owner | Who owns a system, a dataset or a codebase. | none | Whom to ask about it. |
+| Primary key | The fields of one dataset, in order, that identify a record. | none | How to identify a record. |
+| Foreign key | Fields of one dataset, in order, refer to fields of another dataset, in order. It can give the constraint name. | none | Which records refer to which. |
+| Index | Fields of one dataset, in order, with the name of the index and whether it is unique. | none | Which values are unique. Which lookups are fast. |
+| Classification assignment | A classification is on a concept, system, namespace, dataset or field, and Atlas passes it on or not. | none | Which terms and assets carry a label. |
 | Relationship | Records of two datasets match on paired fields. | cardinality | How to join. |
 | Rule scope | A rule applies to a system, dataset or field. Status `required`: a reader must apply it. Status `holds`: the data already meets it. A system scope can name a field: the rule then applies only to datasets with a field of that name. | status | Which filters a query must apply. |
 | Formula | A concept is computed by an expression over fields. | none | How a metric is computed. |
@@ -102,6 +110,40 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 11. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
 12. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
 13. A category declaration mentions its glossary and its parent. Each must be declared first.
+
+### 4.3 System kinds, owners, keys and classifications
+1. The closed list of system kinds:
+    1. `relational_database`: tables in databases and schemas.
+    2. `file_store`: files or objects.
+    3. `message_stream`: topics or queues.
+    4. `interface`: an API that serves data.
+    5. `application`: a program that keeps its own data.
+2. A system has one kind. The kind is a single-valued field with the rank for structure (section 15.4).
+3. An agent states a kind as a finding with a passage. A person and a script state it with a report or a passage.
+4. The catalog import states a kind only from the system row of its rows file. An export query of a relational catalog writes `relational_database` there. No code guesses a kind.
+5. An owner is text copied from the source: a person, a team or any name. It is a single-valued field of a system, a dataset or a codebase, with the rank for structure. An agent, a person and a script can state it.
+6. The `owner` of a tracked thing (section 8.1) is a note of the tracking. It is not an owner statement. The export does not read it.
+7. A primary key, a foreign key and an index each name fields in order. Each list holds at least one field. All fields of one list belong to one dataset. A list names each field once. The two lists of a foreign key have the same length.
+8. The dataset of a key or an index is the dataset of its fields. The statement mentions its fields, and through them their datasets.
+9. A dataset has one primary key. Its field list is a single-valued field of the dataset. Two primary keys of one dataset with other field lists are in conflict (section 15.4).
+10. An index is known by its dataset and its name. Its fields and its uniqueness are single-valued fields of the index.
+11. A foreign key is known by its dataset and both of its field lists. Its constraint name is a single-valued field of the foreign key. The constraint name copies the source, so the comparison key leaves it out (section 11.1).
+12. A classification has a name and a description, both in its declaration. A name or a description statement cannot be about a classification.
+13. Only a person declares a classification. The declaration is a controlled statement. A finding of a classification declaration does not parse.
+14. A classification assignment puts a declared classification on a concept or an asset: a system, a namespace, a dataset or a field. `propagate` says whether Atlas passes the classification to the entities that the lineage of the entity reaches. It is false unless the statement says true.
+15. `propagate` is a single-valued field of the pair of classification and target, with the rank for meaning.
+16. An agent can state a classification assignment as a finding with a passage. A person states one with a report.
+17. A system kind statement can give the product: the database product or platform as the source gives it, such as PostgreSQL. The product is text copied from the source, so the comparison key leaves it out (section 11.1).
+18. The product is single-valued together with the kind. A kind statement without a product leaves the product to the next claim in agreement (section 15.4).
+
+### 4.4 Foreign keys and joins
+1. A foreign key is a constraint that a source states. A relationship statement, a join, says that records of two datasets match on paired fields.
+2. A foreign key is evidence for a join from its dataset to the dataset that it refers to, with the cardinality `many_to_one`.
+3. The atlas never creates a relationship claim from a foreign key. An agent or a person states the join as its own statement, with its own evidence.
+4. The catalog import writes a foreign key statement for each foreign key row. Imports before migration 0013 wrote a relationship with the cardinality `many_to_one` instead. Those claims stay. A reading keeps each one while its quote occurs in the rows file (section 7).
+5. Every lookup that answers how two datasets join lists each foreign key in force as a `many_to_one` join from its fields to the fields that it refers to. The claim of the line is marked as a foreign key, with its constraint name, its claim id, its state and its citation.
+6. A join statement and a foreign key that pair the same fields give one join line, which cites both claims. The line shows the join of the first claim.
+7. `atlas_about` on a dataset also shows each foreign key as a key fact, apart from the join lines.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -192,8 +234,10 @@ One database holds the atlas of every project. Systems and datasets are shared b
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
     1. The records: `project`, `default_glossary`, `document`, `claim`, `reading`, `kept` and `verdict`.
     2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records. A declaration adds a row of `thing`. A glossary declaration also adds a row of `glossary`, and a category declaration a row of `category`. The other new statements have the tables `concept_glossary`, `concept_category`, `abbreviation` and `usage`.
-    3. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
-    4. The tracking: the table `tracked` (section 8.1). No record points at it.
+    3. A classification declaration adds a row of `thing` and a row of `classification`. The statements of section 4.3 have the tables `system_kind`, `owner`, `primary_key`, `foreign_key`, `dataset_index` and `classification_assignment`.
+    4. A primary key and an index have one row per field, with the position of the field in the list, from 1. A foreign key has one row per pair of a field and the field that it refers to at the same position.
+    5. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
+    6. The tracking: the table `tracked` (section 8.1). No record points at it.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
@@ -202,6 +246,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 7. WAL. Writer immediate. Reader read-only snapshot. Agent SQL time and size bound.
 8. The server's lifespan holds the engines. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
 9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
+10. Migration 0013 adds the tables of section 4.3 and their indexes. It moves no row and changes no row. Two migrations of one store give equal stores. It has no downgrade.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -281,12 +326,12 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
-| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. | A statement that does not parse. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept or glossary. A concept glossary statement. A category check of section 11.5. |
+| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept, glossary or classification. A concept glossary statement. A category check of section 11.5. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
-| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages and rule scopes, with a report as evidence. The producer is the agent. | A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
+| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes and classification assignments, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
-| Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a mention of an undeclared thing. Each problem names its line. |
+| Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a second system row, a second primary key of one dataset, a second index of one name on one dataset, a column named twice in one list, a mention of an undeclared thing. Each problem names its line. |
 
 1. A problem about an undeclared thing suggests up to three declared keys of the same kind with the same last name.
 2. A slug field says in its schema and in its error that it takes the bare name.
@@ -307,8 +352,8 @@ Each boundary parses its input and checks it before a record is written. One pro
 10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids. The task is then judging.
 
 ### 11.2 Catalog import
-1. The rows file is JSON Lines. Each row has `kind`, `system` and `path`. Kinds: `dataset`, `field`, `foreign_key` and `routine`.
-2. A dataset row gives a dataset declaration and an optional description. A field row gives a field declaration with an optional data type, and an optional description. A routine row gives a process declaration in the system, and an optional description. A foreign key row gives a relationship with cardinality `many_to_one`.
+1. The rows file is JSON Lines. Each row has `kind` and `system`. Each row but a system row has `path`. Kinds: `system`, `dataset`, `field`, `primary_key`, `foreign_key`, `index` and `routine`.
+2. A system row gives a system kind with its optional product, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
 3. Each claim cites its row as a passage. The quote copies only the members of the row that show the statement.
 4. The source text of a view or a routine is written to a definition file. Each definition file gets extract tasks.
 5. The producer is the script `catalog-import`.
@@ -322,15 +367,30 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 | `kind` | Thing | Required | Optional |
 |---|---|---|---|
-| `dataset` | A table or a view. | `system`, `path` | `description` (the comment), `definition` (the SQL of a view) |
+| `system` | The system of the file. At most one row. | `system`, and `system_kind` or `owner` | `system_kind` (`relational_database` for a relational catalog), `product` (the database product, only with `system_kind`), `owner` |
+| `dataset` | A table or a view. | `system`, `path` | `description` (the comment), `definition` (the SQL of a view), `owner` |
 | `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `description` (the comment) |
-| `foreign_key` | One constraint. | `system`, `path` and `fields` of the referencing dataset, `target_path` and `target_fields` of the referenced dataset, both lists in key order | |
+| `primary_key` | The primary key of a table. At most one row per table. | `system`, `path`, `fields` in key order | |
+| `foreign_key` | One constraint. | `system`, `path` and `fields` of the referencing dataset, `target_path` and `target_fields` of the referenced dataset, both lists in key order | `name` (the constraint name) |
+| `index` | One index of a table. At most one row per name of a table. | `system`, `path`, `name`, `fields` in index order, `unique` (true or false) | |
 | `routine` | A stored procedure or function. | `system`, `path` | `description`, `definition` (its source) |
 
 5. Leave out an optional value or give null. Empty text is refused, so an export query turns an empty comment into null. An unknown member is refused.
 6. A row may mention a dataset that another line of the same file declares.
 7. One bad row refuses the whole file.
 8. The quote of a claim copies the members that identify the row and those that show the statement, never a definition.
+9. The fields of a key, a foreign key or an index are column names of the row's dataset. Each must be declared by a field row of the file or by the atlas. A list names each column once.
+
+### 11.6 Key checks
+1. The statement types hold these rules, so each boundary refuses a statement that breaks one:
+    1. A field list of a primary key, a foreign key or an index is empty.
+    2. A field list holds fields of more than one dataset.
+    3. A field list names a field twice.
+    4. The two field lists of a foreign key differ in length.
+    5. A system kind is not in the closed list (section 4.3).
+    6. A name or a description is about a classification.
+2. A key, a foreign key or an index that names an undeclared field is refused, as any mention of an undeclared thing.
+3. A classification assignment whose classification is not declared is refused in the same way.
 
 ### 11.3 Names that the extraction boundary checks
 1. A process that a finding declares with a codebase as home, on a file of that codebase, has the segments of the file's relative path as the first names of its path. The boundary refuses another path. The problem prints the expected first names.
@@ -383,7 +443,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project and its default glossary when it is new. |
-| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories and other controlled statements that a person made, with the checks of section 11.5. |
+| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories, classifications and other controlled statements that a person made, with the checks of sections 11.5 and 11.6. |
 | `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
@@ -396,13 +456,13 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
-| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. |
+| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. A system shows its kind and owner. An asset or a concept shows its owner and its classifications. A dataset also shows the joins of its fields, its primary key, its indexes, and the foreign keys from it and to it. Each foreign key in force also shows as a join (section 4.4). For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. |
 | `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | atlas skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | atlas skill | The rules in force for a thing, with status, declaration and deciding scopes. |
 | `atlas_concept` | atlas skill | What a query about one concept needs, in one result (section 14.1). |
-| `atlas_query` | atlas skill | One select statement on the index tables and the view, the glossary tables included, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
-| `atlas_schema` | atlas skill | The index tables and the view, with their comments. |
+| `atlas_query` | atlas skill | One select statement on the index tables and the view, the glossary tables and the tables of section 4.3 included, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
+| `atlas_schema` | atlas skill | The index tables and the view, the tables of section 4.3 included, with their comments. |
 | `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path, and the statements not exported beside it (section 15). Returns counts. Reads the atlas only. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7). Writes nothing. |
 
@@ -421,7 +481,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
     4. `formula:` each formula, with its expression and input fields.
     5. `stored in:` each meaning, by match: exact, narrower, broader, related. A field shows its data type. A narrower match shows its restriction. At most `listed_assets` lines.
     6. `rules:` the required rules in force (section 13) of each dataset of a listed asset or a formula input, with the expression. Rules that hold are left out and counted in one line.
-    7. `joins:` each relationship in force between two of those datasets. Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
+    7. `joins:` each relationship in force between two of those datasets, and each foreign key in force between two of them as a join (section 4.4). Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
     8. `not known:` no asset, no formula, and each gap of meaning on one of those datasets or its fields.
 3. Only claims in force are shown. The last line counts the rejected claims about the concept.
 4. Parts 6 and 7 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
@@ -430,7 +490,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 ### 14.2 Search by meaning
 1. The index is one vexicon space, `atlas-things`, one entry per declared thing. Cache of the database. Store `<data_dir>/atlas-search/`, apart from the vexicon tool group.
 2. Entry id: hash of the key. Metadata: `key`, `kind`, `system`.
-3. One pure function writes entry text from claims in force only: kind, name words, names, abbreviations, descriptions, definitions, usages, expressions, data type, stored concepts. The name of a glossary or a category in its declaration counts as a name.
+3. One pure function writes entry text from claims in force only: kind, name words, names, abbreviations, descriptions, definitions, usages, expressions, data type, owners, system kinds, stored concepts. The name of a glossary, a category or a classification in its declaration counts as a name. The description of a classification in its declaration counts as a description.
 4. Port `ThingSearch`. The adapter runs the pinned vexicon with `uvx` as an MCP client. Tests use an in-memory adapter.
 5. The adapter exists when the user settings allow vexicon and the server pins a release. The `atlas` tool group does not serve the `vexicon_` tools.
 6. Stamp in space metadata: claim, verdict and reading counts, newest time.
@@ -438,7 +498,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 8. While the ledger holds an open task (pending, claimed or judging), a build tool does not sync. It writes the paused stamp instead. A commit that ends the last open task starts one whole rebuild and does not wait for it.
 9. Lookup with missing or other stamp: rebuild whole first. Lookup with the paused stamp: search the index as it is, and say in the last line that it is behind while a build runs.
 10. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
-11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. A substring match also searches abbreviations and the names of glossaries and categories. The kinds include `glossary` and `category`. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
+11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. A substring match also searches abbreviations and the names of glossaries, categories and classifications. The kinds include `glossary`, `category` and `classification`. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
 12. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
 13. Index missing, failed or slow: substring matches, then a note.
 
@@ -479,10 +539,17 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept category | `AtlasGlossaryTermCategorization` from the category, end 1, to the term, end 2. It carries `status` and `description`. |
 | Abbreviation | `abbreviation` of the term. |
 | Usage | `usage` of the term. |
-| System, codebase declaration | `dataatlas_system`, `dataatlas_codebase`. `part_of` is the relationship `dataatlas_system_parts`. |
-| Namespace declaration | `dataatlas_namespace`, with `level`. |
-| Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. |
-| Field declaration | `dataatlas_field`, with `data_type`. |
+| System, codebase declaration | `dataatlas_system`, `dataatlas_codebase`. `part_of` is the relationship `dataatlas_system_parts`. A relational system is `rdbms_instance` (section 15.1.2). |
+| Namespace declaration | `dataatlas_namespace`, with `level`. The first namespace of a relational system is `rdbms_db`. |
+| Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. A dataset of a relational system is `rdbms_table`. |
+| Field declaration | `dataatlas_field`, with `data_type`. A field of a relational system is `rdbms_column`. |
+| System kind | `kind` and `product` of a `dataatlas_system`. A relational system takes the relational types instead, with the product as `rdbms_type` (section 15.1.2). |
+| Owner | `owner`, an attribute of `Asset`, on the system, dataset or codebase. |
+| Primary key | On a table, `isPrimaryKey` of its columns and the custom attribute `primary_key` of the table. Elsewhere, `dataatlas_primary_key`. |
+| Foreign key | `rdbms_foreign_key` between two tables, else `dataatlas_foreign_key`. |
+| Index | `rdbms_index` on a table, else `dataatlas_index`. |
+| Classification declaration | A classification type definition (section 15.1.3). |
+| Classification assignment | A classification on the entity of its target, with `propagate`. |
 | Process declaration | `Process`, linked to its system or codebase by `dataatlas_process_home`. |
 | Rule declaration | `dataatlas_rule`. The description is `description`; the expression is `expression`. |
 | Name | The `customAttributes` key `names` of the entity: a JSON array of the names in sorted order. |
@@ -523,7 +590,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 
 | Type | Supertype | Attributes |
 |---|---|---|
-| `dataatlas_system` | `Infrastructure` | none |
+| `dataatlas_system` | `Infrastructure` | `kind` |
 | `dataatlas_codebase` | `Infrastructure` | none |
 | `dataatlas_namespace` | `Infrastructure` | `level` |
 | `dataatlas_dataset` | `DataSet` | none |
@@ -536,13 +603,48 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_gap` | `Referenceable` | `missing` (required), `cause` (required) |
 | `dataatlas_source` | `Asset` | `kind` (required) |
 | `dataatlas_evidence` | `Referenceable` | `statement` (JSON), `evidence_kind`, `producer`, `recorded` (required); `revision`, `first_line`, `last_line`, `quote`, `origin`, `content` |
+| `dataatlas_primary_key` | `Referenceable` | none |
+| `dataatlas_foreign_key` | `Referenceable` | `constraint_name` |
+| `dataatlas_index` | `Asset` | `is_unique` (required) |
 
-1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing` and `dataatlas_cause`. Their members are the members of the closed lists of the model.
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary` and `dataatlas_evidence_supports_category`.
+1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists of the model.
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes` and `dataatlas_index_fields`.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation.
-5. `dataatlas_join_left` and `dataatlas_join_right` have `positions`, an `array<int>`, required.
+5. `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_primary_key_fields`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_referenced_fields` and `dataatlas_index_fields` have `positions`, an `array<int>`, required.
 6. The service type of each custom type is `data_atlas`. Its version is `1.0`.
+7. An end that a system, a dataset or a field can take accepts the relational types too. `dataatlas_system_parts` has `Asset` at both ends. `dataatlas_process_home` has `Asset` at end 1. The field ends of `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_join_left`, `dataatlas_join_right` and `dataatlas_formula_inputs` are `DataSet`.
+8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
+
+#### 15.1.2 Relational systems
+1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim competes with confidence 0. A system is relational when the selected kind is `relational_database`.
+2. A relational system is `rdbms_instance`. Its first namespace level is `rdbms_db`, linked to it by `rdbms_instance_databases`. Each dataset is `rdbms_table`. Each field is `rdbms_column`, linked to its table by `rdbms_table_columns`.
+3. A table whose first namespace is in the export is in that database, by `rdbms_db_tables`.
+4. A table without a namespace in the export is a table without a database. `dataatlas_instance_tables` links the instance to it. The relational model has no relationship for this.
+5. A namespace below the database keeps the type `dataatlas_namespace`. `dataatlas_database_namespaces` links the database to a namespace of the second level. `dataatlas_namespace_namespaces` links deeper namespaces, as in any system. A table is in its database, never in a deeper namespace.
+6. `name_path` of a table is the names of its path after its database, each escaped as in a key, joined by `/`. The table's own name is the last name. A table without a database has every name of its path.
+7. `rdbms_db` has no attribute for the level of a namespace. The level is its custom attribute `level`.
+8. Each kind claim with another kind than the selected one is in conflict (section 15.4). A system without a kind claim, and a system whose selected kind is not `relational_database`, keep the custom types. Such a system has its kind in `kind` and its product in `product` of `dataatlas_system`.
+9. The product of a relational system is `rdbms_type` of the instance. The kind of a relational system is the custom attribute `kind` of the instance, because `rdbms_instance` has no attribute for it.
+10. A primary key of a table sets `isPrimaryKey` true on its columns and false on each other column of the table in the export. A column of a table without a primary key has no `isPrimaryKey`.
+11. The table keeps the names of its primary key fields, in order, in the custom attribute `primary_key`, a JSON array. This is the single-valued field that two primary keys of one table compare.
+12. The export holds one foreign key for each pair of field lists. The single-value choice among the claims of that pair selects its constraint name. A claim without a name agrees with a claim with a name.
+13. A foreign key between two tables with a selected constraint name is `rdbms_foreign_key`. `rdbms_table_foreign_key`, `rdbms_foreign_key_key_columns`, `rdbms_foreign_key_table_references` and `rdbms_foreign_key_column_references` link it. Its constraint name is `name`, which the relational model requires.
+14. A foreign key between two tables without a selected constraint name is `dataatlas_foreign_key`. So is a foreign key with one end outside a relational system. Its constraint name is `constraint_name`. The foreign key never leaves the export for want of a name.
+15. An index of a table is `rdbms_index` with `isUnique`. `rdbms_table_indexes` and `rdbms_index_columns` link it. An index of any other dataset is `dataatlas_index` with `is_unique`.
+16. The relationships of the relational model hold no order. A relational foreign key keeps the names of its fields in order in the custom attributes `fields` and `referenced_fields`. A relational index keeps them in `fields`. Each is a JSON array.
+17. A custom primary key, foreign key or index links each field once, with `positions`, the place of the field in its list, from 1.
+18. A custom primary key has the qualified name `primary_key:<dataset key>`. A foreign key has `foreign_key:<dataset key>#<digest of both field lists>`. An index has `index:<dataset key>#<index name>`.
+19. `rdbms_type` of an instance is required. A relational system without a product keeps the relational types, and the validation reports `rdbms_type` as missing (section 15.7). The export does not guess a product.
+
+#### 15.1.3 Classifications
+1. Each classification declaration in the export is a classification type definition in the type definition file.
+2. Its type name is `dataatlas_classification_` and the bare name of the classification, with each `-` written as `_`.
+3. Atlas permits a letter, then letters, digits, `_`, ` ` and `.` in a classification type name. A bare name has no `_`, so two classifications never share a type name.
+4. Its description is the description of the declaration. Its `options` hold the declared name under `name`. Its entity types are `Asset` and `AtlasGlossaryTerm`. Its service type is `data_atlas`, and its version `1.0`.
+5. The name and the description are single-valued fields with the rank for meaning.
+6. A classification declaration states no entity. Its evidence entity supports no entity.
+7. A classification assignment in the export is a classification on the entity of its target, with `propagate`. An entity holds each classification once, in type name order.
 
 ### 15.2 Confidence
 The export computes a confidence for each claim when it reads the claim. The first row that applies gives the value.
@@ -577,7 +679,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 ### 15.4 One value for a single-valued field
 1. A single-valued field with more than one claim in force gets one value. The export selects the highest confidence, then the smallest rank number, then the earliest time, then the smallest claim id.
 2. A stale claim competes with confidence 0.
-3. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace.
+3. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
 4. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
 5. A report has rank 0. The rank of a passage comes from the kind of the document revision that it cites. The key of a document is its name and its revision, and each revision has its own reader and the thing it is about:
 
@@ -608,6 +710,13 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `description`, `shortDescription`, `userDescription` | Description | meaning |
 | `description`, `expression` of a term assignment | Meaning | meaning |
 | `status` of a rule scope | Rule scope | meaning |
+| `kind` and `product` of a system | System kind | structure |
+| `owner` of a system, dataset or codebase | Owner | structure |
+| `primary_key` of a table, the fields of a custom primary key | Primary key | structure |
+| `name` or `constraint_name` of a foreign key | Foreign key | structure |
+| `isUnique` or `is_unique`, and the fields of an index | Index | structure |
+| `name`, `description` of a classification type | Classification declaration | meaning |
+| `propagate` of a classification on an entity | Classification assignment | meaning |
 | `state`, `confidence` of an entity | Its declarations | structure |
 | `status`, `source`, `confidence` of a glossary relation | Its claims | meaning |
 
@@ -621,9 +730,9 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 
 ### 15.6 Archive and determinism
 1. The archive has the layout of an Atlas export archive: `atlas-export-info.json`, `atlas-export-order.json`, `atlas-typesdef.json`, and one `<guid>.json` per entity.
-2. The type definition file holds the custom types only. The standard types are in every Atlas server.
+2. The type definition file holds the custom types and the classification types only. The standard types are in every Atlas server.
 3. The identifier of an entity is a version 5 UUID of its type and its qualified name, in one fixed namespace. The identifier of a relationship is a version 5 UUID of its type and the qualified names of both ends.
-4. The entity order puts containers and the ends of relationships first: glossaries, categories, terms, systems and codebases, namespaces, datasets, fields, rules, processes, statement entities, sources, evidence. Within one tier the order is by qualified name.
+4. The entity order puts containers and the ends of relationships first: glossaries, categories, terms, systems, codebases and instances, namespaces and databases, datasets and tables, fields and columns, rules, processes, statement entities, keys and indexes, sources, evidence. Within one tier the order is by qualified name. Statement entities, keys and indexes share one tier.
 5. Each relationship is written once, in the relationship attributes of the end that comes later in the entity order.
 6. The export info holds the Atlas release, the counts of entities by type, and the time of the latest claim, verdict or reading in the atlas. It never holds the time of the export. Its status is always `SUCCESS`.
 7. Each archive entry has the fixed time 1980-01-01 00:00:00. The entries are in sorted order. JSON keys are sorted.
@@ -641,21 +750,26 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     7. An end of cardinality one holds at most one relationship of its type.
     8. An array holds at most the maximum count of values of its attribute.
     9. The limits of Atlas on custom attributes: a key of at most 50 characters of the permitted characters, a value of at most 500 UTF-16 code units. A character outside the basic plane counts as 2 units.
-    10. The archive is written when validation fails. The gap report lists the failures.
+    10. Each classification type of an entity exists. Its entity types are empty, or they hold the type of the entity or a supertype of it.
+    11. The archive is written when validation fails. The gap report lists the failures.
 2. The gap report lists, in parts:
     1. Each validation failure, with the element and the attribute.
     2. Each missing required field.
     3. For each recommended field, the count of elements that lack it.
-    4. The datasets and fields without a term, and the terms without a dataset or field.
-    5. The gap statements in force.
+    4. The datasets, fields, tables and columns without a term, and the terms without a dataset or field.
+    5. The tables of relational systems without a primary key.
+    6. The gap statements in force.
 3. The recommended fields:
 
 | Type | Fields |
 |---|---|
-| System, codebase | `owner` |
+| System | `kind`, `product`, `owner` |
+| Codebase, instance | `owner` |
 | Namespace | `level` |
-| Dataset | `description`, `owner` |
-| Field | `data_type`, `description` |
+| Database | none |
+| Dataset, table | `description`, `owner` |
+| Field, column | `data_type`, `description` |
+| Primary key, foreign key, index | none |
 | Term | `shortDescription`, `longDescription`, `abbreviation`, `usage` |
 | Glossary | `shortDescription` |
 | Category | none |
@@ -665,7 +779,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 ### 15.8 Concerns of the export
 1. The export does not write source parts that a build did not read. The atlas does not record them yet.
 2. The export was not imported into a running Atlas server. Its shapes follow the Java sources of the release.
-3. Every system and its contents take custom types. Relational types follow when a system has a kind.
+3. A source often does not give the product of a relational system. The catalog import takes it only from the system row. The export of a relational system without a product lacks `rdbms_type`.
 4. The qualified name of a term is its key in the atlas. The Atlas glossary service gives a term the form `name@glossary` when it creates one, so an import can rename the term. This is not tested.
 
 ## 16. How each question is answered
@@ -701,8 +815,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 18. A physical replica that a process reads is not recorded.
 19. A target table that a process decides at run time is not declared. The trace has a gap on the process only, and no dataset shows the gap.
 20. A glossary formula that names no field cannot be stated. A formula needs fields as its inputs.
-21. The model cannot hold these kinds of knowledge yet: the definition of a view or routine as a statement (it is kept only as a document), owners, schedules and the order in which processes run, value domains and units of measure, data volume and quality, and access rights. Knowledge that fits no statement type is not stored.
-22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system.
+21. The model cannot hold these kinds of knowledge yet: the definition of a view or routine as a statement (it is kept only as a document), schedules and the order in which processes run, value domains and units of measure, data volume and quality, and access rights. Knowledge that fits no statement type is not stored.
+22. A catalog foreign key can refer only to a dataset in the same system. A rows file holds one system. An agent or a person can state a foreign key between two systems. Its export is a custom foreign key unless both systems are relational.
 23. The first search by meaning downloads vexicon, its dependencies and an embedding model. Until the index is built, `atlas_find` answers without it.
 24. The vexicon proxy of another plugin and the adapter run two vexicon processes on one data directory.
 25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
@@ -716,6 +830,9 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 33. A concept declared in two projects has two default glossaries. The boundary accepts a category of either. The export anchors the term to one, and a categorization into the other is not exported, with the reason `conflict`.
 34. Migration 0012 has no downgrade. The earlier schema cannot hold the new statements.
 35. For a single-valued field, an earlier statement of a person wins over a later statement of a person: the single-value choice prefers the earliest time. A user who moves a term to another glossary must reject the earlier concept glossary statement. Until then, the boundary accepts a category of either glossary, and the export keeps only the selected glossary. A later change gives the latest statement of a person precedence.
+36. Migration 0013 has no downgrade. The earlier schema cannot hold the new statements.
+37. Joins that catalog imports before migration 0013 wrote from foreign keys stay in force while their quotes occur in the rows file. The same rows file then gives a foreign key and a join for one constraint.
+38. The owner of a tracked thing and an owner statement are two facts. Tracking with an owner writes no owner statement.
 
 ## 18. Concepts and modules
 

@@ -11,16 +11,23 @@ from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     CategoryDeclaration,
+    ClassificationAssignment,
+    ClassificationDeclaration,
     CodebaseDeclaration,
     ConceptCategory,
     ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
+    DatasetIndex,
     Description,
     FieldDeclaration,
+    ForeignKey,
     GlossaryDeclaration,
+    KindOfSystem,
     Name,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
@@ -39,6 +46,7 @@ type ControlledStatement = Annotated[
     | RuleDeclaration
     | GlossaryDeclaration
     | CategoryDeclaration
+    | ClassificationDeclaration
     | Name
     | Description
     | ConceptRelation
@@ -46,6 +54,12 @@ type ControlledStatement = Annotated[
     | ConceptCategory
     | Abbreviation
     | Usage
+    | KindOfSystem
+    | Owner
+    | PrimaryKey
+    | ForeignKey
+    | DatasetIndex
+    | ClassificationAssignment
     | RuleScope,
     Field(discriminator="kind"),
 ]

@@ -7,25 +7,59 @@ from urllib.parse import quote
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from agent_skills_mcp.atlas.base import AtlasRecord, Names, ParsedBareName, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, BareName, Names, ParsedBareName, Text
 from agent_skills_mcp.atlas.boundary import Refused, validation_problems
 from agent_skills_mcp.atlas.claims import Claim, Passage, Script
-from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, ProcessRef, Ref, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, NamedRef, ProcessRef, SystemRef, key_of
 from agent_skills_mcp.atlas.statements import (
     AnyStatement,
-    Cardinality,
     DatasetDeclaration,
+    DatasetIndex,
     Description,
     FieldDeclaration,
+    ForeignKey,
+    KindOfSystem,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
-    Relationship,
+    SystemKind,
     declared_by,
+    key_fields_problem,
     undeclared,
 )
 from agent_skills_mcp.atlas.units import numbered_lines
 
-type AnyCatalogRow = DatasetRow | FieldRow | ForeignKeyRow | RoutineRow
+type AnyCatalogRow = SystemRow | DatasetRow | FieldRow | PrimaryKeyRow | ForeignKeyRow | IndexRow | RoutineRow
 type CatalogRow = Annotated[AnyCatalogRow, Field(discriminator="kind")]
+
+
+def refuse_bad_key_fields(system: BareName, path: tuple[str, ...], names: Sequence[str]) -> None:
+    """The check of the statement on the fields of one key list, so that the refusal names the row's line."""
+    problem = key_fields_problem(fields_of(system, path, names))
+    if problem is not None:
+        raise ValueError(problem)
+
+
+class SystemRow(AtlasRecord):
+    """What the catalog says of its system. The export query of a relational catalog gives relational_database."""
+
+    kind: Literal["system"]
+    system: ParsedBareName
+    system_kind: SystemKind | None = None
+    product: Text | None = Field(default=None, description="The database product, such as PostgreSQL.")
+    owner: Text | None = None
+
+    @model_validator(mode="after")
+    def check_statement(self) -> Self:
+        if self.system_kind is None and self.owner is None:
+            raise ValueError("a system row needs system_kind or owner")
+        if self.system_kind is None and self.product is not None:
+            raise ValueError("a system row with product needs system_kind")
+        return self
+
+    @property
+    def ref(self) -> SystemRef:
+        return SystemRef(kind="system", system=self.system)
 
 
 class DatasetRow(AtlasRecord):
@@ -34,6 +68,7 @@ class DatasetRow(AtlasRecord):
     path: Names
     description: Text | None = None
     definition: Text | None = Field(default=None, description="The SQL that defines a view.")
+    owner: Text | None = None
 
     @property
     def ref(self) -> DatasetRef:
@@ -53,6 +88,22 @@ class FieldRow(AtlasRecord):
         return FieldRef(kind="field", system=self.system, path=self.path, field=self.field)
 
 
+def fields_of(system: BareName, path: tuple[str, ...], names: Sequence[str]) -> tuple[FieldRef, ...]:
+    return tuple(FieldRef(kind="field", system=system, path=path, field=name) for name in names)
+
+
+class PrimaryKeyRow(AtlasRecord):
+    kind: Literal["primary_key"]
+    system: ParsedBareName
+    path: Names
+    fields: Names
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        refuse_bad_key_fields(self.system, self.path, self.fields)
+        return self
+
+
 class ForeignKeyRow(AtlasRecord):
     kind: Literal["foreign_key"]
     system: ParsedBareName
@@ -60,11 +111,28 @@ class ForeignKeyRow(AtlasRecord):
     fields: Names
     target_path: Names
     target_fields: Names
+    name: Text | None = None
 
     @model_validator(mode="after")
     def check_sides(self) -> Self:
         if len(self.fields) != len(self.target_fields):
             raise ValueError("fields and target_fields must hold the same number of names")
+        refuse_bad_key_fields(self.system, self.path, self.fields)
+        refuse_bad_key_fields(self.system, self.target_path, self.target_fields)
+        return self
+
+
+class IndexRow(AtlasRecord):
+    kind: Literal["index"]
+    system: ParsedBareName
+    path: Names
+    name: Text
+    fields: Names
+    unique: bool
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        refuse_bad_key_fields(self.system, self.path, self.fields)
         return self
 
 
@@ -155,28 +223,68 @@ def definition_document(system: SystemRef, subject: DatasetRef | ProcessRef) -> 
 def identifying_members(row: AnyCatalogRow) -> tuple[str, ...]:
     """Members unique to row."""
     match row:
-        case DatasetRow() | RoutineRow():
+        case SystemRow():
+            return ("kind", "system")
+        case DatasetRow() | RoutineRow() | PrimaryKeyRow():
             return ("kind", "path")
         case FieldRow():
             return ("path", "field")
         case ForeignKeyRow():
             return ("path", "fields", "target_path", "target_fields")
+        case IndexRow():
+            return ("path", "name")
         case _:
             assert_never(row)
 
 
-def described(subject: Ref, description: str | None) -> tuple[RowStatement, ...]:
+def once_per_file(row: AnyCatalogRow) -> str | None:
+    """What a file states in one row at most, by name: its system, and the primary key and each index of a dataset."""
+    match row:
+        case SystemRow():
+            return "the system row"
+        case PrimaryKeyRow():
+            return f"the primary key of {key_of(DatasetRef(kind='dataset', system=row.system, path=row.path))}"
+        case IndexRow():
+            return f"index {row.name!r} of {key_of(DatasetRef(kind='dataset', system=row.system, path=row.path))}"
+        case DatasetRow() | FieldRow() | ForeignKeyRow() | RoutineRow():
+            return None
+        case _:
+            assert_never(row)
+
+
+def described(subject: NamedRef, description: str | None) -> tuple[RowStatement, ...]:
     if description is None:
         return ()
     return (RowStatement(Description(kind="description", subject=subject, text=description), ("description",)),)
 
 
+def owned(subject: SystemRef | DatasetRef, owner: str | None) -> tuple[RowStatement, ...]:
+    if owner is None:
+        return ()
+    return (RowStatement(Owner(kind="owner", subject=subject, text=owner), ("owner",)),)
+
+
 def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
     match row:
+        case SystemRow():
+            kind = (
+                ()
+                if row.system_kind is None
+                else (
+                    RowStatement(
+                        KindOfSystem(
+                            kind="system_kind", subject=row.ref, system_kind=row.system_kind, product=row.product
+                        ),
+                        ("system_kind",) if row.product is None else ("system_kind", "product"),
+                    ),
+                )
+            )
+            return (*kind, *owned(row.ref, row.owner))
         case DatasetRow():
             return (
                 RowStatement(DatasetDeclaration(kind="dataset", ref=row.ref), ()),
                 *described(row.ref, row.description),
+                *owned(row.ref, row.owner),
             )
         case FieldRow():
             return (
@@ -186,18 +294,25 @@ def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
                 ),
                 *described(row.ref, row.description),
             )
-        case ForeignKeyRow():
-            # A foreign key is many_to_one: the catalog does not say whether the referencing columns are unique.
-            relationship = Relationship(
-                kind="relationship",
-                left=tuple(FieldRef(kind="field", system=row.system, path=row.path, field=name) for name in row.fields),
-                right=tuple(
-                    FieldRef(kind="field", system=row.system, path=row.target_path, field=name)
-                    for name in row.target_fields
+        case PrimaryKeyRow():
+            return (
+                RowStatement(
+                    PrimaryKey(kind="primary_key", fields=fields_of(row.system, row.path, row.fields)), ("fields",)
                 ),
-                cardinality=Cardinality.many_to_one,
             )
-            return (RowStatement(relationship, ()),)
+        case ForeignKeyRow():
+            foreign_key = ForeignKey(
+                kind="foreign_key",
+                fields=fields_of(row.system, row.path, row.fields),
+                references=fields_of(row.system, row.target_path, row.target_fields),
+                name=row.name,
+            )
+            return (RowStatement(foreign_key, () if row.name is None else ("name",)),)
+        case IndexRow():
+            index = DatasetIndex(
+                kind="index", fields=fields_of(row.system, row.path, row.fields), name=row.name, unique=row.unique
+            )
+            return (RowStatement(index, ("fields", "unique")),)
         case RoutineRow():
             return (
                 RowStatement(ProcessDeclaration(kind="process", ref=row.ref), ()),
@@ -211,7 +326,7 @@ def definition_of(row: AnyCatalogRow) -> Definition | None:
     match row:
         case DatasetRow() | RoutineRow():
             return None if row.definition is None else Definition(row.ref, row.definition)
-        case FieldRow() | ForeignKeyRow():
+        case SystemRow() | FieldRow() | PrimaryKeyRow() | ForeignKeyRow() | IndexRow():
             return None
         case _:
             assert_never(row)
@@ -258,6 +373,15 @@ def import_rows(
     statements = [
         (numbered, statements_of(numbered.row)) for numbered in rows if numbered.row.system == file.system.system
     ]
+    once: dict[str, int] = {}
+    for numbered, _ in statements:
+        stated = once_per_file(numbered.row)
+        if stated is None:
+            continue
+        if stated in once:
+            problems.append(f"line {numbered.line}: {stated} is also on line {once[stated]}")
+        else:
+            once[stated] = numbered.line
     first_lines: dict[str, int] = {}
     for numbered, row_statements in statements:
         for row_statement in row_statements:

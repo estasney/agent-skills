@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum, StrEnum
@@ -11,13 +11,17 @@ from pydantic.json_schema import SkipJsonSchema
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
+    ClassificationRef,
+    ClassifiedRef,
     CodebaseRef,
     ConceptRef,
     DataRef,
     DatasetRef,
     FieldRef,
     GlossaryRef,
+    NamedRef,
     NamespaceRef,
+    OwnedRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -48,6 +52,7 @@ type AnyDeclaration = (
     | RuleDeclaration
     | GlossaryDeclaration
     | CategoryDeclaration
+    | ClassificationDeclaration
 )
 type AnyStatement = (
     AnyDeclaration
@@ -61,6 +66,12 @@ type AnyStatement = (
     | ConceptCategory
     | Abbreviation
     | Usage
+    | KindOfSystem
+    | Owner
+    | PrimaryKey
+    | ForeignKey
+    | DatasetIndex
+    | ClassificationAssignment
     | Relationship
     | RuleScope
     | Formula
@@ -142,6 +153,22 @@ class ConceptRelationKind(StrEnum):
     valid_value = "valid_value"
     attribute = "attribute_of"
     same_as = "same_as"
+
+
+class SystemKind(StrEnum):
+    """
+    relational_database: tables.
+    file_store: files or objects.
+    message_stream: topics or queues.
+    interface: an API.
+    application: a program with its own data.
+    """
+
+    relational_database = "relational_database"
+    file_store = "file_store"
+    message_stream = "message_stream"
+    interface = "interface"
+    application = "application"
 
 
 class Cardinality(StrEnum):
@@ -269,17 +296,26 @@ class CategoryDeclaration(Declaration):
         return self
 
 
+class ClassificationDeclaration(Declaration):
+    """A label for terms and assets."""
+
+    kind: Literal["classification"]
+    ref: ClassificationRef
+    name: Text
+    description: Text
+
+
 class Name(AtlasRecord):
     """Name, acronym, synonym."""
 
     kind: Literal["name"]
-    subject: Ref
+    subject: NamedRef
     name: Text
 
 
 class Description(AtlasRecord):
     kind: Literal["description"]
-    subject: Ref
+    subject: NamedRef
     text: Text = Field(description="Copied from the source.")
 
 
@@ -371,6 +407,88 @@ class Usage(AtlasRecord):
     text: Text = Field(description="Copied from the source.")
 
 
+class KindOfSystem(AtlasRecord):
+    kind: Literal["system_kind"]
+    subject: SystemRef
+    system_kind: SystemKind
+    product: OptionalCopy = Field(default=None, description="The database product or platform, such as PostgreSQL.")
+
+
+class Owner(AtlasRecord):
+    """Who owns it."""
+
+    kind: Literal["owner"]
+    subject: OwnedRef
+    text: Text = Field(description="Copied from the source.")
+
+
+def key_fields_problem(fields: Sequence[FieldRef]) -> str | None:
+    """The fields of one key list belong to one dataset, each once."""
+    if len({key_of(field.container) for field in fields}) > 1:
+        return "the fields of one list must belong to one dataset"
+    if len(set(fields)) < len(fields):
+        return "a field must not repeat in one list"
+    return None
+
+
+type KeyFields = Annotated[tuple[FieldRef, ...], Field(min_length=1, description="One dataset, in order.")]
+
+
+class PrimaryKey(AtlasRecord):
+    """Identifies a record."""
+
+    kind: Literal["primary_key"]
+    fields: KeyFields
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        problem = key_fields_problem(self.fields)
+        if problem is not None:
+            raise ValueError(problem)
+        return self
+
+
+class ForeignKey(AtlasRecord):
+    """Fields refer to fields of another dataset."""
+
+    kind: Literal["foreign_key"]
+    fields: KeyFields
+    references: KeyFields
+    name: OptionalCopy = Field(default=None, description="The constraint name.")
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        if len(self.fields) != len(self.references):
+            raise ValueError("fields and references must hold the same number of fields")
+        problem = key_fields_problem(self.fields) or key_fields_problem(self.references)
+        if problem is not None:
+            raise ValueError(problem)
+        return self
+
+
+class DatasetIndex(AtlasRecord):
+    kind: Literal["index"]
+    fields: KeyFields
+    name: Text
+    unique: bool
+
+    @model_validator(mode="after")
+    def check_fields(self) -> Self:
+        problem = key_fields_problem(self.fields)
+        if problem is not None:
+            raise ValueError(problem)
+        return self
+
+
+class ClassificationAssignment(AtlasRecord):
+    """Puts a declared classification on a concept or asset."""
+
+    kind: Literal["classification_assignment"]
+    classification: ClassificationRef
+    target: ClassifiedRef
+    propagate: bool = Field(default=False, description="Atlas passes it to derived assets.")
+
+
 class Relationship(AtlasRecord):
     """Join on paired fields."""
 
@@ -458,6 +576,16 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.concept, statement.category)
         case Abbreviation() | Usage():
             return (statement.concept,)
+        case KindOfSystem():
+            return (statement.subject,)
+        case Owner():
+            return (statement.subject,)
+        case PrimaryKey() | DatasetIndex():
+            return statement.fields
+        case ForeignKey():
+            return (*statement.fields, *statement.references)
+        case ClassificationAssignment():
+            return (statement.classification, statement.target)
         case Relationship():
             return (*statement.left, *statement.right)
         case RuleScope():
@@ -495,6 +623,12 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             | ConceptCategory()
             | Abbreviation()
             | Usage()
+            | KindOfSystem()
+            | Owner()
+            | PrimaryKey()
+            | ForeignKey()
+            | DatasetIndex()
+            | ClassificationAssignment()
             | Relationship()
             | RuleScope()
             | Formula()

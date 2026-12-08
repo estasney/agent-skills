@@ -12,17 +12,24 @@ from agent_skills_mcp.atlas.statements import (
     Access,
     AnyDeclaration,
     CategoryDeclaration,
+    ClassificationAssignment,
+    ClassificationDeclaration,
     ConceptCategory,
     ConceptGlossary,
     ConceptRelation,
+    DatasetIndex,
     Declaration,
     Derivation,
     Description,
+    ForeignKey,
     Formula,
     Gap,
     GlossaryDeclaration,
+    KindOfSystem,
     Meaning,
     Name,
+    Owner,
+    PrimaryKey,
     Relationship,
     RuleScope,
     SystemDeclaration,
@@ -120,6 +127,16 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     parent=None if statement.parent is None else key_of(statement.parent),
                 ),
             ]
+        case ClassificationDeclaration():
+            return [
+                build_thing_insert(claim.id, statement),
+                insert(orm.Classification).values(
+                    claim=claim.id,
+                    classification=key_of(statement.ref),
+                    name=statement.name,
+                    description=statement.description,
+                ),
+            ]
         case Declaration():
             return [build_thing_insert(claim.id, statement)]
         case Name():
@@ -186,6 +203,75 @@ def statement_inserts(claim: Claim) -> list[Insert]:
             ]
         case Usage():
             return [insert(orm.Usage).values(claim=claim.id, concept=key_of(statement.concept), text=statement.text)]
+        case KindOfSystem():
+            return [
+                insert(orm.SystemKind).values(
+                    claim=claim.id,
+                    system=key_of(statement.subject),
+                    system_kind=statement.system_kind,
+                    product=statement.product,
+                )
+            ]
+        case Owner():
+            return [insert(orm.Owner).values(claim=claim.id, subject=key_of(statement.subject), text=statement.text)]
+        case PrimaryKey():
+            return [
+                insert(orm.PrimaryKey).values(
+                    [
+                        {
+                            "claim": claim.id,
+                            "dataset": key_of(field.container),
+                            "position": position,
+                            "field": key_of(field),
+                        }
+                        for position, field in enumerate(statement.fields, 1)
+                    ]
+                )
+            ]
+        case ForeignKey():
+            return [
+                insert(orm.ForeignKeyPair).values(
+                    [
+                        {
+                            "claim": claim.id,
+                            "dataset": key_of(field.container),
+                            "referenced_dataset": key_of(referenced.container),
+                            "name": statement.name,
+                            "position": position,
+                            "field": key_of(field),
+                            "referenced_field": key_of(referenced),
+                        }
+                        for position, (field, referenced) in enumerate(
+                            zip(statement.fields, statement.references, strict=True), 1
+                        )
+                    ]
+                )
+            ]
+        case DatasetIndex():
+            return [
+                insert(orm.DatasetIndex).values(
+                    [
+                        {
+                            "claim": claim.id,
+                            "dataset": key_of(field.container),
+                            "name": statement.name,
+                            "is_unique": int(statement.unique),
+                            "position": position,
+                            "field": key_of(field),
+                        }
+                        for position, field in enumerate(statement.fields, 1)
+                    ]
+                )
+            ]
+        case ClassificationAssignment():
+            return [
+                insert(orm.ClassificationAssignment).values(
+                    claim=claim.id,
+                    classification=key_of(statement.classification),
+                    target=key_of(statement.target),
+                    propagate=int(statement.propagate),
+                )
+            ]
         case Relationship():
             return [
                 insert(orm.Relationship).values(
@@ -254,6 +340,13 @@ def statement_deletes(claim_id: str) -> list[Delete]:
         delete(orm.ConceptCategory).where(orm.ConceptCategory.claim == claim_id),
         delete(orm.Abbreviation).where(orm.Abbreviation.claim == claim_id),
         delete(orm.Usage).where(orm.Usage.claim == claim_id),
+        delete(orm.SystemKind).where(orm.SystemKind.claim == claim_id),
+        delete(orm.Owner).where(orm.Owner.claim == claim_id),
+        delete(orm.PrimaryKey).where(orm.PrimaryKey.claim == claim_id),
+        delete(orm.ForeignKeyPair).where(orm.ForeignKeyPair.claim == claim_id),
+        delete(orm.DatasetIndex).where(orm.DatasetIndex.claim == claim_id),
+        delete(orm.Classification).where(orm.Classification.claim == claim_id),
+        delete(orm.ClassificationAssignment).where(orm.ClassificationAssignment.claim == claim_id),
         delete(orm.Relationship).where(orm.Relationship.claim == claim_id),
         delete(orm.RelationshipField).where(orm.RelationshipField.claim == claim_id),
         delete(orm.RuleScope).where(orm.RuleScope.claim == claim_id),

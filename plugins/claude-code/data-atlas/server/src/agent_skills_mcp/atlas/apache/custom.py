@@ -9,6 +9,7 @@ from enum import Enum, StrEnum
 from agent_skills_mcp.atlas.apache.typedefs import (
     AttributeDef,
     Cardinality,
+    ClassificationDef,
     EntityDef,
     EnumDef,
     EnumElementDef,
@@ -17,8 +18,9 @@ from agent_skills_mcp.atlas.apache.typedefs import (
     RelationshipEndDef,
     TypesDef,
 )
+from agent_skills_mcp.atlas.refs import ClassificationRef
 from agent_skills_mcp.atlas.statements import Cardinality as JoinCardinality
-from agent_skills_mcp.atlas.statements import Cause, Missing, RuleStatus, Transformation
+from agent_skills_mcp.atlas.statements import Cause, Missing, RuleStatus, SystemKind, Transformation
 
 
 class StandardEntity(StrEnum):
@@ -50,6 +52,31 @@ class StandardRelation(StrEnum):
     valid_value = "AtlasGlossaryValidValue"
 
 
+class RdbmsEntity(StrEnum):
+    """The entity types of the relational model file of the release."""
+
+    instance = "rdbms_instance"
+    database = "rdbms_db"
+    table = "rdbms_table"
+    column = "rdbms_column"
+    table_index = "rdbms_index"
+    foreign_key = "rdbms_foreign_key"
+
+
+class RdbmsRelation(StrEnum):
+    """The relationship types of the relational model file of the release."""
+
+    instance_databases = "rdbms_instance_databases"
+    database_tables = "rdbms_db_tables"
+    table_columns = "rdbms_table_columns"
+    table_indexes = "rdbms_table_indexes"
+    index_columns = "rdbms_index_columns"
+    table_foreign_keys = "rdbms_table_foreign_key"
+    foreign_key_columns = "rdbms_foreign_key_key_columns"
+    foreign_key_table_references = "rdbms_foreign_key_table_references"
+    foreign_key_column_references = "rdbms_foreign_key_column_references"
+
+
 class StandardEnum(StrEnum):
     term_relationship_status = "AtlasGlossaryTermRelationshipStatus"
 
@@ -68,6 +95,9 @@ class CustomEntity(StrEnum):
     gap = "dataatlas_gap"
     source = "dataatlas_source"
     evidence = "dataatlas_evidence"
+    primary_key = "dataatlas_primary_key"
+    foreign_key = "dataatlas_foreign_key"
+    dataset_index = "dataatlas_index"
 
 
 class CustomRelation(StrEnum):
@@ -94,6 +124,16 @@ class CustomRelation(StrEnum):
     evidence_supports_term = "dataatlas_evidence_supports_term"
     evidence_supports_glossary = "dataatlas_evidence_supports_glossary"
     evidence_supports_category = "dataatlas_evidence_supports_category"
+    instance_tables = "dataatlas_instance_tables"
+    database_namespaces = "dataatlas_database_namespaces"
+    dataset_primary_key = "dataatlas_dataset_primary_key"
+    primary_key_fields = "dataatlas_primary_key_fields"
+    dataset_foreign_keys = "dataatlas_dataset_foreign_keys"
+    foreign_key_fields = "dataatlas_foreign_key_fields"
+    foreign_key_references = "dataatlas_foreign_key_references"
+    foreign_key_referenced_fields = "dataatlas_foreign_key_referenced_fields"
+    dataset_indexes = "dataatlas_dataset_indexes"
+    index_fields = "dataatlas_index_fields"
 
 
 class CustomEnum(StrEnum):
@@ -102,9 +142,32 @@ class CustomEnum(StrEnum):
     rule_status = "dataatlas_rule_status"
     missing = "dataatlas_missing"
     cause = "dataatlas_cause"
+    system_kind = "dataatlas_system_kind"
 
 
-type TypeName = StandardEntity | CustomEntity
+type TypeName = StandardEntity | CustomEntity | RdbmsEntity
+type RelationName = StandardRelation | CustomRelation | RdbmsRelation
+
+
+def classification_type_name(classification: ClassificationRef) -> str:
+    """
+    The Atlas type name of a classification: a type name of Atlas starts with a letter and holds letters, digits,
+    '_', ' ' and '.', so the '-' of the bare name becomes '_'. A bare name has no '_', so two classifications never
+    share a type name. The prefix keeps it apart from every other custom type.
+    """
+    return f"dataatlas_classification_{classification.classification.replace('-', '_')}"
+
+
+def classification_def(type_name: str, name: str, description: str) -> ClassificationDef:
+    """A classification that the export may put on a term or an asset."""
+    return ClassificationDef(
+        name=type_name,
+        description=description,
+        entity_types=(StandardEntity.asset, StandardEntity.term),
+        options={"name": name},
+        service_type="data_atlas",
+        type_version="1.0",
+    )
 
 
 def custom_types() -> TypesDef:
@@ -160,6 +223,12 @@ def custom_types() -> TypesDef:
         cardinality=Cardinality.list_of,
         description="The places of the field in its side, from 1, in ascending order.",
     )
+    key_positions = AttributeDef(
+        name="positions",
+        type_name="array<int>",
+        cardinality=Cardinality.list_of,
+        description="The place of the field in its list, from 1.",
+    )
     return TypesDef(
         enum_defs=(
             enum_of(CustomEnum.transformation, Transformation),
@@ -167,9 +236,16 @@ def custom_types() -> TypesDef:
             enum_of(CustomEnum.rule_status, RuleStatus),
             enum_of(CustomEnum.missing, Missing),
             enum_of(CustomEnum.cause, Cause),
+            enum_of(CustomEnum.system_kind, SystemKind),
         ),
         entity_defs=(
-            entity(CustomEntity.system, StandardEntity.infrastructure, "A deployed data store or application."),
+            entity(
+                CustomEntity.system,
+                StandardEntity.infrastructure,
+                "A deployed data store or application.",
+                AttributeDef(name="kind", type_name=CustomEnum.system_kind, is_optional=True),
+                AttributeDef(name="product", type_name="string", is_optional=True),
+            ),
             entity(
                 CustomEntity.namespace,
                 StandardEntity.infrastructure,
@@ -246,14 +322,27 @@ def custom_types() -> TypesDef:
                 AttributeDef(name="producer", type_name="string", description="script, agent or person, by role."),
                 AttributeDef(name="recorded", type_name="date"),
             ),
+            entity(CustomEntity.primary_key, StandardEntity.referenceable, "The fields that identify a record."),
+            entity(
+                CustomEntity.foreign_key,
+                StandardEntity.referenceable,
+                "Fields of a dataset that refer to fields of another dataset.",
+                AttributeDef(name="constraint_name", type_name="string", is_optional=True),
+            ),
+            entity(
+                CustomEntity.dataset_index,
+                StandardEntity.asset,
+                "An index on fields of a dataset.",
+                AttributeDef(name="is_unique", type_name="boolean"),
+            ),
         ),
         relationship_defs=(
             relation(
                 CustomRelation.system_parts,
                 RelationshipCategory.aggregation,
                 "A system is part of another system.",
-                RelationshipEndDef(type_name=CustomEntity.system, name="parts", cardinality=many, is_container=True),
-                RelationshipEndDef(type_name=CustomEntity.system, name="partOf", cardinality=one),
+                RelationshipEndDef(type_name=StandardEntity.asset, name="parts", cardinality=many, is_container=True),
+                RelationshipEndDef(type_name=StandardEntity.asset, name="partOf", cardinality=one),
             ),
             relation(
                 CustomRelation.system_namespaces,
@@ -301,7 +390,7 @@ def custom_types() -> TypesDef:
                 RelationshipCategory.aggregation,
                 "A process runs in a system or belongs to a codebase.",
                 RelationshipEndDef(
-                    type_name=StandardEntity.infrastructure, name="processes", cardinality=many, is_container=True
+                    type_name=StandardEntity.asset, name="processes", cardinality=many, is_container=True
                 ),
                 RelationshipEndDef(type_name=StandardEntity.process, name="home", cardinality=one),
             ),
@@ -319,14 +408,14 @@ def custom_types() -> TypesDef:
                 RelationshipCategory.association,
                 "A process reads a field.",
                 RelationshipEndDef(type_name=StandardEntity.process, name="fieldInputs", cardinality=many),
-                RelationshipEndDef(type_name=CustomEntity.field, name="readByProcesses", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="readByProcesses", cardinality=many),
             ),
             relation(
                 CustomRelation.process_field_outputs,
                 RelationshipCategory.association,
                 "A process writes a field.",
                 RelationshipEndDef(type_name=StandardEntity.process, name="fieldOutputs", cardinality=many),
-                RelationshipEndDef(type_name=CustomEntity.field, name="writtenByProcesses", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="writtenByProcesses", cardinality=many),
             ),
             relation(
                 CustomRelation.term_attribute,
@@ -341,7 +430,7 @@ def custom_types() -> TypesDef:
                 RelationshipCategory.association,
                 "A field of the left side of a join.",
                 RelationshipEndDef(type_name=CustomEntity.dataset_join, name="leftFields", cardinality=many),
-                RelationshipEndDef(type_name=CustomEntity.field, name="leftOfJoins", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="leftOfJoins", cardinality=many),
                 positions,
             ),
             relation(
@@ -349,7 +438,7 @@ def custom_types() -> TypesDef:
                 RelationshipCategory.association,
                 "A field of the right side of a join.",
                 RelationshipEndDef(type_name=CustomEntity.dataset_join, name="rightFields", cardinality=many),
-                RelationshipEndDef(type_name=CustomEntity.field, name="rightOfJoins", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="rightOfJoins", cardinality=many),
                 positions,
             ),
             relation(
@@ -364,7 +453,7 @@ def custom_types() -> TypesDef:
                 RelationshipCategory.association,
                 "A formula reads a field.",
                 RelationshipEndDef(type_name=CustomEntity.formula, name="inputFields", cardinality=many),
-                RelationshipEndDef(type_name=CustomEntity.field, name="formulas", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="formulas", cardinality=many),
             ),
             relation(
                 CustomRelation.rule_scopes,
@@ -421,6 +510,90 @@ def custom_types() -> TypesDef:
                 "A claim supports a glossary category.",
                 RelationshipEndDef(type_name=StandardEntity.category, name="evidence", cardinality=many),
                 RelationshipEndDef(type_name=CustomEntity.evidence, name="supportsCategories", cardinality=many),
+            ),
+            relation(
+                CustomRelation.instance_tables,
+                RelationshipCategory.composition,
+                "A relational system holds a table outside any database.",
+                RelationshipEndDef(type_name=RdbmsEntity.instance, name="tables", cardinality=many, is_container=True),
+                RelationshipEndDef(type_name=RdbmsEntity.table, name="instance", cardinality=one),
+            ),
+            relation(
+                CustomRelation.database_namespaces,
+                RelationshipCategory.composition,
+                "A database of a relational system holds a namespace, such as a schema.",
+                RelationshipEndDef(
+                    type_name=RdbmsEntity.database, name="namespaces", cardinality=many, is_container=True
+                ),
+                RelationshipEndDef(type_name=CustomEntity.namespace, name="database", cardinality=one),
+            ),
+            relation(
+                CustomRelation.dataset_primary_key,
+                RelationshipCategory.composition,
+                "A dataset has a primary key.",
+                RelationshipEndDef(
+                    type_name=StandardEntity.dataset, name="primaryKey", cardinality=one, is_container=True
+                ),
+                RelationshipEndDef(type_name=CustomEntity.primary_key, name="dataset", cardinality=one),
+            ),
+            relation(
+                CustomRelation.primary_key_fields,
+                RelationshipCategory.association,
+                "A field of a primary key.",
+                RelationshipEndDef(type_name=CustomEntity.primary_key, name="fields", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="inPrimaryKeys", cardinality=many),
+                key_positions,
+            ),
+            relation(
+                CustomRelation.dataset_foreign_keys,
+                RelationshipCategory.composition,
+                "A dataset holds a foreign key.",
+                RelationshipEndDef(
+                    type_name=StandardEntity.dataset, name="foreignKeys", cardinality=many, is_container=True
+                ),
+                RelationshipEndDef(type_name=CustomEntity.foreign_key, name="dataset", cardinality=one),
+            ),
+            relation(
+                CustomRelation.foreign_key_fields,
+                RelationshipCategory.association,
+                "A field of a foreign key.",
+                RelationshipEndDef(type_name=CustomEntity.foreign_key, name="fields", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="inForeignKeys", cardinality=many),
+                key_positions,
+            ),
+            relation(
+                CustomRelation.foreign_key_references,
+                RelationshipCategory.association,
+                "A foreign key refers to a dataset.",
+                RelationshipEndDef(type_name=CustomEntity.foreign_key, name="referencedDataset", cardinality=one),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="referencedByForeignKeys", cardinality=many),
+            ),
+            relation(
+                CustomRelation.foreign_key_referenced_fields,
+                RelationshipCategory.association,
+                "A field that a foreign key refers to.",
+                RelationshipEndDef(type_name=CustomEntity.foreign_key, name="referencedFields", cardinality=many),
+                RelationshipEndDef(
+                    type_name=StandardEntity.dataset, name="referencedByForeignKeyFields", cardinality=many
+                ),
+                key_positions,
+            ),
+            relation(
+                CustomRelation.dataset_indexes,
+                RelationshipCategory.composition,
+                "A dataset has an index.",
+                RelationshipEndDef(
+                    type_name=StandardEntity.dataset, name="datasetIndexes", cardinality=many, is_container=True
+                ),
+                RelationshipEndDef(type_name=CustomEntity.dataset_index, name="dataset", cardinality=one),
+            ),
+            relation(
+                CustomRelation.index_fields,
+                RelationshipCategory.association,
+                "A field of an index.",
+                RelationshipEndDef(type_name=CustomEntity.dataset_index, name="fields", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.dataset, name="inIndexes", cardinality=many),
+                key_positions,
             ),
         ),
     )

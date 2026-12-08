@@ -49,10 +49,14 @@ def task_id_of(claimed: str) -> int:
 @pytest.mark.parametrize(
     ("name", "bound"),
     [
-        # Grew by the category, concept category, abbreviation and usage findings and six concept relation kinds.
-        pytest.param("atlas_submit_findings", 9_721, id="findings"),
-        # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements.
-        pytest.param("atlas_declare", 7_466, id="declarations"),
+        # Grew by the category, concept category, abbreviation and usage findings and six concept relation kinds,
+        # then by the system kind with its product, owner, primary key, foreign key, index and classification
+        # assignment findings.
+        pytest.param("atlas_submit_findings", 12_618, id="findings"),
+        # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
+        # then by the classification, system kind with its product, owner, primary key, foreign key, index and
+        # classification assignment statements.
+        pytest.param("atlas_declare", 10_821, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),

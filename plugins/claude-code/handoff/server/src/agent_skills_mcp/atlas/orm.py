@@ -368,6 +368,107 @@ class Usage(Readable):
     text: Mapped[str] = mapped_column(Text)
 
 
+class SystemKind(Readable):
+    __tablename__ = "system_kind"
+    __table_args__ = ({"sqlite_strict": True, "comment": "The kind of a system. A system without a row has no kind."},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    system: Mapped[str] = mapped_column(Text)
+    system_kind: Mapped[str] = mapped_column(
+        Text, comment="relational_database, file_store, message_stream, interface or application."
+    )
+    product: Mapped[str | None] = mapped_column(Text, comment="The database product or platform, as the source says.")
+
+
+class Owner(Readable):
+    __tablename__ = "owner"
+    __table_args__ = (
+        {"sqlite_strict": True, "comment": "Who owns a system, dataset or codebase, as the source says."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    subject: Mapped[str] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Text)
+
+
+class PrimaryKey(Readable):
+    __tablename__ = "primary_key"
+    __table_args__ = (
+        Index("primary_key_dataset", "dataset"),
+        {"sqlite_strict": True, "comment": "One field of the primary key of a dataset, one row per field."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    dataset: Mapped[str] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, comment="The place of the field in the key, from 1.")
+    field: Mapped[str] = mapped_column(Text)
+
+
+class ForeignKeyPair(Readable):
+    __tablename__ = "foreign_key"
+    __table_args__ = (
+        Index("foreign_key_dataset", "dataset"),
+        Index("foreign_key_referenced_dataset", "referenced_dataset"),
+        {
+            "sqlite_strict": True,
+            "comment": "One pair of fields of a foreign key: the field of the dataset refers to the referenced field.",
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    dataset: Mapped[str] = mapped_column(Text, comment="The dataset that holds the key.")
+    referenced_dataset: Mapped[str] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text, comment="The constraint name.")
+    position: Mapped[int] = mapped_column(Integer, comment="The place of the pair in the key, from 1.")
+    field: Mapped[str] = mapped_column(Text)
+    referenced_field: Mapped[str] = mapped_column(Text)
+
+
+class DatasetIndex(Readable):
+    __tablename__ = "dataset_index"
+    __table_args__ = (
+        Index("dataset_index_dataset", "dataset"),
+        {"sqlite_strict": True, "comment": "One field of an index of a dataset, one row per field."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    dataset: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    is_unique: Mapped[int] = mapped_column(Integer, comment="1 for a unique index, else 0.")
+    position: Mapped[int] = mapped_column(Integer, comment="The place of the field in the index, from 1.")
+    field: Mapped[str] = mapped_column(Text)
+
+
+class Classification(Readable):
+    __tablename__ = "classification"
+    __table_args__ = ({"sqlite_strict": True, "comment": "The name and description of a declared classification."},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    classification: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+
+
+class ClassificationAssignment(Readable):
+    __tablename__ = "classification_assignment"
+    __table_args__ = (
+        Index("classification_assignment_target", "target"),
+        {"sqlite_strict": True, "comment": "A classification on a concept, system, namespace, dataset or field."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    classification: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(Text)
+    propagate: Mapped[int] = mapped_column(Integer, comment="1 when Atlas passes it to derived assets, else 0.")
+
+
 class Relationship(Readable):
     __tablename__ = "relationship"
     __table_args__ = (

@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import assert_never
 
-from agent_skills_mcp.atlas.apache.custom import CustomEntity, StandardEntity, StandardRelation, TypeName
+from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, StandardEntity, StandardRelation, TypeName
 from agent_skills_mcp.atlas.apache.instances import Entity
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
@@ -13,21 +13,28 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     CategoryDeclaration,
+    ClassificationAssignment,
+    ClassificationDeclaration,
     CodebaseDeclaration,
     ConceptCategory,
     ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
+    DatasetIndex,
     Derivation,
     Description,
     FieldDeclaration,
+    ForeignKey,
     Formula,
     Gap,
     GlossaryDeclaration,
+    KindOfSystem,
     Meaning,
     Name,
     NamespaceDeclaration,
+    Owner,
+    PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
@@ -43,13 +50,15 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
     that holds each.
     """
     match type_name:
-        case CustomEntity.system | CustomEntity.codebase:
+        case CustomEntity.system:
+            return ("kind", "product", "owner")
+        case CustomEntity.codebase | RdbmsEntity.instance:
             return ("owner",)
         case CustomEntity.namespace:
             return ("level",)
-        case CustomEntity.dataset:
+        case CustomEntity.dataset | RdbmsEntity.table:
             return ("description", "owner")
-        case CustomEntity.field:
+        case CustomEntity.field | RdbmsEntity.column:
             return ("data_type", "description")
         case StandardEntity.term:
             return ("shortDescription", "longDescription", "abbreviation", "usage")
@@ -67,6 +76,12 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             | CustomEntity.gap
             | CustomEntity.source
             | CustomEntity.evidence
+            | CustomEntity.primary_key
+            | CustomEntity.foreign_key
+            | CustomEntity.dataset_index
+            | RdbmsEntity.database
+            | RdbmsEntity.table_index
+            | RdbmsEntity.foreign_key
         ):
             return ()
         case (
@@ -96,7 +111,9 @@ class GapReport:
     lacking: tuple[Lacking, ...]
     """Each recommended field with the elements that lack it."""
     assets_without_term: tuple[str, ...]
-    """Each dataset and field without a term."""
+    """Each dataset, field, table and column without a term."""
+    tables_without_primary_key: tuple[str, ...]
+    """Each table of a relational system without a primary key."""
     terms_without_asset: tuple[str, ...]
     """Each term without a dataset or field."""
     gaps: tuple[StoredClaim, ...]
@@ -122,6 +139,13 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | RuleDeclaration()
                 | GlossaryDeclaration()
                 | CategoryDeclaration()
+                | ClassificationDeclaration()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
                 | Name()
                 | Description()
                 | Derivation()
@@ -144,7 +168,7 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
 
 def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
     """The export writes entities of its own types only, so each type name is one of them."""
-    types: dict[str, TypeName] = {str(member): member for member in (*StandardEntity, *CustomEntity)}
+    types: dict[str, TypeName] = {str(member): member for member in (*StandardEntity, *CustomEntity, *RdbmsEntity)}
     totals: Counter[TypeName] = Counter()
     lacking: Counter[tuple[TypeName, str]] = Counter()
     for entity in entities:
@@ -178,7 +202,15 @@ def gap_report(export: AtlasExport, failures: Iterable[Failure], claims: Iterabl
             sorted(
                 str(entity.attributes["qualifiedName"])
                 for entity in export.entities
-                if entity.type_name in {CustomEntity.dataset, CustomEntity.field} and entity.guid not in with_term
+                if entity.type_name in {CustomEntity.dataset, CustomEntity.field, RdbmsEntity.table, RdbmsEntity.column}
+                and entity.guid not in with_term
+            )
+        ),
+        tables_without_primary_key=tuple(
+            sorted(
+                str(entity.attributes["qualifiedName"])
+                for entity in export.entities
+                if entity.type_name == RdbmsEntity.table and "primary_key" not in entity.custom_attributes
             )
         ),
         terms_without_asset=tuple(

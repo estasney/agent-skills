@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.db import migration_config, time_bound
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.projects import Project, default_glossary_claim
 from tests.atlas_db import Atlases
-from tests.atlas_payloads import concept, parse
+from tests.atlas_payloads import Payload, concept, dataset, field, parse, system
 
 
 def atlas_dir(tmp_path: Path) -> Path:
@@ -372,7 +372,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0012"
+    assert version == "0013"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -475,13 +475,13 @@ def test_writer_connections_check_foreign_keys_and_wait_for_the_lock(tmp_path: P
     assert refused == ["FOREIGN KEY constraint failed"] * 2
 
 
-def store_at_0011(path: Path, projects: list[Project], claims: dict[str, list[Claim]]) -> None:
-    """A store at the revision before glossaries, with the projects and the claims of each."""
+def store_at(path: Path, revision: str, projects: list[Project], claims: dict[str, list[Claim]]) -> None:
+    """A store at an earlier revision, with the projects and the claims of each."""
     engine = create_engine(f"sqlite:///{path}")
     config = migration_config()
     with engine.begin() as connection:
         config.attributes["connection"] = connection
-        command.upgrade(config, "0011")
+        command.upgrade(config, revision)
         for project in projects:
             connection.execute(text("insert into project (id, origin) values (:id, :origin)"), vars(project))
             add_records(connection, project.id, claims.get(project.id, []))
@@ -492,6 +492,18 @@ def dump(path: Path) -> list[str]:
     """Every table and row of the store, as SQL."""
     with sqlite3.connect(path) as connection:
         return list(connection.iterdump())
+
+
+def rows_by_table(path: Path) -> dict[str, list[tuple[object, ...]]]:
+    """Every row of each table of the store, in row order."""
+    with sqlite3.connect(path) as connection:
+        tables = [
+            name for (name,) in connection.execute("select name from sqlite_master where type = 'table' order by name")
+        ]
+        return {
+            table: [tuple(row) for row in connection.execute(f'select * from "{table}" order by rowid')]
+            for table in tables
+        }
 
 
 def test_migration_gives_each_project_of_an_older_store_its_default_glossary(tmp_path: Path) -> None:
@@ -535,8 +547,9 @@ def test_migration_gives_each_project_of_an_older_store_its_default_glossary(tmp
         recorded - timedelta(days=1),
     )
     earlier = [*concepts, relation, invoice]
-    store_at_0011(
+    store_at(
         first / "atlas.sqlite",
+        "0011",
         [shop, billing, empty],
         {shop.id: [*concepts, relation], billing.id: [invoice]},
     )
@@ -603,9 +616,60 @@ def test_migration_of_a_store_without_claims_gives_the_default_glossary_the_time
     """
     root = atlas_dir(tmp_path)
     project = Project(id="shop-0000", origin="example.com/acme/shop")
-    store_at_0011(root / "atlas.sqlite", [project], {})
+    store_at(root / "atlas.sqlite", "0011", [project], {})
 
     with Atlases() as databases, databases.open(root).reader.connect() as connection:
         stored = Claim.model_validate_json(connection.scalars(select(orm.Claim.record)).one())
 
     assert stored == default_glossary_claim(project, datetime(2026, 12, 8, 9, tzinfo=UTC))
+
+
+def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_store(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before system kinds, owners, keys and classifications, with a system, two
+    tables, their fields and a join that a catalog import stated from a foreign key; and a copy of it.
+    Act: open the store and the copy, which migrates each to the head.
+    Assert: every row of the earlier store stays, the new tables are empty, and both migrations give equal stores.
+    """
+    first, second = atlas_dir(tmp_path), tmp_path / "copy"
+    second.mkdir()
+    shop = Project(id="shop-0000", origin="example.com/acme/shop")
+    report = Report(kind="report", origin="user", content="The user said so.")
+    person = Person(kind="person", name="ann")
+    payloads: list[Payload] = [
+        {"kind": "system", "ref": system("crm")},
+        {"kind": "dataset", "ref": dataset("crm", "public", "customer")},
+        {"kind": "field", "ref": field("crm", "public", "customer", "id")},
+        {"kind": "dataset", "ref": dataset("crm", "public", "orders")},
+        {"kind": "field", "ref": field("crm", "public", "orders", "customer_id")},
+        {
+            "kind": "relationship",
+            "left": [field("crm", "public", "orders", "customer_id")],
+            "right": [field("crm", "public", "customer", "id")],
+            "cardinality": "many_to_one",
+        },
+    ]
+    claims = [Claim.record(parse(payload), report, person, datetime(2026, 12, 1, tzinfo=UTC)) for payload in payloads]
+    store_at(first / "atlas.sqlite", "0012", [shop], {shop.id: claims})
+    (second / "atlas.sqlite").write_bytes((first / "atlas.sqlite").read_bytes())
+    before = rows_by_table(first / "atlas.sqlite")
+
+    with Atlases() as databases:
+        databases.open(first)
+        databases.open(second)
+    after = rows_by_table(first / "atlas.sqlite")
+
+    added = {
+        orm.SystemKind.__tablename__,
+        orm.Owner.__tablename__,
+        orm.PrimaryKey.__tablename__,
+        orm.ForeignKeyPair.__tablename__,
+        orm.DatasetIndex.__tablename__,
+        orm.Classification.__tablename__,
+        orm.ClassificationAssignment.__tablename__,
+    }
+    kept = set(before) - {"alembic_version"}
+    assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
+    assert set(after) - set(before) == added
+    assert not [row for table in added for row in after[table]]
+    assert dump(first / "atlas.sqlite") == dump(second / "atlas.sqlite")

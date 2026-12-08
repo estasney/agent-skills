@@ -34,6 +34,7 @@ class FailureKind(StrEnum):
     duplicate_guid = "guid used twice"
     wrong_end = "wrong end"
     custom_attribute = "custom attribute beyond the limits of Atlas"
+    not_permitted = "classification not permitted on the entity type"
 
 
 @dataclass(frozen=True, order=True)
@@ -136,6 +137,30 @@ def attribute_failures(
     return failures
 
 
+def classification_failures(element: str, entity: Entity, registry: TypeRegistry) -> list[Failure]:
+    """
+    Each classification type exists, and permits the type of the entity: its entity types are empty, or one of
+    them is the entity type or a super type of it.
+    """
+    failures: list[Failure] = []
+    lineage = registry.entity_lineage(entity.type_name)
+    for classification in entity.classifications:
+        attribute = f"classifications.{classification.type_name}"
+        definition = registry.classifications.get(classification.type_name)
+        if definition is None:
+            failures.append(Failure(element, attribute, FailureKind.unknown_type, classification.type_name))
+        elif definition.entity_types and not set(definition.entity_types) & set(lineage):
+            failures.append(
+                Failure(
+                    element,
+                    attribute,
+                    FailureKind.not_permitted,
+                    f"{entity.type_name} is not one of {', '.join(sorted(definition.entity_types))}",
+                )
+            )
+    return failures
+
+
 def entity_failures(entity: Entity, registry: TypeRegistry, limits: CustomAttributeLimits) -> list[Failure]:
     element = str(entity.attributes.get("qualifiedName", entity.guid))
     if entity.type_name not in registry.entities:
@@ -147,6 +172,7 @@ def entity_failures(entity: Entity, registry: TypeRegistry, limits: CustomAttrib
             for key, value in sorted(entity.custom_attributes.items())
             for problem in limits.problems(key, value)
         ),
+        *classification_failures(element, entity, registry),
     ]
 
 
