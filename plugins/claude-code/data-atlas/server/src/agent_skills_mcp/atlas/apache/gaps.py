@@ -10,9 +10,13 @@ from agent_skills_mcp.atlas.apache.instances import Entity
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
+    CategoryDeclaration,
     CodebaseDeclaration,
+    ConceptCategory,
     ConceptDeclaration,
+    ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
     Derivation,
@@ -20,6 +24,7 @@ from agent_skills_mcp.atlas.statements import (
     FieldDeclaration,
     Formula,
     Gap,
+    GlossaryDeclaration,
     Meaning,
     Name,
     NamespaceDeclaration,
@@ -27,6 +32,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     SystemDeclaration,
+    Usage,
 )
 from agent_skills_mcp.atlas.statements import Relationship as Join
 
@@ -49,6 +55,8 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             return ("shortDescription", "longDescription", "abbreviation", "usage")
         case StandardEntity.glossary:
             return ("shortDescription",)
+        case StandardEntity.category:
+            return ()
         case CustomEntity.rule | CustomEntity.derivation:
             return ("expression",)
         case (
@@ -112,12 +120,18 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | ProcessDeclaration()
                 | ConceptDeclaration()
                 | RuleDeclaration()
+                | GlossaryDeclaration()
+                | CategoryDeclaration()
                 | Name()
                 | Description()
                 | Derivation()
                 | Access()
                 | Meaning()
                 | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
                 | Join()
                 | RuleScope()
                 | Formula()

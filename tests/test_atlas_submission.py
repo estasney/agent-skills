@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -5,6 +6,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.boundary import validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Passage
+from agent_skills_mcp.atlas.glossary import GlossaryGrounding
 from agent_skills_mcp.atlas.statements import RuleScope
 from agent_skills_mcp.atlas.submission import (
     Checked,
@@ -15,7 +17,7 @@ from agent_skills_mcp.atlas.submission import (
     accept_extraction,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
-from tests.atlas_payloads import Payload, concept, dataset, field, process, rule_scope, system
+from tests.atlas_payloads import Payload, category, concept, dataset, field, glossary, process, rule_scope, system
 
 
 def load_script() -> SourceUnit:
@@ -48,6 +50,13 @@ def declared() -> set[str]:
     }
 
 
+def no_glossaries() -> GlossaryGrounding:
+    """An atlas without categories, glossary statements or concepts."""
+    return GlossaryGrounding(
+        parents={}, stated_glossaries={}, home_glossaries={}, default_glossary="glossary:shop-0000"
+    )
+
+
 def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
     """The atlas requires the rule exclude-deleted on the source table crm/public/customer."""
     return Grounding(
@@ -55,6 +64,7 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
         required_rules={"dataset:crm/public/customer": (RuleExpression("rule:exclude-deleted", "deleted_at is null"),)},
         rules_in_scope={},
         held_scopes=held_scopes,
+        glossaries=no_glossaries(),
     )
 
 
@@ -82,7 +92,7 @@ def submit(findings: list[Payload], grounding: Grounding | None = None) -> Check
     return accept_extraction(
         by_position(findings),
         load_script(),
-        Grounding(declared=declared(), required_rules={}, rules_in_scope={}, held_scopes=())
+        Grounding(declared=declared(), required_rules={}, rules_in_scope={}, held_scopes=(), glossaries=no_glossaries())
         if grounding is None
         else grounding,
         Agent(kind="agent", name="extractor", model="small"),
@@ -456,7 +466,13 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
     result = accept_extraction(
         by_position([declared_process]),
         python_job(),
-        Grounding(declared={"codebase:etl", "system:dw"}, required_rules={}, rules_in_scope={}, held_scopes=()),
+        Grounding(
+            declared={"codebase:etl", "system:dw"},
+            required_rules={},
+            rules_in_scope={},
+            held_scopes=(),
+            glossaries=no_glossaries(),
+        ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
     )
@@ -514,8 +530,123 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
         required_rules={},
         rules_in_scope={"dataset:dw/sales/customers": (RuleExpression("rule:exclude-deleted", "deleted_at is null"),)},
         held_scopes=(),
+        glossaries=no_glossaries(),
     )
 
     result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
 
     assert problems_of(result) == problems
+
+
+def glossary_grounding() -> Grounding:
+    """An atlas with the concept customer in the default glossary, whose category party holds the category buyer."""
+    return Grounding(
+        declared={*declared(), "glossary:shop-0000", "category:shop-0000/party", "category:shop-0000/buyer"},
+        required_rules={},
+        rules_in_scope={},
+        held_scopes=(),
+        glossaries=GlossaryGrounding(
+            parents={"category:shop-0000/buyer": frozenset({"category:shop-0000/party"})},
+            stated_glossaries={},
+            home_glossaries={"concept:customer": frozenset({"glossary:shop-0000"})},
+            default_glossary="glossary:shop-0000",
+        ),
+    )
+
+
+def on_line_one(statement: Payload) -> Payload:
+    return {"statement": statement, "first_line": 1, "last_line": 1, "quote": "insert into sales.customers"}
+
+
+def test_an_agent_states_categories_term_fields_and_each_relation_kind() -> None:
+    """
+    Arrange: an atlas with a concept in the default glossary and a category of that glossary.
+    Act: submit a new category, the concept in a category, an abbreviation, a usage and one relation of each kind.
+    Assert: each finding becomes a claim.
+    """
+    findings = [
+        on_line_one({"kind": "category", "ref": category("shop-0000", "client"), "name": "Client"}),
+        on_line_one(
+            {"kind": "concept_category", "concept": concept("customer"), "category": category("shop-0000", "party")}
+        ),
+        on_line_one({"kind": "abbreviation", "concept": concept("customer"), "text": "CUST"}),
+        on_line_one({"kind": "usage", "concept": concept("customer"), "text": "Count once."}),
+        *(
+            on_line_one(
+                {
+                    "kind": "concept_relation",
+                    "subject": concept("customer"),
+                    "relation": kind,
+                    "other": concept("party"),
+                }
+            )
+            for kind in (
+                "related_to",
+                "synonym",
+                "antonym",
+                "preferred_term",
+                "replacement",
+                "translation",
+                "narrower_than",
+                "valid_value",
+                "attribute_of",
+                "same_as",
+            )
+        ),
+    ]
+    grounding = glossary_grounding()
+
+    result = submit(findings, replace(grounding, declared={*grounding.declared, "concept:party"}))
+
+    assert result.problems == ()
+    assert len(result.claims) == len(findings)
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param({"kind": "glossary", "ref": glossary("sales"), "name": "Sales"}, id="a glossary"),
+        pytest.param(
+            {"kind": "concept_glossary", "concept": concept("customer"), "glossary": glossary("shop-0000")},
+            id="the glossary of a concept",
+        ),
+    ],
+)
+def test_an_agent_cannot_state_a_glossary_or_the_glossary_of_a_concept(statement: Payload) -> None:
+    """
+    Arrange: a glossary declaration, or a statement that puts a concept in a glossary.
+    Act: parse it as a finding.
+    Assert: parsing fails, so only a person or a script states it.
+    """
+    with pytest.raises(ValidationError, match="does not match any of the expected tags"):
+        by_position([on_line_one(statement)])
+
+
+def test_a_finding_whose_category_chain_returns_to_itself_or_whose_term_is_in_another_glossary_is_refused() -> None:
+    """
+    Arrange: an atlas where party holds buyer, and the concept customer in the default glossary.
+    Act: submit party with buyer as parent, and customer in a category of another glossary.
+    Assert: each finding is refused with its problem.
+    """
+    findings = [
+        on_line_one(
+            {
+                "kind": "category",
+                "ref": category("shop-0000", "party"),
+                "name": "Party",
+                "parent": category("shop-0000", "buyer"),
+            }
+        ),
+        on_line_one({"kind": "concept_category", "concept": concept("customer"), "category": category("sales", "x")}),
+    ]
+    grounding = glossary_grounding()
+
+    result = submit(findings, replace(grounding, declared={*grounding.declared, "glossary:sales", "category:sales/x"}))
+
+    assert result.problems == (
+        "findings.0: the parent chain of category:shop-0000/party through category:shop-0000/buyer returns to "
+        "category:shop-0000/party: a category cannot hold itself",
+        "findings.1: category:sales/x is in glossary:sales, and concept:customer is in glossary:shop-0000: use a "
+        "category of the concept's own glossary",
+    )
+    assert result.claims == ()

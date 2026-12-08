@@ -178,7 +178,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     assert numbered_lines(progress) == [
         "extract: done 1, pending 1",
         "review: done 1",
-        "claims: unverified 7, upheld 2, rejected 0, contested 0, stale 0",
+        "claims: unverified 8, upheld 2, rejected 0, contested 0, stale 0",
         "open extract batch all: 1",
     ]
     assert len(records_by(tmp_path, orm.Claim, "claude")) == 2

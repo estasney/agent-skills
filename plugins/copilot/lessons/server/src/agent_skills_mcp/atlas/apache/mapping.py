@@ -7,6 +7,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -35,11 +36,14 @@ from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypesDef
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Rejected, Report, Script, State, Upheld
 from agent_skills_mcp.atlas.confidence import author_of, confidence
+from agent_skills_mcp.atlas.glossary import returns_to
 from agent_skills_mcp.atlas.refs import (
+    CategoryRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
     FieldRef,
+    GlossaryRef,
     NamespaceRef,
     ProcessRef,
     Ref,
@@ -51,11 +55,15 @@ from agent_skills_mcp.atlas.refs import (
 )
 from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, SourceKind, StoredDocument
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
     AccessMode,
     AnyStatement,
+    CategoryDeclaration,
     CodebaseDeclaration,
+    ConceptCategory,
     ConceptDeclaration,
+    ConceptGlossary,
     ConceptRelation,
     ConceptRelationKind,
     DatasetDeclaration,
@@ -65,6 +73,7 @@ from agent_skills_mcp.atlas.statements import (
     FieldDeclaration,
     Formula,
     Gap,
+    GlossaryDeclaration,
     Meaning,
     Name,
     NamespaceDeclaration,
@@ -72,6 +81,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     SystemDeclaration,
+    Usage,
     comparison_key,
     mentioned_by,
 )
@@ -94,7 +104,8 @@ class StoreSnapshot:
 
     claims: tuple[StoredClaim, ...]
     documents: tuple[StoredDocument, ...]
-    projects: tuple[str, ...]
+    default_glossaries: Mapping[str, GlossaryRef]
+    """By project id, the default glossary of the project. A fact of the project: it needs no claim."""
     latest: datetime | None
     """The time of the latest claim, verdict or reading. None for an empty store."""
 
@@ -226,6 +237,10 @@ def element_type(ref: Ref) -> TypeName:
             return StandardEntity.term
         case RuleRef():
             return CustomEntity.rule
+        case GlossaryRef():
+            return StandardEntity.glossary
+        case CategoryRef():
+            return StandardEntity.category
         case _:
             assert_never(ref)
 
@@ -237,7 +252,7 @@ def element(ref: Ref) -> Node:
 def described_attribute(ref: Ref) -> str:
     """The attribute that a description statement writes: a declaration owns `longDescription` and `description`."""
     match ref:
-        case ConceptRef():
+        case ConceptRef() | GlossaryRef() | CategoryRef():
             return "shortDescription"
         case RuleRef():
             return "userDescription"
@@ -252,28 +267,30 @@ def creation_tier(type_name: TypeName) -> int:
     match type_name:
         case StandardEntity.glossary:
             return 0
-        case StandardEntity.term:
+        case StandardEntity.category:
             return 1
-        case CustomEntity.system | CustomEntity.codebase:
+        case StandardEntity.term:
             return 2
-        case CustomEntity.namespace:
+        case CustomEntity.system | CustomEntity.codebase:
             return 3
-        case CustomEntity.dataset:
+        case CustomEntity.namespace:
             return 4
-        case CustomEntity.field:
+        case CustomEntity.dataset:
             return 5
-        case CustomEntity.rule:
+        case CustomEntity.field:
             return 6
-        case StandardEntity.process:
+        case CustomEntity.rule:
             return 7
-        case CustomEntity.derivation:
+        case StandardEntity.process:
             return 8
-        case CustomEntity.dataset_join | CustomEntity.formula | CustomEntity.rule_scope | CustomEntity.gap:
+        case CustomEntity.derivation:
             return 9
-        case CustomEntity.source:
+        case CustomEntity.dataset_join | CustomEntity.formula | CustomEntity.rule_scope | CustomEntity.gap:
             return 10
-        case CustomEntity.evidence:
+        case CustomEntity.source:
             return 11
+        case CustomEntity.evidence:
+            return 12
         case (
             StandardEntity.referenceable | StandardEntity.asset | StandardEntity.dataset | StandardEntity.infrastructure
         ):
@@ -351,8 +368,10 @@ def container_link(ref: Ref, present: frozenset[str]) -> Link | None:
     """The relationship from the thing's container to the thing. A dataset sits in its deepest declared namespace."""
     node = element(ref)
     match ref:
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef():
             return None
+        case CategoryRef():
+            return Link(StandardRelation.category_anchor, element(ref.container), node)
         case NamespaceRef(path=(_,)):
             return Link(CustomRelation.system_namespaces, element(ref.container), node)
         case NamespaceRef():
@@ -386,6 +405,15 @@ def declaration_slot(statement: Declaration, node: Node, present: frozenset[str]
             return Slot(node, RankKind.meaning, (("longDescription", definition),))
         case RuleDeclaration(description=description, expression=expression):
             return Slot(node, RankKind.meaning, (("description", description), ("expression", expression)))
+        case GlossaryDeclaration(name=name):
+            return Slot(node, RankKind.meaning, (("name", name),))
+        case CategoryDeclaration(name=name, parent=parent):
+            held_by = (
+                Link(StandardRelation.category_hierarchy, element(parent), node)
+                if parent is not None and key_of(parent) in present
+                else None
+            )
+            return Slot(node, RankKind.meaning, (("name", name), ("parentCategory", held_by)))
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
             return None
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
@@ -450,19 +478,31 @@ def access_shape(statement: Access) -> Shape:
 
 def concept_relation_shape(statement: ConceptRelation) -> Shape:
     """
-    Standard glossary relations where the kind fits. An `is a` relation has the more generic term at end 1, and a
-    symmetric relation puts its ends in qualified name order.
+    Standard glossary relations where the kind fits. A symmetric relation puts its ends in qualified name order.
+    A directed relation follows its type definition: end 1 holds the attribute named by end 1, whose values are the
+    end 2 terms. So the generic term of an `is a` relation, the term that a preferred or replacement term stands
+    for, a translation and a valid value are at end 1.
     """
     subject, other = element(statement.subject), element(statement.other)
     first, second = sorted((subject, other))
     match statement.relation:
-        case ConceptRelationKind.same_as:
+        case ConceptRelationKind.same_as | ConceptRelationKind.synonym:
             link = Link(StandardRelation.synonym, first, second)
-        case ConceptRelationKind.related_to:
+        case ConceptRelationKind.related:
             link = Link(StandardRelation.related_term, first, second)
-        case ConceptRelationKind.narrower_than:
+        case ConceptRelationKind.antonym:
+            link = Link(StandardRelation.antonym, first, second)
+        case ConceptRelationKind.preferred_term:
+            link = Link(StandardRelation.preferred_term, other, subject)
+        case ConceptRelationKind.replacement:
+            link = Link(StandardRelation.replacement_term, other, subject)
+        case ConceptRelationKind.translation:
+            link = Link(StandardRelation.translation, subject, other)
+        case ConceptRelationKind.parent_concept:
             link = Link(StandardRelation.is_a, other, subject)
-        case ConceptRelationKind.attribute_of:
+        case ConceptRelationKind.valid_value:
+            link = Link(StandardRelation.valid_value, subject, other)
+        case ConceptRelationKind.attribute:
             link = Link(CustomRelation.term_attribute, other, subject)
         case _:
             assert_never(statement.relation)
@@ -489,6 +529,10 @@ def shape_of(statement: AnyStatement, present: frozenset[str]) -> Shape | None:
             | Access()
             | Meaning()
             | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
             | Join()
             | RuleScope()
             | Formula()
@@ -523,6 +567,19 @@ def shape_of(statement: AnyStatement, present: frozenset[str]) -> Shape | None:
             return Shape(links=(link,), slot=slot, supports=(term, held))
         case ConceptRelation():
             return concept_relation_shape(statement)
+        case ConceptGlossary(concept=concept, glossary=glossary):
+            term = element(concept)
+            anchor = Link(StandardRelation.term_anchor, element(glossary), term)
+            return Shape(slot=Slot(term, RankKind.meaning, (("anchor", anchor),)), supports=(term,))
+        case ConceptCategory(concept=concept, category=category):
+            term, group = element(concept), element(category)
+            return Shape(links=(Link(StandardRelation.term_categorization, group, term),), supports=(term, group))
+        case Abbreviation(concept=concept, text=text):
+            term = element(concept)
+            return Shape(slot=Slot(term, RankKind.meaning, (("abbreviation", text),)), supports=(term,))
+        case Usage(concept=concept, text=text):
+            term = element(concept)
+            return Shape(slot=Slot(term, RankKind.meaning, (("usage", text),)), supports=(term,))
         case Join(left=left, right=right, cardinality=cardinality):
             left_keys, right_keys = [key_of(ref) for ref in left], [key_of(ref) for ref in right]
             sides = f"{key_of(left[0].container)}={key_of(right[0].container)}"
@@ -676,12 +733,7 @@ class Collected:
         self.declared_by[evidence.node].append(scored)
         self.attributes[evidence.node].update(evidence_numbers(claim))
         for supported in shape.supports:
-            relation = (
-                CustomRelation.evidence_supports_term
-                if supported.type_name is StandardEntity.term
-                else CustomRelation.evidence_supports
-            )
-            self.links[Link(relation, supported, evidence.node)].append(scored)
+            self.links[Link(support_relation(supported.type_name), supported, evidence.node)].append(scored)
         match claim.evidence:
             case Passage(document=document, revision=revision):
                 source = Node(CustomEntity.source, f"source:{document}")
@@ -703,6 +755,40 @@ class Collected:
                     self.attributes[target][name] = value
                 case _:
                     assert_never(value)
+
+
+def support_relation(type_name: TypeName) -> CustomRelation:
+    """A glossary, a category and a term are not referenceable, so each has its own relation to its evidence."""
+    match type_name:
+        case StandardEntity.term:
+            return CustomRelation.evidence_supports_term
+        case StandardEntity.glossary:
+            return CustomRelation.evidence_supports_glossary
+        case StandardEntity.category:
+            return CustomRelation.evidence_supports_category
+        case (
+            StandardEntity.referenceable
+            | StandardEntity.asset
+            | StandardEntity.dataset
+            | StandardEntity.infrastructure
+            | StandardEntity.process
+            | CustomEntity.system
+            | CustomEntity.namespace
+            | CustomEntity.dataset
+            | CustomEntity.field
+            | CustomEntity.codebase
+            | CustomEntity.derivation
+            | CustomEntity.dataset_join
+            | CustomEntity.formula
+            | CustomEntity.rule
+            | CustomEntity.rule_scope
+            | CustomEntity.gap
+            | CustomEntity.source
+            | CustomEntity.evidence
+        ):
+            return CustomRelation.evidence_supports
+        case _:
+            assert_never(type_name)
 
 
 def object_id(node: Node) -> ObjectId:
@@ -759,7 +845,12 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRev
         case (
             StandardRelation.synonym
             | StandardRelation.related_term
+            | StandardRelation.antonym
+            | StandardRelation.preferred_term
+            | StandardRelation.replacement_term
+            | StandardRelation.translation
             | StandardRelation.is_a
+            | StandardRelation.valid_value
             | CustomRelation.term_attribute
         ):
             best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
@@ -768,12 +859,20 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRev
                 "source": citation(best.stored.claim),
                 "description": evidence_text(best.stored.claim),
             }
+        case StandardRelation.term_categorization:
+            best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            attributes |= {
+                "status": term_relation_status(best.stored.state).value,
+                "description": evidence_text(best.stored.claim),
+            }
         case CustomRelation.join_left | CustomRelation.join_right:
             attributes["positions"] = list(link.positions)
         case (
             StandardRelation.process_inputs
             | StandardRelation.process_outputs
             | StandardRelation.term_anchor
+            | StandardRelation.category_anchor
+            | StandardRelation.category_hierarchy
             | CustomRelation.system_parts
             | CustomRelation.system_namespaces
             | CustomRelation.namespace_namespaces
@@ -792,6 +891,8 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRev
             | CustomRelation.source_evidence
             | CustomRelation.evidence_supports
             | CustomRelation.evidence_supports_term
+            | CustomRelation.evidence_supports_glossary
+            | CustomRelation.evidence_supports_category
         ):
             pass
         case _:
@@ -807,17 +908,65 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRev
 
 @dataclass(frozen=True)
 class Placed:
-    """The claims that are not rejected: each with its shape, or among the claims whose things are not exported."""
+    """
+    The claims that are not rejected: each with its shape, among the claims whose things are not exported, or among
+    the category declarations whose parent chain returns to their own category.
+    """
 
     shaped: tuple[tuple[Scored, Shape], ...]
     unplaced: tuple[Scored, ...]
+    cyclic: tuple[Scored, ...]
     declared: Mapping[str, Ref]
     present: frozenset[str]
 
 
-def place(scored: Sequence[Scored]) -> Placed:
-    declared: dict[str, Ref] = {}
-    for item in scored:
+def category_parents(scored: Iterable[Scored]) -> dict[str, frozenset[str]]:
+    """By category key, the parents that its declarations give."""
+    parents: defaultdict[str, set[str]] = defaultdict(set)
+    for statement in (item.stored.claim.statement for item in scored):
+        if isinstance(statement, CategoryDeclaration) and statement.parent is not None:
+            parents[key_of(statement.ref)].add(key_of(statement.parent))
+    return {category: frozenset(held) for category, held in parents.items()}
+
+
+def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]]) -> bool:
+    """A category declaration whose parent chain returns to its own category."""
+    match statement:
+        case CategoryDeclaration(ref=ref, parent=CategoryRef() as parent):
+            return returns_to(key_of(ref), key_of(parent), parents)
+        case (
+            Declaration()
+            | Name()
+            | Description()
+            | Derivation()
+            | Access()
+            | Meaning()
+            | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
+            | Join()
+            | RuleScope()
+            | Formula()
+            | Gap()
+        ):
+            return False
+        case _:
+            assert_never(statement)
+
+
+def place(scored: Sequence[Scored], default_glossaries: Mapping[str, GlossaryRef]) -> Placed:
+    """
+    The default glossary of each project is in the export without a claim. A category declaration that closes a
+    parent cycle declares nothing.
+    """
+    parents = category_parents(scored)
+    cyclic = tuple(item for item in scored if closes_cycle(item.stored.claim.statement, parents))
+    cyclic_ids = {item.stored.claim.id for item in cyclic}
+    kept = [item for item in scored if item.stored.claim.id not in cyclic_ids]
+    declared: dict[str, Ref] = {key_of(glossary): glossary for glossary in default_glossaries.values()}
+    for item in kept:
         match item.stored.claim.statement:
             case Declaration() as declaration:
                 declared[key_of(declaration.ref)] = declaration.ref
@@ -828,6 +977,10 @@ def place(scored: Sequence[Scored]) -> Placed:
                 | Access()
                 | Meaning()
                 | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
                 | Join()
                 | RuleScope()
                 | Formula()
@@ -837,10 +990,11 @@ def place(scored: Sequence[Scored]) -> Placed:
             case _:
                 assert_never(item.stored.claim.statement)
     present = present_keys(declared)
-    shapes = [(item, shape_of(item.stored.claim.statement, present)) for item in scored]
+    shapes = [(item, shape_of(item.stored.claim.statement, present)) for item in kept]
     return Placed(
         shaped=tuple((item, shape) for item, shape in shapes if shape is not None),
         unplaced=tuple(item for item, shape in shapes if shape is None),
+        cyclic=cyclic,
         declared=declared,
         present=present,
     )
@@ -863,6 +1017,101 @@ def resolve_slots(
     return resolved
 
 
+@dataclass
+class TermClaims:
+    """The claims of the export that the glossary of a term depends on."""
+
+    declarations: defaultdict[Node, list[Scored]] = field(default_factory=lambda: defaultdict(list))
+    categorizations: list[tuple[Scored, ConceptCategory]] = field(default_factory=list)
+
+
+def term_claims(shaped: Iterable[tuple[Scored, Shape]], conflicted: AbstractSet[ClaimId]) -> TermClaims:
+    """The concept declarations that are not in conflict, and every concept category claim."""
+    found = TermClaims()
+    for item, _ in shaped:
+        match item.stored.claim.statement:
+            case ConceptDeclaration(ref=ref) if item.stored.claim.id not in conflicted:
+                found.declarations[element(ref)].append(item)
+            case ConceptCategory() as categorization:
+                found.categorizations.append((item, categorization))
+            case (
+                Declaration()
+                | Name()
+                | Description()
+                | Derivation()
+                | Access()
+                | Meaning()
+                | ConceptRelation()
+                | ConceptGlossary()
+                | Abbreviation()
+                | Usage()
+                | Join()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                pass
+            case _:
+                assert_never(item.stored.claim.statement)
+    return found
+
+
+def stated_anchor(outcomes: Iterable[tuple[Resolved, tuple[Scored, ...]]]) -> Link | None:
+    """The anchor that the glossary statements of a term resolve to, if any."""
+    for outcome, _ in outcomes:
+        match outcome.values.get("anchor"):
+            case Link() as anchor:
+                return anchor
+            case None:
+                pass
+            case str() as text:
+                raise TypeError(f"the anchor of a term is a relationship, not the text {text!r}")
+            case _ as other:
+                assert_never(other)
+    return None
+
+
+def term_anchors(
+    declarations: Mapping[Node, Sequence[Scored]],
+    resolved: Mapping[Node | Link, Sequence[tuple[Resolved, tuple[Scored, ...]]]],
+    default_glossaries: Mapping[str, GlossaryRef],
+    kinds: Mapping[DocumentRevision, SourceKind],
+) -> dict[Node, Link]:
+    """
+    The anchor of each term of the export: the one that its glossary statements give, or else the anchor to the
+    default glossary of the project of its best declaration.
+    """
+    anchors: dict[Node, Link] = {}
+    for node, declaring in sorted(declarations.items()):
+        stated = stated_anchor(resolved.get(node, ()))
+        if stated is None:
+            best = min(declaring, key=lambda scored: scored.order(kinds, RankKind.meaning))
+            glossary = element(default_glossaries[best.stored.project])
+            stated = Link(StandardRelation.term_anchor, glossary, node)
+        anchors[node] = stated
+    return anchors
+
+
+def misfiled_categorizations(
+    categorizations: Iterable[tuple[Scored, ConceptCategory]], anchors: Mapping[Node, Link]
+) -> frozenset[ClaimId]:
+    """The claims that put a term in a category of a glossary that is not the glossary of the term."""
+    return frozenset(
+        item.stored.claim.id
+        for item, categorization in categorizations
+        if anchors[element(categorization.concept)].end1 != element(categorization.category.container)
+    )
+
+
+def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef]) -> dict[Node, NodeSpec]:
+    """The entity of each default glossary, named by the first project id that has it."""
+    specs: dict[Node, NodeSpec] = {}
+    for project, glossary in sorted(default_glossaries.items()):
+        node = element(glossary)
+        specs.setdefault(node, NodeSpec(node, attributes=(("name", project),)))
+    return specs
+
+
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     """Map the snapshot of a store to its Atlas export."""
     kinds = {DocumentRevision(document.document, document.revision): document.kind for document in snapshot.documents}
@@ -873,9 +1122,12 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         for stored in ordered
         if (value := confidence(author_of(stored.claim), stored.verdicts, stored.state)) is not None
     ]
-    placed = place(scored)
+    placed = place(scored, snapshot.default_glossaries)
     resolved = resolve_slots(placed.shaped, kinds)
-    conflicted = {claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted}
+    in_conflict = {claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted}
+    terms = term_claims(placed.shaped, in_conflict)
+    anchors = term_anchors(terms.declarations, resolved, snapshot.default_glossaries, kinds)
+    conflicted = in_conflict | misfiled_categorizations(terms.categorizations, anchors)
     exported = [(item, shape) for item, shape in placed.shaped if item.stored.claim.id not in conflicted]
 
     collected = Collected()
@@ -890,14 +1142,10 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         container = container_link(ref, placed.present)
         if container is not None:
             collected.links[container].extend(collected.declared_by[node])
-        if node.type_name is StandardEntity.term:
-            best = min(collected.declared_by[node], key=lambda scored: scored.order(kinds, RankKind.meaning))
-            glossary = Node(StandardEntity.glossary, f"glossary:{best.stored.project}")
-            collected.specs[glossary] = NodeSpec(glossary, attributes=(("name", best.stored.project),))
-            collected.links[Link(StandardRelation.term_anchor, glossary, node)].append(best)
-    for project in snapshot.projects:
-        glossary = Node(StandardEntity.glossary, f"glossary:{project}")
-        collected.specs[glossary] = NodeSpec(glossary, attributes=(("name", project),))
+    for node, spec in default_glossary_specs(snapshot.default_glossaries).items():
+        collected.specs.setdefault(node, spec)
+    for anchor in anchors.values():
+        collected.links.setdefault(anchor, [])
 
     nodes = sorted(collected.specs, key=lambda node: (creation_tier(node.type_name), node.qualified_name))
     entities = tuple(entity_of(collected.specs[node], collected, kinds) for node in nodes)
@@ -906,6 +1154,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         [
             *((stored.claim, NotExportedReason.rejected) for stored in rejected),
             *((item.stored.claim, NotExportedReason.container_not_in_force) for item in placed.unplaced),
+            *((item.stored.claim, NotExportedReason.conflict) for item in placed.cyclic),
             *(
                 (item.stored.claim, NotExportedReason.conflict)
                 for item, _ in placed.shaped

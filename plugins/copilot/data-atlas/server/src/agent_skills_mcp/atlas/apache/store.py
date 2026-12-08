@@ -17,8 +17,17 @@ from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim, Stor
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure, validate
 from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
+from agent_skills_mcp.atlas.refs import GlossaryRef, parse_key
 from agent_skills_mcp.atlas.sources import StoredDocument
 from agent_skills_mcp.atlas.units import Reader
+
+
+def parse_glossary_key(key: str) -> GlossaryRef:
+    match parse_key(key):
+        case GlossaryRef() as glossary:
+            return glossary
+        case _:
+            raise ValueError(f"{key} is not the key of a glossary")
 
 
 def latest_record_select() -> Select[str]:
@@ -60,7 +69,12 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
     return StoreSnapshot(
         claims=claims,
         documents=documents,
-        projects=tuple(connection.scalars(select(orm.Project.id).order_by(orm.Project.id))),
+        default_glossaries={
+            project: parse_glossary_key(glossary)
+            for project, glossary in connection.execute(
+                select(orm.DefaultGlossary.project, orm.DefaultGlossary.glossary).order_by(orm.DefaultGlossary.project)
+            )
+        },
         latest=None if latest is None else datetime.fromisoformat(latest),
     )
 

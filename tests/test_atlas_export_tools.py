@@ -32,7 +32,8 @@ def test_the_export_counts_what_it_wrote_and_lists_a_rejected_claim(
     data_dir: Path, tmp_path: Path, call_tool: ToolCaller
 ) -> None:
     """
-    Arrange: an atlas with the shop and a rejected description of a dataset.
+    Arrange: an atlas with the shop, the default glossary that the store adds with the project, and a rejected
+    description of a dataset.
     Act: export it.
     Assert: the result names the archive, counts entities, relationships and statements, and says validation
     passed; the list beside the archive has the rejected claim with its reason.
@@ -50,7 +51,7 @@ def test_the_export_counts_what_it_wrote_and_lists_a_rejected_claim(
 
     lines = result.splitlines()
     assert lines[0].startswith(f"wrote {archive}: Apache Atlas 2.5.0 archive, ")
-    assert lines[2] == f"statements: {len(shop())} exported, 1 not exported (rejected 1)"
+    assert lines[2] == f"statements: {len(shop()) + 1} exported, 1 not exported (rejected 1)"
     assert lines[-1] == "validation: passed"
     listed = (tmp_path / "atlas.zip.not-exported.jsonl").read_text().splitlines()
     assert [json.loads(line) for line in listed] == [{"claim": wrong.id, "kind": "description", "reason": "rejected"}]

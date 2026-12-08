@@ -214,6 +214,8 @@ def has_generated_header(path: Path) -> bool:
             return any(marker.search(line) for line in takewhile(bytes.strip, stream))
     except OSError:
         return False
+
+
 @dataclass(frozen=True)
 class RepoListing:
     """

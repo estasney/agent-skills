@@ -21,10 +21,12 @@ from agent_skills_mcp.atlas.queries.search import (
 )
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
+    CategoryRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
     FieldRef,
+    GlossaryRef,
     NamespaceRef,
     ProcessRef,
     RuleRef,
@@ -35,10 +37,14 @@ from agent_skills_mcp.atlas.refs import (
 )
 from agent_skills_mcp.atlas.render import one_line
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
     AnyStatement,
+    CategoryDeclaration,
     CodebaseDeclaration,
+    ConceptCategory,
     ConceptDeclaration,
+    ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
     Derivation,
@@ -46,6 +52,7 @@ from agent_skills_mcp.atlas.statements import (
     FieldDeclaration,
     Formula,
     Gap,
+    GlossaryDeclaration,
     Match,
     Meaning,
     Name,
@@ -55,6 +62,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     SystemDeclaration,
+    Usage,
 )
 
 
@@ -67,6 +75,8 @@ class ThingKind(StrEnum):
     process = "process"
     concept = "concept"
     rule = "rule"
+    glossary = "glossary"
+    category = "category"
 
 
 def hash_entry_id(key: str) -> str:
@@ -145,7 +155,7 @@ def list_own_names(ref: AnyRef) -> tuple[str, ...]:
             return ref.path
         case FieldRef():
             return (*ref.path, ref.field)
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef():
             return (name_of(ref),)
         case _:
             assert_never(ref)
@@ -157,7 +167,7 @@ def find_system(ref: AnyRef) -> str | None:
             return ref.system
         case ProcessRef(home=SystemRef(system=system)):
             return system
-        case ProcessRef() | CodebaseRef() | ConceptRef() | RuleRef():
+        case ProcessRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef():
             return None
         case _:
             assert_never(ref)
@@ -189,6 +199,14 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 details.extend(() if expression is None else (expression,))
             case FieldDeclaration(ref=ref, data_type=data_type) if key_of(ref) == key:
                 details.extend(() if data_type is None else (data_type,))
+            case GlossaryDeclaration(ref=ref, name=name) | CategoryDeclaration(ref=ref, name=name) if (
+                key_of(ref) == key
+            ):
+                names.append(name)
+            case Abbreviation(concept=concept, text=text) if key_of(concept) == key:
+                names.append(text)
+            case Usage(concept=concept, text=text) if key_of(concept) == key:
+                details.append(text)
             case Formula(concept=concept, expression=expression) if key_of(concept) == key:
                 details.append(expression)
             case Meaning(asset=asset, concept=concept, match=match) if key_of(asset) == key:
@@ -202,12 +220,18 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | FieldDeclaration()
                 | ConceptDeclaration()
                 | RuleDeclaration()
+                | GlossaryDeclaration()
+                | CategoryDeclaration()
                 | Name()
                 | Description()
                 | Derivation()
                 | Access()
                 | Meaning()
                 | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
                 | Relationship()
                 | RuleScope()
                 | Formula()
@@ -235,7 +259,16 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
                 return [words, *([definitions[concept]] if concept in definitions else [])]
             case DatasetRef():
                 return [words]
-            case SystemRef() | CodebaseRef() | NamespaceRef() | ProcessRef() | ConceptRef() | RuleRef():
+            case (
+                SystemRef()
+                | CodebaseRef()
+                | NamespaceRef()
+                | ProcessRef()
+                | ConceptRef()
+                | RuleRef()
+                | GlossaryRef()
+                | CategoryRef()
+            ):
                 return []
             case _:
                 assert_never(ref)

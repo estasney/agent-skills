@@ -57,6 +57,7 @@ from agent_skills_mcp.atlas.index import (
     kept_claims,
     latest_revision,
     processes_and_rules_declared_by,
+    read_glossary_grounding,
     refresh_assuming,
     remove_extracted_claims,
     required_rules,
@@ -105,7 +106,13 @@ from agent_skills_mcp.atlas.review import (
     record_verdicts,
 )
 from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
-from agent_skills_mcp.atlas.statements import CodebaseDeclaration, RuleScope, SystemDeclaration, comparison_key
+from agent_skills_mcp.atlas.statements import (
+    CodebaseDeclaration,
+    RuleScope,
+    SystemDeclaration,
+    comparison_key,
+    named_concepts,
+)
 from agent_skills_mcp.atlas.submission import (
     Checked,
     Finding,
@@ -506,7 +513,7 @@ def reviewed_by_model(found: Found) -> bool:
             assert_never(found.claim.producer)
 
 
-def grounding_of(connection: Connection, findings: Sequence[Finding]) -> Grounding:
+def grounding_of(connection: Connection, project: str, findings: Sequence[Finding]) -> Grounding:
     """Index facts findings must match."""
     flows = dataset_flows(finding.statement for finding in findings)
     sources = {key_of(flow.source) for flow in flows}
@@ -529,6 +536,9 @@ def grounding_of(connection: Connection, findings: Sequence[Finding]) -> Groundi
             if found.state.in_force
             and isinstance(found.claim.statement, RuleScope)
             and key_of(found.claim.statement.scope) == target
+        ),
+        glossaries=read_glossary_grounding(
+            connection, project, named_concepts(finding.statement for finding in findings)
         ),
     )
 
@@ -675,7 +685,8 @@ class AtlasService:
         claimed = [key for key in declared_codebases(statements) if key in taken]
         if claimed:
             return Refused(tuple(f"{key} belongs to another project" for key in claimed))
-        result = accept_declarations(statements, report, declared_keys(connection), producer, now)
+        glossaries = read_glossary_grounding(connection, self.project, named_concepts(statements))
+        result = accept_declarations(statements, report, declared_keys(connection), glossaries, producer, now)
         match result:
             case Accepted(claims=claims):
                 self.add(connection, claims=claims)
@@ -1384,7 +1395,7 @@ class AtlasService:
     ) -> Extracted | Reviewed | FindingsRefused:
         """Keep good findings. A refusal costs an attempt."""
         checked = accept_extraction(
-            findings, task.unit, grounding_of(connection, list(findings.values())), task.worker, now
+            findings, task.unit, grounding_of(connection, self.project, list(findings.values())), task.worker, now
         )
         problems = (*unparsed, *checked.problems)
         match task.kind:

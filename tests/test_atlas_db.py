@@ -1,11 +1,14 @@
 import errno
+import json
+import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import URL, create_engine, event, func, insert, select, text
@@ -14,8 +17,12 @@ from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription
-from agent_skills_mcp.atlas.db import time_bound
+from agent_skills_mcp.atlas.claims import Claim, Person, Report
+from agent_skills_mcp.atlas.db import migration_config, time_bound
+from agent_skills_mcp.atlas.index import add_records
+from agent_skills_mcp.atlas.projects import Project, default_glossary_claim
 from tests.atlas_db import Atlases
+from tests.atlas_payloads import concept, parse
 
 
 def atlas_dir(tmp_path: Path) -> Path:
@@ -57,7 +64,7 @@ def test_view_applies_scope_on_system_to_datasets_with_field(tmp_path: Path) -> 
         ("field:crm/region/name", "field", "dataset:crm/region", "name"),
     ]
 
-    with Atlases() as databases, databases.open(atlas_dir(tmp_path)).writer.begin() as connection:
+    with Atlases() as databases, databases.open_with_project(atlas_dir(tmp_path)).writer.begin() as connection:
         connection.execute(
             insert(orm.Claim),
             [
@@ -365,7 +372,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0011"
+    assert version == "0012"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -466,3 +473,139 @@ def test_writer_connections_check_foreign_keys_and_wait_for_the_lock(tmp_path: P
     assert len(drivers) == 2
     assert read == [(1, 1, 300_000)] * 2
     assert refused == ["FOREIGN KEY constraint failed"] * 2
+
+
+def store_at_0011(path: Path, projects: list[Project], claims: dict[str, list[Claim]]) -> None:
+    """A store at the revision before glossaries, with the projects and the claims of each."""
+    engine = create_engine(f"sqlite:///{path}")
+    config = migration_config()
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0011")
+        for project in projects:
+            connection.execute(text("insert into project (id, origin) values (:id, :origin)"), vars(project))
+            add_records(connection, project.id, claims.get(project.id, []))
+    engine.dispose()
+
+
+def dump(path: Path) -> list[str]:
+    """Every table and row of the store, as SQL."""
+    with sqlite3.connect(path) as connection:
+        return list(connection.iterdump())
+
+
+def test_migration_gives_each_project_of_an_older_store_its_default_glossary(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before glossaries, with a project that holds a concept and a relation of the
+    earlier kind narrower_than, a project with one earlier claim, and a project without claims; and a copy of it.
+    Act: open the store and the copy, which migrates each to the head.
+    Assert: each project names its default glossary, declared by the claim that the script that adds a project
+    writes, at the time of the latest claim of the project, else of the store. The earlier claims, their states,
+    their stored records and their index rows stay. Both migrations give equal stores.
+    """
+    first, second = atlas_dir(tmp_path), tmp_path / "copy"
+    second.mkdir()
+    shop = Project(id="Shop_Repo-0000", origin="example.com/acme/shop")
+    billing = Project(id="billing-0000", origin="example.com/acme/billing")
+    empty = Project(id="empty-0000", origin="example.com/acme/empty")
+    recorded = datetime(2026, 12, 1, tzinfo=UTC)
+    report = Report(kind="report", origin="user", content="The user said so.")
+    person = Person(kind="person", name="ann")
+    concepts = [
+        Claim.record(parse({"kind": "concept", "ref": concept(name), "definition": "Words."}), report, person, recorded)
+        for name in ("customer", "party")
+    ]
+    relation = Claim.record(
+        parse(
+            {
+                "kind": "concept_relation",
+                "subject": concept("customer"),
+                "relation": "narrower_than",
+                "other": concept("party"),
+            }
+        ),
+        report,
+        person,
+        recorded,
+    )
+    invoice = Claim.record(
+        parse({"kind": "concept", "ref": concept("invoice"), "definition": "A bill."}),
+        report,
+        person,
+        recorded - timedelta(days=1),
+    )
+    earlier = [*concepts, relation, invoice]
+    store_at_0011(
+        first / "atlas.sqlite",
+        [shop, billing, empty],
+        {shop.id: [*concepts, relation], billing.id: [invoice]},
+    )
+    (second / "atlas.sqlite").write_bytes((first / "atlas.sqlite").read_bytes())
+    with sqlite3.connect(first / "atlas.sqlite") as connection:
+        relation_before = connection.execute("select id, record from claim where kind = 'concept_relation'").fetchone()
+
+    with Atlases() as databases, databases.open(first).reader.connect() as connection:
+        defaults = dict(connection.execute(select(orm.DefaultGlossary.project, orm.DefaultGlossary.glossary)).all())
+        claims = dict(connection.execute(select(orm.Claim.id, orm.Claim.state)).all())
+        things = dict(connection.execute(select(orm.Thing.key, orm.Thing.kind)).all())
+        named = sorted(
+            (glossary, name) for glossary, name in connection.execute(select(orm.Glossary.glossary, orm.Glossary.name))
+        )
+        relations = connection.execute(select(orm.ConceptRelation.relation)).scalars().all()
+        stored = {
+            claim.id: claim
+            for claim in (
+                Claim.model_validate_json(record)
+                for record in connection.scalars(select(orm.Claim.record).where(orm.Claim.kind == "glossary"))
+            )
+        }
+        relation_after = connection.execute(
+            select(orm.Claim.id, orm.Claim.record).where(orm.Claim.kind == "concept_relation")
+        ).one()
+    with Atlases() as databases:
+        databases.open(second)
+
+    expected = {
+        project.id: default_glossary_claim(project, at)
+        for project, at in [(shop, recorded), (billing, recorded - timedelta(days=1)), (empty, recorded)]
+    }
+    assert defaults == {
+        shop.id: "glossary:shop-repo-0000",
+        billing.id: "glossary:billing-0000",
+        empty.id: "glossary:empty-0000",
+    }
+    assert stored == {claim.id: claim for claim in expected.values()}
+    assert claims == {
+        **{claim.id: "unverified" for claim in earlier},
+        **{claim.id: "unverified" for claim in expected.values()},
+    }
+    assert things == {
+        "concept:customer": "concept",
+        "concept:party": "concept",
+        "concept:invoice": "concept",
+        **dict.fromkeys(defaults.values(), "glossary"),
+    }
+    assert named == sorted((defaults[project], project) for project in defaults)
+    assert relations == ["narrower_than"]
+    assert tuple(relation_after) == relation_before
+    assert relation_after.id == relation.id
+    assert json.loads(relation_after.record)["statement"]["relation"] == "narrower_than"
+    assert dump(first / "atlas.sqlite") == dump(second / "atlas.sqlite")
+
+
+def test_migration_of_a_store_without_claims_gives_the_default_glossary_the_time_of_the_revision(
+    tmp_path: Path,
+) -> None:
+    """
+    Arrange: a store at the revision before glossaries, with one project and no claim.
+    Act: open the store, which migrates it to the head.
+    Assert: the declaration of the default glossary has the creation time of the revision.
+    """
+    root = atlas_dir(tmp_path)
+    project = Project(id="shop-0000", origin="example.com/acme/shop")
+    store_at_0011(root / "atlas.sqlite", [project], {})
+
+    with Atlases() as databases, databases.open(root).reader.connect() as connection:
+        stored = Claim.model_validate_json(connection.scalars(select(orm.Claim.record)).one())
+
+    assert stored == default_glossary_claim(project, datetime(2026, 12, 8, 9, tzinfo=UTC))

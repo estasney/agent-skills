@@ -28,6 +28,7 @@ class StandardEntity(StrEnum):
     infrastructure = "Infrastructure"
     process = "Process"
     glossary = "AtlasGlossary"
+    category = "AtlasGlossaryCategory"
     term = "AtlasGlossaryTerm"
 
 
@@ -35,10 +36,18 @@ class StandardRelation(StrEnum):
     process_inputs = "dataset_process_inputs"
     process_outputs = "process_dataset_outputs"
     term_anchor = "AtlasGlossaryTermAnchor"
+    category_anchor = "AtlasGlossaryCategoryAnchor"
+    category_hierarchy = "AtlasGlossaryCategoryHierarchyLink"
+    term_categorization = "AtlasGlossaryTermCategorization"
     semantic_assignment = "AtlasGlossarySemanticAssignment"
     related_term = "AtlasGlossaryRelatedTerm"
     synonym = "AtlasGlossarySynonym"
+    antonym = "AtlasGlossaryAntonym"
+    preferred_term = "AtlasGlossaryPreferredTerm"
+    replacement_term = "AtlasGlossaryReplacementTerm"
+    translation = "AtlasGlossaryTranslation"
     is_a = "AtlasGlossaryIsARelationship"
+    valid_value = "AtlasGlossaryValidValue"
 
 
 class StandardEnum(StrEnum):
@@ -83,6 +92,8 @@ class CustomRelation(StrEnum):
     source_evidence = "dataatlas_source_evidence"
     evidence_supports = "dataatlas_evidence_supports"
     evidence_supports_term = "dataatlas_evidence_supports_term"
+    evidence_supports_glossary = "dataatlas_evidence_supports_glossary"
+    evidence_supports_category = "dataatlas_evidence_supports_category"
 
 
 class CustomEnum(StrEnum):
@@ -396,6 +407,20 @@ def custom_types() -> TypesDef:
                 "A claim supports a glossary term.",
                 RelationshipEndDef(type_name=StandardEntity.term, name="evidence", cardinality=many),
                 RelationshipEndDef(type_name=CustomEntity.evidence, name="supportsTerms", cardinality=many),
+            ),
+            relation(
+                CustomRelation.evidence_supports_glossary,
+                RelationshipCategory.association,
+                "A claim supports a glossary.",
+                RelationshipEndDef(type_name=StandardEntity.glossary, name="evidence", cardinality=many),
+                RelationshipEndDef(type_name=CustomEntity.evidence, name="supportsGlossaries", cardinality=many),
+            ),
+            relation(
+                CustomRelation.evidence_supports_category,
+                RelationshipCategory.association,
+                "A claim supports a glossary category.",
+                RelationshipEndDef(type_name=StandardEntity.category, name="evidence", cardinality=many),
+                RelationshipEndDef(type_name=CustomEntity.evidence, name="supportsCategories", cardinality=many),
             ),
         ),
     )

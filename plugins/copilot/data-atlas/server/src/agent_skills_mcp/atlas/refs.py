@@ -188,6 +188,33 @@ class ConceptRef(KeyedRef):
     concept: ParsedBareName = Field(description="The bare name of a declared concept, without 'concept:'.")
 
 
+class GlossaryRef(KeyedRef):
+    """A vocabulary for one domain."""
+
+    key_kinds = "glossary"
+    key_names = 0
+    key_form = "glossary:<glossary>"
+
+    kind: Literal["glossary"]
+    glossary: ParsedBareName = Field(description="The bare name of a declared glossary, without 'glossary:'.")
+
+
+class CategoryRef(KeyedRef):
+    """A group of terms in one glossary."""
+
+    key_kinds = "category"
+    key_names = 1
+    key_form = "category:<glossary>/<category>"
+
+    kind: Literal["category"]
+    glossary: ParsedBareName = Field(description="The bare name of the glossary that holds it, without 'glossary:'.")
+    category: ParsedBareName = Field(description="The bare name of the category in its glossary.")
+
+    @property
+    def container(self) -> GlossaryRef:
+        return GlossaryRef(kind="glossary", glossary=self.glossary)
+
+
 class RuleRef(KeyedRef):
     """A condition on data."""
 
@@ -226,7 +253,18 @@ class ProcessRef(KeyedRef):
     )
 
 
-type AnyRef = SystemRef | CodebaseRef | NamespaceRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef
+type AnyRef = (
+    SystemRef
+    | CodebaseRef
+    | NamespaceRef
+    | DatasetRef
+    | FieldRef
+    | ProcessRef
+    | ConceptRef
+    | RuleRef
+    | GlossaryRef
+    | CategoryRef
+)
 type DataRef = Annotated[
     DatasetRef | FieldRef,
     Field(discriminator="kind"),
@@ -249,7 +287,16 @@ type SubjectRef = Annotated[
     WithJsonSchema(key_schema("A dataset, field or process key.", DatasetRef, FieldRef, ProcessRef), mode="validation"),
 ]
 type Ref = Annotated[
-    SystemRef | CodebaseRef | NamespaceRef | DatasetRef | FieldRef | ProcessRef | ConceptRef | RuleRef,
+    SystemRef
+    | CodebaseRef
+    | NamespaceRef
+    | DatasetRef
+    | FieldRef
+    | ProcessRef
+    | ConceptRef
+    | RuleRef
+    | GlossaryRef
+    | CategoryRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
@@ -263,6 +310,8 @@ type Ref = Annotated[
             ProcessRef,
             ConceptRef,
             RuleRef,
+            GlossaryRef,
+            CategoryRef,
         ),
         mode="validation",
     ),
@@ -292,6 +341,10 @@ def key_of(ref: Ref) -> str:
             return f"concept:{ref.concept}"
         case RuleRef():
             return f"rule:{ref.rule}"
+        case GlossaryRef():
+            return f"glossary:{ref.glossary}"
+        case CategoryRef():
+            return f"category:{ref.glossary}/{ref.category}"
         case _:
             assert_never(ref)
 
@@ -337,20 +390,31 @@ def parse_key(key: str) -> AnyRef:
             return ConceptRef(kind="concept", concept=parse_bare_name(body(ConceptRef)))
         case "rule":
             return RuleRef(kind="rule", rule=parse_bare_name(body(RuleRef)))
+        case "glossary":
+            return GlossaryRef(kind="glossary", glossary=parse_bare_name(body(GlossaryRef)))
+        case "category":
+            match body(CategoryRef).split("/"):
+                case [glossary, category]:
+                    return CategoryRef(
+                        kind="category", glossary=parse_bare_name(glossary), category=parse_bare_name(category)
+                    )
+                case _:
+                    raise ValueError(f"must be {CategoryRef.key_form}")
         case _:
             raise ValueError(
-                "must be a key that starts with system:, codebase:, namespace:, dataset:, field:, process:, concept: or rule:"
+                "must be a key that starts with system:, codebase:, namespace:, dataset:, field:, process:, concept:, "
+                "rule:, glossary: or category:"
             )
 
 
-def container_of(ref: Ref) -> SystemRef | CodebaseRef | NamespaceRef | DatasetRef | None:
+def container_of(ref: Ref) -> SystemRef | CodebaseRef | NamespaceRef | DatasetRef | GlossaryRef | None:
     """The thing to declare first."""
     match ref:
-        case NamespaceRef() | DatasetRef() | FieldRef():
+        case NamespaceRef() | DatasetRef() | FieldRef() | CategoryRef():
             return ref.container
         case ProcessRef():
             return ref.home
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef():
             return None
         case _:
             assert_never(ref)
@@ -371,6 +435,10 @@ def name_of(ref: Ref) -> str:
             return ref.concept
         case RuleRef():
             return ref.rule
+        case GlossaryRef():
+            return ref.glossary
+        case CategoryRef():
+            return ref.category
         case _:
             assert_never(ref)
 
@@ -384,7 +452,7 @@ def enclosing_of(ref: Ref) -> SystemRef | NamespaceRef | DatasetRef | None:
             return ref.container
         case ProcessRef(home=SystemRef() as home):
             return home
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | ProcessRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef() | ProcessRef():
             return None
         case _:
             assert_never(ref)

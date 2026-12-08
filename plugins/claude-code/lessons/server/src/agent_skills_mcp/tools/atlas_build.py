@@ -347,7 +347,7 @@ def atlas_declare(
     project: ProjectId,
     statements: Annotated[
         list[ControlledStatement],
-        Field(min_length=1, description="Declarations, names, descriptions, concept relations and rule scopes."),
+        Field(min_length=1, description="Declarations and the other statements that the tool description lists."),
     ],
     origin: Annotated[Text, Field(description="Who stated them, such as the user or a document.")],
     content: Annotated[Text, Field(description="What they stated, in their own words.")],
@@ -358,9 +358,11 @@ def atlas_declare(
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Record statements that a person made: systems, codebases, concepts and other declarations, names,
-    descriptions, concept relations and rule scopes. Write each thing as its key, as the tools print it; in a
-    name, write '%' as %25 and '/' as %2F. Returns the count of recorded claims, or the problems.
+    Record statements that a person made: systems, codebases, concepts, glossaries, categories and other
+    declarations, names, descriptions, concept relations, concept glossaries and categories, abbreviations, usages
+    and rule scopes. A concept is in its project's default glossary unless stated; its categories must be in its
+    glossary. Write each thing as its key, as the tools print it; in a name, write '%' as %25 and '/' as %2F.
+    Returns the count of recorded claims, or the problems.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas.claims import (
     Found,
     Method,
     Passage,
+    Person,
     Reading,
     Reason,
     Rejected,
@@ -56,7 +57,19 @@ from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
 from agent_skills_mcp.atlas.units import Window
 from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project
-from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, rule_scope, system
+from tests.atlas_payloads import (
+    Payload,
+    category,
+    concept,
+    dataset,
+    field,
+    glossary,
+    parse,
+    process,
+    rule,
+    rule_scope,
+    system,
+)
 
 
 def recorded() -> datetime:
@@ -225,7 +238,7 @@ def indexed(
     readings: Iterable[Reading] = (),
 ) -> Engines:
     """Cited revisions stored without text."""
-    database = databases.open(root)
+    database = databases.open_with_project(root)
     claims, readings = list(claims), list(readings)
     with database.writer.begin() as connection:
         add_cited_revisions(connection, claims, readings)
@@ -522,9 +535,10 @@ def test_declared_keys_are_the_things_with_a_live_declaration(customers: Connect
     """
     Arrange: a system, a table and two fields declared by a catalog and a script.
     Act: read the declared keys.
-    Assert: each declared thing is there.
+    Assert: each declared thing is there, with the default glossary of the project.
     """
     assert declared_keys(customers) == {
+        "glossary:shop-0000",
         "system:crm",
         "dataset:crm/public/customer",
         "field:crm/public/customer/email",
@@ -556,7 +570,7 @@ def test_thing_stays_declared_while_another_declaration_lives(databases: Atlases
     database = indexed(databases, tmp_path, [first, second], [verdict])
 
     with database.reader.connect() as connection:
-        assert declared_keys(connection) == {"system:crm"}
+        assert declared_keys(connection) == {"glossary:shop-0000", "system:crm"}
 
 
 def test_claims_about_a_thing_render_one_line_each(customers: Connection) -> None:
@@ -638,13 +652,13 @@ def test_claim_counts_hold_every_state(company: Connection) -> None:
     """
     Arrange: claims with one upheld and one rejected.
     Act: count the claims by state.
-    Assert: every state is counted, and the counts add up to all claims.
+    Assert: every state is counted, and the counts add up to all claims with the default glossary of the project.
     """
     counts = claim_counts(company)
 
     assert list(counts) == list(State)
     assert (counts[State.upheld], counts[State.rejected], counts[State.stale]) == (1, 1, 0)
-    assert sum(counts.values()) == len(company_statements())
+    assert sum(counts.values()) == len(company_statements()) + 1
 
 
 def test_read_only_query_reads_the_index_tables_and_the_view(company: Connection) -> None:
@@ -688,7 +702,7 @@ def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
         query_read_only(company, sql, parameters, 10)
 
     with company_database.reader.connect() as connection:
-        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
+        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements()) + 1
 
 
 def test_read_only_query_runs_one_statement_only(company: Connection) -> None:
@@ -755,7 +769,7 @@ def test_read_only_query_reads_a_parameter_as_plain_data(
     assert matched.rows == ((0,),)
     assert echoed.rows == ((value,),)
     with company_database.reader.connect() as connection:
-        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
+        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements()) + 1
 
 
 def test_read_only_query_names_every_name_without_a_value_and_every_unused_value(company: Connection) -> None:
@@ -1198,3 +1212,164 @@ def test_documents_below_a_home_carry_their_latest_revision(databases: Atlases, 
     ]
     assert latest == "r2"
     assert never_seen is None
+
+
+def glossary_passage_claims() -> list[Claim]:
+    """One claim of each glossary statement kind, each read in one glossary document."""
+    payloads: list[Payload] = [
+        {"kind": "glossary", "ref": glossary("sales"), "name": "Sales"},
+        {"kind": "category", "ref": category("sales", "party"), "name": "Party"},
+        {"kind": "concept", "ref": concept("customer"), "definition": "A party that buys."},
+        {"kind": "concept_glossary", "concept": concept("customer"), "glossary": glossary("sales")},
+        {"kind": "concept_category", "concept": concept("customer"), "category": category("sales", "party")},
+        {"kind": "abbreviation", "concept": concept("customer"), "text": "CUST"},
+        {"kind": "usage", "concept": concept("customer"), "text": "Count once."},
+    ]
+    return [
+        Claim.record(
+            parse(payload),
+            Passage(kind="passage", document="docs/glossary.md", revision="r1", first_line=1, last_line=1, quote="q"),
+            Agent(kind="agent", name="reader", model="small"),
+            recorded(),
+        )
+        for payload in payloads
+    ]
+
+
+def glossary_tables() -> list[
+    type[orm.Glossary | orm.Category | orm.ConceptGlossary | orm.ConceptCategory | orm.Abbreviation | orm.Usage]
+]:
+    return [orm.Glossary, orm.Category, orm.ConceptGlossary, orm.ConceptCategory, orm.Abbreviation, orm.Usage]
+
+
+def glossary_rows(database: Engines, claims: Iterable[Claim]) -> dict[str, int]:
+    """The number of rows of each glossary statement table that the claims state."""
+    ids = [item.id for item in claims]
+    with database.reader.connect() as connection:
+        return {
+            table.__tablename__: connection.scalar(select(func.count()).select_from(table).where(table.claim.in_(ids)))
+            or 0
+            for table in glossary_tables()
+        }
+
+
+def ann() -> Person:
+    return Person(kind="person", name="ann")
+
+
+def test_glossary_rows_leave_with_a_rejected_claim_and_return_when_a_person_upholds_it(
+    databases: Atlases, tmp_path: Path
+) -> None:
+    """
+    Arrange: one claim of each glossary statement kind.
+    Act: a person rejects each claim, then upholds each.
+    Assert: each glossary statement table has one row, none after the rejections, and one again after the upholds.
+    """
+    claims = glossary_passage_claims()
+    database = indexed(databases, tmp_path, claims)
+    before = glossary_rows(database, claims)
+
+    with database.writer.begin() as connection:
+        add_records(
+            connection,
+            build_test_project().id,
+            verdicts=[
+                Rejected(
+                    outcome="rejected", claim=item.id, producer=ann(), recorded=recorded(), reason=Reason.not_stated
+                )
+                for item in claims
+            ],
+        )
+    rejected = glossary_rows(database, claims)
+    with database.writer.begin() as connection:
+        add_records(
+            connection,
+            build_test_project().id,
+            verdicts=[
+                Upheld(
+                    outcome="upheld",
+                    claim=item.id,
+                    producer=ann(),
+                    recorded=recorded() + timedelta(hours=1),
+                    method=Method.stated,
+                )
+                for item in claims
+            ],
+        )
+    upheld = glossary_rows(database, claims)
+
+    assert before == {table.__tablename__: 1 for table in glossary_tables()}
+    assert rejected == {table.__tablename__: 0 for table in glossary_tables()}
+    assert upheld == before
+
+
+def test_glossary_rows_leave_with_a_stale_claim_and_return_when_the_claim_returns_to_force(
+    databases: Atlases, tmp_path: Path
+) -> None:
+    """
+    Arrange: one claim of each glossary statement kind, read in revision r1 of a document.
+    Act: read revision r2, which keeps no claim, then read revision r1 again.
+    Assert: each glossary statement table loses its row with r2 and has it again with r1.
+    """
+    claims = glossary_passage_claims()
+    reader = Script(kind="script", name="add-sources")
+    database = indexed(databases, tmp_path, claims)
+    before = glossary_rows(database, claims)
+
+    with database.writer.begin() as connection:
+        changed = [Reading(document="docs/glossary.md", revision="r2", producer=reader, recorded=recorded())]
+        add_cited_revisions(connection, [], changed)
+        add_records(connection, build_test_project().id, readings=changed)
+    stale = glossary_rows(database, claims)
+    with database.writer.begin() as connection:
+        add_records(
+            connection,
+            build_test_project().id,
+            readings=[
+                Reading(
+                    document="docs/glossary.md",
+                    revision="r1",
+                    producer=reader,
+                    recorded=recorded() + timedelta(hours=1),
+                )
+            ],
+        )
+    restored = glossary_rows(database, claims)
+
+    assert before == {table.__tablename__: 1 for table in glossary_tables()}
+    assert stale == {table.__tablename__: 0 for table in glossary_tables()}
+    assert restored == before
+
+
+def test_two_declarations_of_one_glossary_with_the_first_rejected_leave_one_thing_and_one_glossary_row(
+    databases: Atlases, tmp_path: Path
+) -> None:
+    """
+    Arrange: two declarations of one glossary key with different names.
+    Act: a person rejects the first.
+    Assert: one thing row and one glossary row remain, both of the second declaration.
+    """
+    first = claim({"kind": "glossary", "ref": glossary("sales"), "name": "Sales"})
+    second = claim({"kind": "glossary", "ref": glossary("sales"), "name": "Sales team"})
+    database = indexed(databases, tmp_path, [first, second])
+
+    with database.writer.begin() as connection:
+        add_records(
+            connection,
+            build_test_project().id,
+            verdicts=[
+                Rejected(
+                    outcome="rejected", claim=first.id, producer=ann(), recorded=recorded(), reason=Reason.not_stated
+                )
+            ],
+        )
+    with database.reader.connect() as connection:
+        things = connection.execute(
+            select(orm.Thing.key, orm.Thing.claim).where(orm.Thing.key == "glossary:sales")
+        ).all()
+        glossaries = connection.execute(
+            select(orm.Glossary.glossary, orm.Glossary.claim).where(orm.Glossary.glossary == "glossary:sales")
+        ).all()
+
+    assert [tuple(row) for row in things] == [("glossary:sales", second.id)]
+    assert [tuple(row) for row in glossaries] == [("glossary:sales", second.id)]
