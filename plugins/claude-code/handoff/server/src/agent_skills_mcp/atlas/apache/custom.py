@@ -143,7 +143,12 @@ def custom_types() -> TypesDef:
         AttributeDef(name="steward", type_name="string", is_optional=True),
         AttributeDef(name="source", type_name="string", is_optional=True),
     )
-    position = AttributeDef(name="position", type_name="int", description="The place of the field in its side, from 1.")
+    positions = AttributeDef(
+        name="positions",
+        type_name="array<int>",
+        cardinality=Cardinality.list_of,
+        description="The places of the field in its side, from 1, in ascending order.",
+    )
     return TypesDef(
         enum_defs=(
             enum_of(CustomEnum.transformation, Transformation),
@@ -326,7 +331,7 @@ def custom_types() -> TypesDef:
                 "A field of the left side of a join.",
                 RelationshipEndDef(type_name=CustomEntity.dataset_join, name="leftFields", cardinality=many),
                 RelationshipEndDef(type_name=CustomEntity.field, name="leftOfJoins", cardinality=many),
-                position,
+                positions,
             ),
             relation(
                 CustomRelation.join_right,
@@ -334,7 +339,7 @@ def custom_types() -> TypesDef:
                 "A field of the right side of a join.",
                 RelationshipEndDef(type_name=CustomEntity.dataset_join, name="rightFields", cardinality=many),
                 RelationshipEndDef(type_name=CustomEntity.field, name="rightOfJoins", cardinality=many),
-                position,
+                positions,
             ),
             relation(
                 CustomRelation.formula_term,

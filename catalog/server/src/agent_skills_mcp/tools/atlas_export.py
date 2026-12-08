@@ -48,25 +48,23 @@ def failure_lines(failures: Sequence[Failure]) -> list[str]:
     return [f"  {failure.element} {failure.attribute}: {failure.kind}: {failure.detail}" for failure in failures]
 
 
-def part(header: str, lines: Sequence[str]) -> list[str]:
-    return [header, *lines] if lines else []
-
-
 def gap_lines(report: GapReport) -> list[str]:
-    lines = [
-        *part("validation failures:", failure_lines(report.failures)),
-        *part("missing required fields:", failure_lines(report.missing_required)),
-        *part(
+    """Each part with a header line. A part with nothing to show is left out."""
+    parts = [
+        ("validation failures:", failure_lines(report.failures)),
+        ("missing required fields:", failure_lines(report.missing_required)),
+        (
             "recommended fields that elements lack:",
             [f"  {item.type_name} {item.attribute}: {item.lacking} of {item.total}" for item in report.lacking],
         ),
-        *part("datasets and fields without a term:", [f"  {key}" for key in report.assets_without_term]),
-        *part("terms without a dataset or field:", [f"  {key}" for key in report.terms_without_asset]),
-        *part(
+        ("datasets and fields without a term:", [f"  {key}" for key in report.assets_without_term]),
+        ("terms without a dataset or field:", [f"  {key}" for key in report.terms_without_asset]),
+        (
             "gaps in force:",
             [f"  {describe(stored.claim.statement)} | {stored.claim.id} {stored.state}" for stored in report.gaps],
         ),
     ]
+    lines = [line for header, shown in parts if shown for line in (header, *shown)]
     return lines or ["No gaps: the export passes validation and lacks no field, term, asset or trace."]
 
 

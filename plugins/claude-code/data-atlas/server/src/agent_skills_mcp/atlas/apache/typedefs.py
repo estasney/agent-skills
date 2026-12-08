@@ -117,6 +117,50 @@ class RelationshipDef(StructDef):
     relationship_label: str | None = None
 
 
+class Primitive(StrEnum):
+    """The primitive types of `AtlasBaseTypeDef`."""
+
+    boolean = "boolean"
+    byte = "byte"
+    short = "short"
+    int = "int"
+    long = "long"
+    float = "float"
+    double = "double"
+    biginteger = "biginteger"
+    bigdecimal = "bigdecimal"
+    string = "string"
+    date = "date"
+
+
+@dataclass(frozen=True)
+class EnumType:
+    name: str
+    values: frozenset[str]
+
+
+@dataclass(frozen=True)
+class ArrayType:
+    element: "AtlasType"
+
+
+@dataclass(frozen=True)
+class MapType:
+    key: "AtlasType"
+    value: "AtlasType"
+
+
+@dataclass(frozen=True)
+class Unchecked:
+    """A struct or an entity reference: the validator does not check its value."""
+
+    name: str
+
+
+type AtlasType = Primitive | EnumType | ArrayType | MapType | Unchecked
+"""What the type name of an attribute denotes, parsed once with the type definitions."""
+
+
 class TypesDef(AtlasJson):
     """`AtlasTypesDef`: the content of a model file and of the type definition file of an export archive."""
 
@@ -125,6 +169,25 @@ class TypesDef(AtlasJson):
     classification_defs: tuple[ClassificationDef, ...] = ()
     entity_defs: tuple[EntityDef, ...] = ()
     relationship_defs: tuple[RelationshipDef, ...] = ()
+
+
+def parse_type(name: str, enums: Mapping[str, EnumDef], referenced: frozenset[str]) -> AtlasType:
+    """
+    Parse an attribute's type name: `array<element>`, `map<key,value>`, a primitive, an enum, or a struct or
+    entity type of the definitions. Refuses any other name.
+    """
+    if name.startswith("array<") and name.endswith(">"):
+        return ArrayType(parse_type(name.removeprefix("array<").removesuffix(">"), enums, referenced))
+    if name.startswith("map<") and name.endswith(">"):
+        key, _, value = name.removeprefix("map<").removesuffix(">").partition(",")
+        return MapType(parse_type(key, enums, referenced), parse_type(value, enums, referenced))
+    if name in Primitive:
+        return Primitive(name)
+    if name in enums:
+        return EnumType(name, frozenset(element.value for element in enums[name].element_defs))
+    if name in referenced:
+        return Unchecked(name)
+    raise ValueError(f"an attribute uses the type {name}, which no definition defines")
 
 
 @dataclass(frozen=True)
@@ -136,6 +199,8 @@ class TypeRegistry:
     classifications: Mapping[str, ClassificationDef]
     entities: Mapping[str, EntityDef]
     relationships: Mapping[str, RelationshipDef]
+    attribute_types: Mapping[str, AtlasType]
+    """The parsed type of each type name that an attribute of a definition uses."""
 
     @classmethod
     def of(cls, typesdefs: Iterable[TypesDef]) -> Self:
@@ -155,8 +220,21 @@ class TypeRegistry:
         repeated = sorted({name for name in names if names.count(name) > 1})
         if repeated:
             raise ValueError(f"types defined twice: {', '.join(repeated)}")
+        enums = {definition.name: definition for typesdef in listed for definition in typesdef.enum_defs}
+        referenced = frozenset(names) - frozenset(enums)
+        used = {
+            attribute.type_name
+            for typesdef in listed
+            for definition in (
+                *typesdef.struct_defs,
+                *typesdef.classification_defs,
+                *typesdef.entity_defs,
+                *typesdef.relationship_defs,
+            )
+            for attribute in definition.attribute_defs
+        }
         return cls(
-            enums={definition.name: definition for typesdef in listed for definition in typesdef.enum_defs},
+            enums=enums,
             structs={definition.name: definition for typesdef in listed for definition in typesdef.struct_defs},
             classifications={
                 definition.name: definition for typesdef in listed for definition in typesdef.classification_defs
@@ -165,6 +243,7 @@ class TypeRegistry:
             relationships={
                 definition.name: definition for typesdef in listed for definition in typesdef.relationship_defs
             },
+            attribute_types={name: parse_type(name, enums, referenced) for name in sorted(used)},
         )
 
     def entity_lineage(self, type_name: str) -> tuple[str, ...]:
@@ -178,9 +257,6 @@ class TypeRegistry:
             lineage.append(name)
             waiting.extend(self.entities[name].super_types)
         return tuple(lineage)
-
-    def is_entity_of(self, type_name: str, ancestor: str) -> bool:
-        return ancestor in self.entity_lineage(type_name)
 
     def entity_attributes(self, type_name: str) -> dict[str, AttributeDef]:
         """The attributes of the entity type, its own and those of its super types."""

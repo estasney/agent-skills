@@ -31,11 +31,20 @@ class RankKind(StrEnum):
     meaning = "meaning"
 
 
-@dataclass(frozen=True)
-class StoredDocument:
-    """What the store knows of a document: its name, its reader and the key of the thing it is about."""
+@dataclass(frozen=True, order=True)
+class DocumentRevision:
+    """One revision of a document: the key of a row of the document table."""
 
     document: str
+    revision: str
+
+
+@dataclass(frozen=True)
+class StoredDocument:
+    """What the store knows of one revision of a document: its reader and the key of the thing it is about."""
+
+    document: str
+    revision: str
     reader: Reader
     about: str
 
@@ -60,12 +69,12 @@ class Rank:
     number: int | None
 
     @classmethod
-    def of(cls, evidence: Passage | Report, kinds: Mapping[str, SourceKind], applies: RankKind) -> Self:
+    def of(cls, evidence: Passage | Report, kinds: Mapping[DocumentRevision, SourceKind], applies: RankKind) -> Self:
         match evidence:
             case Report():
                 return cls(number=0)
-            case Passage(document=document):
-                return cls(number=ranked(kinds[document], applies))
+            case Passage(document=document, revision=revision):
+                return cls(number=ranked(kinds[DocumentRevision(document, revision)], applies))
             case _:
                 assert_never(evidence)
 

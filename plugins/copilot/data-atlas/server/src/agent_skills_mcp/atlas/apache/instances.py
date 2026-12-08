@@ -1,6 +1,6 @@
 """
 The instances of Apache Atlas as an export archive of tag `release-2.5.0` holds them in JSON: `AtlasEntity`,
-`AtlasRelatedObjectId`, `AtlasRelationship`, `AtlasClassification`, `AtlasEntity.AtlasEntityWithExtInfo` and
+`AtlasRelatedObjectId`, `AtlasRelationship`, `AtlasEntity.AtlasEntityWithExtInfo` and
 `AtlasExportResult` of `intg/src/main/java/org/apache/atlas/model/`.
 """
 
@@ -10,8 +10,8 @@ from pydantic import Field
 
 from agent_skills_mcp.atlas.apache.typedefs import AtlasJson
 
-type AttributeValue = bool | int | str | list[str] | dict[str, str]
-"""The attribute values that the export writes: Atlas primitives, a date as milliseconds, arrays and maps of text."""
+type AttributeValue = bool | int | str | list[str] | list[int] | dict[str, str]
+"""The attribute values that the export writes: Atlas primitives, a date as milliseconds, arrays of text or numbers, maps of text."""
 
 
 class EntityStatus(StrEnum):
@@ -62,14 +62,6 @@ class RelatedObjectId(ObjectId):
     relationship_attributes: Struct
 
 
-class Classification(Struct):
-    """`AtlasClassification` on one entity."""
-
-    entity_guid: str
-    propagate: bool | None = None
-    remove_propagations_on_entity_delete: bool | None = None
-
-
 class Entity(Struct):
     """
     `AtlasEntity`. `relationship_attributes` holds each relationship end of the entity under the name of its end:
@@ -80,7 +72,6 @@ class Entity(Struct):
     status: EntityStatus = EntityStatus.active
     relationship_attributes: dict[str, RelatedObjectId | list[RelatedObjectId]] = Field(default_factory=dict)
     custom_attributes: dict[str, str] = Field(default_factory=dict)
-    classifications: tuple[Classification, ...] = ()
 
 
 class Relationship(Struct):

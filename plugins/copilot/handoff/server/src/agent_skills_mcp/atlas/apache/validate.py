@@ -8,9 +8,20 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import assert_never
 
 from agent_skills_mcp.atlas.apache.instances import AttributeValue, Entity, ObjectId, Relationship
-from agent_skills_mcp.atlas.apache.typedefs import AttributeDef, Cardinality, TypeRegistry
+from agent_skills_mcp.atlas.apache.typedefs import (
+    ArrayType,
+    AtlasType,
+    AttributeDef,
+    Cardinality,
+    EnumType,
+    MapType,
+    Primitive,
+    TypeRegistry,
+    Unchecked,
+)
 
 
 class FailureKind(StrEnum):
@@ -68,28 +79,29 @@ class CustomAttributeLimits:
         ]
 
 
-def fits(type_name: str, value: AttributeValue, registry: TypeRegistry) -> bool:
-    """The value is of the Atlas type: a primitive, an enum of the registry, an array or a map of them."""
-    if type_name.startswith("array<") and type_name.endswith(">"):
-        return isinstance(value, list) and all(fits(type_name[6:-1], item, registry) for item in value)
-    if type_name.startswith("map<") and type_name.endswith(">"):
-        key_type, _, value_type = type_name[4:-1].partition(",")
-        return isinstance(value, dict) and all(
-            fits(key_type, key, registry) and fits(value_type, item, registry) for key, item in value.items()
-        )
-    match type_name:
-        case "string":
+def fits(atlas_type: AtlasType, value: AttributeValue) -> bool:
+    """The value is of the parsed Atlas type. A struct or an entity reference is not checked."""
+    match atlas_type:
+        case Primitive.string:
             return isinstance(value, str)
-        case "boolean":
+        case Primitive.boolean:
             return isinstance(value, bool)
-        case "byte" | "short" | "int" | "long" | "biginteger" | "date":
+        case Primitive.byte | Primitive.short | Primitive.int | Primitive.long | Primitive.biginteger | Primitive.date:
             return isinstance(value, int) and not isinstance(value, bool)
-        case "float" | "double" | "bigdecimal":
+        case Primitive.float | Primitive.double | Primitive.bigdecimal:
             return isinstance(value, int | float) and not isinstance(value, bool)
-        case enum if enum in registry.enums:
-            return isinstance(value, str) and value in {element.value for element in registry.enums[enum].element_defs}
+        case EnumType(values=values):
+            return isinstance(value, str) and value in values
+        case ArrayType(element=element):
+            return isinstance(value, list) and all(fits(element, item) for item in value)
+        case MapType(key=key_type, value=value_type):
+            return isinstance(value, dict) and all(
+                fits(key_type, key) and fits(value_type, item) for key, item in value.items()
+            )
+        case Unchecked():
+            return True
         case _:
-            return False
+            assert_never(atlas_type)
 
 
 def attribute_failures(
@@ -106,7 +118,7 @@ def attribute_failures(
         if definition is None:
             failures.append(Failure(element, name, FailureKind.unknown_attribute, "the type has no such attribute"))
             continue
-        if not fits(definition.type_name, value, registry):
+        if not fits(registry.attribute_types[definition.type_name], value):
             failures.append(Failure(element, name, FailureKind.wrong_value, f"not a {definition.type_name}"))
         if (
             definition.cardinality is not Cardinality.single
@@ -128,16 +140,6 @@ def entity_failures(entity: Entity, registry: TypeRegistry, limits: CustomAttrib
     element = str(entity.attributes.get("qualifiedName", entity.guid))
     if entity.type_name not in registry.entities:
         return [Failure(element, "typeName", FailureKind.unknown_type, entity.type_name)]
-    lineage = registry.entity_lineage(entity.type_name)
-    classification_failures = [
-        Failure(element, "classifications", FailureKind.unknown_type, classification.type_name)
-        for classification in entity.classifications
-        if classification.type_name not in registry.classifications
-        or (
-            registry.classifications[classification.type_name].entity_types
-            and not set(registry.classifications[classification.type_name].entity_types) & set(lineage)
-        )
-    ]
     return [
         *attribute_failures(element, registry.entity_attributes(entity.type_name), entity.attributes, registry),
         *(
@@ -145,7 +147,6 @@ def entity_failures(entity: Entity, registry: TypeRegistry, limits: CustomAttrib
             for key, value in sorted(entity.custom_attributes.items())
             for problem in limits.problems(key, value)
         ),
-        *classification_failures,
     ]
 
 
@@ -164,7 +165,7 @@ def relationship_failures(
         entity = by_guid.get(end.guid)
         if entity is None:
             return [Failure(element, attribute, FailureKind.wrong_end, f"no entity {end.guid} in the export")]
-        if entity.type_name != end.type_name or not registry.is_entity_of(entity.type_name, wanted):
+        if entity.type_name != end.type_name or wanted not in registry.entity_lineage(entity.type_name):
             return [Failure(element, attribute, FailureKind.wrong_end, f"{entity.type_name} is not a {wanted}")]
         return []
 

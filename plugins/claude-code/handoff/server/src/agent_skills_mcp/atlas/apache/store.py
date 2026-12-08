@@ -49,11 +49,11 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
         )
     )
     documents = tuple(
-        StoredDocument(document=document, reader=Reader(reader), about=about)
-        for document, reader, about in connection.execute(
-            select(orm.Document.document, orm.Document.reader, orm.Document.about)
-            .distinct()
-            .order_by(orm.Document.document)
+        StoredDocument(document=document, revision=revision, reader=Reader(reader), about=about)
+        for document, revision, reader, about in connection.execute(
+            select(orm.Document.document, orm.Document.revision, orm.Document.reader, orm.Document.about).order_by(
+                orm.Document.document, orm.Document.revision
+            )
         )
     )
     latest = connection.scalar(latest_record_select())

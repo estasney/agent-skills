@@ -49,7 +49,7 @@ from agent_skills_mcp.atlas.refs import (
     key_of,
     name_of,
 )
-from agent_skills_mcp.atlas.sources import Rank, RankKind, SourceKind, StoredDocument
+from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, SourceKind, StoredDocument
 from agent_skills_mcp.atlas.statements import (
     Access,
     AccessMode,
@@ -139,12 +139,15 @@ class Node:
 
 @dataclass(frozen=True, order=True)
 class Link:
-    """A relationship of the export. `fixed` are attributes that its statement gives it, part of its identity."""
+    """
+    A relationship of the export. `positions` are the places of a field in one side of a join, part of its
+    identity; empty for every other relationship.
+    """
 
     type_name: StandardRelation | CustomRelation
     end1: Node
     end2: Node
-    fixed: tuple[tuple[str, int], ...] = ()
+    positions: tuple[int, ...] = ()
 
 
 type SlotValue = str | Link
@@ -189,7 +192,7 @@ class Scored:
     stored: StoredClaim
     confidence: int
 
-    def order(self, kinds: Mapping[str, SourceKind], applies: RankKind) -> tuple[int, Rank, str, str]:
+    def order(self, kinds: Mapping[DocumentRevision, SourceKind], applies: RankKind) -> tuple[int, Rank, str, str]:
         """The highest confidence first, then the smallest rank number, then the earliest time."""
         claim = self.stored.claim
         return -self.confidence, Rank.of(claim.evidence, kinds, applies), claim.recorded.isoformat(), claim.id
@@ -329,15 +332,19 @@ def evidence_text(claim: Claim) -> str:
 
 def present_keys(declared: Mapping[str, Ref]) -> frozenset[str]:
     """
-    The things that the export holds: each has a declaration that is not rejected, and so has its container.
-    A container's key is shorter than the key of each thing inside it.
+    The things that the export holds: each has a declaration that is not rejected, and so has each container of
+    its container chain.
     """
-    present: set[str] = set()
-    for key in sorted(declared, key=lambda key: (len(key), key)):
-        container = container_of(declared[key])
-        if container is None or key_of(container) in present:
-            present.add(key)
-    return frozenset(present)
+
+    def chain_declared(ref: Ref) -> bool:
+        container = container_of(ref)
+        while container is not None:
+            if key_of(container) not in declared:
+                return False
+            container = container_of(container)
+        return True
+
+    return frozenset(key for key, ref in declared.items() if chain_declared(ref))
 
 
 def container_link(ref: Ref, present: frozenset[str]) -> Link | None:
@@ -366,10 +373,6 @@ def container_link(ref: Ref, present: frozenset[str]) -> Link | None:
             assert_never(ref)
 
 
-def element_spec(ref: Ref) -> NodeSpec:
-    return NodeSpec(element(ref), attributes=(("name", name_of(ref)),))
-
-
 def declaration_slot(statement: Declaration, node: Node, present: frozenset[str]) -> Slot | None:
     match statement:
         case SystemDeclaration(part_of=SystemRef() as part_of) if key_of(part_of) in present:
@@ -393,47 +396,36 @@ def declaration_slot(statement: Declaration, node: Node, present: frozenset[str]
 
 def derivation_shape(statement: Derivation) -> Shape:
     """
-    A derivation between datasets is an input and an output of its process. Any other derivation is a custom
-    process between the two, as the column lineage of the Hive model. A derivation without a known process gets a
-    process named after its target and its source, marked `known_process: false`.
+    Each derivation is a custom process from its source to its target, as the column lineage of the Hive model.
+    Its process, when known, does it. Without a known process, it is marked `known_process: false`.
     """
     target, source = element(statement.target), element(statement.source)
     named = f"derivation:{target.qualified_name}<-{source.qualified_name}"
     name = f"{name_of(statement.target)} <- {name_of(statement.source)}"
-    unknown = (("known_process", "false"),)
-    match statement.target, statement.source, statement.process:
-        case DatasetRef(), DatasetRef(), ProcessRef() as process:
-            doer = element(process)
-            specs: tuple[NodeSpec, ...] = ()
-        case DatasetRef(), DatasetRef(), None:
-            doer = Node(StandardEntity.process, named)
-            specs = (NodeSpec(doer, attributes=(("name", name),), custom=unknown),)
-        case _, _, process:
-            doer = Node(CustomEntity.derivation, named if process is None else f"{named}@{key_of(process)}")
-            specs = (NodeSpec(doer, attributes=(("name", name),), custom=unknown if process is None else ()),)
-            slot = Slot(
-                doer,
-                RankKind.structure,
-                (("transformation", statement.transformation.value), ("expression", statement.expression)),
-            )
-            done_by = () if process is None else (Link(CustomRelation.derivation_process, element(process), doer),)
-            return Shape(
-                nodes=specs,
-                links=(
-                    Link(StandardRelation.process_inputs, doer, source),
-                    Link(StandardRelation.process_outputs, doer, target),
-                    *done_by,
-                ),
-                slot=slot,
-                supports=(doer,),
-            )
+    match statement.process:
+        case ProcessRef() as process:
+            doer = Node(CustomEntity.derivation, f"{named}@{key_of(process)}")
+            spec = NodeSpec(doer, attributes=(("name", name),))
+            done_by: tuple[Link, ...] = (Link(CustomRelation.derivation_process, element(process), doer),)
+        case None:
+            doer = Node(CustomEntity.derivation, named)
+            spec = NodeSpec(doer, attributes=(("name", name),), custom=(("known_process", "false"),))
+            done_by = ()
+        case _:
+            assert_never(statement.process)
     return Shape(
-        nodes=specs,
+        nodes=(spec,),
         links=(
             Link(StandardRelation.process_inputs, doer, source),
             Link(StandardRelation.process_outputs, doer, target),
+            *done_by,
         ),
-        supports=(doer, target, source),
+        slot=Slot(
+            doer,
+            RankKind.structure,
+            (("transformation", statement.transformation.value), ("expression", statement.expression)),
+        ),
+        supports=(doer,),
     )
 
 
@@ -477,15 +469,44 @@ def concept_relation_shape(statement: ConceptRelation) -> Shape:
     return Shape(links=(link,), supports=(subject, other))
 
 
+def join_links(relation: CustomRelation, join: Node, fields: Sequence[FieldRef]) -> list[Link]:
+    """One relationship for each field of one side of a join, with every place of the field in that side."""
+    places: defaultdict[FieldRef, list[int]] = defaultdict(list)
+    for place, ref in enumerate(fields, 1):
+        places[ref].append(place)
+    return [Link(relation, join, element(ref), tuple(sorted(found))) for ref, found in places.items()]
+
+
 def shape_of(statement: AnyStatement, present: frozenset[str]) -> Shape | None:
     """What the statement adds to the export, or None when a thing it needs is not in the export."""
-    needed = (statement.ref,) if isinstance(statement, Declaration) else mentioned_by(statement)
+    match statement:
+        case Declaration():
+            needed: tuple[Ref, ...] = (statement.ref,)
+        case (
+            Name()
+            | Description()
+            | Derivation()
+            | Access()
+            | Meaning()
+            | ConceptRelation()
+            | Join()
+            | RuleScope()
+            | Formula()
+            | Gap()
+        ):
+            needed = mentioned_by(statement)
+        case _:
+            assert_never(statement)
     if any(key_of(ref) not in present for ref in needed):
         return None
     match statement:
         case Declaration():
-            spec = element_spec(statement.ref)
-            return Shape(nodes=(spec,), slot=declaration_slot(statement, spec.node, present), supports=(spec.node,))
+            node = element(statement.ref)
+            return Shape(
+                nodes=(NodeSpec(node, attributes=(("name", name_of(statement.ref)),)),),
+                slot=declaration_slot(statement, node, present),
+                supports=(node,),
+            )
         case Name(subject=subject, name=name):
             return Shape(names=((element(subject), name),), supports=(element(subject),))
         case Description(subject=subject, text=text):
@@ -507,14 +528,8 @@ def shape_of(statement: AnyStatement, present: frozenset[str]) -> Shape | None:
             sides = f"{key_of(left[0].container)}={key_of(right[0].container)}"
             join = Node(CustomEntity.dataset_join, f"join:{sides}#{short_digest([left_keys, right_keys])}")
             fields = (
-                *(
-                    Link(CustomRelation.join_left, join, element(ref), (("position", place),))
-                    for place, ref in enumerate(left, 1)
-                ),
-                *(
-                    Link(CustomRelation.join_right, join, element(ref), (("position", place),))
-                    for place, ref in enumerate(right, 1)
-                ),
+                *join_links(CustomRelation.join_left, join, left),
+                *join_links(CustomRelation.join_right, join, right),
             )
             slot = Slot(join, RankKind.structure, (("cardinality", cardinality.value),))
             return Shape(nodes=(NodeSpec(join),), links=fields, slot=slot, supports=(join,))
@@ -553,12 +568,26 @@ def shape_of(statement: AnyStatement, present: frozenset[str]) -> Shape | None:
 
 
 def same_value(one: SlotValue, other: SlotValue) -> bool:
-    """Text is the same value when it differs only in whitespace."""
-    match one, other:
-        case str(), str():
-            return " ".join(one.split()) == " ".join(other.split())
+    """Text is the same value when it differs only in whitespace. A link is the same value as an equal link."""
+    match one:
+        case str():
+            match other:
+                case str():
+                    return " ".join(one.split()) == " ".join(other.split())
+                case Link():
+                    return False
+                case _:
+                    assert_never(other)
+        case Link():
+            match other:
+                case Link():
+                    return one == other
+                case str():
+                    return False
+                case _:
+                    assert_never(other)
         case _:
-            return one == other
+            assert_never(one)
 
 
 @dataclass(frozen=True)
@@ -632,7 +661,7 @@ class Collected:
     names: defaultdict[Node, set[str]] = field(default_factory=lambda: defaultdict(set))
     attributes: defaultdict[Node | Link, dict[str, AttributeValue]] = field(default_factory=lambda: defaultdict(dict))
 
-    def add_claim(self, scored: Scored, shape: Shape, kinds: Mapping[str, SourceKind]) -> None:
+    def add_claim(self, scored: Scored, shape: Shape, kinds: Mapping[DocumentRevision, SourceKind]) -> None:
         """The claim's own entities, relationships and names, and its evidence and source."""
         for spec in shape.nodes:
             self.specs.setdefault(spec.node, spec)
@@ -654,9 +683,10 @@ class Collected:
             )
             self.links[Link(relation, supported, evidence.node)].append(scored)
         match claim.evidence:
-            case Passage(document=document):
+            case Passage(document=document, revision=revision):
                 source = Node(CustomEntity.source, f"source:{document}")
-                self.specs[source] = NodeSpec(source, attributes=(("name", document), ("kind", kinds[document].value)))
+                kind = kinds[DocumentRevision(document, revision)]
+                self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind.value))))
                 self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(scored)
             case Report():
                 pass
@@ -671,9 +701,8 @@ class Collected:
                     self.links[value].extend(scored)
                 case str():
                     self.attributes[target][name] = value
-
-    def best(self, claims: Sequence[Scored], kinds: Mapping[str, SourceKind], applies: RankKind) -> Scored:
-        return min(claims, key=lambda scored: scored.order(kinds, applies))
+                case _:
+                    assert_never(value)
 
 
 def object_id(node: Node) -> ObjectId:
@@ -684,7 +713,7 @@ def object_id(node: Node) -> ObjectId:
     )
 
 
-def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[str, SourceKind]) -> Entity:
+def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[DocumentRevision, SourceKind]) -> Entity:
     """
     An entity with the state and the confidence of its best declaration, by the single-value choice with the
     rank for structure, and its names, in its custom attributes.
@@ -693,7 +722,7 @@ def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[str, SourceKi
     custom = dict(spec.custom)
     declaring = collected.declared_by.get(node, [])
     if declaring:
-        best = collected.best(declaring, kinds, RankKind.structure)
+        best = min(declaring, key=lambda scored: scored.order(kinds, RankKind.structure))
         custom |= {"state": best.stored.state.value, "confidence": str(best.confidence)}
     names = collected.names.get(node, set())
     if names:
@@ -710,16 +739,17 @@ def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[str, SourceKi
     )
 
 
-def relationship_of(link: Link, collected: Collected, kinds: Mapping[str, SourceKind]) -> Relationship:
+def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRevision, SourceKind]) -> Relationship:
     """
-    A relationship. A glossary relation carries the status, the source and the quote of its best claim, by section
-    7.2 with the rank for meaning; a term assignment carries its confidence and producer instead of the quote.
+    A relationship. A glossary relation carries the status, the source and the quote of its best claim, by the
+    single-value choice with the rank for meaning; a term assignment carries its confidence and producer instead of
+    the quote. A side of a join carries the places of its field.
     """
-    attributes: dict[str, AttributeValue] = {**dict(link.fixed), **collected.attributes.get(link, {})}
+    attributes: dict[str, AttributeValue] = dict(collected.attributes.get(link, {}))
     supporting = collected.links[link]
     match link.type_name:
         case StandardRelation.semantic_assignment:
-            best = collected.best(supporting, kinds, RankKind.meaning)
+            best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
             attributes |= {
                 "status": term_relation_status(best.stored.state).value,
                 "source": citation(best.stored.claim),
@@ -732,14 +762,40 @@ def relationship_of(link: Link, collected: Collected, kinds: Mapping[str, Source
             | StandardRelation.is_a
             | CustomRelation.term_attribute
         ):
-            best = collected.best(supporting, kinds, RankKind.meaning)
+            best = min(supporting, key=lambda scored: scored.order(kinds, RankKind.meaning))
             attributes |= {
                 "status": term_relation_status(best.stored.state).value,
                 "source": citation(best.stored.claim),
                 "description": evidence_text(best.stored.claim),
             }
-        case _:
+        case CustomRelation.join_left | CustomRelation.join_right:
+            attributes["positions"] = list(link.positions)
+        case (
+            StandardRelation.process_inputs
+            | StandardRelation.process_outputs
+            | StandardRelation.term_anchor
+            | CustomRelation.system_parts
+            | CustomRelation.system_namespaces
+            | CustomRelation.namespace_namespaces
+            | CustomRelation.system_datasets
+            | CustomRelation.namespace_datasets
+            | CustomRelation.dataset_fields
+            | CustomRelation.process_home
+            | CustomRelation.derivation_process
+            | CustomRelation.process_field_inputs
+            | CustomRelation.process_field_outputs
+            | CustomRelation.formula_term
+            | CustomRelation.formula_inputs
+            | CustomRelation.rule_scopes
+            | CustomRelation.rule_scope_target
+            | CustomRelation.gap_subject
+            | CustomRelation.source_evidence
+            | CustomRelation.evidence_supports
+            | CustomRelation.evidence_supports_term
+        ):
             pass
+        case _:
+            assert_never(link.type_name)
     return Relationship(
         type_name=link.type_name,
         guid=export_guid(link.type_name, link.end1.qualified_name, link.end2.qualified_name),
@@ -760,11 +816,26 @@ class Placed:
 
 
 def place(scored: Sequence[Scored]) -> Placed:
-    declared = {
-        key_of(item.stored.claim.statement.ref): item.stored.claim.statement.ref
-        for item in scored
-        if isinstance(item.stored.claim.statement, Declaration)
-    }
+    declared: dict[str, Ref] = {}
+    for item in scored:
+        match item.stored.claim.statement:
+            case Declaration() as declaration:
+                declared[key_of(declaration.ref)] = declaration.ref
+            case (
+                Name()
+                | Description()
+                | Derivation()
+                | Access()
+                | Meaning()
+                | ConceptRelation()
+                | Join()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                pass
+            case _:
+                assert_never(item.stored.claim.statement)
     present = present_keys(declared)
     shapes = [(item, shape_of(item.stored.claim.statement, present)) for item in scored]
     return Placed(
@@ -776,7 +847,7 @@ def place(scored: Sequence[Scored]) -> Placed:
 
 
 def resolve_slots(
-    shaped: Iterable[tuple[Scored, Shape]], kinds: Mapping[str, SourceKind]
+    shaped: Iterable[tuple[Scored, Shape]], kinds: Mapping[DocumentRevision, SourceKind]
 ) -> dict[Node | Link, list[tuple[Resolved, tuple[Scored, ...]]]]:
     """Each slot of each target, resolved, with the claims that agree with its values."""
     slots: defaultdict[tuple[Node | Link, tuple[str, ...]], list[tuple[Scored, Slot]]] = defaultdict(list)
@@ -794,7 +865,7 @@ def resolve_slots(
 
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     """Map the snapshot of a store to its Atlas export."""
-    kinds = {document.document: document.kind for document in snapshot.documents}
+    kinds = {DocumentRevision(document.document, document.revision): document.kind for document in snapshot.documents}
     ordered = sorted(snapshot.claims, key=lambda stored: stored.claim.id)
     rejected = [stored for stored in ordered if stored.state is State.rejected]
     scored = [
@@ -820,8 +891,9 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         if container is not None:
             collected.links[container].extend(collected.declared_by[node])
         if node.type_name is StandardEntity.term:
-            best = collected.best(collected.declared_by[node], kinds, RankKind.meaning)
+            best = min(collected.declared_by[node], key=lambda scored: scored.order(kinds, RankKind.meaning))
             glossary = Node(StandardEntity.glossary, f"glossary:{best.stored.project}")
+            collected.specs[glossary] = NodeSpec(glossary, attributes=(("name", best.stored.project),))
             collected.links[Link(StandardRelation.term_anchor, glossary, node)].append(best)
     for project in snapshot.projects:
         glossary = Node(StandardEntity.glossary, f"glossary:{project}")
