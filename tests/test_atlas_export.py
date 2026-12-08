@@ -1,0 +1,804 @@
+import io
+import json
+import random
+import zipfile
+from collections import Counter
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+
+from agent_skills_mcp.atlas.apache.archive import archive_bytes
+from agent_skills_mcp.atlas.apache.custom import (
+    CustomEntity,
+    CustomRelation,
+    StandardEntity,
+    StandardRelation,
+    custom_types,
+)
+from agent_skills_mcp.atlas.apache.gaps import gap_report
+from agent_skills_mcp.atlas.apache.instances import (
+    Classification,
+    Entity,
+    EntityWithExtInfo,
+    ObjectId,
+    Relationship,
+)
+from agent_skills_mcp.atlas.apache.mapping import (
+    AtlasExport,
+    NotExportedReason,
+    StoredClaim,
+    StoreSnapshot,
+    build_export,
+)
+from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry, TypesDef
+from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, FailureKind, validate
+from agent_skills_mcp.atlas.base import ClaimId
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Person,
+    Reason,
+    Rejected,
+    Report,
+    Script,
+    State,
+    Upheld,
+)
+from agent_skills_mcp.atlas.confidence import Author, author_of, confidence
+from agent_skills_mcp.atlas.sources import Rank, RankKind, SourceKind, StoredDocument
+from agent_skills_mcp.atlas.units import Reader
+from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
+
+
+def moment(minutes: int = 0) -> datetime:
+    return datetime(2026, 12, 1, tzinfo=UTC) + timedelta(minutes=minutes)
+
+
+def extractor() -> Agent:
+    return Agent(kind="agent", name="atlas-extractor", model="small")
+
+
+def from_script(payload: Payload, minutes: int = 0) -> Claim:
+    return Claim.record(
+        parse(payload),
+        Report(kind="report", origin="catalog", content="as the script read it"),
+        Script(kind="script", name="track"),
+        moment(minutes),
+    )
+
+
+def from_user(payload: Payload) -> Claim:
+    return Claim.record(
+        parse(payload), Report(kind="report", origin="user", content="the user said so"), extractor(), moment()
+    )
+
+
+def read_in(payload: Payload, document: str, quote: str = "quoted", minutes: int = 0) -> Claim:
+    passage = Passage(
+        kind="passage", document=document, revision="0123456789abcdef", first_line=1, last_line=2, quote=quote
+    )
+    return Claim.record(parse(payload), passage, extractor(), moment(minutes))
+
+
+def held(claim: Claim, state: State = State.unverified, verdicts: Sequence[Upheld | Rejected] = ()) -> StoredClaim:
+    return StoredClaim(claim=claim, state=state, project="shop-0000", verdicts=tuple(verdicts))
+
+
+def documents_of(claims: Sequence[StoredClaim]) -> tuple[StoredDocument, ...]:
+    """Each cited document, read by an agent and about itself, as a source file is."""
+    cited = {stored.claim.evidence.document for stored in claims if isinstance(stored.claim.evidence, Passage)}
+    return tuple(StoredDocument(document=name, reader=Reader.agent, about=name) for name in sorted(cited))
+
+
+def snapshot_of(*claims: StoredClaim, documents: Sequence[StoredDocument] | None = None) -> StoreSnapshot:
+    return StoreSnapshot(
+        claims=claims,
+        documents=documents_of(claims) if documents is None else tuple(documents),
+        projects=("shop-0000",),
+        latest=max((stored.claim.recorded for stored in claims), default=None),
+    )
+
+
+def exported(*claims: StoredClaim, documents: Sequence[StoredDocument] | None = None) -> AtlasExport:
+    return build_export(snapshot_of(*claims, documents=documents), AtlasRelease())
+
+
+def registry() -> TypeRegistry:
+    return TypeRegistry.of([*AtlasRelease().standard_types(), custom_types()])
+
+
+def entity(export: AtlasExport, qualified_name: str) -> Entity:
+    return next(entity for entity in export.entities if entity.attributes["qualifiedName"] == qualified_name)
+
+
+def relationships(export: AtlasExport, type_name: str) -> list[Relationship]:
+    return [relationship for relationship in export.relationships if relationship.type_name == type_name]
+
+
+def ends(relationship: Relationship) -> tuple[str, str]:
+    return relationship.end1.unique_attributes["qualifiedName"], relationship.end2.unique_attributes["qualifiedName"]
+
+
+def reasons(export: AtlasExport) -> dict[str, NotExportedReason]:
+    return {entry.claim: entry.reason for entry in export.not_exported}
+
+
+def shop() -> list[Claim]:
+    """Declarations of a small shop: a system with a schema, two tables, their fields, a job, a concept and a rule."""
+    return [
+        from_script({"kind": "system", "ref": system("crm")}),
+        from_script(
+            {"kind": "namespace", "ref": {"kind": "namespace", "system": "crm", "path": ["public"]}, "level": "schema"}
+        ),
+        from_script({"kind": "dataset", "ref": dataset("crm", "public", "customer")}),
+        from_script({"kind": "dataset", "ref": dataset("crm", "public", "customer_copy")}),
+        from_script({"kind": "field", "ref": field("crm", "public", "customer", "id"), "data_type": "int"}),
+        from_script({"kind": "field", "ref": field("crm", "public", "customer_copy", "id"), "data_type": "int"}),
+        from_script({"kind": "codebase", "ref": {"kind": "codebase", "codebase": "etl"}}),
+        from_script({"kind": "process", "ref": process({"kind": "codebase", "codebase": "etl"}, "copy.py", "run")}),
+        from_user({"kind": "concept", "ref": concept("customer"), "definition": "A party that buys."}),
+        from_user({"kind": "concept", "ref": concept("buyer"), "definition": "One who buys."}),
+        from_user({"kind": "concept", "ref": concept("party"), "definition": "A person or organization."}),
+        from_script(
+            {
+                "kind": "rule",
+                "ref": rule("live-rows"),
+                "description": "Deleted rows stay.",
+                "expression": "deleted_at is null",
+            }
+        ),
+    ]
+
+
+def copy_job() -> Payload:
+    return process({"kind": "codebase", "codebase": "etl"}, "copy.py", "run")
+
+
+def statements() -> list[Claim]:
+    """One claim of each statement kind about the shop."""
+    customer, copy = dataset("crm", "public", "customer"), dataset("crm", "public", "customer_copy")
+    customer_id, copy_id = field("crm", "public", "customer", "id"), field("crm", "public", "customer_copy", "id")
+    return [
+        read_in({"kind": "name", "subject": customer, "name": "clients"}, "etl/copy.py"),
+        read_in({"kind": "description", "subject": customer, "text": "Each customer."}, "etl/copy.py"),
+        read_in(
+            {
+                "kind": "derivation",
+                "target": copy,
+                "source": customer,
+                "transformation": "identity",
+                "process": copy_job(),
+            },
+            "etl/copy.py",
+        ),
+        read_in(
+            {"kind": "derivation", "target": copy_id, "source": customer_id, "transformation": "identity"},
+            "etl/copy.py",
+        ),
+        read_in({"kind": "access", "process": copy_job(), "asset": customer_id, "mode": "read"}, "etl/copy.py"),
+        read_in(
+            {"kind": "meaning", "asset": customer_id, "concept": concept("customer"), "match": "exact"}, "etl/copy.py"
+        ),
+        read_in(
+            {
+                "kind": "concept_relation",
+                "subject": concept("buyer"),
+                "relation": "same_as",
+                "other": concept("customer"),
+            },
+            "etl/copy.py",
+        ),
+        read_in(
+            {
+                "kind": "concept_relation",
+                "subject": concept("customer"),
+                "relation": "narrower_than",
+                "other": concept("party"),
+            },
+            "etl/copy.py",
+        ),
+        read_in(
+            {
+                "kind": "concept_relation",
+                "subject": concept("buyer"),
+                "relation": "attribute_of",
+                "other": concept("party"),
+            },
+            "etl/copy.py",
+        ),
+        read_in(
+            {"kind": "relationship", "left": [copy_id], "right": [customer_id], "cardinality": "one_to_one"},
+            "etl/copy.py",
+        ),
+        read_in(
+            {"kind": "rule_scope", "rule": rule("live-rows"), "scope": customer, "status": "required"}, "etl/copy.py"
+        ),
+        read_in(
+            {"kind": "formula", "concept": concept("customer"), "expression": "count(id)", "inputs": [customer_id]},
+            "etl/copy.py",
+        ),
+        read_in({"kind": "gap", "subject": copy, "missing": "meaning", "cause": "not_parsed"}, "etl/copy.py"),
+    ]
+
+
+def upheld(method: Method, by: Agent | Person | None = None) -> Upheld:
+    return Upheld(
+        outcome="upheld",
+        claim=ClaimId("c-0000000000000000"),
+        producer=by or extractor(),
+        recorded=moment(),
+        method=method,
+    )
+
+
+def rejection(by: Agent | Person | None = None) -> Rejected:
+    return Rejected(
+        outcome="rejected",
+        claim=ClaimId("c-0000000000000000"),
+        producer=by or extractor(),
+        recorded=moment(),
+        reason=Reason.not_stated,
+    )
+
+
+@pytest.mark.parametrize(
+    ("author", "verdicts", "state", "expected"),
+    [
+        pytest.param(
+            Author.person, [rejection(Person(kind="person", name="ann"))], State.rejected, None, id="rejected"
+        ),
+        pytest.param(Author.script, [], State.stale, 0, id="stale"),
+        pytest.param(Author.person, [], State.unverified, 100, id="stated by a person"),
+        pytest.param(
+            Author.agent,
+            [rejection(), upheld(Method.stated, Person(kind="person", name="ann"))],
+            State.upheld,
+            100,
+            id="upheld by a person",
+        ),
+        pytest.param(Author.agent, [rejection(), upheld(Method.stated)], State.contested, 20, id="verdicts disagree"),
+        pytest.param(
+            Author.agent, [upheld(Method.implied), upheld(Method.reproduced)], State.upheld, 90, id="reproduced"
+        ),
+        pytest.param(Author.agent, [upheld(Method.stated)], State.upheld, 80, id="upheld as stated"),
+        pytest.param(Author.agent, [upheld(Method.implied)], State.upheld, 60, id="upheld as implied"),
+        pytest.param(Author.script, [], State.unverified, 95, id="script without verdict"),
+        pytest.param(Author.agent, [], State.unverified, 40, id="agent without verdict"),
+    ],
+)
+def test_confidence_follows_the_first_row_of_the_table_that_applies(
+    author: Author, verdicts: list[Upheld | Rejected], state: State, expected: int | None
+) -> None:
+    """
+    Arrange: who stated a claim, its verdicts and its state.
+    Act: compute its confidence.
+    Assert: it is the value of the first row of the confidence table that applies.
+    """
+    assert confidence(author, verdicts, state) == expected
+
+
+def test_words_of_the_user_count_as_stated_by_a_person() -> None:
+    """
+    Arrange: a concept that the agent recorded with the user's words, and one it read in a file.
+    Act: find who stated each.
+    Assert: the user's words count as a person's; the file's as the agent's.
+    """
+    payload: Payload = {"kind": "concept", "ref": concept("churn"), "definition": "A customer who left."}
+
+    assert (author_of(from_user(payload)), author_of(read_in(payload, "a.md"))) == (Author.person, Author.agent)
+
+
+def test_the_kind_of_a_document_follows_from_what_the_store_knows() -> None:
+    """
+    Arrange: a rows file, a definition of a catalog import, a rendering, a markdown file and a code file.
+    Act: take the kind of each.
+    Assert: catalog, catalog, rendering, document and code.
+    """
+    documents = [
+        StoredDocument("catalog/erp/rows.jsonl", Reader.script, "system:erp"),
+        StoredDocument("catalog/erp/definitions/main/v_customer.sql", Reader.agent, "dataset:erp/main/v_customer"),
+        StoredDocument("dataset:erp/main/customer", Reader.agent, "dataset:erp/main/customer"),
+        StoredDocument("codebase:shop/docs/glossary.md", Reader.agent, "codebase:shop"),
+        StoredDocument("codebase:shop/etl/load.py", Reader.agent, "codebase:shop"),
+    ]
+
+    assert [document.kind for document in documents] == [
+        SourceKind.catalog,
+        SourceKind.catalog,
+        SourceKind.rendering,
+        SourceKind.document,
+        SourceKind.code,
+    ]
+
+
+def test_a_report_ranks_first_and_a_kind_without_a_rank_last() -> None:
+    """
+    Arrange: a report, a catalog passage, a code passage and a rendering passage.
+    Act: sort their ranks for structure.
+    Assert: report, catalog, code, rendering.
+    """
+    kinds = {"rows": SourceKind.catalog, "code": SourceKind.code, "rendering": SourceKind.rendering}
+    passages = {
+        name: Passage(kind="passage", document=name, revision="r", first_line=1, last_line=1, quote="q")
+        for name in kinds
+    }
+    ranks = {
+        "report": Rank.of(Report(kind="report", origin="user", content="c"), kinds, RankKind.structure),
+        **{name: Rank.of(passage, kinds, RankKind.structure) for name, passage in passages.items()},
+    }
+
+    assert sorted(ranks, key=lambda name: ranks[name]) == ["report", "rows", "code", "rendering"]
+
+
+def test_each_claim_is_exported_or_listed_once_with_its_reason() -> None:
+    """
+    Arrange: the shop and one claim of each statement kind, a rejected claim, a description of a dataset whose
+    system is not declared, and two field declarations with different data types.
+    Act: export.
+    Assert: each claim is in exactly one of the two lists, with the reason that applies.
+    """
+    rejected = read_in({"kind": "description", "subject": system("crm"), "text": "Wrong."}, "etl/copy.py")
+    orphan_declaration = read_in({"kind": "dataset", "ref": dataset("gone", "orders")}, "etl/copy.py")
+    orphan = read_in({"kind": "description", "subject": dataset("gone", "orders"), "text": "Orders."}, "etl/copy.py")
+    differing = read_in(
+        {"kind": "field", "ref": field("crm", "public", "customer", "id"), "data_type": "text"}, "etl/copy.py"
+    )
+    claims = [
+        *(held(claim) for claim in [*shop(), *statements(), orphan_declaration, orphan, differing]),
+        held(rejected, State.rejected, [rejection()]),
+    ]
+
+    export = exported(*claims)
+
+    listed = reasons(export)
+    assert sorted([*export.exported, *listed]) == sorted(stored.claim.id for stored in claims)
+    assert not set(export.exported) & set(listed)
+    assert listed == {
+        rejected.id: NotExportedReason.rejected,
+        orphan_declaration.id: NotExportedReason.container_not_in_force,
+        orphan.id: NotExportedReason.container_not_in_force,
+        differing.id: NotExportedReason.conflict,
+    }
+
+
+def test_the_export_of_each_statement_kind_passes_validation() -> None:
+    """
+    Arrange: the shop and one claim of each statement kind.
+    Act: export and validate against the standard and custom types.
+    Assert: no failure.
+    """
+    export = exported(*(held(claim) for claim in [*shop(), *statements()]))
+
+    assert validate(export.entities, export.relationships, registry(), CustomAttributeLimits()) == ()
+
+
+def test_each_statement_kind_maps_to_its_atlas_type() -> None:
+    """
+    Arrange: the shop and one claim of each statement kind.
+    Act: export.
+    Assert: each statement has the Atlas type and the ends of its mapping.
+    """
+    export = exported(*(held(claim) for claim in [*shop(), *statements()]))
+
+    assert entity(export, "dataset:crm/public/customer").type_name == CustomEntity.dataset
+    assert entity(export, "concept:customer").type_name == StandardEntity.term
+    assert ends(relationships(export, CustomRelation.namespace_datasets)[0]) == (
+        "namespace:crm/public",
+        "dataset:crm/public/customer",
+    )
+    assert {ends(link) for link in relationships(export, StandardRelation.process_inputs)} == {
+        ("process:codebase:etl/copy.py/run", "dataset:crm/public/customer"),
+        ("derivation:field:crm/public/customer_copy/id<-field:crm/public/customer/id", "field:crm/public/customer/id"),
+    }
+    assert ends(relationships(export, StandardRelation.is_a)[0]) == ("concept:party", "concept:customer")
+    assert ends(relationships(export, StandardRelation.synonym)[0]) == ("concept:buyer", "concept:customer")
+    assert ends(relationships(export, CustomRelation.term_attribute)[0]) == ("concept:party", "concept:buyer")
+    assert ends(relationships(export, CustomRelation.process_field_inputs)[0]) == (
+        "process:codebase:etl/copy.py/run",
+        "field:crm/public/customer/id",
+    )
+    assert {ends(link)[1] for link in relationships(export, StandardRelation.term_anchor)} == {
+        "concept:buyer",
+        "concept:customer",
+        "concept:party",
+    }
+    assert entity(export, "dataset:crm/public/customer").custom_attributes["names"] == '["clients"]'
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "Each customer."
+    assert Counter(entity.type_name for entity in export.entities)[CustomEntity.evidence] == len(export.exported)
+
+
+def test_a_term_assignment_carries_match_restriction_status_and_confidence() -> None:
+    """
+    Arrange: an upheld narrower meaning with a restriction.
+    Act: export.
+    Assert: the assignment's description is the match, its expression the restriction, its status ACTIVE and its
+    confidence that of the claim.
+    """
+    meaning = read_in(
+        {
+            "kind": "meaning",
+            "asset": dataset("crm", "public", "customer"),
+            "concept": concept("customer"),
+            "match": "narrower",
+            "restriction": "deleted_at is null",
+        },
+        "etl/copy.py",
+    )
+
+    export = exported(*(held(claim) for claim in shop()), held(meaning, State.upheld, [upheld(Method.stated)]))
+
+    (assignment,) = relationships(export, StandardRelation.semantic_assignment)
+    assert assignment.attributes == {
+        "confidence": 80,
+        "createdBy": "agent atlas-extractor",
+        "description": "narrower",
+        "expression": "deleted_at is null",
+        "source": "etl/copy.py@0123456789abcdef#L1-L2",
+        "status": "ACTIVE",
+    }
+
+
+@pytest.mark.parametrize(
+    ("state", "status"),
+    [
+        pytest.param(State.upheld, "ACTIVE", id="upheld"),
+        pytest.param(State.unverified, "DRAFT", id="unverified"),
+        pytest.param(State.contested, "DRAFT", id="contested"),
+        pytest.param(State.stale, "OBSOLETE", id="stale"),
+    ],
+)
+def test_the_state_of_a_term_relation_becomes_its_status(state: State, status: str) -> None:
+    """
+    Arrange: a synonym relation in one state.
+    Act: export.
+    Assert: its status follows the state, and the entities carry the state of their declarations.
+    """
+    verdicts = {
+        State.upheld: [upheld(Method.stated)],
+        State.contested: [upheld(Method.stated), rejection()],
+    }.get(state, [])
+    relation = read_in(
+        {"kind": "concept_relation", "subject": concept("buyer"), "relation": "same_as", "other": concept("customer")},
+        "etl/copy.py",
+    )
+
+    export = exported(*(held(claim) for claim in shop()), held(relation, state, verdicts))
+
+    (synonym,) = relationships(export, StandardRelation.synonym)
+    assert synonym.attributes["status"] == status
+    assert entity(export, relation.id).custom_attributes["state"] == state.value
+    assert entity(export, "concept:customer").custom_attributes == {"confidence": "100", "state": "unverified"}
+
+
+def test_the_highest_confidence_gives_a_single_value() -> None:
+    """
+    Arrange: a field declared with data type int by a script and with text by an agent, the agent's earlier.
+    Act: export.
+    Assert: the field has int, and the agent's claim is not exported with the reason conflict.
+    """
+    by_agent = read_in(
+        {"kind": "field", "ref": field("crm", "public", "customer", "id"), "data_type": "text"},
+        "etl/copy.py",
+        minutes=-5,
+    )
+
+    export = exported(*(held(claim) for claim in shop()), held(by_agent))
+
+    assert entity(export, "field:crm/public/customer/id").attributes["data_type"] == "int"
+    assert reasons(export) == {by_agent.id: NotExportedReason.conflict}
+
+
+def test_equal_confidence_gives_the_value_of_the_smallest_rank_for_the_field() -> None:
+    """
+    Arrange: two descriptions of one dataset by agents, one in a code file and one in a markdown file, and two data
+    types of one field, one in a catalog definition and one in a markdown file.
+    Act: export.
+    Assert: the description comes from the markdown file, rank 1 for meaning; the data type from the catalog,
+    rank 1 for structure.
+    """
+    subject = dataset("crm", "public", "customer")
+    in_code = read_in({"kind": "description", "subject": subject, "text": "From code."}, "codebase:etl/copy.py")
+    in_text = read_in(
+        {"kind": "description", "subject": subject, "text": "From the glossary."}, "codebase:etl/glossary.md", minutes=5
+    )
+    typed = field("crm", "public", "customer", "age")
+    in_catalog = read_in(
+        {"kind": "field", "ref": typed, "data_type": "smallint"}, "catalog/crm/definitions/v.sql", minutes=5
+    )
+    in_notes = read_in({"kind": "field", "ref": typed, "data_type": "integer"}, "codebase:etl/glossary.md")
+    claims = [*(held(claim) for claim in shop()), *(held(claim) for claim in (in_code, in_text, in_catalog, in_notes))]
+
+    export = exported(*claims)
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "From the glossary."
+    assert entity(export, "field:crm/public/customer/age").attributes["data_type"] == "smallint"
+    assert reasons(export) == {in_code.id: NotExportedReason.conflict, in_notes.id: NotExportedReason.conflict}
+
+
+def test_equal_confidence_and_rank_give_the_earliest_value() -> None:
+    """
+    Arrange: two descriptions of one dataset in one code file, the second one later.
+    Act: export.
+    Assert: the earlier one is the value.
+    """
+    subject = dataset("crm", "public", "customer")
+    earlier = read_in({"kind": "description", "subject": subject, "text": "Earlier."}, "etl/copy.py", minutes=1)
+    later = read_in({"kind": "description", "subject": subject, "text": "Later."}, "etl/copy.py", minutes=2)
+
+    export = exported(*(held(claim) for claim in shop()), held(later), held(earlier))
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "Earlier."
+    assert reasons(export) == {later.id: NotExportedReason.conflict}
+
+
+def test_a_derivation_without_a_known_process_gets_one_named_after_its_ends() -> None:
+    """
+    Arrange: a derivation between two datasets that names no process.
+    Act: export.
+    Assert: a process named after the target and the source, marked not known, reads the source and writes the target.
+    """
+    derivation = read_in(
+        {
+            "kind": "derivation",
+            "target": dataset("crm", "public", "customer_copy"),
+            "source": dataset("crm", "public", "customer"),
+            "transformation": "identity",
+        },
+        "etl/copy.py",
+    )
+
+    export = exported(*(held(claim) for claim in shop()), held(derivation))
+
+    name = "derivation:dataset:crm/public/customer_copy<-dataset:crm/public/customer"
+    doer = entity(export, name)
+    assert (doer.type_name, doer.custom_attributes["known_process"]) == (StandardEntity.process, "false")
+    assert [ends(link) for link in relationships(export, StandardRelation.process_inputs)] == [
+        (name, "dataset:crm/public/customer")
+    ]
+    assert [ends(link) for link in relationships(export, StandardRelation.process_outputs)] == [
+        (name, "dataset:crm/public/customer_copy")
+    ]
+
+
+def test_a_stale_claim_is_exported_and_loses_to_a_claim_in_force() -> None:
+    """
+    Arrange: a stale description and a description in force of one dataset, and a stale name.
+    Act: export.
+    Assert: the description in force is the value, the stale description is in conflict, the stale name is exported.
+    """
+    subject = dataset("crm", "public", "customer")
+    stale = read_in({"kind": "description", "subject": subject, "text": "Old."}, "etl/copy.py")
+    current = read_in({"kind": "description", "subject": subject, "text": "New."}, "etl/copy.py", minutes=1)
+    stale_name = read_in({"kind": "name", "subject": subject, "name": "clients"}, "etl/copy.py")
+
+    export = exported(
+        *(held(claim) for claim in shop()), held(stale, State.stale), held(current), held(stale_name, State.stale)
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "New."
+    assert reasons(export) == {stale.id: NotExportedReason.conflict}
+    assert entity(export, stale_name.id).custom_attributes == {"confidence": "0", "state": "stale"}
+
+
+def test_identifiers_are_version_5_uuids_of_type_and_name() -> None:
+    """
+    Arrange: the shop, exported twice, the second time with its claims in another order.
+    Act: read the guid of one dataset.
+    Assert: it is a version 5 UUID, the same in both exports.
+    """
+    claims = [held(claim) for claim in shop()]
+    shuffled = list(claims)
+    random.Random(7).shuffle(shuffled)
+
+    first, second = exported(*claims), exported(*shuffled)
+
+    guid = entity(first, "dataset:crm/public/customer").guid
+    assert UUID(guid).version == 5
+    assert entity(second, "dataset:crm/public/customer").guid == guid
+
+
+def test_two_exports_of_one_store_are_equal_byte_for_byte() -> None:
+    """
+    Arrange: the shop with one claim of each statement kind, in two orders.
+    Act: write both archives.
+    Assert: the bytes are equal, the entries are sorted, each has the fixed time, and the export info holds the
+    time of the latest record.
+    """
+    claims = [held(claim) for claim in [*shop(), *statements()]]
+    shuffled = list(claims)
+    random.Random(11).shuffle(shuffled)
+
+    first = archive_bytes(exported(*claims), registry())
+    second = archive_bytes(exported(*shuffled), registry())
+
+    assert first == second
+    with zipfile.ZipFile(io.BytesIO(first)) as archive:
+        names = archive.namelist()
+        assert names == sorted(names)
+        assert {info.date_time for info in archive.infolist()} == {(1980, 1, 1, 0, 0, 0)}
+        info = json.loads(archive.read("atlas-export-info.json"))
+    assert info["timeStamp"] == int(moment().timestamp() * 1000)
+    assert info["request"]["options"]["atlasRelease"] == "2.5.0"
+
+
+def test_the_archive_has_the_layout_of_an_atlas_export() -> None:
+    """
+    Arrange: the shop with one claim of each statement kind.
+    Act: write the archive and read it back.
+    Assert: the info, order and type definition entries, one entity entry per guid of the order, the custom types,
+    and each relationship on the end that comes later in the order.
+    """
+    export = exported(*(held(claim) for claim in [*shop(), *statements()]))
+
+    with zipfile.ZipFile(io.BytesIO(archive_bytes(export, registry()))) as archive:
+        order = json.loads(archive.read("atlas-export-order.json"))
+        types = TypesDef.model_validate_json(archive.read("atlas-typesdef.json"))
+        stored = {guid: EntityWithExtInfo.model_validate_json(archive.read(f"{guid}.json")).entity for guid in order}
+        names = set(archive.namelist())
+
+    assert names == {
+        "atlas-export-info.json",
+        "atlas-export-order.json",
+        "atlas-typesdef.json",
+        *(f"{guid}.json" for guid in order),
+    }
+    assert types == custom_types()
+    assert order == [entity.guid for entity in export.entities]
+    position = {guid: place for place, guid in enumerate(order)}
+    held_relationships = {
+        related.relationship_guid: holder
+        for holder, entity in stored.items()
+        for value in entity.relationship_attributes.values()
+        for related in (value if isinstance(value, list) else [value])
+    }
+    assert set(held_relationships) == {relationship.guid for relationship in export.relationships}
+    for relationship in export.relationships:
+        later = max(relationship.end1.guid, relationship.end2.guid, key=lambda guid: position[guid])
+        assert held_relationships[relationship.guid] == later
+    field_entity = next(
+        entity for entity in stored.values() if entity.attributes["qualifiedName"] == "field:crm/public/customer/id"
+    )
+    assert not isinstance(field_entity.relationship_attributes["dataset"], list)
+
+
+def test_custom_types_name_standard_types_that_the_release_defines() -> None:
+    """
+    Arrange: the packaged model files of the release and the custom types.
+    Act: build one registry of both.
+    Assert: every standard name that the export uses is defined, and every custom name starts with the prefix.
+    """
+    types = registry()
+
+    assert set(StandardEntity) <= set(types.entities)
+    assert set(StandardRelation) <= set(types.relationships)
+    assert {*CustomEntity, *CustomRelation} <= {*types.entities, *types.relationships}
+    assert all(name.startswith("dataatlas_") for name in (*CustomEntity, *CustomRelation))
+    assert types.relationships["AtlasGlossarySemanticAssignment"].end_def2.type_name == "Referenceable"
+
+
+def entity_of(type_name: str, qualified_name: str, **attributes: str) -> Entity:
+    return Entity(
+        type_name=type_name, guid=f"guid-{qualified_name}", attributes={"qualifiedName": qualified_name, **attributes}
+    )
+
+
+def object_of(entity: Entity) -> ObjectId:
+    return ObjectId(
+        guid=entity.guid,
+        type_name=entity.type_name,
+        unique_attributes={"qualifiedName": str(entity.attributes["qualifiedName"])},
+    )
+
+
+def test_validation_names_the_element_and_attribute_of_each_failure() -> None:
+    """
+    Arrange: entities with a missing required attribute, an unknown attribute, a wrong enum value, a repeated
+    qualified name, custom attributes past the limits of Atlas and an unknown classification, and relationships
+    with a wrong end and two of one type at an end of cardinality one.
+    Act: validate.
+    Assert: one failure of each kind, each naming its element and attribute.
+    """
+    system_entity = entity_of(CustomEntity.system, "system:crm", name="crm")
+    without_name = entity_of(CustomEntity.dataset, "dataset:crm/a")
+    with_extra = entity_of(CustomEntity.dataset, "dataset:crm/b", name="b", colour="red")
+    wrong_enum = entity_of(CustomEntity.gap, "gap:x", missing="nothing", cause="not_parsed")
+    twice = entity_of(CustomEntity.system, "system:crm", name="crm").model_copy(update={"guid": "guid-second"})
+    custom = entity_of(CustomEntity.system, "system:erp", name="erp").model_copy(
+        update={
+            "custom_attributes": {"k" * 51: "v", "bad key": "v", "names": "x" * 501},
+            "classifications": (Classification(type_name="PII", entity_guid="guid-system:erp"),),
+        }
+    )
+    field_entity = entity_of(CustomEntity.field, "field:crm/b/id", name="id")
+    entities = [system_entity, without_name, with_extra, wrong_enum, twice, custom, field_entity]
+    links = [
+        Relationship(
+            type_name=CustomRelation.dataset_fields,
+            guid="r1",
+            end1=object_of(system_entity),
+            end2=object_of(field_entity),
+        ),
+        Relationship(
+            type_name=CustomRelation.dataset_fields, guid="r2", end1=object_of(with_extra), end2=object_of(field_entity)
+        ),
+        Relationship(
+            type_name=CustomRelation.dataset_fields,
+            guid="r3",
+            end1=object_of(without_name),
+            end2=object_of(field_entity),
+        ),
+    ]
+
+    failures = validate(entities, links, registry(), CustomAttributeLimits())
+
+    found = {(failure.element, failure.attribute, failure.kind) for failure in failures}
+    assert found == {
+        ("dataset:crm/a", "name", FailureKind.missing_required),
+        ("dataset:crm/b", "colour", FailureKind.unknown_attribute),
+        ("gap:x", "missing", FailureKind.wrong_value),
+        ("system:crm", "qualifiedName", FailureKind.duplicate_name),
+        ("system:erp", f"customAttributes.{'k' * 51}", FailureKind.custom_attribute),
+        ("system:erp", "customAttributes.bad key", FailureKind.custom_attribute),
+        ("system:erp", "customAttributes.names", FailureKind.custom_attribute),
+        ("system:erp", "classifications", FailureKind.unknown_type),
+        ("dataatlas_dataset_fields system:crm - field:crm/b/id", "end1", FailureKind.wrong_end),
+        ("field:crm/b/id", "dataset", FailureKind.too_many_values),
+    }
+
+
+def test_the_gap_report_lists_failures_lacking_fields_unlinked_assets_and_gaps() -> None:
+    """
+    Arrange: the shop, a meaning of one field, a gap statement in force, a stale gap statement, and a dataset with
+    names longer than Atlas allows in a custom attribute.
+    Act: export, validate and build the gap report.
+    Assert: the custom attribute failure, the lacking recommended fields, the assets and terms without a link, and
+    only the gap in force.
+    """
+    customer_id = field("crm", "public", "customer", "id")
+    meaning = read_in(
+        {"kind": "meaning", "asset": customer_id, "concept": concept("customer"), "match": "exact"}, "etl/copy.py"
+    )
+    gap = read_in(
+        {
+            "kind": "gap",
+            "subject": dataset("crm", "public", "customer"),
+            "missing": "derivation",
+            "cause": "source_unavailable",
+        },
+        "etl/copy.py",
+    )
+    stale_gap = read_in(
+        {"kind": "gap", "subject": dataset("crm", "public", "customer"), "missing": "access", "cause": "not_parsed"},
+        "etl/copy.py",
+    )
+    names = [
+        read_in(
+            {"kind": "name", "subject": dataset("crm", "public", "customer_copy"), "name": f"{index}" * 120},
+            "etl/copy.py",
+        )
+        for index in range(5)
+    ]
+    claims = [*(held(claim) for claim in [*shop(), meaning, gap, *names]), held(stale_gap, State.stale)]
+    export = exported(*claims)
+    failures = validate(export.entities, export.relationships, registry(), CustomAttributeLimits())
+
+    report = gap_report(export, failures, claims)
+
+    assert [(failure.element, failure.attribute) for failure in report.failures] == [
+        ("dataset:crm/public/customer_copy", "customAttributes.names")
+    ]
+    assert report.missing_required == ()
+    assert {(item.type_name, item.attribute): item.lacking for item in report.lacking}[
+        CustomEntity.dataset, "owner"
+    ] == 2
+    assert report.assets_without_term == (
+        "dataset:crm/public/customer",
+        "dataset:crm/public/customer_copy",
+        "field:crm/public/customer_copy/id",
+    )
+    assert report.terms_without_asset == ("concept:buyer", "concept:party")
+    assert [stored.claim.id for stored in report.gaps] == [gap.id]
