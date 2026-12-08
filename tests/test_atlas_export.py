@@ -1602,3 +1602,34 @@ def test_categories_that_are_parents_of_each_other_are_not_exported() -> None:
         filed.id: NotExportedReason.container_not_in_force,
     }
     assert validate(export.entities, export.relationships, registry(), CustomAttributeLimits()) == ()
+
+
+def said_by_user(payload: Payload, minutes: int) -> Claim:
+    """A statement of the user, recorded at the minute."""
+    return Claim.record(
+        parse(payload), Report(kind="report", origin="user", content="the user said so"), extractor(), moment(minutes)
+    )
+
+
+def test_the_latest_role_and_authority_in_force_of_a_person_are_exported() -> None:
+    """
+    Arrange: a person, an earlier role and authority and a later role and authority, all stated by the user and in
+    force.
+    Act: export.
+    Assert: the person entity has the later role and authority, and the earlier claims are not exported.
+    """
+    person = said_by_user({"kind": "person", "ref": "person:ann", "name": "Ann"}, 0)
+    earlier = [
+        said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Analyst"}, 1),
+        said_by_user({"kind": "authority", "subject": "person:ann", "authority": "authoritative"}, 1),
+    ]
+    later = [
+        said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Data engineer"}, 2),
+        said_by_user({"kind": "authority", "subject": "person:ann", "authority": "informed"}, 2),
+    ]
+
+    export = exported(*(held(claim) for claim in (*shop(), person, *earlier, *later)))
+
+    assert entity(export, "person:ann").attributes["role"] == "Data engineer"
+    assert entity(export, "person:ann").attributes["authority"] == "informed"
+    assert reasons(export) == {claim.id: NotExportedReason.conflict for claim in earlier}

@@ -100,7 +100,7 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
-from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, PersonRef, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, PersonRef, SystemRef, key_of, person_name
 from agent_skills_mcp.atlas.relink import (
     LinkSearch,
     find_link_candidates,
@@ -477,14 +477,30 @@ class FoundSpeaker:
 
 
 @dataclass(frozen=True)
+class SpeakerWithoutPerson:
+    """A speaker label whose person is not declared, so that its lines belong to no turn, and why."""
+
+    label: str
+    person: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class TranscriptRegistered:
-    """A transcript stored with its labels: its document, revision, speakers in order of first turn, gone documents."""
+    """
+    A transcript stored with its labels: its document, revision, speakers in order of first turn, gone documents,
+    the labels that the user listed and that no line has, the labels without a person, and the problems of the
+    user's statements that the store refused.
+    """
 
     key: str
     document: str
     revision: str
     speakers: tuple[FoundSpeaker, ...]
     gone: int
+    unseen: tuple[str, ...]
+    without_person: tuple[SpeakerWithoutPerson, ...]
+    unrecorded: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -963,9 +979,11 @@ class AtlasService:
     ) -> TranscriptRegistered | Refused:
         """
         Track a transcript and store it now with its labels, and its turns: a turn belongs to the person that its
-        label names. Declares, by a script, a person for each label that names an undeclared person, with the label
-        as its name. Records the role and authority that the user gave as the user's statements. Registering it again
-        reads the file again.
+        label names. Declares, by a script, a person for each label, found or listed, that names an undeclared
+        person, with the label as its name. Records the role and authority that the user gave as the user's
+        statements, also for a listed label that no line has. A label whose person stays undeclared, as when a person
+        rejected its declaration, still ends the turn before it, and its lines belong to no turn. Registering it
+        again reads the file again.
         """
         try:
             data = path.read_bytes()
@@ -974,21 +992,25 @@ class AtlasService:
         text = text_of_bytes(data)
         if text is None:
             return Refused((f"{path} is not UTF-8 text",))
-        listed = {label_key(label): speaker for label, speaker in given.items()}
-        parsed = parse_transcript(text, frozenset(listed))
         try:
             key = f"transcript:{parse_bare_name(parse_slug(path.stem if name is None else name))}"
-            persons: dict[str, PersonRef] = {}
-            for label in parsed.labels:
-                match listed.get(label):
-                    case GivenSpeaker(person=PersonRef() as person):
-                        persons[label] = person
-                    case GivenSpeaker() | None:
-                        persons[label] = PersonRef(kind="person", person=parse_bare_name(parse_slug(label)))
-                    case _ as unreachable:
-                        assert_never(unreachable)
         except ValueError:
-            return Refused(("a speaker label holds no letter or digit of a person key: list it with a person",))
+            return Refused((f"{path} gives no transcript name: pass one",))
+        listed = {label_key(label): (label.strip(), speaker) for label, speaker in given.items()}
+        parsed = parse_transcript(text, frozenset(listed))
+        spellings = {
+            **parsed.labels,
+            **{label: spelled for label, (spelled, _) in listed.items() if label not in parsed.labels},
+        }
+        persons: dict[str, PersonRef] = {}
+        for label in spellings:
+            match listed.get(label):
+                case (_, GivenSpeaker(person=PersonRef() as person)):
+                    persons[label] = person
+                case (_, GivenSpeaker()) | None:
+                    persons[label] = PersonRef(kind="person", person=person_name(label))
+                case _ as unreachable:
+                    assert_never(unreachable)
         document = f"{key}/{path.name}"
         revision = document_revision(parsed.text)
         script = Script(kind="script", name="add-transcript")
@@ -998,19 +1020,31 @@ class AtlasService:
             seen = {found.document: found for found in documents_below(connection, key)}
             current = [self.agent_text(document, parsed.text, key, SourceKind.transcript)]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
-            declared = declared_keys(connection)
+            declared_before = declared_keys(connection)
             new_persons: dict[str, tuple[str, PersonRef]] = {}
             for label, person in persons.items():
                 new_persons.setdefault(key_of(person), (label, person))
             declarations = [
-                PersonDeclaration(kind="person", ref=person, name=parsed.labels[label])
+                PersonDeclaration(kind="person", ref=person, name=spellings[label])
                 for person_key, (label, person) in new_persons.items()
-                if person_key not in declared
+                if person_key not in declared_before
             ]
+            reason = "its person is not declared: a person rejected the declaration"
+            if declarations:
+                report = Report(kind="report", origin="transcript", content=f"The speakers of {document}.")
+                match self.declare_in(connection, declarations, report, script, now):
+                    case Refused(problems=problems):
+                        reason = "; ".join(problems)
+                    case Accepted():
+                        pass
+                    case _ as unreachable:
+                        assert_never(unreachable)
+            declared = declared_keys(connection)
+            undeclared = {label for label, person in persons.items() if key_of(person) not in declared}
             stated = [
                 statement
-                for label, speaker in listed.items()
-                if label in persons
+                for label, (_, speaker) in listed.items()
+                if label not in undeclared
                 for statement in (
                     *(
                         ()
@@ -1024,18 +1058,12 @@ class AtlasService:
                     ),
                 )
             ]
-            for statements, report in (
-                (declarations, Report(kind="report", origin="transcript", content=f"The speakers of {document}.")),
-                (
-                    stated,
-                    Report(kind="report", origin="user", content=f"The speakers of {document}, as the user said."),
-                ),
-            ):
-                if not statements:
-                    continue
-                match self.declare_in(connection, statements, report, script, now):
-                    case Refused() as refused:
-                        return refused
+            unrecorded: tuple[str, ...] = ()
+            if stated:
+                report = Report(kind="report", origin="user", content=f"The speakers of {document}, as the user said.")
+                match self.declare_in(connection, stated, report, script, now):
+                    case Refused(problems=problems):
+                        unrecorded = problems
                     case Accepted():
                         pass
                     case _ as unreachable:
@@ -1044,7 +1072,11 @@ class AtlasService:
                 connection,
                 document,
                 revision,
-                [(turn.first_line, turn.last_line, key_of(persons[turn.label])) for turn in parsed.turns],
+                [
+                    (turn.first_line, turn.last_line, key_of(persons[turn.label]))
+                    for turn in parsed.turns
+                    if turn.label not in undeclared
+                ],
             )
             write_coverage(connection, self.project, key, [PartRead(document)])
         turn_counts = Counter(turn.label for turn in parsed.turns)
@@ -1055,8 +1087,16 @@ class AtlasService:
             speakers=tuple(
                 FoundSpeaker(spelled, key_of(persons[label]), turn_counts[label])
                 for label, spelled in parsed.labels.items()
+                if label not in undeclared
             ),
             gone=gone_count(readings),
+            unseen=tuple(spelled for label, (spelled, _) in listed.items() if label not in parsed.labels),
+            without_person=tuple(
+                SpeakerWithoutPerson(spellings[label], key_of(persons[label]), reason)
+                for label in spellings
+                if label in undeclared
+            ),
+            unrecorded=unrecorded,
         )
 
     def map_connections(

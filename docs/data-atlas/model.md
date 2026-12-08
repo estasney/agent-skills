@@ -146,10 +146,10 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 7. `atlas_about` on a dataset also shows each foreign key as a key fact, apart from the join lines.
 
 ### 4.5 Persons
-1. A person is a declared thing with the key `person:<bare name>` and a name. The store holds the names of speakers as the sources give them.
+1. A person is a declared thing with the key `person:<person name>` and a name. The store holds the names of speakers as the sources give them. Section 8.4 gives the form of a person name.
 2. A person has an optional role, as text that the user or the source gives, and an authority from a closed list: `authoritative`, `informed`, `unknown`.
 3. Without an authority statement a person has the authority `unknown`.
-4. The role and the authority are single-valued statements.
+4. The role and the authority are single-valued statements. Section 8.4 says which claim gives each.
 5. Only the user states an authority. The boundary refuses an authority statement whose author is not a person (section 15.2).
 6. The user and an agent with evidence state a role.
 7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name.
@@ -278,19 +278,31 @@ One database holds the atlas of every project. Systems and datasets are shared b
 2. `atlas_track_transcript` takes an absolute file path, an optional name and, for each speaker label, an optional person key, role and authority. The key is `transcript:` and the name, or the file name without its suffix made into a bare name. The document is the key, `/` and the file name. The tracked row keeps the path.
 3. The tool reads the file and stores it at once, unlike the other tracking tools. Registering the transcript again reads the file again.
 4. The store keeps the text with its speaker labels unchanged. The parser puts it in Unicode normalization form C, splits lines at line feeds, removes the carriage return of a CRLF ending and ends each line with a line feed. The revision is computed on that text.
-5. A labelled line starts with optional spaces or tabs, then an optional time, then the label, then a colon that a space, a tab or the end of the line follows.
-6. A time is digits, `:`, `.` and `,` in square brackets, or hours and minutes with optional seconds and fraction followed by a blank.
-7. A label starts with a letter and has at most 60 letters, digits, spaces, `_`, `.`, `,`, `'` or `-`. A colon that no blank follows, as in a time of day, ends no label.
-8. A label may be in square brackets. A note in parentheses may follow it before the colon. A label may be bold: `**` before it and `**` before or after its colon.
-9. A label has at most six words. A matched label of more words is a label only when the user lists it.
-10. Labels that differ only in letter case, in spaces or in Unicode composition are one label.
-11. A line whose start has the form of a label is a labelled line, even when it is spoken text, such as a line that starts with `Note:`.
-12. A labelled line starts a turn. The lines after it without a label belong to the same turn. A line before the first label belongs to no turn and has no speaker.
-13. The table `turn` holds the turns of each transcript revision: the first line, the last line and the person.
-14. The person of a label is the person key that the user gives for it, else `person:` and the label made into a bare name. Two labels, or the labels of two transcripts, name one person when they have one key.
-15. The role and authority given at registration are statements of the user. A label that the user does not list gets its person with no role and no authority statement.
-16. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
-17. The tool result lists each speaker label found, with its person key and its count of turns.
+5. A labelled line starts with a lead, then the label, then a colon that a space, a tab or the end of the line follows.
+6. The lead is optional spaces, tabs and quote markers `>`, then an optional time.
+7. A time is digits, `:`, `.` and `,` in square brackets, or hours and minutes with optional seconds and fraction followed by a blank.
+8. Labels that differ only in letter case, in spaces or in Unicode composition are one label. The label key is the label in that one form.
+9. The parser matches the labels that the user listed first, by their label keys. A listed label matches at any length and with any character. When listed labels of more than one length match a line, the longest is its label.
+10. A line that starts with no listed label has a label when the label fits the general grammar.
+11. Under the general grammar a label starts with a letter or a digit and has at most 60 letters, digits, spaces, `_`, `.`, `,`, `'`, `&`, `/` or `-`. A colon that no blank follows, as in a time of day, ends no label.
+12. Under the general grammar a label has at most six words.
+13. A label may be in square brackets. A note in parentheses may follow it before the colon. A label may be bold: `**` before it and `**` before or after its colon. A listed label may include its note.
+14. A line whose start has the form of a label is a labelled line, even when it is spoken text, such as a line that starts with `Note:`.
+15. A labelled line starts a turn. The lines after it without a label belong to the same turn. A line before the first label belongs to no turn and has no speaker.
+16. The table `turn` holds the turns of each transcript revision: the first line, the last line and the person.
+17. The person of a label is the person key that the user gives for it, else `person:` and the person name of the label key. Two labels, or the labels of two transcripts, name one person when they have one key.
+18. A person name holds each letter and digit of the label key, of any script. It holds the words of the label key with `-` between them. Inside a word, `%` is written `%25`, `/` is written `%2F` and `-` is written `%2D`. Each bare name is a person name.
+19. Two labels with different label keys give two persons, unless the user gives them one person key. No label makes the registration fail.
+20. The role and authority given at registration are statements of the user. A label that the user does not list gets its person with no role and no authority statement.
+21. A label that the user listed and that no line has still gets its person, with the role and authority that the user gave.
+22. A person rejected the declaration of a person when its declaration claim has a verdict of rejection. The person key of a label may name such a person. The registration then records no role and no authority for the label. The label still ends the turn before it. Its lines belong to no turn and have no speaker.
+23. A registration writes the tracked row, the reading, the person claims, the turns and the coverage in one transaction. A label without a declared person stops none of these writes.
+24. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
+25. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
+26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. A person without a role or authority claim in force keeps the single-value choice of section 15.4.
+27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
+28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
+29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
 
 ### 8.5 Coverage
 1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.
@@ -772,7 +784,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 
 ### 15.4 One value for a single-valued field
 1. A single-valued field with more than one claim in force gets one value. The export selects the highest confidence, then the smallest rank number, then the highest speaker authority, then the earliest time, then the smallest claim id.
-2. The speaker authority orders `authoritative`, then `informed`, then `unknown`. Evidence that is not a transcript passage, and a transcript passage with no speaker, count as `unknown`. A passage that spans turns of more than one person takes the lowest authority among them. The authority of a person comes from its authority claim of the highest confidence, then the earliest time.
+2. The speaker authority orders `authoritative`, then `informed`, then `unknown`. Evidence that is not a transcript passage, and a transcript passage with no speaker, count as `unknown`. A passage that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
 3. A stale claim competes with confidence 0.
 4. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
 5. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.

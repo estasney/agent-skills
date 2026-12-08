@@ -1,13 +1,14 @@
 """The kind of a source and its rank."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Self, assert_never
 
-from agent_skills_mcp.atlas.claims import Passage, Report
-from agent_skills_mcp.atlas.statements import AuthorityLevel
+from agent_skills_mcp.atlas.claims import Claim, Passage, Report
+from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.statements import Authority, AuthorityLevel, PersonRole
 
 
 class SourceKind(StrEnum):
@@ -84,6 +85,33 @@ def speakers_in(evidence: Passage | Report, turns: Sequence[StoredTurn]) -> tupl
             )
         case _:
             assert_never(evidence)
+
+
+@dataclass(frozen=True)
+class Standing:
+    """The role and the authority of a person, each from the latest claim in force that states it, if one does."""
+
+    role: str | None
+    authority: AuthorityLevel | None
+
+
+def standings(claims: Iterable[Claim]) -> dict[str, Standing]:
+    """
+    By person key, the role and the authority of each person that the claims give one: of the latest claim that
+    states it, by recorded time, then by claim id. `claims` are the claims in force.
+    """
+    ordered = sorted(claims, key=lambda claim: (claim.recorded, claim.id))
+    roles = {
+        key_of(claim.statement.subject): claim.statement.role
+        for claim in ordered
+        if isinstance(claim.statement, PersonRole)
+    }
+    authorities = {
+        key_of(claim.statement.subject): claim.statement.authority
+        for claim in ordered
+        if isinstance(claim.statement, Authority)
+    }
+    return {person: Standing(roles.get(person), authorities.get(person)) for person in sorted(roles | authorities)}
 
 
 def credence(speakers: Sequence[str], authorities: Mapping[str, AuthorityLevel]) -> int:

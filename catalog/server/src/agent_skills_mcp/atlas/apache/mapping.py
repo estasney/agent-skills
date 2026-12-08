@@ -66,10 +66,12 @@ from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
     Rank,
     RankKind,
+    Standing,
     StoredDocument,
     StoredTurn,
     credence,
     speakers_in,
+    standings,
 )
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -77,7 +79,6 @@ from agent_skills_mcp.atlas.statements import (
     AccessMode,
     AnyStatement,
     Authority,
-    AuthorityLevel,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -1567,22 +1568,48 @@ def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef], placem
     return specs
 
 
-def stated_authorities(confident: Sequence[tuple[StoredClaim, int]]) -> dict[str, AuthorityLevel]:
+def superseded_by_standing(scored: Iterable[Scored], standing: Mapping[str, Standing]) -> frozenset[ClaimId]:
     """
-    The authority of each person with an authority claim that is not rejected: of the highest confidence, then
-    the earliest time. Only the user states an authority, so the rank and the authority step do not apply.
+    The role and authority claims that give a person another value than the standing of the person, which the
+    latest claim in force gives. A person without a standing value keeps the single-value choice.
     """
-    stated: dict[str, tuple[tuple[int, str, str], AuthorityLevel]] = {}
-    for stored, value in confident:
-        match stored.claim.statement:
+
+    def superseded(statement: AnyStatement) -> bool:
+        match statement:
+            case PersonRole(subject=subject, role=role):
+                person = standing.get(key_of(subject))
+                return person is not None and person.role is not None and person.role != role
             case Authority(subject=subject, authority=authority):
-                order = (-value, stored.claim.recorded.isoformat(), stored.claim.id)
-                person = key_of(subject)
-                if person not in stated or order < stated[person][0]:
-                    stated[person] = (order, authority)
+                person = standing.get(key_of(subject))
+                return person is not None and person.authority is not None and person.authority != authority
+            case (
+                Declaration()
+                | KindOfSystem()
+                | ForeignKey()
+                | Owner()
+                | PrimaryKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
+                | Name()
+                | Description()
+                | Derivation()
+                | Access()
+                | Meaning()
+                | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
+                | Join()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                return False
             case _:
-                pass
-    return {person: authority for person, (_, authority) in stated.items()}
+                assert_never(statement)
+
+    return frozenset(item.stored.claim.id for item in scored if superseded(item.stored.claim.statement))
 
 
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
@@ -1595,15 +1622,21 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         for stored in ordered
         if (value := confidence(author_of(stored.claim), stored.verdicts, stored.state)) is not None
     ]
-    authorities = stated_authorities(confident)
+    standing = standings(stored.claim for stored in ordered if stored.state.in_force)
+    authorities = {person: found.authority for person, found in standing.items() if found.authority is not None}
     scored = [
         Scored(stored, value, speakers, credence(speakers, authorities))
         for stored, value in confident
         for speakers in (speakers_in(stored.claim.evidence, snapshot.turns),)
     ]
     placed = place(scored, snapshot.default_glossaries, kinds)
-    resolved = resolve_slots(placed.shaped, kinds)
-    in_conflict = {claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted}
+    superseded = superseded_by_standing((item for item, _ in placed.shaped), standing)
+    resolved = resolve_slots(
+        ((item, shape) for item, shape in placed.shaped if item.stored.claim.id not in superseded), kinds
+    )
+    in_conflict = superseded | {
+        claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted
+    }
     placement = placed.placement
     terms = term_claims(placed.shaped, in_conflict, placement)
     anchors = term_anchors(terms.declarations, resolved, snapshot.default_glossaries, kinds, placement)

@@ -1,7 +1,9 @@
 import re
-from typing import Annotated, ClassVar, Literal, Self, assert_never
+import unicodedata
+from typing import Annotated, ClassVar, Literal, NewType, Self, assert_never
 
 from pydantic import (
+    AfterValidator,
     Field,
     GetJsonSchemaHandler,
     ModelWrapValidatorHandler,
@@ -228,6 +230,33 @@ class ClassificationRef(KeyedRef):
     )
 
 
+PersonName = NewType("PersonName", str)
+
+
+def person_name(spoken: str) -> PersonName:
+    """
+    The name in a person key of a name as people speak it: its words in NFC and case folded, of any script, with
+    `-` between them, and `%`, `/` and `-` inside a word written `%25`, `%2F` and `%2D`. Two names give one person
+    name only when they differ in nothing but letter case, blanks and Unicode composition.
+    """
+    words = unicodedata.normalize("NFC", unicodedata.normalize("NFC", spoken).casefold()).split()
+    if not words:
+        raise ValueError("must hold a character that is not blank")
+    return PersonName("-".join(word.replace("%", "%25").replace("/", "%2F").replace("-", "%2D") for word in words))
+
+
+def parse_person_name(value: str) -> PersonName:
+    """A person name is the person name of the words that it writes. A bare name is one."""
+    escapes = {"%25": "%", "%2F": "/", "%2D": "-"}
+    spoken = " ".join(re.sub("%25|%2F|%2D", lambda escape: escapes[escape.group()], word) for word in value.split("-"))
+    if person_name(spoken) != value:
+        raise ValueError(
+            "must be the words of a name in lower case joined by '-', with '%', '/' and '-' inside a word written "
+            "'%25', '%2F' and '%2D', without the prefix 'person:'"
+        )
+    return PersonName(value)
+
+
 class PersonRef(KeyedRef):
     """A person who speaks in a source, such as a transcript."""
 
@@ -236,7 +265,10 @@ class PersonRef(KeyedRef):
     key_form = "person:<person>"
 
     kind: Literal["person"]
-    person: ParsedBareName = Field(description="The bare name of a declared person, without 'person:'.")
+    person: Annotated[PersonName, AfterValidator(parse_person_name)] = Field(
+        description="The name of a declared person, without 'person:': its words in lower case, of any script, "
+        "joined by '-'."
+    )
 
 
 class RuleRef(KeyedRef):
@@ -494,7 +526,7 @@ def parse_key(key: str) -> AnyRef:
         case "classification":
             return ClassificationRef(kind="classification", classification=parse_bare_name(body(ClassificationRef)))
         case "person":
-            return PersonRef(kind="person", person=parse_bare_name(body(PersonRef)))
+            return PersonRef(kind="person", person=parse_person_name(key.split(":", 1)[1]))
         case _:
             raise ValueError(
                 "must be a key that starts with system:, codebase:, namespace:, dataset:, field:, process:, concept:, "

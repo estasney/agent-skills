@@ -24,7 +24,7 @@ class ReaderVersions(Model):
 
     catalog_import: PositiveInt = 1
     extractor: PositiveInt = 1
-    transcript_parser: PositiveInt = 1
+    transcript_parser: PositiveInt = 2
 
     def current(self, reader: ReaderName) -> ReaderVersion:
         match reader:

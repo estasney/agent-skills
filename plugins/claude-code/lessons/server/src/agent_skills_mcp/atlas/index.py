@@ -52,6 +52,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     utc_text,
 )
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
+from agent_skills_mcp.atlas.sources import standings
 from agent_skills_mcp.atlas.statements import (
     AccessMode,
     Declaration,
@@ -1103,19 +1104,22 @@ def speaker_lines(connection: Connection, claim_ids: Iterable[str]) -> dict[str,
     the name, then the role and authority when a claim in force states them.
     """
     in_force = [state.value for state in State if state.in_force]
-
-    def stated(query: Select[str, str, str]) -> dict[str, str]:
-        """The value of each person, of its latest claim in force."""
-        rows = connection.execute(
-            query.join(orm.Claim, orm.Claim.id == query.selected_columns[2])
+    names = dict(
+        connection.execute(
+            select(orm.Person.person, orm.Person.name)
+            .join(orm.Claim, orm.Claim.id == orm.Person.claim)
             .where(orm.Claim.state.in_(in_force))
             .order_by(orm.Claim.recorded, orm.Claim.id)
         ).all()
-        return {person: value for person, value, _ in rows}
-
-    names = stated(select(orm.Person.person, orm.Person.name, orm.Person.claim))
-    roles = stated(select(orm.PersonRole.person, orm.PersonRole.role, orm.PersonRole.claim))
-    authorities = stated(select(orm.Authority.person, orm.Authority.authority, orm.Authority.claim))
+    )
+    standing = standings(
+        Claim.model_validate_json(record)
+        for record in connection.scalars(
+            select(orm.Claim.record).where(
+                orm.Claim.kind.in_(["person_role", "authority"]), orm.Claim.state.in_(in_force)
+            )
+        )
+    )
     spoken = connection.execute(
         select(orm.Claim.id, orm.Turn.person)
         .join(
@@ -1135,7 +1139,8 @@ def speaker_lines(connection: Connection, claim_ids: Iterable[str]) -> dict[str,
         speakers[claim].append(person)
 
     def described(person: str) -> str:
-        known = [found for found in (roles.get(person), authorities.get(person)) if found is not None]
+        stated = standing.get(person)
+        known = [] if stated is None else [found for found in (stated.role, stated.authority) if found is not None]
         return names.get(person, person) + (f" ({', '.join(known)})" if known else "")
 
     return {claim: "said by " + "; ".join(described(person) for person in people) for claim, people in speakers.items()}

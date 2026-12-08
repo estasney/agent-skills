@@ -13,7 +13,8 @@ from agent_skills_mcp.atlas.claims import Claim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.service import AtlasService, MissingRowsFile, SourcesAdded, TrackedRead
-from agent_skills_mcp.atlas.sources import SourceKind, StoredTurn
+from agent_skills_mcp.atlas.sources import SourceKind, Standing, StoredTurn, standings
+from agent_skills_mcp.atlas.statements import AuthorityLevel
 from agent_skills_mcp.atlas.transcripts import Turn, parse_transcript
 from agent_skills_mcp.atlas.units import Reader, ReaderName, ReaderVersion
 from agent_skills_mcp.tools.atlas_export import gap_lines
@@ -22,7 +23,17 @@ from tests.atlas_db import plan_all as plan_with_tools
 from tests.atlas_payloads import Payload, dataset
 from tests.conftest import ToolCaller
 from tests.test_atlas_build_tools import finding
-from tests.test_atlas_export import documents_of, entity, exported, from_user, held, read_in, reasons, shop
+from tests.test_atlas_export import (
+    documents_of,
+    entity,
+    exported,
+    from_user,
+    held,
+    read_in,
+    reasons,
+    said_by_user,
+    shop,
+)
 from tests.test_atlas_service import now, open_service, plan_all, rows_text, service_settings, shop_row_payloads
 from tests.test_atlas_track_tools import refusal, shop_rows, write_files
 
@@ -100,6 +111,162 @@ def test_a_decomposed_accent_keeps_one_label() -> None:
 
     assert parsed.text == "Renée: First.\nRenée: Second.\n"
     assert {turn.label for turn in parsed.turns} == {"renée"}
+
+
+def test_a_listed_label_matches_at_any_length_and_with_any_character_before_the_grammar() -> None:
+    """
+    Arrange: a line that starts with a listed label of a character outside the grammar, and a line that starts
+    with a listed label that holds a colon, whose first word the grammar alone takes as a label.
+    Act: parse it with both labels listed.
+    Assert: each line is a turn of its listed label.
+    """
+    text = "Q&A host #1: Welcome.\nChair: Vice: Next item.\n"
+
+    parsed = parse_transcript(text, frozenset({"q&a host #1", "chair: vice"}))
+
+    assert parsed.turns == (Turn(1, 1, "q&a host #1"), Turn(2, 2, "chair: vice"))
+    assert dict(parsed.labels) == {"q&a host #1": "Q&A host #1", "chair: vice": "Chair: Vice"}
+
+
+@pytest.mark.parametrize(
+    ("line", "label"),
+    [
+        pytest.param("AT&T: Hello.", "at&t", id="ampersand"),
+        pytest.param("R/D lead: Hello.", "r/d lead", id="slash"),
+        pytest.param("2nd caller: Hello.", "2nd caller", id="digit first"),
+    ],
+)
+def test_a_label_may_hold_an_ampersand_or_a_slash_and_start_with_a_digit(line: str, label: str) -> None:
+    """
+    Arrange: a line after a turn of Ann, that starts with a label that is not listed.
+    Act: parse it.
+    Assert: the line starts a turn of its own label.
+    """
+    parsed = parse_transcript(f"Ann: Hi.\n{line}\n", frozenset())
+
+    assert parsed.turns == (Turn(1, 1, "ann"), Turn(2, 2, label))
+
+
+def test_a_quote_marker_before_a_label_is_part_of_the_lead() -> None:
+    """
+    Arrange: lines that start with quote markers and blanks before a label.
+    Act: parse them.
+    Assert: each line starts a turn of its label.
+    """
+    parsed = parse_transcript("> Ann: Hi.\n  >> Bob: Hello.\n", frozenset())
+
+    assert parsed.turns == (Turn(1, 1, "ann"), Turn(2, 2, "bob"))
+
+
+def registered(path: Path, text: str, call_tool: ToolCaller, project: str, speakers: Payload) -> str:
+    """Write the transcript and register it with the listed speakers."""
+    path.write_text(text, encoding="utf-8")
+    return call_tool("atlas_track_transcript", {"project": project, "path": str(path), "speakers": speakers})
+
+
+def test_a_label_of_any_script_gives_a_person_of_its_letters_and_two_label_keys_give_two_persons(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a transcript with labels in Chinese and Cyrillic script, and labels that differ in an accent or in a
+    full stop.
+    Act: register it.
+    Assert: each label gives a person that keeps each of its letters and digits, and no two labels give one person.
+    """
+    text = "李明: 我们开始\nОльга: да\nJosé: Hola.\nJos: Hallo.\nDr. Ng: Hello.\nDr Ng: Hi.\n"
+
+    result = registered(tmp_path / "meeting.txt", text, call_tool, locate_project(call_tool, data_dir), {})
+
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        turns = connection.execute(select(orm.Turn.first_line, orm.Turn.person).order_by(orm.Turn.first_line)).all()
+    assert [person for _, person in turns] == [
+        "person:李明",
+        "person:ольга",
+        "person:josé",
+        "person:jos",
+        "person:dr.-ng",
+        "person:dr-ng",
+    ]
+    assert "with 6 speakers" in result
+
+
+def test_a_listed_label_that_no_line_has_keeps_its_person_role_and_authority_and_is_named(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a transcript of Ann, and the user's words on Carol, who says nothing in it.
+    Act: register it.
+    Assert: Carol is a declared person with the role and authority of the user, and the result names her label.
+    """
+    carol = {"role": "Data steward", "authority": "authoritative"}
+
+    result = registered(
+        tmp_path / "meeting.txt", "Ann: Hi.\n", call_tool, locate_project(call_tool, data_dir), {"Carol": carol}
+    )
+
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        names = dict(connection.execute(select(orm.Person.person, orm.Person.name)).all())
+        roles = connection.execute(select(orm.PersonRole.person, orm.PersonRole.role)).all()
+        authorities = connection.execute(select(orm.Authority.person, orm.Authority.authority)).all()
+    assert names == {"person:ann": "Ann", "person:carol": "Carol"}
+    assert [tuple(role) for role in roles] == [("person:carol", "Data steward")]
+    assert [tuple(found) for found in authorities] == [("person:carol", "authoritative")]
+    assert result.splitlines()[-2:] == ["Listed labels that no line has, recorded with their persons:", "  Carol"]
+
+
+def test_a_label_whose_person_declaration_a_person_rejected_ends_the_turn_and_speaks_in_no_turn(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a registered transcript of Ann and Bob, and a person who rejects the declaration of Bob.
+    Act: register a new revision of it, with a role for Bob.
+    Assert: the new revision is stored with its reading and coverage; Ann's turn ends before Bob's label, whose
+    lines belong to no turn; the result names Bob's label and the reason.
+    """
+    project = locate_project(call_tool, data_dir)
+    path = tmp_path / "meeting.txt"
+    registered(path, "Ann: Hi.\nBob: Hello.\n", call_tool, project, {})
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        bob = connection.scalar(select(orm.Person.claim).where(orm.Person.person == "person:bob"))
+    rejected = {"outcome": "rejected", "claim": bob, "reason": "wrong_thing"}
+    call_tool("atlas_record_verdicts", {"project": project, "judgments": [rejected], "person": "jane-doe"})
+
+    result = registered(path, "Ann: Hi.\nMore.\nBob: Hello.\nAgain.\n", call_tool, project, {"Bob": {"role": "Lead"}})
+
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        [revision] = connection.scalars(
+            select(orm.Document.revision).where(
+                orm.Document.document == "transcript:meeting/meeting.txt", orm.Document.text.contains("Again.")
+            )
+        ).all()
+        turns = connection.execute(
+            select(orm.Turn.first_line, orm.Turn.last_line, orm.Turn.person).where(orm.Turn.revision == revision)
+        ).all()
+        roles = connection.execute(select(orm.PersonRole.person)).all()
+    coverage = call_tool("atlas_coverage", {"project": project})
+    assert [tuple(turn) for turn in turns] == [(1, 2, "person:ann")]
+    assert roles == []
+    assert "read transcript:meeting/meeting.txt" in coverage
+    assert result.splitlines()[-2:] == [
+        "Labels whose lines belong to no turn:",
+        "  Bob: person:bob, its person is not declared: a person rejected the declaration",
+    ]
+
+
+def test_the_latest_role_and_authority_in_force_of_each_person_are_its_standing() -> None:
+    """
+    Arrange: claims of the user that give Ann a role and an authority, then another role and authority.
+    Act: take the standing of each person.
+    Assert: Ann has the later role and authority, whatever the order of the claims.
+    """
+    claims = [
+        said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Analyst"}, 1),
+        said_by_user({"kind": "authority", "subject": "person:ann", "authority": "authoritative"}, 1),
+        said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Data engineer"}, 2),
+        said_by_user({"kind": "authority", "subject": "person:ann", "authority": "informed"}, 2),
+    ]
+
+    assert standings(reversed(claims)) == {"person:ann": Standing("Data engineer", AuthorityLevel.informed)}
 
 
 def test_a_registered_transcript_keeps_its_labels_maps_two_labels_to_one_person_and_cites_its_speaker(

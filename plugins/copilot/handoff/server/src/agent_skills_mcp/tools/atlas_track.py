@@ -692,10 +692,11 @@ def atlas_track_transcript(
         str | None, Field(description="The transcript name. Leave out to use the file name without its suffix.")
     ] = None,
     speakers: Annotated[
-        dict[Annotated[str, Field(min_length=1)], SpeakerGiven] | None,
+        dict[Annotated[str, Field(pattern=r"\S")], SpeakerGiven] | None,
         Field(
             description="By speaker label as it starts the lines: the person it names, the role and the authority "
-            "that the user gives. A label left out gets a person made from the label, without role or authority."
+            "that the user gives. A listed label matches at any length and with any character. A label left out "
+            "gets a person made from the label, without role or authority."
         ),
     ] = None,
     settings: ServerSettings = GetServerSettingsDep,
@@ -725,11 +726,40 @@ def atlas_track_transcript(
     match result:
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case TranscriptRegistered(key=key, document=document, revision=revision, speakers=found):
+        case TranscriptRegistered(
+            key=key,
+            document=document,
+            revision=revision,
+            speakers=found,
+            unseen=unseen,
+            without_person=without_person,
+            unrecorded=unrecorded,
+        ):
             lines = [
                 f"Tracked {key} and stored {document}@{revision} with {len(found)} speakers. Call atlas_map, then "
                 "atlas_plan, to extract it.",
                 *(f"  {speaker.label}: {speaker.person}, {speaker.turns} turns" for speaker in found),
+                *(
+                    [
+                        "Listed labels that no line has, recorded with their persons:",
+                        *(f"  {label}" for label in unseen),
+                    ]
+                    if unseen
+                    else []
+                ),
+                *(
+                    [
+                        "Labels whose lines belong to no turn:",
+                        *(f"  {speaker.label}: {speaker.person}, {speaker.reason}" for speaker in without_person),
+                    ]
+                    if without_person
+                    else []
+                ),
+                *(
+                    ["Statements of the user not recorded:", *(f"  {problem}" for problem in unrecorded)]
+                    if unrecorded
+                    else []
+                ),
             ]
             return ToolResult(content="\n".join(lines))
         case _ as unreachable:
