@@ -24,12 +24,12 @@ from agent_skills_mcp.atlas.index import (
     deciding_people,
     downstream_of,
     index_tables,
+    joins_and_keys_of_fields,
     query_read_only,
     read_field_data_types,
     read_home_glossaries,
     read_meaning_gaps,
     read_relationships_between,
-    relationships_of_fields,
     rules_in_force,
     things_inside,
     upstream_of,
@@ -37,6 +37,7 @@ from agent_skills_mcp.atlas.index import (
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
+    ClassificationRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
@@ -65,19 +66,25 @@ from agent_skills_mcp.atlas.statements import (
     AccessMode,
     AnyStatement,
     Cardinality,
+    ClassificationAssignment,
     ConceptCategory,
     ConceptGlossary,
     ConceptRelation,
     ConceptRelationKind,
+    DatasetIndex,
     Declaration,
     Derivation,
     Description,
+    ForeignKey,
     Formula,
     Gap,
+    KindOfSystem,
     Match,
     Meaning,
     Missing,
     Name,
+    Owner,
+    PrimaryKey,
     Relationship,
     RuleDeclaration,
     RuleScope,
@@ -146,6 +153,12 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             | ConceptCategory()
             | Abbreviation()
             | Usage()
+            | KindOfSystem()
+            | Owner()
+            | PrimaryKey()
+            | ForeignKey()
+            | DatasetIndex()
+            | ClassificationAssignment()
             | Relationship()
             | RuleScope()
             | Formula()
@@ -286,6 +299,7 @@ def with_container(ref: Ref) -> set[str]:
             | RuleRef()
             | GlossaryRef()
             | CategoryRef()
+            | ClassificationRef()
         ):
             return {key_of(ref)}
         case _:
@@ -371,6 +385,12 @@ def stops_trace(statement: AnyStatement) -> bool:
             | ConceptCategory()
             | Abbreviation()
             | Usage()
+            | KindOfSystem()
+            | Owner()
+            | PrimaryKey()
+            | ForeignKey()
+            | DatasetIndex()
+            | ClassificationAssignment()
             | Relationship()
             | RuleScope()
             | Formula()
@@ -399,6 +419,12 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
                 | ConceptCategory()
                 | Abbreviation()
                 | Usage()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
                 | Relationship()
                 | RuleScope()
                 | Formula()
@@ -487,7 +513,7 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
         match item.claim.statement:
             case Declaration():
                 declarations.append(item)
-            case Name() | Description() | Abbreviation() | Usage():
+            case Name() | Description() | Abbreviation() | Usage() | ClassificationAssignment():
                 details.append(item)
             case ConceptGlossary():
                 glossaries.append(item)
@@ -499,7 +525,18 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
                 formulas.append((item, formula))
             case Meaning() as meaning:
                 meanings.append((item, meaning))
-            case Derivation() | Access() | Relationship() | RuleScope() | Gap():
+            case (
+                Derivation()
+                | Access()
+                | Relationship()
+                | RuleScope()
+                | Gap()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+            ):
                 pass
             case _:
                 assert_never(item.claim.statement)
@@ -590,6 +627,12 @@ def find_rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | No
                 | ConceptCategory()
                 | Abbreviation()
                 | Usage()
+                | KindOfSystem()
+                | Owner()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
                 | Relationship()
                 | RuleScope()
                 | Formula()
@@ -821,8 +864,9 @@ def atlas_about(
 ) -> ToolResult:
     """
     List every claim about the thing with this key that is not rejected: declaration, names, descriptions, meanings,
-    accesses, derivations, rule scopes and gaps, for a concept its glossary, categories, abbreviations, usages and
-    relations, and for a dataset the relationships of its fields. Returns one line per fact, `fact | claim state,
+    accesses, derivations, rule scopes, gaps, owners and classifications, for a concept its glossary, categories,
+    abbreviations, usages and relations, for a system its kind, and for a dataset the joins of its fields, its
+    primary key, its indexes and the foreign keys from it and to it. Returns one line per fact, `fact | claim state,
     citation`, with the claims that state the same fact separated by semicolons, for a concept without a glossary
     statement a line with its default glossary, then `contains:` and one line per contained thing, such as the
     categories of a glossary, each field of a dataset with its data type, or each dataset and process of a system,
@@ -835,7 +879,7 @@ def atlas_about(
         if not own:
             return unknown_key(key)
         own_ids = {item.claim.id for item in own}
-        about = [*own, *(item for item in relationships_of_fields(index, key) if item.claim.id not in own_ids)]
+        about = [*own, *(item for item in joins_and_keys_of_fields(index, key) if item.claim.id not in own_ids)]
         found = [item for item in about if item.state is not State.rejected]
         rejected = len(about) - len(found)
         contained = [labelled(thing.key, thing.data_types, (), ()) for thing in contents_of(index, key)]
@@ -967,6 +1011,7 @@ def atlas_concept(
                 | RuleRef()
                 | GlossaryRef()
                 | CategoryRef()
+                | ClassificationRef()
             ):
                 return ToolResult(content=f"{key} is not a concept. Call atlas_about with it.", is_error=True)
             case _:

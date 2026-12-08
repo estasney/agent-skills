@@ -358,9 +358,9 @@ def atlas_declare(
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Record statements that a person made: systems, codebases, concepts, glossaries, categories and other
-    declarations, names, descriptions, concept relations, concept glossaries and categories, abbreviations, usages
-    and rule scopes. A concept is in its project's default glossary unless stated; its categories must be in its
+    Record statements that a person made: systems, codebases, concepts, glossaries, categories, classifications
+    and other declarations, names, descriptions, concept relations, concept glossaries and categories,
+    abbreviations, usages, rule scopes, system kinds, owners, keys, indexes and classification assignments. A concept is in its project's default glossary unless stated; its categories must be in its
     glossary. Write each thing as its key, as the tools print it; in a name, write '%' as %25 and '/' as %2F.
     Returns the count of recorded claims, or the problems.
     """
@@ -397,10 +397,11 @@ def atlas_import_catalog(
 ) -> ToolResult:
     """
     Import the catalog metadata of one declared system from a rows file: JSON Lines, one object per line, whose
-    `kind` is `dataset` (system, path, optional description and definition, the SQL of a view), `field` (system,
-    path of its dataset, field, optional data_type and description), `foreign_key` (system, path, fields,
-    target_path, target_fields, columns in key order) or `routine` (system, path, optional description and
-    definition, its source). `system` is the system's bare name, `path` lists the names from the system down to the
+    `kind` is `system` (system, system_kind, owner, at least one of them), `dataset` (system, path, optional
+    description, definition, the SQL of a view, and owner), `field` (system, path of its dataset, field, optional
+    data_type and description), `primary_key` (system, path, fields), `foreign_key` (system, path, fields,
+    target_path, target_fields, optional name), `index` (system, path, name, fields, unique) or `routine` (system,
+    path, optional description and definition, its source). Fields are column names in key order. `system` is the system's bare name, `path` lists the names from the system down to the
     dataset or routine, such as database, schema and table, and an empty text must be null.
     A new import of the system makes the claims of the earlier one stale where they differ. The file is deleted
     after a successful import.
