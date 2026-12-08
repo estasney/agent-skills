@@ -429,9 +429,9 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Rule declaration | `dataatlas_rule`. The description is `description`; the expression is `expression`. |
 | Name | The `customAttributes` key `names` of the entity: a JSON array of the names in sorted order. |
 | Description | `description`. On a term, `shortDescription`. On a rule, `userDescription`. |
-| Derivation between datasets with a process | `inputs` and `outputs` of the process. |
-| Derivation between datasets without a process | A `Process` with qualified name `derivation:<target key><-<source key>`, `inputs` and `outputs`, and the custom attribute `known_process` `false`. |
-| Any other derivation | `dataatlas_derivation`, a subtype of `Process`, with `transformation` and `expression`, `inputs` and `outputs`. Its process, when known, is linked by `dataatlas_derivation_process` and ends its qualified name after `@`. |
+| Derivation | `dataatlas_derivation`, a subtype of `Process`, for a dataset or a field at either end. Its `inputs` is the source and its `outputs` the target. It has `transformation` and `expression`. Its qualified name is `derivation:<target key><-<source key>`. |
+| Derivation with a known process | As above. The qualified name ends with `@` and the process key. `dataatlas_derivation_process` links the process to it. The derivation adds no `inputs` or `outputs` to the process: access statements do that. |
+| Derivation without a known process | As above, with the custom attribute `known_process` `false`. |
 | Access to a dataset | `inputs` (read) or `outputs` (write) of the process. |
 | Access to a field | `dataatlas_process_field_inputs` or `dataatlas_process_field_outputs`. |
 | Meaning | `AtlasGlossarySemanticAssignment`. The match is its `description`. The restriction is its `expression`. It also carries `status`, `source`, `confidence` and `createdBy`. |
@@ -439,16 +439,16 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept relation `related_to` | `AtlasGlossaryRelatedTerm`, ends in qualified name order. |
 | Concept relation `narrower_than` | `AtlasGlossaryIsARelationship`. The other concept is end 1, the generic term. |
 | Concept relation `attribute_of` | `dataatlas_term_attribute`. The other concept is end 1. |
-| Relationship | `dataatlas_join`, with `cardinality`, and `dataatlas_join_left` and `dataatlas_join_right` to each field with its `position`. |
+| Relationship | `dataatlas_join`, with `cardinality`. `dataatlas_join_left` and `dataatlas_join_right` link it to each field of a side once, with `positions`: the places of the field in that side, from 1, in ascending order. A field can be at several places of one side. |
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
 | Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
 | Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. |
 | Claim | `dataatlas_evidence`, qualified name the claim id, linked by `dataatlas_evidence_supports` or `dataatlas_evidence_supports_term` to each entity that the claim supports. |
-| Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. |
+| Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. Its `kind` is the kind of the revision that the first exported claim of the document, in claim id order, cites. |
 
 1. The qualified name of a thing is its key. A statement entity takes a qualified name from its statement: `join:`, `rule_scope:`, `formula:`, `gap:` and `derivation:`. A join and a formula end with a digest of the statement.
 2. Each glossary relation carries `status`, `source` and `description`. `source` is the citation of the claim: `<document>@<revision>#L<first>-L<last>`, or `report of <origin>`. The `description` of a term relation is the quote.
-3. Each entity carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity takes them from its own claim.
+3. Each entity that a claim states carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity and an evidence entity take them from their own claims. A glossary and a source carry neither: no statement states them.
 4. A producer is written by role: `script <name>`, `agent <name>` or `person`. A person's name is never written.
 5. A system whose `part_of` system is not in the export gets no `dataatlas_system_parts`. The claim is still exported.
 6. A same-as relation is exported as a synonym. Merging is not part of the export yet.
@@ -474,7 +474,8 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing` and `dataatlas_cause`. Their members are the members of the closed lists of the model.
 2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports` and `dataatlas_evidence_supports_term`.
 3. `dataatlas_term_attribute` has the attributes of a standard glossary relation.
-4. The service type of each custom type is `data_atlas`. Its version is `1.0`.
+4. `dataatlas_join_left` and `dataatlas_join_right` have `positions`, an `array<int>`, required.
+5. The service type of each custom type is `data_atlas`. Its version is `1.0`.
 
 ### 15.2 Confidence
 The export computes a confidence for each claim when it reads the claim. The first row that applies gives the value.
@@ -504,14 +505,14 @@ The export computes a confidence for each claim when it reads the claim. The fir
 | stale | `OBSOLETE` | Yes |
 | rejected | none | No |
 
-An Atlas entity has no such status. It carries `state` and `confidence` in its `customAttributes`.
+An Atlas entity has no such status. An entity that a claim states carries `state` and `confidence` in its `customAttributes` (section 15.1, item 3).
 
 ### 15.4 One value for a single-valued field
 1. A single-valued field with more than one claim in force gets one value. The export selects the highest confidence, then the smallest rank number, then the earliest time, then the smallest claim id.
 2. A stale claim competes with confidence 0.
 3. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace.
 4. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
-5. A report has rank 0. The rank of a passage comes from the kind of its document:
+5. A report has rank 0. The rank of a passage comes from the kind of the document revision that it cites. The key of a document is its name and its revision, and each revision has its own reader and the thing it is about:
 
 | Kind | Document | Rank for structure | Rank for meaning |
 |---|---|---|---|
@@ -528,7 +529,7 @@ An Atlas entity has no such status. It carries `state` and `confidence` in its `
 | `partOf` of a system | System declaration | structure |
 | `level` of a namespace | Namespace declaration | structure |
 | `data_type` of a field | Field declaration | structure |
-| `transformation`, `expression` of a field derivation | Derivation | structure |
+| `transformation`, `expression` of a derivation | Derivation | structure |
 | `cardinality` of a join | Relationship | structure |
 | `longDescription` of a term | Concept declaration | meaning |
 | `description`, `expression` of a rule | Rule declaration | meaning |
@@ -543,7 +544,7 @@ An Atlas entity has no such status. It carries `state` and `confidence` in its `
 2. The list gives one reason for each claim:
     1. `rejected`: the claim is rejected.
     2. `conflict`: another claim gave the single-valued field another value (section 15.4).
-    3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and its container is in the export.
+    3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration.
 3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order.
 
 ### 15.6 Archive and determinism
@@ -554,18 +555,21 @@ An Atlas entity has no such status. It carries `state` and `confidence` in its `
 5. Each relationship is written once, in the relationship attributes of the end that comes later in the entity order.
 6. The export info holds the Atlas release, the counts of entities by type, and the time of the latest claim, verdict or reading in the atlas. It never holds the time of the export. Its status is always `SUCCESS`.
 7. Each archive entry has the fixed time 1980-01-01 00:00:00. The entries are in sorted order. JSON keys are sorted.
+8. Each entry is stored without compression. Deflated bytes differ between builds of zlib, so a compressed archive of one atlas could differ between machines.
+9. The mapper writes a relationship only between entities of the export. The archive refuses a relationship whose end is not an entity of the export.
 
 ### 15.7 Validation and the gap report
 1. The validation checks each entity and relationship against the standard and custom type definitions:
     1. The type exists.
     2. Each attribute exists on the type or a supertype.
     3. Each required attribute has a value.
-    4. Each value fits its type: primitive, enum, array or map.
+    4. Each value fits its type: primitive, enum, array or map. The type name of each attribute is parsed once, with the type definitions. A struct or an entity reference is not checked.
     5. Each qualified name and each identifier occurs once.
     6. Each end of a relationship is an entity of the export of the type that the end requires.
     7. An end of cardinality one holds at most one relationship of its type.
-    8. Each classification type exists.
-    9. The limits of Atlas on custom attributes: a key of at most 50 characters of the permitted characters, a value of at most 500 UTF-16 code units.
+    8. An array holds at most the maximum count of values of its attribute.
+    9. The limits of Atlas on custom attributes: a key of at most 50 characters of the permitted characters, a value of at most 500 UTF-16 code units. A character outside the basic plane counts as 2 units.
+    10. The archive is written when validation fails. The gap report lists the failures.
 2. The gap report lists, in parts:
     1. Each validation failure, with the element and the attribute.
     2. Each missing required field.
@@ -583,12 +587,13 @@ An Atlas entity has no such status. It carries `state` and `confidence` in its `
 | Term | `shortDescription`, `longDescription`, `abbreviation`, `usage` |
 | Glossary | `shortDescription` |
 | Rule | `expression` |
-| Field derivation | `expression` |
+| Derivation | `expression` |
 
 ### 15.8 Concerns of the export
 1. The export does not write source parts that a build did not read. The atlas does not record them yet.
 2. The export was not imported into a running Atlas server. Its shapes follow the Java sources of the release.
 3. Every system and its contents take custom types. Relational types follow when a system has a kind.
+4. The qualified name of a term is its key in the atlas. The Atlas glossary service gives a term the form `name@glossary` when it creates one, so an import can rename the term. This is not tested.
 
 ## 16. How each question is answered
 
