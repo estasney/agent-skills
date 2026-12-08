@@ -24,6 +24,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     SystemKind,
     declared_by,
+    key_fields_problem,
     undeclared,
 )
 from agent_skills_mcp.atlas.units import numbered_lines
@@ -32,10 +33,11 @@ type AnyCatalogRow = SystemRow | DatasetRow | FieldRow | PrimaryKeyRow | Foreign
 type CatalogRow = Annotated[AnyCatalogRow, Field(discriminator="kind")]
 
 
-def refuse_repeated_names(names: Sequence[str]) -> None:
-    """A column names a field once in one key or index."""
-    if len(set(names)) < len(names):
-        raise ValueError("a field must not repeat in one list")
+def refuse_bad_key_fields(system: BareName, path: tuple[str, ...], names: Sequence[str]) -> None:
+    """The check of the statement on the fields of one key list, so that the refusal names the row's line."""
+    problem = key_fields_problem(fields_of(system, path, names))
+    if problem is not None:
+        raise ValueError(problem)
 
 
 class SystemRow(AtlasRecord):
@@ -44,12 +46,15 @@ class SystemRow(AtlasRecord):
     kind: Literal["system"]
     system: ParsedBareName
     system_kind: SystemKind | None = None
+    product: Text | None = Field(default=None, description="The database product, such as PostgreSQL.")
     owner: Text | None = None
 
     @model_validator(mode="after")
     def check_statement(self) -> Self:
         if self.system_kind is None and self.owner is None:
             raise ValueError("a system row needs system_kind or owner")
+        if self.system_kind is None and self.product is not None:
+            raise ValueError("a system row with product needs system_kind")
         return self
 
     @property
@@ -95,7 +100,7 @@ class PrimaryKeyRow(AtlasRecord):
 
     @model_validator(mode="after")
     def check_fields(self) -> Self:
-        refuse_repeated_names(self.fields)
+        refuse_bad_key_fields(self.system, self.path, self.fields)
         return self
 
 
@@ -112,8 +117,8 @@ class ForeignKeyRow(AtlasRecord):
     def check_sides(self) -> Self:
         if len(self.fields) != len(self.target_fields):
             raise ValueError("fields and target_fields must hold the same number of names")
-        refuse_repeated_names(self.fields)
-        refuse_repeated_names(self.target_fields)
+        refuse_bad_key_fields(self.system, self.path, self.fields)
+        refuse_bad_key_fields(self.system, self.target_path, self.target_fields)
         return self
 
 
@@ -127,7 +132,7 @@ class IndexRow(AtlasRecord):
 
     @model_validator(mode="after")
     def check_fields(self) -> Self:
-        refuse_repeated_names(self.fields)
+        refuse_bad_key_fields(self.system, self.path, self.fields)
         return self
 
 
@@ -267,7 +272,10 @@ def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
                 if row.system_kind is None
                 else (
                     RowStatement(
-                        KindOfSystem(kind="system_kind", subject=row.ref, system_kind=row.system_kind), ("system_kind",)
+                        KindOfSystem(
+                            kind="system_kind", subject=row.ref, system_kind=row.system_kind, product=row.product
+                        ),
+                        ("system_kind",) if row.product is None else ("system_kind", "product"),
                     ),
                 )
             )

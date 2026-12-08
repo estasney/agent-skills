@@ -244,6 +244,7 @@ def custom_types() -> TypesDef:
                 StandardEntity.infrastructure,
                 "A deployed data store or application.",
                 AttributeDef(name="kind", type_name=CustomEnum.system_kind, is_optional=True),
+                AttributeDef(name="product", type_name="string", is_optional=True),
             ),
             entity(
                 CustomEntity.namespace,

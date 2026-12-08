@@ -206,7 +206,10 @@ def statement_inserts(claim: Claim) -> list[Insert]:
         case KindOfSystem():
             return [
                 insert(orm.SystemKind).values(
-                    claim=claim.id, system=key_of(statement.subject), system_kind=statement.system_kind
+                    claim=claim.id,
+                    system=key_of(statement.subject),
+                    system_kind=statement.system_kind,
+                    product=statement.product,
                 )
             ]
         case Owner():

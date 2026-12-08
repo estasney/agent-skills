@@ -411,6 +411,7 @@ class KindOfSystem(AtlasRecord):
     kind: Literal["system_kind"]
     subject: SystemRef
     system_kind: SystemKind
+    product: OptionalCopy = Field(default=None, description="The database product or platform, such as PostgreSQL.")
 
 
 class Owner(AtlasRecord):

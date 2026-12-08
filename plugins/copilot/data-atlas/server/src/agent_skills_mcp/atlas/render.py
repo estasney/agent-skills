@@ -102,7 +102,8 @@ def describe(statement: AnyStatement) -> str:
         case Usage():
             text = f"{key_of(statement.concept)} usage: {statement.text}"
         case KindOfSystem():
-            text = f"{key_of(statement.subject)} is a {statement.system_kind}"
+            product = "" if statement.product is None else f" ({statement.product!r})"
+            text = f"{key_of(statement.subject)} is a {statement.system_kind}{product}"
         case Owner():
             text = f"{key_of(statement.subject)} is owned by {statement.text!r}"
         case PrimaryKey():

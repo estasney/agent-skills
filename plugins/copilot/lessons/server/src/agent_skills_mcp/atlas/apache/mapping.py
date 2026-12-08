@@ -45,12 +45,12 @@ from agent_skills_mcp.atlas.confidence import author_of, confidence
 from agent_skills_mcp.atlas.glossary import returns_to
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
-    ClassificationRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
     FieldRef,
     GlossaryRef,
+    NamedRef,
     NamespaceRef,
     ProcessRef,
     Ref,
@@ -201,6 +201,7 @@ class Custom:
 
 type SlotValue = str | bool | Link | Custom
 type Target = Node | Link | Tag | Definition
+type SlotValues = tuple[tuple[str, SlotValue | None], ...]
 
 
 @dataclass(frozen=True)
@@ -213,7 +214,7 @@ class Slot:
 
     target: Target
     applies: RankKind
-    values: tuple[tuple[str, SlotValue | None], ...]
+    values: SlotValues
 
 
 @dataclass(frozen=True)
@@ -262,18 +263,20 @@ def short_digest(value: object) -> str:
 @dataclass(frozen=True)
 class Placement:
     """
-    What decides how a thing maps: the keys of the things in the export, the systems whose kind is relational
-    database, and by dataset key the fields in the export, in key order.
+    What decides how a thing maps: the keys of the things in the export, the systems whose selected kind is
+    relational database, the foreign keys whose selected constraint name is given, and by dataset key the fields in
+    the export, in key order.
     """
 
     present: frozenset[str]
     relational: frozenset[str]
+    named_foreign_keys: frozenset[str]
     fields: Mapping[str, tuple[FieldRef, ...]]
 
     def in_relational(self, ref: SystemRef | NamespaceRef | DatasetRef | FieldRef) -> bool:
         return key_of(SystemRef(kind="system", system=ref.system)) in self.relational
 
-    def type_of(self, ref: Ref) -> TypeName:
+    def type_of(self, ref: NamedRef) -> TypeName:
         """
         The Atlas type of a declared thing. A system of kind relational database, its first namespace level, its
         datasets and their fields take the relational types. Every other thing takes a custom or standard type.
@@ -301,16 +304,14 @@ class Placement:
                 return StandardEntity.glossary
             case CategoryRef():
                 return StandardEntity.category
-            case ClassificationRef():
-                raise ValueError(f"{key_of(ref)} is a classification type definition, not an entity")
             case _:
                 assert_never(ref)
 
-    def node(self, ref: Ref) -> Node:
+    def node(self, ref: NamedRef) -> Node:
         return Node(self.type_of(ref), key_of(ref))
 
 
-def described_attribute(ref: Ref) -> str:
+def described_attribute(ref: NamedRef) -> str:
     """The attribute that a description statement writes: a declaration owns `longDescription` and `description`."""
     match ref:
         case ConceptRef() | GlossaryRef() | CategoryRef():
@@ -319,8 +320,6 @@ def described_attribute(ref: Ref) -> str:
             return "userDescription"
         case SystemRef() | CodebaseRef() | NamespaceRef() | DatasetRef() | FieldRef() | ProcessRef():
             return "description"
-        case ClassificationRef():
-            raise ValueError("a classification takes its description in its declaration")
         case _:
             assert_never(ref)
 
@@ -420,13 +419,13 @@ def evidence_text(claim: Claim) -> str:
             assert_never(claim.evidence)
 
 
-def present_keys(declared: Mapping[str, Ref]) -> frozenset[str]:
+def present_keys(declared: Mapping[str, NamedRef]) -> frozenset[str]:
     """
     The things that the export holds: each has a declaration that is not rejected, and so has each container of
     its container chain.
     """
 
-    def chain_declared(ref: Ref) -> bool:
+    def chain_declared(ref: NamedRef) -> bool:
         container = container_of(ref)
         while container is not None:
             if key_of(container) not in declared:
@@ -443,13 +442,13 @@ def database_of(ref: DatasetRef, placement: Placement) -> NamespaceRef | None:
     return database if len(ref.path) > 1 and key_of(database) in placement.present else None
 
 
-def container_link(ref: Ref, placement: Placement) -> Link | None:
+def container_link(ref: NamedRef, placement: Placement) -> Link | None:
     """
     The relationship from the thing's container to the thing. A dataset of a relational system sits in its
     database, or in its system without one. Any other dataset sits in its deepest declared namespace.
     """
     match ref:
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | ClassificationRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef():
             return None
         case CategoryRef():
             return Link(StandardRelation.category_anchor, placement.node(ref.container), placement.node(ref))
@@ -618,14 +617,29 @@ def field_names(fields: Sequence[FieldRef]) -> Custom:
     return Custom(json.dumps([ref.field for ref in fields], ensure_ascii=False))
 
 
-def declaration_spec(ref: Ref, placement: Placement) -> NodeSpec:
+def declaration_spec(ref: NamedRef, placement: Placement) -> NodeSpec:
     """The entity of a declared thing with its name. A table also has the names of its path below its database."""
     node = placement.node(ref)
-    if isinstance(ref, DatasetRef) and node.type_name is RdbmsEntity.table:
-        below = ref.path[1:] if database_of(ref, placement) is not None else ref.path
-        name_path = "/".join(escaped_name(name) for name in below)
-        return NodeSpec(node, attributes=(("name", name_of(ref)), ("name_path", name_path)))
-    return NodeSpec(node, attributes=(("name", name_of(ref)),))
+    match ref:
+        case DatasetRef() if node.type_name is RdbmsEntity.table:
+            below = ref.path[1:] if database_of(ref, placement) is not None else ref.path
+            name_path = "/".join(escaped_name(name) for name in below)
+            return NodeSpec(node, attributes=(("name", name_of(ref)), ("name_path", name_path)))
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+        ):
+            return NodeSpec(node, attributes=(("name", name_of(ref)),))
+        case _:
+            assert_never(ref)
 
 
 def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
@@ -655,20 +669,29 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
     )
 
 
+def foreign_key_identity(statement: ForeignKey) -> str:
+    """The qualified name of a foreign key: its dataset and the field lists of both sides. One key per pair of lists."""
+    sides = [[key_of(ref) for ref in statement.fields], [key_of(ref) for ref in statement.references]]
+    return f"foreign_key:{key_of(statement.fields[0].container)}#{short_digest(sides)}"
+
+
 def foreign_key_shape(statement: ForeignKey, placement: Placement) -> Shape:
     """
-    A foreign key between two tables is a relational foreign key. Any other foreign key is a custom entity with
-    its fields in order. The fields of both sides are part of its qualified name.
+    A foreign key between two tables whose selected constraint name is given is a relational foreign key. Any other
+    foreign key is a custom entity with its fields in order.
     """
     dataset, referenced = statement.fields[0].container, statement.references[0].container
     held, target = placement.node(dataset), placement.node(referenced)
-    sides = [[key_of(ref) for ref in statement.fields], [key_of(ref) for ref in statement.references]]
-    named = f"foreign_key:{key_of(dataset)}#{short_digest(sides)}"
+    named = foreign_key_identity(statement)
     custom = (
         ("fields", field_names(statement.fields).text),
         ("referenced_fields", field_names(statement.references).text),
     )
-    if held.type_name is RdbmsEntity.table and target.type_name is RdbmsEntity.table:
+    if (
+        held.type_name is RdbmsEntity.table
+        and target.type_name is RdbmsEntity.table
+        and named in placement.named_foreign_keys
+    ):
         key = Node(RdbmsEntity.foreign_key, named)
         links = (
             Link(RdbmsRelation.table_foreign_keys, held, key),
@@ -796,11 +819,16 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
         case Usage(concept=concept, text=text):
             term = placement.node(concept)
             return Shape(slot=Slot(term, RankKind.meaning, (("usage", text),)), supports=(term,))
-        case KindOfSystem(subject=system, system_kind=system_kind):
+        case KindOfSystem(subject=system, system_kind=system_kind, product=product):
             node = placement.node(system)
             if node.type_name is RdbmsEntity.instance:
-                return Shape(supports=(node,))
-            return Shape(slot=Slot(node, RankKind.structure, (("kind", system_kind.value),)), supports=(node,))
+                values: SlotValues = (
+                    ("kind", Custom(system_kind.value)),
+                    ("rdbms_type", product),
+                )
+            else:
+                values = (("kind", system_kind.value), ("product", product))
+            return Shape(slot=Slot(node, RankKind.structure, values), supports=(node,))
         case Owner(subject=subject, text=text):
             node = placement.node(subject)
             return Shape(slot=Slot(node, RankKind.structure, (("owner", text),)), supports=(node,))
@@ -865,9 +893,15 @@ def same_value(one: SlotValue, other: SlotValue) -> bool:
     """
     match one:
         case str():
-            return isinstance(other, str) and " ".join(one.split()) == " ".join(other.split())
+            match other:
+                case str():
+                    return " ".join(one.split()) == " ".join(other.split())
+                case bool() | Custom() | Link():
+                    return False
+                case _:
+                    assert_never(other)
         case bool() | Custom() | Link():
-            return type(other) is type(one) and other == one
+            return one == other
         case _:
             assert_never(one)
 
@@ -880,7 +914,7 @@ class Resolved:
     conflicted: tuple[ClaimId, ...]
 
 
-def resolve(candidates: Sequence[tuple[Scored, Slot]]) -> Resolved:
+def resolve(candidates: Sequence[tuple[Scored, SlotValues]]) -> Resolved:
     """
     The single-value choice for one slot, with the candidates best first. The first gives the values. A later
     candidate that gives another value to a field is in conflict. A field that the values leave empty takes the
@@ -888,8 +922,8 @@ def resolve(candidates: Sequence[tuple[Scored, Slot]]) -> Resolved:
     """
     values: dict[str, SlotValue] = {}
     conflicted: list[ClaimId] = []
-    for scored, slot in candidates:
-        given = {name: value for name, value in slot.values if value is not None}
+    for scored, slot_values in candidates:
+        given = {name: value for name, value in slot_values if value is not None}
         if any(name in values and not same_value(values[name], value) for name, value in given.items()):
             conflicted.append(scored.stored.claim.id)
             continue
@@ -990,15 +1024,24 @@ class Collected:
                         raise TypeError(f"the propagate flag of a classification is a boolean, not {other!r}")
             case Definition(type_name=type_name):
                 self.definitions[type_name] = {name: str(value) for name, value in values.items()}
-            case Node() | Link():
+            case Node():
                 for name, value in values.items():
                     match value:
                         case Link():
                             self.links[value].extend(scored)
                         case str() | bool():
                             self.attributes[target][name] = value
-                        case Custom(text=text) if isinstance(target, Node):
+                        case Custom(text=text):
                             self.custom[target][name] = text
+                        case _:
+                            assert_never(value)
+            case Link():
+                for name, value in values.items():
+                    match value:
+                        case Link():
+                            self.links[value].extend(scored)
+                        case str() | bool():
+                            self.attributes[target][name] = value
                         case Custom():
                             raise TypeError(f"a relationship has no custom attribute {name}")
                         case _:
@@ -1203,7 +1246,7 @@ class Placed:
     shaped: tuple[tuple[Scored, Shape], ...]
     unplaced: tuple[Scored, ...]
     cyclic: tuple[Scored, ...]
-    declared: Mapping[str, Ref]
+    declared: Mapping[str, NamedRef]
     placement: Placement
 
 
@@ -1249,25 +1292,36 @@ def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]])
             assert_never(statement)
 
 
-def place(scored: Sequence[Scored], default_glossaries: Mapping[str, GlossaryRef]) -> Placed:
+def place(
+    scored: Sequence[Scored],
+    default_glossaries: Mapping[str, GlossaryRef],
+    kinds: Mapping[DocumentRevision, SourceKind],
+) -> Placed:
     """
     The default glossary of each project is in the export without a claim. A category declaration that closes a
-    parent cycle declares nothing. A system is relational when it has a kind claim that is not rejected and each
-    such claim says relational database.
+    parent cycle declares nothing. The single-value choice among the kind claims of a system selects its kind, and
+    the system is relational when the selected kind is relational database. The single-value choice among the
+    claims of one foreign key selects its constraint name.
     """
     parents = category_parents(scored)
     cyclic = tuple(item for item in scored if closes_cycle(item.stored.claim.statement, parents))
     cyclic_ids = {item.stored.claim.id for item in cyclic}
     kept = [item for item in scored if item.stored.claim.id not in cyclic_ids]
-    declared: dict[str, Ref] = {key_of(glossary): glossary for glossary in default_glossaries.values()}
-    system_kinds: defaultdict[str, set[SystemKind]] = defaultdict(set)
+    declared: dict[str, NamedRef] = {key_of(glossary): glossary for glossary in default_glossaries.values()}
+    classifications: set[str] = set()
+    system_kinds: defaultdict[str, list[tuple[Scored, SlotValues]]] = defaultdict(list)
+    foreign_keys: list[tuple[Scored, ForeignKey]] = []
     for item in kept:
         match item.stored.claim.statement:
+            case ClassificationDeclaration(ref=ref):
+                classifications.add(key_of(ref))
             case Declaration() as declaration:
                 declared[key_of(declaration.ref)] = declaration.ref
             case KindOfSystem(subject=system, system_kind=system_kind):
-                system_kinds[key_of(system)].add(system_kind)
-            case Owner() | PrimaryKey() | ForeignKey() | DatasetIndex() | ClassificationAssignment():
+                system_kinds[key_of(system)].append((item, (("kind", system_kind.value),)))
+            case ForeignKey() as foreign_key:
+                foreign_keys.append((item, foreign_key))
+            case Owner() | PrimaryKey() | DatasetIndex() | ClassificationAssignment():
                 pass
             case (
                 Name()
@@ -1288,14 +1342,45 @@ def place(scored: Sequence[Scored], default_glossaries: Mapping[str, GlossaryRef
                 pass
             case _:
                 assert_never(item.stored.claim.statement)
-    present = present_keys(declared)
+    entities = present_keys(declared)
+    present = entities | classifications
     fields: defaultdict[str, list[FieldRef]] = defaultdict(list)
-    for field_ref in (ref for key in sorted(present) if isinstance(ref := declared[key], FieldRef)):
-        fields[key_of(field_ref.container)].append(field_ref)
+    for ref in (declared[key] for key in sorted(entities)):
+        match ref:
+            case FieldRef() as field_ref:
+                fields[key_of(field_ref.container)].append(field_ref)
+            case (
+                SystemRef()
+                | CodebaseRef()
+                | NamespaceRef()
+                | DatasetRef()
+                | ProcessRef()
+                | ConceptRef()
+                | RuleRef()
+                | GlossaryRef()
+                | CategoryRef()
+            ):
+                pass
+            case _:
+                assert_never(ref)
+    foreign_key_names: defaultdict[str, list[tuple[Scored, SlotValues]]] = defaultdict(list)
+    for item, foreign_key in foreign_keys:
+        if all(key_of(ref) in present for ref in mentioned_by(foreign_key)):
+            foreign_key_names[foreign_key_identity(foreign_key)].append((item, (("name", foreign_key.name),)))
+
+    def selected(candidates: Sequence[tuple[Scored, SlotValues]], name: str) -> SlotValue | None:
+        ordered = sorted(candidates, key=lambda candidate: candidate[0].order(kinds, RankKind.structure))
+        return resolve(ordered).values.get(name)
+
     placement = Placement(
         present=present,
         relational=frozenset(
-            system for system, found in system_kinds.items() if found == {SystemKind.relational_database}
+            system
+            for system, candidates in system_kinds.items()
+            if system in present and selected(candidates, "kind") == SystemKind.relational_database.value
+        ),
+        named_foreign_keys=frozenset(
+            identity for identity, candidates in foreign_key_names.items() if selected(candidates, "name") is not None
         ),
         fields={dataset: tuple(held) for dataset, held in fields.items()},
     )
@@ -1320,7 +1405,7 @@ def resolve_slots(
     resolved: defaultdict[Target, list[tuple[Resolved, tuple[Scored, ...]]]] = defaultdict(list)
     for (target, _), candidates in slots.items():
         ordered = sorted(candidates, key=lambda candidate: candidate[0].order(kinds, candidate[1].applies))
-        outcome = resolve(ordered)
+        outcome = resolve([(item, slot.values) for item, slot in ordered])
         agreeing = tuple(item for item, _ in ordered if item.stored.claim.id not in outcome.conflicted)
         resolved[target].append((outcome, agreeing))
     return resolved
@@ -1440,7 +1525,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         for stored in ordered
         if (value := confidence(author_of(stored.claim), stored.verdicts, stored.state)) is not None
     ]
-    placed = place(scored, snapshot.default_glossaries)
+    placed = place(scored, snapshot.default_glossaries, kinds)
     resolved = resolve_slots(placed.shaped, kinds)
     in_conflict = {claim for outcomes in resolved.values() for outcome, _ in outcomes for claim in outcome.conflicted}
     placement = placed.placement
@@ -1455,9 +1540,8 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     for target, outcomes in resolved.items():
         for outcome, agreeing in outcomes:
             collected.add_resolved(target, outcome.values, agreeing)
-    for key in sorted(placement.present):
-        ref = placed.declared[key]
-        if isinstance(ref, ClassificationRef):
+    for key, ref in sorted(placed.declared.items()):
+        if key not in placement.present:
             continue
         node = placement.node(ref)
         container = container_link(ref, placement)

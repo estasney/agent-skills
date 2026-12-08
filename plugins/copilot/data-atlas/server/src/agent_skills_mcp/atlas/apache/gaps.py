@@ -51,7 +51,7 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
     """
     match type_name:
         case CustomEntity.system:
-            return ("kind", "owner")
+            return ("kind", "product", "owner")
         case CustomEntity.codebase | RdbmsEntity.instance:
             return ("owner",)
         case CustomEntity.namespace:

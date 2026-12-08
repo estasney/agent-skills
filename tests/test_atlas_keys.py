@@ -20,7 +20,18 @@ from agent_skills_mcp.atlas.apache.mapping import AtlasExport, NotExportedReason
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, FailureKind, validate
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
-from agent_skills_mcp.atlas.claims import Agent, Claim, Method, Passage, Reading, Reason, Rejected, Script, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Method,
+    Passage,
+    Reading,
+    Reason,
+    Rejected,
+    Script,
+    State,
+    Upheld,
+)
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import add_records
 from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project, fill
@@ -52,8 +63,9 @@ def namespace(name: str, *path: str) -> Payload:
     return {"kind": "namespace", "system": name, "path": list(path)}
 
 
-def kind_of(name: str, system_kind: str) -> Payload:
-    return {"kind": "system_kind", "subject": system(name), "system_kind": system_kind}
+def kind_of(name: str, system_kind: str, product: str | None = None) -> Payload:
+    stated: Payload = {"kind": "system_kind", "subject": system(name), "system_kind": system_kind}
+    return stated if product is None else {**stated, "product": product}
 
 
 def pii() -> Payload:
@@ -274,7 +286,13 @@ def test_controlled_statements_hold_the_classification_declaration() -> None:
 def keyed_rows() -> list[Payload]:
     """A relational catalog with an owner, a primary key, a named foreign key and a unique index."""
     return [
-        {"kind": "system", "system": "shop", "system_kind": "relational_database", "owner": "platform team"},
+        {
+            "kind": "system",
+            "system": "shop",
+            "system_kind": "relational_database",
+            "product": "PostgreSQL",
+            "owner": "platform team",
+        },
         {"kind": "dataset", "system": "shop", "path": ["crm", "store"], "owner": "store team"},
         {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "region"},
         {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "store_no"},
@@ -304,16 +322,17 @@ def keyed_rows() -> list[Payload]:
 
 def test_a_catalog_states_the_system_kind_owners_keys_and_indexes() -> None:
     """
-    Arrange: a catalog with a system row, an owned table, a primary key, a named foreign key and an index.
+    Arrange: a catalog with a system row with a product, an owned table, a primary key, a named foreign key and an
+    index.
     Act: import it.
-    Assert: each row gives its statement, with the fields in the order of the row.
+    Assert: each row gives its statement, with the fields in the order of the row, and the kind carries the product.
     """
     orders, store = ("shop", "sales", "orders"), ("shop", "crm", "store")
 
     statements = [claim.statement for claim in imported(run(rows_file(*keyed_rows()), catalog_day())).claims]
 
     expected = [
-        parse(kind_of("shop", "relational_database")),
+        parse(kind_of("shop", "relational_database", "PostgreSQL")),
         parse({"kind": "owner", "subject": system("shop"), "text": "platform team"}),
         parse({"kind": "owner", "subject": dataset(*store), "text": "store team"}),
         parse({"kind": "primary_key", "fields": [field(*store, "store_no"), field(*store, "region")]}),
@@ -373,6 +392,11 @@ def test_a_catalog_states_the_system_kind_owners_keys_and_indexes() -> None:
             {"kind": "system", "system": "shop"},
             "line 4: system: Value error, a system row needs system_kind or owner",
             id="a system row without a kind or an owner",
+        ),
+        pytest.param(
+            {"kind": "system", "system": "shop", "product": "PostgreSQL", "owner": "platform team"},
+            "line 4: system: Value error, a system row with product needs system_kind",
+            id="a system row with a product and no kind",
         ),
     ],
 )
@@ -770,20 +794,39 @@ def test_a_non_relational_system_keeps_the_custom_types_with_its_keys_in_order()
     ] == [("field:crm/public/customer/id", [1])]
 
 
-def test_two_kinds_of_one_system_conflict_and_the_system_keeps_the_custom_types() -> None:
+def test_the_selected_relational_kind_gives_the_relational_types_and_the_other_kind_is_in_conflict() -> None:
     """
-    Arrange: the relational shop, and a second claim that says crm is a file store.
+    Arrange: the relational shop, and a later claim that says crm is a file store.
     Act: export.
-    Assert: crm is a custom system whose kind follows the single-value choice, and the other kind claim is in
-    conflict. Its datasets and fields keep the custom types, and its primary key is a custom entity.
+    Assert: the earlier claim is selected, so crm is an instance with its kind as a custom attribute and its
+    datasets are tables. The later kind claim is in conflict.
     """
     other = from_script(kind_of("crm", "file_store"), minutes=1)
 
     export = exported(*(held(claim) for claim in [*relational_shop(), other]))
 
-    assert entity(export, "system:crm").type_name == CustomEntity.system
-    assert entity(export, "system:crm").attributes["kind"] == "relational_database"
+    assert only(export, RdbmsEntity.instance) == ["system:crm"]
+    assert entity(export, "system:crm").custom_attributes["kind"] == "relational_database"
     assert reasons(export)[other.id] == NotExportedReason.conflict
+    assert entity(export, "dataset:crm/public/customer").type_name == RdbmsEntity.table
+
+
+def test_a_stale_relational_kind_loses_to_another_kind_and_the_system_keeps_the_custom_types() -> None:
+    """
+    Arrange: the relational shop with its kind claim stale, and a later claim that says crm is a file store.
+    Act: export.
+    Assert: the stale claim competes with confidence 0, so the file store is selected and the stale claim is in
+    conflict. crm, its datasets and its namespaces keep the custom types, and its primary key is a custom entity.
+    """
+    stale_kind = from_script(kind_of("crm", "relational_database"))
+    other = from_script(kind_of("crm", "file_store"), minutes=1)
+    rest = [claim for claim in relational_shop() if claim.id != stale_kind.id]
+
+    export = exported(*(held(claim) for claim in [*rest, other]), held(stale_kind, State.stale))
+
+    assert entity(export, "system:crm").type_name == CustomEntity.system
+    assert entity(export, "system:crm").attributes["kind"] == "file_store"
+    assert reasons(export)[stale_kind.id] == NotExportedReason.conflict
     assert entity(export, "dataset:crm/public/customer").type_name == CustomEntity.dataset
     assert entity(export, "namespace:crm/public").type_name == CustomEntity.namespace
     assert only(export, RdbmsEntity.instance) == []
@@ -908,25 +951,85 @@ def test_the_export_of_each_new_kind_lacks_only_the_relational_product() -> None
     ]
 
 
-def test_an_unnamed_relational_foreign_key_lacks_its_name() -> None:
+def test_the_export_with_the_relational_product_passes_validation() -> None:
     """
-    Arrange: the relational shop with a second foreign key between its tables that has no constraint name.
+    Arrange: the relational shop, whose kind claim also gives the product PostgreSQL.
     Act: export and validate.
-    Assert: the foreign key has no name, and validation reports the name as missing.
+    Assert: the instance has the product as `rdbms_type`, and validation finds no failure.
     """
-    unnamed = from_script(
-        {
-            "kind": "foreign_key",
-            "fields": [field("crm", "public", "customer", "email")],
-            "references": [field("crm", "public", "customer_copy", "id")],
-        }
-    )
-    export = exported(*(held(claim) for claim in [*relational_shop(), unnamed]))
+    plain = from_script(kind_of("crm", "relational_database"))
+    with_product = from_script(kind_of("crm", "relational_database", "PostgreSQL"))
+    claims = [with_product if claim.id == plain.id else claim for claim in relational_shop()]
+    export = exported(*(held(claim) for claim in claims))
 
     failures = validate(export.entities, export.relationships, registry_of(export), CustomAttributeLimits())
 
-    missing = [(failure.attribute, failure.kind) for failure in failures if failure.element.startswith("foreign_key:")]
-    assert missing == [("name", FailureKind.missing_required)]
+    assert entity(export, "system:crm").attributes["rdbms_type"] == "PostgreSQL"
+    assert failures == ()
+
+
+def foreign_key_of_email(name: str | None, minutes: int = 0) -> Claim:
+    """A foreign key between two tables of the relational shop, with the constraint name given or not."""
+    stated: Payload = {
+        "kind": "foreign_key",
+        "fields": [field("crm", "public", "customer", "email")],
+        "references": [field("crm", "public", "customer_copy", "id")],
+    }
+    return from_script(stated if name is None else {**stated, "name": name}, minutes=minutes)
+
+
+def email_foreign_keys(export: AtlasExport) -> list[tuple[str, object]]:
+    """The type and name of each exported foreign key from the email column."""
+    return [
+        (item.type_name, item.attributes.get("name", item.attributes.get("constraint_name")))
+        for item in export.entities
+        if str(item.attributes["qualifiedName"]).startswith("foreign_key:dataset:crm/public/customer#")
+    ]
+
+
+def test_an_unnamed_foreign_key_between_two_tables_is_a_custom_foreign_key() -> None:
+    """
+    Arrange: the relational shop with a foreign key between two of its tables that has no constraint name.
+    Act: export and validate.
+    Assert: the key is a custom foreign key without a name, and validation finds no failure on it.
+    """
+    export = exported(*(held(claim) for claim in [*relational_shop(), foreign_key_of_email(None)]))
+
+    failures = validate(export.entities, export.relationships, registry_of(export), CustomAttributeLimits())
+
+    assert email_foreign_keys(export) == [(CustomEntity.foreign_key, None)]
+    assert not [failure for failure in failures if failure.element.startswith("foreign_key:")]
+
+
+def test_a_named_and_an_unnamed_claim_of_one_foreign_key_give_one_named_relational_key() -> None:
+    """
+    Arrange: the relational shop with two claims of one foreign key between two tables, the earlier without a
+    constraint name and the later with one.
+    Act: export.
+    Assert: the claims agree, and the export holds one relational foreign key with the name.
+    """
+    unnamed, named = foreign_key_of_email(None), foreign_key_of_email("fk_email", minutes=1)
+
+    export = exported(*(held(claim) for claim in [*relational_shop(), unnamed, named]))
+
+    assert email_foreign_keys(export) == [(RdbmsEntity.foreign_key, "fk_email")]
+    assert unnamed.id not in reasons(export)
+    assert named.id not in reasons(export)
+
+
+def test_two_names_of_one_foreign_key_give_one_key_with_the_selected_name() -> None:
+    """
+    Arrange: the relational shop with two claims of one foreign key between two tables that give different names.
+    Act: export.
+    Assert: the export holds one relational foreign key with the name of the earlier claim, and the later claim
+    is in conflict.
+    """
+    first, second = foreign_key_of_email("fk_email", minutes=1), foreign_key_of_email("fk_mail", minutes=2)
+
+    export = exported(*(held(claim) for claim in [*relational_shop(), first, second]))
+
+    assert email_foreign_keys(export) == [(RdbmsEntity.foreign_key, "fk_email")]
+    assert reasons(export)[second.id] == NotExportedReason.conflict
 
 
 def test_two_exports_of_one_relational_store_are_equal_byte_for_byte() -> None:
@@ -959,6 +1062,7 @@ def test_the_gap_report_names_kinds_owners_and_tables_without_a_primary_key() ->
 
     lacking = {(item.type_name, item.attribute): (item.lacking, item.total) for item in report.lacking}
     assert lacking[CustomEntity.system, "owner"] == (1, 1)
+    assert lacking[CustomEntity.system, "product"] == (1, 1)
     assert (CustomEntity.system, "kind") not in lacking
     assert (RdbmsEntity.instance, "owner") not in lacking
     assert lacking[RdbmsEntity.table, "owner"] == (3, 4)

@@ -378,6 +378,7 @@ class SystemKind(Readable):
     system_kind: Mapped[str] = mapped_column(
         Text, comment="relational_database, file_store, message_stream, interface or application."
     )
+    product: Mapped[str | None] = mapped_column(Text, comment="The database product or platform, as the source says.")
 
 
 class Owner(Readable):

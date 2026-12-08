@@ -229,8 +229,8 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 names.append(text)
             case Owner(subject=subject, text=text) if key_of(subject) == key:
                 details.append(text)
-            case KindOfSystem(subject=subject, system_kind=system_kind) if key_of(subject) == key:
-                details.append(system_kind.replace("_", " "))
+            case KindOfSystem(subject=subject, system_kind=system_kind, product=product) if key_of(subject) == key:
+                details.extend((system_kind.replace("_", " "), *(() if product is None else (product,))))
             case Usage(concept=concept, text=text) if key_of(concept) == key:
                 details.append(text)
             case Formula(concept=concept, expression=expression) if key_of(concept) == key:

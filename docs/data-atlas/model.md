@@ -133,6 +133,8 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 14. A classification assignment puts a declared classification on a concept or an asset: a system, a namespace, a dataset or a field. `propagate` says whether Atlas passes the classification to the entities that the lineage of the entity reaches. It is false unless the statement says true.
 15. `propagate` is a single-valued field of the pair of classification and target, with the rank for meaning.
 16. An agent can state a classification assignment as a finding with a passage. A person states one with a report.
+17. A system kind statement can give the product: the database product or platform as the source gives it, such as PostgreSQL. The product is text copied from the source, so the comparison key leaves it out (section 11.1).
+18. The product is single-valued together with the kind. A kind statement without a product leaves the product to the next claim in agreement (section 15.4).
 
 ### 4.4 Foreign keys and joins
 1. A foreign key is a constraint that a source states. A relationship statement, a join, says that records of two datasets match on paired fields.
@@ -349,7 +351,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 ### 11.2 Catalog import
 1. The rows file is JSON Lines. Each row has `kind` and `system`. Each row but a system row has `path`. Kinds: `system`, `dataset`, `field`, `primary_key`, `foreign_key`, `index` and `routine`.
-2. A system row gives a system kind, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
+2. A system row gives a system kind with its optional product, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
 3. Each claim cites its row as a passage. The quote copies only the members of the row that show the statement.
 4. The source text of a view or a routine is written to a definition file. Each definition file gets extract tasks.
 5. The producer is the script `catalog-import`.
@@ -363,7 +365,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 | `kind` | Thing | Required | Optional |
 |---|---|---|---|
-| `system` | The system of the file. At most one row. | `system`, and `system_kind` or `owner` | `system_kind` (`relational_database` for a relational catalog), `owner` |
+| `system` | The system of the file. At most one row. | `system`, and `system_kind` or `owner` | `system_kind` (`relational_database` for a relational catalog), `product` (the database product, only with `system_kind`), `owner` |
 | `dataset` | A table or a view. | `system`, `path` | `description` (the comment), `definition` (the SQL of a view), `owner` |
 | `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `description` (the comment) |
 | `primary_key` | The primary key of a table. At most one row per table. | `system`, `path`, `fields` in key order | |
@@ -539,7 +541,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Namespace declaration | `dataatlas_namespace`, with `level`. The first namespace of a relational system is `rdbms_db`. |
 | Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. A dataset of a relational system is `rdbms_table`. |
 | Field declaration | `dataatlas_field`, with `data_type`. A field of a relational system is `rdbms_column`. |
-| System kind | `kind` of a `dataatlas_system`. A relational system takes the relational types instead (section 15.1.2). |
+| System kind | `kind` and `product` of a `dataatlas_system`. A relational system takes the relational types instead, with the product as `rdbms_type` (section 15.1.2). |
 | Owner | `owner`, an attribute of `Asset`, on the system, dataset or codebase. |
 | Primary key | On a table, `isPrimaryKey` of its columns and the custom attribute `primary_key` of the table. Elsewhere, `dataatlas_primary_key`. |
 | Foreign key | `rdbms_foreign_key` between two tables, else `dataatlas_foreign_key`. |
@@ -613,24 +615,25 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
 
 #### 15.1.2 Relational systems
-1. A system is relational when it has a kind claim that is not rejected, and each of its kind claims that is not rejected says `relational_database`. A stale claim counts.
+1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim competes with confidence 0. A system is relational when the selected kind is `relational_database`.
 2. A relational system is `rdbms_instance`. Its first namespace level is `rdbms_db`, linked to it by `rdbms_instance_databases`. Each dataset is `rdbms_table`. Each field is `rdbms_column`, linked to its table by `rdbms_table_columns`.
 3. A table whose first namespace is in the export is in that database, by `rdbms_db_tables`.
 4. A table without a namespace in the export is a table without a database. `dataatlas_instance_tables` links the instance to it. The relational model has no relationship for this.
 5. A namespace below the database keeps the type `dataatlas_namespace`. `dataatlas_database_namespaces` links the database to a namespace of the second level. `dataatlas_namespace_namespaces` links deeper namespaces, as in any system. A table is in its database, never in a deeper namespace.
 6. `name_path` of a table is the names of its path after its database, each escaped as in a key, joined by `/`. The table's own name is the last name. A table without a database has every name of its path.
 7. `rdbms_db` has no attribute for the level of a namespace. The level is its custom attribute `level`.
-8. A system whose kind claims disagree keeps the custom types. The single-value choice gives `kind` of `dataatlas_system`, and each kind claim with another value is in conflict (section 15.4). A system without a kind claim, and a system of another kind, keep the custom types too.
-9. A kind claim of a relational system adds no attribute. Its evidence supports the instance.
+8. Each kind claim with another kind than the selected one is in conflict (section 15.4). A system without a kind claim, and a system whose selected kind is not `relational_database`, keep the custom types. Such a system has its kind in `kind` and its product in `product` of `dataatlas_system`.
+9. The product of a relational system is `rdbms_type` of the instance. The kind of a relational system is the custom attribute `kind` of the instance, because `rdbms_instance` has no attribute for it.
 10. A primary key of a table sets `isPrimaryKey` true on its columns and false on each other column of the table in the export. A column of a table without a primary key has no `isPrimaryKey`.
 11. The table keeps the names of its primary key fields, in order, in the custom attribute `primary_key`, a JSON array. This is the single-valued field that two primary keys of one table compare.
-12. A foreign key between two tables is `rdbms_foreign_key`. `rdbms_table_foreign_key`, `rdbms_foreign_key_key_columns`, `rdbms_foreign_key_table_references` and `rdbms_foreign_key_column_references` link it. Its constraint name is `name`.
-13. A foreign key with one end outside a relational system is `dataatlas_foreign_key`. Its constraint name is `constraint_name`.
-14. An index of a table is `rdbms_index` with `isUnique`. `rdbms_table_indexes` and `rdbms_index_columns` link it. An index of any other dataset is `dataatlas_index` with `is_unique`.
-15. The relationships of the relational model hold no order. A relational foreign key keeps the names of its fields in order in the custom attributes `fields` and `referenced_fields`. A relational index keeps them in `fields`. Each is a JSON array.
-16. A custom primary key, foreign key or index links each field once, with `positions`, the place of the field in its list, from 1.
-17. A custom primary key has the qualified name `primary_key:<dataset key>`. A foreign key has `foreign_key:<dataset key>#<digest of both field lists>`. An index has `index:<dataset key>#<index name>`.
-18. `rdbms_type` of an instance is required. No statement gives it, so the validation reports it as missing (section 15.7). An unnamed foreign key between two tables lacks the required `name` in the same way. The export guesses neither.
+12. The export holds one foreign key for each pair of field lists. The single-value choice among the claims of that pair selects its constraint name. A claim without a name agrees with a claim with a name.
+13. A foreign key between two tables with a selected constraint name is `rdbms_foreign_key`. `rdbms_table_foreign_key`, `rdbms_foreign_key_key_columns`, `rdbms_foreign_key_table_references` and `rdbms_foreign_key_column_references` link it. Its constraint name is `name`, which the relational model requires.
+14. A foreign key between two tables without a selected constraint name is `dataatlas_foreign_key`. So is a foreign key with one end outside a relational system. Its constraint name is `constraint_name`. The foreign key never leaves the export for want of a name.
+15. An index of a table is `rdbms_index` with `isUnique`. `rdbms_table_indexes` and `rdbms_index_columns` link it. An index of any other dataset is `dataatlas_index` with `is_unique`.
+16. The relationships of the relational model hold no order. A relational foreign key keeps the names of its fields in order in the custom attributes `fields` and `referenced_fields`. A relational index keeps them in `fields`. Each is a JSON array.
+17. A custom primary key, foreign key or index links each field once, with `positions`, the place of the field in its list, from 1.
+18. A custom primary key has the qualified name `primary_key:<dataset key>`. A foreign key has `foreign_key:<dataset key>#<digest of both field lists>`. An index has `index:<dataset key>#<index name>`.
+19. `rdbms_type` of an instance is required. A relational system without a product keeps the relational types, and the validation reports `rdbms_type` as missing (section 15.7). The export does not guess a product.
 
 #### 15.1.3 Classifications
 1. Each classification declaration in the export is a classification type definition in the type definition file.
@@ -705,7 +708,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `description`, `shortDescription`, `userDescription` | Description | meaning |
 | `description`, `expression` of a term assignment | Meaning | meaning |
 | `status` of a rule scope | Rule scope | meaning |
-| `kind` of a system | System kind | structure |
+| `kind` and `product` of a system | System kind | structure |
 | `owner` of a system, dataset or codebase | Owner | structure |
 | `primary_key` of a table, the fields of a custom primary key | Primary key | structure |
 | `name` or `constraint_name` of a foreign key | Foreign key | structure |
@@ -758,7 +761,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 
 | Type | Fields |
 |---|---|
-| System | `kind`, `owner` |
+| System | `kind`, `product`, `owner` |
 | Codebase, instance | `owner` |
 | Namespace | `level` |
 | Database | none |
@@ -774,7 +777,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 ### 15.8 Concerns of the export
 1. The export does not write source parts that a build did not read. The atlas does not record them yet.
 2. The export was not imported into a running Atlas server. Its shapes follow the Java sources of the release.
-3. No statement gives the product of a relational system, such as PostgreSQL. The export of a relational system therefore always lacks `rdbms_type`.
+3. A source often does not give the product of a relational system. The catalog import takes it only from the system row. The export of a relational system without a product lacks `rdbms_type`.
 4. The qualified name of a term is its key in the atlas. The Atlas glossary service gives a term the form `name@glossary` when it creates one, so an import can rename the term. This is not tested.
 
 ## 16. How each question is answered

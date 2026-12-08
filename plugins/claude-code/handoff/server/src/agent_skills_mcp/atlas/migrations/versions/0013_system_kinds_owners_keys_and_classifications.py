@@ -46,6 +46,7 @@ def upgrade() -> None:
             nullable=False,
             comment="relational_database, file_store, message_stream, interface or application.",
         ),
+        sa.Column("product", sa.Text(), nullable=True, comment="The database product or platform, as the source says."),
     )
     statement_table(
         "owner",
