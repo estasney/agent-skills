@@ -633,7 +633,7 @@ def atlas_track_documents(
         Field(
             pattern=f"^{BARE_NAME_PATTERN}$",
             description="The kind of the source. Leave out for written text. Another kind, such as wiki, is kept "
-            "as given and ranks after every known kind.",
+            "as given. It has no rank, so it ranks last, equal with every other kind without a rank.",
         ),
     ] = "document",
     owner: Owner = None,

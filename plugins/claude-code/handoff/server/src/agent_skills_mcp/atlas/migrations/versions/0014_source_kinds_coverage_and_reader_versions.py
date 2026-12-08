@@ -48,9 +48,12 @@ def upgrade() -> None:
     system of the kind catalog. The coverage table starts empty: the next build of each source fills it.
     """
     connection = op.get_bind()
-    # Claims, readings and kept rows refer to the document and reading tables, and the migration runs with foreign
-    # keys on, so those tables are not built again. SQLite adds a column that is not null only with a default: the
-    # empty default is never stored, as each row gets its value here and the code always writes the column.
+    # SQLite adds a column that is not null only with a default, so each column first gets the empty default and
+    # each row its value. Claims, readings, tasks and kept rows refer to the two tables, and the migration runs with
+    # foreign keys on. Each table is then built again without the default: its rows wait in a copy, the table is
+    # dropped and created again, and the rows return. Deferred foreign keys let the rows that refer to it wait for
+    # their parents within the transaction.
+    connection.execute(sa.text("pragma defer_foreign_keys = on"))
     op.add_column("document", sa.Column("kind", sa.Text(), nullable=False, server_default=""))
     documents = connection.execute(sa.text("select document, revision, reader, about from document")).all()
     for document, revision_of_document, reader, about in documents:
@@ -72,6 +75,53 @@ def upgrade() -> None:
             ),
             {"readers": readers_by_earlier_rule(reader), "reader": reader},
         )
+    # A reading whose revision has no document row cannot name the reader of that revision. The store gives it
+    # the extractor, the reader of every document that a script does not read whole.
+    connection.execute(
+        sa.text("update reading set readers = :readers where readers = ''"),
+        {"readers": readers_by_earlier_rule("agent")},
+    )
+    columns = "document, revision, text, about, reader, kind"
+    connection.execute(sa.text(f"create table document_copy as select {columns} from document"))
+    op.drop_table("document")
+    op.create_table(
+        "document",
+        sa.Column("document", sa.Text(), nullable=False),
+        sa.Column("revision", sa.Text(), nullable=False),
+        sa.Column("text", sa.Text(), nullable=False),
+        sa.Column("about", sa.Text(), nullable=False),
+        sa.Column("reader", sa.Text(), nullable=False),
+        sa.Column("kind", sa.Text(), nullable=False),
+        sa.PrimaryKeyConstraint("document", "revision", name=op.f("pk_document")),
+        sqlite_strict=True,
+    )
+    connection.execute(sa.text(f"insert into document ({columns}) select {columns} from document_copy"))
+    op.drop_table("document_copy")
+    columns = "id, document, revision, recorded, project, producer_name, readers"
+    connection.execute(sa.text(f"create table reading_copy as select {columns} from reading"))
+    op.drop_index("reading_document", table_name="reading")
+    op.drop_table("reading")
+    op.create_table(
+        "reading",
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("document", sa.Text(), nullable=False),
+        sa.Column("revision", sa.Text(), nullable=False),
+        sa.Column("recorded", sa.Text(), nullable=False),
+        sa.Column("project", sa.Text(), nullable=False),
+        sa.Column("producer_name", sa.Text(), nullable=False),
+        sa.Column("readers", sa.Text(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["document", "revision"],
+            ["document.document", "document.revision"],
+            name=op.f("fk_reading_document_document"),
+        ),
+        sa.ForeignKeyConstraint(["project"], ["project.id"], name=op.f("fk_reading_project_project")),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_reading")),
+        sqlite_strict=True,
+    )
+    op.create_index("reading_document", "reading", ["document", "recorded"], unique=False)
+    connection.execute(sa.text(f"insert into reading ({columns}) select {columns} from reading_copy"))
+    op.drop_table("reading_copy")
     with op.batch_alter_table("tracked", schema=None) as batch_op:
         batch_op.add_column(sa.Column("kind", sa.Text(), nullable=True))
         batch_op.add_column(
