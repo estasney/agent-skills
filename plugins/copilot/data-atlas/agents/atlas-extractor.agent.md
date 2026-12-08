@@ -49,6 +49,7 @@ A batch named after a concept key, such as `concept:churn`, extracts a unit agai
 2. Cite only lines that the unit shows. Copy the quote from those lines without changes.
 3. Mention only declared things, or datasets, fields, processes and rules that you declare in the same submission. You cannot declare systems, codebases or concepts. Spell a new name as the source spells it.
 4. State only what the cited lines show. If the unit does not show a source, a process or a meaning, leave it out or state a gap. If it does not show the system, see Which system.
+5. A transformation, a cause, a system kind and a concept relation take a known name when one fits. When none fits, write your own name in lowercase words joined by `_`. Never choose a known name that says something else.
 
 ## Final message
 
