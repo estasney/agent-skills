@@ -21,13 +21,14 @@ from agent_skills_mcp.atlas.coverage import (
     SourceCoverage,
     status_of,
 )
-from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, PersonRef, SystemRef, key_of
 from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     AtlasService,
     CatalogImported,
     ConnectionMap,
     FileText,
+    GivenSpeaker,
     ItemOutcome,
     MissingDocuments,
     MissingRowsFile,
@@ -45,6 +46,7 @@ from agent_skills_mcp.atlas.service import (
     Untracked,
     WholeText,
 )
+from agent_skills_mcp.atlas.statements import AuthorityLevel
 from agent_skills_mcp.atlas.tracking import FileCount, MappedConnection, TrackedItem, join_names
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile
@@ -110,7 +112,9 @@ def describe_outcome(key: str, outcome: ItemOutcome) -> str:
             return f"{key}: nothing at {path}; track it again with its path, or untrack it"
         case ReadAtRegistration(parser_due=parser_due):
             if parser_due:
-                return f"{key}: the transcript parser has a newer version; register it again with its roles to read it"
+                return (
+                    f"{key}: the transcript parser has a newer version; register it again with its speakers to read it"
+                )
             return f"{key}: read when it was registered; register it again to read a changed file"
         case NoPatterns():
             return describe_no_patterns(key)
@@ -662,24 +666,36 @@ def atlas_track_documents(
             assert_never(unreachable)
 
 
+class SpeakerGiven(BaseModel):
+    """What the user says of one speaker label. Each part is optional."""
+
+    person: PersonRef | None = Field(
+        default=None,
+        description="The person the label names, such as person:ann-lee. Give one key to two labels, or to the "
+        "labels of two transcripts, that name one person. Leave out to make the key from the label.",
+    )
+    role: Annotated[str, Field(min_length=1)] | None = Field(
+        default=None, description="The person's role, such as a job title, as the user gives it."
+    )
+    authority: AuthorityLevel | None = Field(
+        default=None,
+        description="How far the person's words decide a question, as the user says: authoritative or informed. "
+        "Only the user's words: never infer it.",
+    )
+
+
 @plain_tool
 def atlas_track_transcript(
     project: ProjectId,
     path: Annotated[AbsolutePath, Field(description="Absolute path of the transcript, a UTF-8 text file.")],
     name: Annotated[
-        str,
+        str | None, Field(description="The transcript name. Leave out to use the file name without its suffix.")
+    ] = None,
+    speakers: Annotated[
+        dict[Annotated[str, Field(min_length=1)], SpeakerGiven] | None,
         Field(
-            pattern=f"^{BARE_NAME_PATTERN}$",
-            description="The source name, which the user chooses, such as weekly-sync. A file name can hold a "
-            "person's name, so the store names the transcript by this name and keeps no path.",
-        ),
-    ],
-    roles: Annotated[
-        dict[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]] | None,
-        Field(
-            description="The role of each speaker, by the label that starts the speaker's lines, as the user gives "
-            "them, such as a job title. A label without a role becomes Speaker 1, Speaker 2, in order of first "
-            "occurrence. The store keeps the roles only, never the labels."
+            description="By speaker label as it starts the lines: the person it names, the role and the authority "
+            "that the user gives. A label left out gets a person made from the label, without role or authority."
         ),
     ] = None,
     settings: ServerSettings = GetServerSettingsDep,
@@ -687,10 +703,11 @@ def atlas_track_transcript(
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    Track a transcript and store it now, with each speaker label at the start of a line replaced with a role. A
-    label is a name of at most six words before a colon, after an optional time; it may be in square brackets,
-    have a note in parentheses after it, or be bold with its colon. Its lines wait to be extracted like any
-    document. Again for a tracked transcript: reads the file again with the roles given now.
+    Track a transcript and store it now with its speaker labels and its turns. A label is a name of at most six
+    words before a colon, after an optional time; it may be in square brackets, have a note in parentheses after
+    it, or be bold with its colon. A labelled line starts a turn of its person, and the lines after it without a
+    label belong to that turn. Its lines wait to be extracted like any document. Again for a tracked transcript:
+    reads the file again.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -699,18 +716,22 @@ def atlas_track_transcript(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    result = service.track_transcript(path, name, roles or {}, datetime.now(UTC))
+    given = {
+        label: GivenSpeaker(speaker.person, speaker.role, speaker.authority)
+        for label, speaker in (speakers or {}).items()
+    }
+    result = service.track_transcript(path, name, given, datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case TranscriptRegistered(
-            key=key, document=document, revision=revision, replaced=replaced, speakers=speakers, numbered=numbered
-        ):
-            return ToolResult(
-                content=f"Tracked {key} and stored {document}@{revision}: {replaced} lines with a replaced label, "
-                f"{speakers} speakers, {numbered} of them numbered. Call atlas_map, then atlas_plan, to extract it."
-            )
+        case TranscriptRegistered(key=key, document=document, revision=revision, speakers=found):
+            lines = [
+                f"Tracked {key} and stored {document}@{revision} with {len(found)} speakers. Call atlas_map, then "
+                "atlas_plan, to extract it.",
+                *(f"  {speaker.label}: {speaker.person}, {speaker.turns} turns" for speaker in found),
+            ]
+            return ToolResult(content="\n".join(lines))
         case _ as unreachable:
             assert_never(unreachable)
 

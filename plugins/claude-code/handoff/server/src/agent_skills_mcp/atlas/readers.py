@@ -56,8 +56,8 @@ class ReaderVersions(Model):
     def renewed(self, kind: str, reader: Reader, recorded: Sequence[ReaderVersion]) -> tuple[ReaderVersion, ...]:
         """
         The readers of a stored text read again: the current readers of its kind, each at its current version. The
-        transcript parser keeps its recorded version: the stored text no longer holds the speaker labels, and the
-        store never holds the roles that the user gave for them. It is left out when no reading recorded it.
+        transcript parser keeps its recorded version: the store never holds the persons that the user gave for the
+        labels at registration. It is left out when no reading recorded it.
         """
         parsed = {found.reader: found for found in recorded}
 

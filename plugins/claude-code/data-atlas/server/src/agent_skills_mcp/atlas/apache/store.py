@@ -20,7 +20,7 @@ from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failur
 from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
 from agent_skills_mcp.atlas.coverage import PartFailed, PartRead, PartSkipped, SourceCoverage, read_coverage, status_of
 from agent_skills_mcp.atlas.refs import GlossaryRef, parse_key
-from agent_skills_mcp.atlas.sources import StoredDocument
+from agent_skills_mcp.atlas.sources import StoredDocument, StoredTurn
 
 
 def parse_glossary_key(key: str) -> GlossaryRef:
@@ -77,6 +77,14 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
             )
         },
         latest=None if latest is None else datetime.fromisoformat(latest),
+        turns=tuple(
+            StoredTurn(document, revision, first_line, last_line, person)
+            for document, revision, first_line, last_line, person in connection.execute(
+                select(
+                    orm.Turn.document, orm.Turn.revision, orm.Turn.first_line, orm.Turn.last_line, orm.Turn.person
+                ).order_by(orm.Turn.document, orm.Turn.revision, orm.Turn.first_line)
+            )
+        ),
     )
 
 

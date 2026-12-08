@@ -41,6 +41,20 @@ def readers_by_earlier_rule(reader: str) -> str:
             raise ValueError(f"a document has the reader {reader}, which is neither agent nor script")
 
 
+def statement_table(name: str, comment: str, *columns: sa.Column[str]) -> None:
+    """A table of one statement kind: an id, the claim, and the columns of the statement."""
+    op.create_table(
+        name,
+        sa.Column("id", sa.Integer(), nullable=False),
+        sa.Column("claim", sa.Text(), nullable=False, comment="The claim that states the row."),
+        *columns,
+        sa.ForeignKeyConstraint(["claim"], ["claim.id"], name=op.f(f"fk_{name}_claim_claim")),
+        sa.PrimaryKeyConstraint("id", name=op.f(f"pk_{name}")),
+        comment=comment,
+        sqlite_strict=True,
+    )
+
+
 def upgrade() -> None:
     """
     Each document revision gets the kind that the export derived from it before, so no export changes. Each
@@ -168,4 +182,36 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("project", "source", "part", name=op.f("pk_coverage")),
         comment="Each part of a tracked source at its latest read: read, skipped with a reason, or failed with a "
         "reason.",
+    )
+    statement_table(
+        "person",
+        "The name of a declared person, as the source or the user gives it.",
+        sa.Column("person", sa.Text(), nullable=False, comment="person:<name>."),
+        sa.Column("name", sa.Text(), nullable=False),
+    )
+    statement_table(
+        "person_role",
+        "The role of a person, as the user or the source gives it.",
+        sa.Column("person", sa.Text(), nullable=False),
+        sa.Column("role", sa.Text(), nullable=False),
+    )
+    statement_table(
+        "authority",
+        "The authority of a person that the user stated. Without a row: unknown.",
+        sa.Column("person", sa.Text(), nullable=False),
+        sa.Column("authority", sa.Text(), nullable=False, comment="authoritative, informed or unknown."),
+    )
+    op.create_table(
+        "turn",
+        sa.Column("document", sa.Text(), nullable=False),
+        sa.Column("revision", sa.Text(), nullable=False),
+        sa.Column("first_line", sa.Integer(), nullable=False),
+        sa.Column("last_line", sa.Integer(), nullable=False),
+        sa.Column("person", sa.Text(), nullable=False, comment="person:<name>: who speaks in the turn."),
+        sa.ForeignKeyConstraint(
+            ["document", "revision"], ["document.document", "document.revision"], name=op.f("fk_turn_document_document")
+        ),
+        sa.PrimaryKeyConstraint("document", "revision", "first_line", name=op.f("pk_turn")),
+        comment="A turn of a transcript revision: the lines from a labelled line to the line before the next.",
+        sqlite_strict=True,
     )

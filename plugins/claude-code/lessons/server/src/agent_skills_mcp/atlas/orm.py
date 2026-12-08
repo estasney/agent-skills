@@ -401,6 +401,57 @@ class Owner(Readable):
     text: Mapped[str] = mapped_column(Text)
 
 
+class Person(Readable):
+    __tablename__ = "person"
+    __table_args__ = (
+        {"sqlite_strict": True, "comment": "The name of a declared person, as the source or the user gives it."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    person: Mapped[str] = mapped_column(Text, comment="person:<name>.")
+    name: Mapped[str] = mapped_column(Text)
+
+
+class PersonRole(Readable):
+    __tablename__ = "person_role"
+    __table_args__ = ({"sqlite_strict": True, "comment": "The role of a person, as the user or the source gives it."},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    person: Mapped[str] = mapped_column(Text)
+    role: Mapped[str] = mapped_column(Text)
+
+
+class Authority(Readable):
+    __tablename__ = "authority"
+    __table_args__ = (
+        {"sqlite_strict": True, "comment": "The authority of a person that the user stated. Without a row: unknown."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    person: Mapped[str] = mapped_column(Text)
+    authority: Mapped[str] = mapped_column(Text, comment="authoritative, informed or unknown.")
+
+
+class Turn(Readable):
+    __tablename__ = "turn"
+    __table_args__ = (
+        ForeignKeyConstraint(["document", "revision"], ["document.document", "document.revision"]),
+        {
+            "sqlite_strict": True,
+            "comment": "A turn of a transcript revision: the lines from a labelled line to the line before the next.",
+        },
+    )
+
+    document: Mapped[str] = mapped_column(Text, primary_key=True)
+    revision: Mapped[str] = mapped_column(Text, primary_key=True)
+    first_line: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_line: Mapped[int] = mapped_column(Integer)
+    person: Mapped[str] = mapped_column(Text, comment="person:<name>: who speaks in the turn.")
+
+
 class PrimaryKey(Readable):
     __tablename__ = "primary_key"
     __table_args__ = (

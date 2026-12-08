@@ -228,6 +228,17 @@ class ClassificationRef(KeyedRef):
     )
 
 
+class PersonRef(KeyedRef):
+    """A person who speaks in a source, such as a transcript."""
+
+    key_kinds = "person"
+    key_names = 0
+    key_form = "person:<person>"
+
+    kind: Literal["person"]
+    person: ParsedBareName = Field(description="The bare name of a declared person, without 'person:'.")
+
+
 class RuleRef(KeyedRef):
     """A condition on data."""
 
@@ -278,6 +289,7 @@ type AnyRef = (
     | GlossaryRef
     | CategoryRef
     | ClassificationRef
+    | PersonRef
 )
 type DataRef = Annotated[
     DatasetRef | FieldRef,
@@ -335,7 +347,8 @@ type Ref = Annotated[
     | RuleRef
     | GlossaryRef
     | CategoryRef
-    | ClassificationRef,
+    | ClassificationRef
+    | PersonRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
@@ -352,6 +365,7 @@ type Ref = Annotated[
             GlossaryRef,
             CategoryRef,
             ClassificationRef,
+            PersonRef,
         ),
         mode="validation",
     ),
@@ -366,7 +380,8 @@ type NamedRef = Annotated[
     | ConceptRef
     | RuleRef
     | GlossaryRef
-    | CategoryRef,
+    | CategoryRef
+    | PersonRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
@@ -382,6 +397,7 @@ type NamedRef = Annotated[
             RuleRef,
             GlossaryRef,
             CategoryRef,
+            PersonRef,
         ),
         mode="validation",
     ),
@@ -418,6 +434,8 @@ def key_of(ref: Ref) -> str:
             return f"category:{ref.glossary}/{ref.category}"
         case ClassificationRef():
             return f"classification:{ref.classification}"
+        case PersonRef():
+            return f"person:{ref.person}"
         case _:
             assert_never(ref)
 
@@ -475,10 +493,12 @@ def parse_key(key: str) -> AnyRef:
                     raise ValueError(f"must be {CategoryRef.key_form}")
         case "classification":
             return ClassificationRef(kind="classification", classification=parse_bare_name(body(ClassificationRef)))
+        case "person":
+            return PersonRef(kind="person", person=parse_bare_name(body(PersonRef)))
         case _:
             raise ValueError(
                 "must be a key that starts with system:, codebase:, namespace:, dataset:, field:, process:, concept:, "
-                "rule:, glossary:, category: or classification:"
+                "rule:, glossary:, category:, classification: or person:"
             )
 
 
@@ -489,7 +509,7 @@ def container_of(ref: Ref) -> SystemRef | CodebaseRef | NamespaceRef | DatasetRe
             return ref.container
         case ProcessRef():
             return ref.home
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | ClassificationRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | ClassificationRef() | PersonRef():
             return None
         case _:
             assert_never(ref)
@@ -516,6 +536,8 @@ def name_of(ref: Ref) -> str:
             return ref.category
         case ClassificationRef():
             return ref.classification
+        case PersonRef():
+            return ref.person
         case _:
             assert_never(ref)
 
@@ -537,6 +559,7 @@ def enclosing_of(ref: Ref) -> SystemRef | NamespaceRef | DatasetRef | None:
             | GlossaryRef()
             | CategoryRef()
             | ClassificationRef()
+            | PersonRef()
             | ProcessRef()
         ):
             return None

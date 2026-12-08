@@ -703,6 +703,19 @@ def stored_text(connection: Connection, document: str, revision: str) -> str:
     ).scalar_one()
 
 
+def write_turns(connection: Connection, document: str, revision: str, turns: Sequence[tuple[int, int, str]]) -> None:
+    """Replace the turns of a transcript revision: first line, last line and person key of each."""
+    connection.execute(delete(orm.Turn).where(orm.Turn.document == document, orm.Turn.revision == revision))
+    if turns:
+        connection.execute(
+            insert(orm.Turn),
+            [
+                {"document": document, "revision": revision, "first_line": first, "last_line": last, "person": person}
+                for first, last, person in turns
+            ],
+        )
+
+
 def find_things(connection: Connection, text: str) -> list[str]:
     """Fuzzy name search."""
 
@@ -1082,6 +1095,50 @@ def deciding_people(connection: Connection, claim_ids: Iterable[str]) -> dict[st
         .where(verdicts.c.latest == 1, orm.Claim.state == verdicts.c.outcome)
     )
     return dict(connection.execute(decided).all())
+
+
+def speaker_lines(connection: Connection, claim_ids: Iterable[str]) -> dict[str, str]:
+    """
+    By claim id, the persons who speak in the lines of its transcript passage, in order of their first turn there:
+    the name, then the role and authority when a claim in force states them.
+    """
+    in_force = [state.value for state in State if state.in_force]
+
+    def stated(query: Select[str, str, str]) -> dict[str, str]:
+        """The value of each person, of its latest claim in force."""
+        rows = connection.execute(
+            query.join(orm.Claim, orm.Claim.id == query.selected_columns[2])
+            .where(orm.Claim.state.in_(in_force))
+            .order_by(orm.Claim.recorded, orm.Claim.id)
+        ).all()
+        return {person: value for person, value, _ in rows}
+
+    names = stated(select(orm.Person.person, orm.Person.name, orm.Person.claim))
+    roles = stated(select(orm.PersonRole.person, orm.PersonRole.role, orm.PersonRole.claim))
+    authorities = stated(select(orm.Authority.person, orm.Authority.authority, orm.Authority.claim))
+    spoken = connection.execute(
+        select(orm.Claim.id, orm.Turn.person)
+        .join(
+            orm.Turn,
+            (orm.Turn.document == orm.Claim.document)
+            & (orm.Turn.revision == orm.Claim.revision)
+            & (orm.Turn.first_line <= orm.Claim.last_line)
+            & (orm.Turn.last_line >= orm.Claim.first_line),
+        )
+        .where(orm.Claim.id.in_(sorted(claim_ids)))
+        .order_by(orm.Claim.id, orm.Turn.first_line)
+    ).all()
+    speakers: defaultdict[str, list[str]] = defaultdict(list)
+    for claim, person in spoken:
+        if person in speakers[claim]:
+            continue
+        speakers[claim].append(person)
+
+    def described(person: str) -> str:
+        known = [found for found in (roles.get(person), authorities.get(person)) if found is not None]
+        return names.get(person, person) + (f" ({', '.join(known)})" if known else "")
+
+    return {claim: "said by " + "; ".join(described(person) for person in people) for claim, people in speakers.items()}
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:

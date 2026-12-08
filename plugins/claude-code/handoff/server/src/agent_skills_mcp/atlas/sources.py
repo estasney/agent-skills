@@ -1,12 +1,13 @@
 """The kind of a source and its rank."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Self, assert_never
 
 from agent_skills_mcp.atlas.claims import Passage, Report
+from agent_skills_mcp.atlas.statements import AuthorityLevel
 
 
 class SourceKind(StrEnum):
@@ -49,6 +50,62 @@ class StoredDocument:
     document: str
     revision: str
     kind: str
+
+
+@dataclass(frozen=True)
+class StoredTurn:
+    """A turn of a transcript revision: its lines and the key of the person who speaks in them."""
+
+    document: str
+    revision: str
+    first_line: int
+    last_line: int
+    person: str
+
+
+def speakers_in(evidence: Passage | Report, turns: Sequence[StoredTurn]) -> tuple[str, ...]:
+    """
+    The persons who speak in the lines of a passage, in order of their first turn there. A report, a passage of a
+    document without turns and lines before the first turn have none.
+    """
+    match evidence:
+        case Report():
+            return ()
+        case Passage(document=document, revision=revision, first_line=first, last_line=last):
+            return tuple(
+                dict.fromkeys(
+                    turn.person
+                    for turn in turns
+                    if turn.document == document
+                    and turn.revision == revision
+                    and turn.first_line <= last
+                    and turn.last_line >= first
+                )
+            )
+        case _:
+            assert_never(evidence)
+
+
+def credence(speakers: Sequence[str], authorities: Mapping[str, AuthorityLevel]) -> int:
+    """
+    The authority step of the single-value choice, smaller first: authoritative 0, informed 1, unknown 2. A passage
+    with several speakers takes the lowest authority among them; evidence without a speaker counts as unknown.
+    """
+
+    def step(level: AuthorityLevel) -> int:
+        match level:
+            case AuthorityLevel.authoritative:
+                return 0
+            case AuthorityLevel.informed:
+                return 1
+            case AuthorityLevel.unknown:
+                return 2
+            case _:
+                assert_never(level)
+
+    if not speakers:
+        return step(AuthorityLevel.unknown)
+    return max(step(authorities.get(person, AuthorityLevel.unknown)) for person in speakers)
 
 
 @dataclass(frozen=True)

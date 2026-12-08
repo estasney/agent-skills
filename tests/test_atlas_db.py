@@ -678,6 +678,10 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
         orm.Classification.__tablename__,
         orm.ClassificationAssignment.__tablename__,
         orm.Coverage.__tablename__,
+        orm.Person.__tablename__,
+        orm.PersonRole.__tablename__,
+        orm.Authority.__tablename__,
+        orm.Turn.__tablename__,
     }
     given_columns_later = {orm.Document.__tablename__, orm.Reading.__tablename__, orm.Tracked.__tablename__}
     kept = set(before) - {"alembic_version"} - given_columns_later
@@ -787,7 +791,11 @@ def test_migration_to_source_kinds_records_the_kind_and_readers_that_the_store_i
     assert tracked == {"codebase:shop": "code", "system:shop": "catalog"}
     assert "" not in readers.values()
     assert column_shapes(first / "atlas.sqlite") == column_shapes(created_by_orm(tmp_path / "orm.sqlite"))
-    assert after[orm.Coverage.__tablename__] == []
+    assert [
+        row
+        for table in (orm.Coverage, orm.Person, orm.PersonRole, orm.Authority, orm.Turn)
+        for row in after[table.__tablename__]
+    ] == []
     assert [row[:5] for row in after["document"]] == before["document"]
     assert [row[:6] for row in after["reading"]] == before["reading"]
     kept = set(before) - {"alembic_version", "document", "reading", "tracked"}

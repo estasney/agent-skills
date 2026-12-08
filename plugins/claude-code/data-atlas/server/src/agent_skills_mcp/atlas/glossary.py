@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyStatement,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -35,6 +36,8 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     NamespaceDeclaration,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
@@ -127,6 +130,9 @@ def submitted_glossary_facts(statements: Mapping[int, AnyStatement]) -> Submitte
                 | ClassificationDeclaration()
                 | KindOfSystem()
                 | Owner()
+                | PersonDeclaration()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()

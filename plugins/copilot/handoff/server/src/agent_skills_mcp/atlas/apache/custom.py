@@ -98,6 +98,7 @@ class CustomEntity(StrEnum):
     primary_key = "dataatlas_primary_key"
     foreign_key = "dataatlas_foreign_key"
     dataset_index = "dataatlas_index"
+    person = "dataatlas_person"
 
 
 class CustomRelation(StrEnum):
@@ -134,6 +135,7 @@ class CustomRelation(StrEnum):
     foreign_key_referenced_fields = "dataatlas_foreign_key_referenced_fields"
     dataset_indexes = "dataatlas_dataset_indexes"
     index_fields = "dataatlas_index_fields"
+    evidence_speakers = "dataatlas_evidence_speakers"
 
 
 class CustomEnum(StrEnum):
@@ -261,6 +263,18 @@ def custom_types() -> TypesDef:
             ),
             entity(
                 CustomEntity.codebase, StandardEntity.infrastructure, "A repository or service of the organization."
+            ),
+            entity(
+                CustomEntity.person,
+                StandardEntity.asset,
+                "A person who speaks in a source, such as a transcript, with the name that the source gives.",
+                AttributeDef(name="role", type_name="string", is_optional=True),
+                AttributeDef(
+                    name="authority",
+                    type_name="string",
+                    is_optional=True,
+                    description="authoritative, informed or unknown, as the user stated it.",
+                ),
             ),
             entity(
                 CustomEntity.derivation,
@@ -482,6 +496,13 @@ def custom_types() -> TypesDef:
                 "A passage cites lines of a source.",
                 RelationshipEndDef(type_name=CustomEntity.source, name="passages", cardinality=many),
                 RelationshipEndDef(type_name=CustomEntity.evidence, name="source", cardinality=one),
+            ),
+            relation(
+                CustomRelation.evidence_speakers,
+                RelationshipCategory.association,
+                "A passage of a transcript holds the words of a person.",
+                RelationshipEndDef(type_name=CustomEntity.evidence, name="speakers", cardinality=many),
+                RelationshipEndDef(type_name=CustomEntity.person, name="passages", cardinality=many),
             ),
             relation(
                 CustomRelation.evidence_supports,

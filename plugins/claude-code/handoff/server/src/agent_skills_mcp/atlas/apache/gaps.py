@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReas
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -35,6 +36,8 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     NamespaceDeclaration,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
@@ -69,6 +72,8 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             return ()
         case CustomEntity.rule | CustomEntity.derivation:
             return ("expression",)
+        case CustomEntity.person:
+            return ("role",)
         case (
             StandardEntity.process
             | CustomEntity.dataset_join
@@ -155,6 +160,9 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | ClassificationDeclaration()
                 | KindOfSystem()
                 | Owner()
+                | PersonDeclaration()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()

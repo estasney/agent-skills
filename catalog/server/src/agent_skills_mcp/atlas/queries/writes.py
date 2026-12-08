@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyDeclaration,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -29,6 +30,8 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     Relationship,
     RuleScope,
@@ -138,6 +141,11 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     description=statement.description,
                 ),
             ]
+        case PersonDeclaration():
+            return [
+                build_thing_insert(claim.id, statement),
+                insert(orm.Person).values(claim=claim.id, person=key_of(statement.ref), name=statement.name),
+            ]
         case Declaration():
             return [build_thing_insert(claim.id, statement)]
         case Name():
@@ -211,6 +219,16 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     system=key_of(statement.subject),
                     system_kind=statement.system_kind,
                     product=statement.product,
+                )
+            ]
+        case PersonRole():
+            return [
+                insert(orm.PersonRole).values(claim=claim.id, person=key_of(statement.subject), role=statement.role)
+            ]
+        case Authority():
+            return [
+                insert(orm.Authority).values(
+                    claim=claim.id, person=key_of(statement.subject), authority=statement.authority
                 )
             ]
         case Owner():

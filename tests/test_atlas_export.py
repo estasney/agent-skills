@@ -60,7 +60,15 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.confidence import Author, author_of, confidence
 from agent_skills_mcp.atlas.refs import GlossaryRef
-from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, SourceKind, StoredDocument, ranked
+from agent_skills_mcp.atlas.sources import (
+    DocumentRevision,
+    Rank,
+    RankKind,
+    SourceKind,
+    StoredDocument,
+    StoredTurn,
+    ranked,
+)
 from agent_skills_mcp.atlas.statements import ConceptRelation, ConceptRelationKind
 from tests.atlas_payloads import Payload, category, concept, dataset, field, glossary, parse, process, rule, system
 
@@ -109,17 +117,22 @@ def documents_of(claims: Sequence[StoredClaim]) -> tuple[StoredDocument, ...]:
     return tuple(StoredDocument(cited.document, cited.revision, SourceKind.code) for cited in sorted(cited))
 
 
-def snapshot_of(*claims: StoredClaim, documents: Sequence[StoredDocument] | None = None) -> StoreSnapshot:
+def snapshot_of(
+    *claims: StoredClaim, documents: Sequence[StoredDocument] | None = None, turns: Sequence[StoredTurn] = ()
+) -> StoreSnapshot:
     return StoreSnapshot(
         claims=claims,
         documents=documents_of(claims) if documents is None else tuple(documents),
         default_glossaries={"shop-0000": GlossaryRef.model_validate(glossary("shop-0000"))},
         latest=max((stored.claim.recorded for stored in claims), default=None),
+        turns=tuple(turns),
     )
 
 
-def exported(*claims: StoredClaim, documents: Sequence[StoredDocument] | None = None) -> AtlasExport:
-    return build_export(snapshot_of(*claims, documents=documents), AtlasRelease())
+def exported(
+    *claims: StoredClaim, documents: Sequence[StoredDocument] | None = None, turns: Sequence[StoredTurn] = ()
+) -> AtlasExport:
+    return build_export(snapshot_of(*claims, documents=documents, turns=turns), AtlasRelease())
 
 
 def registry() -> TypeRegistry:

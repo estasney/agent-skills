@@ -1,13 +1,14 @@
 """
-The transcript parser: it replaces each speaker label at the start of a line with a role, before the store keeps
-the text. It is pure: the same text and the same roles give the same stored text.
+The transcript parser: it puts the text in NFC with a line feed after each line, and finds the speaker label of each
+line and the turns that the labels start. The store keeps the text with its labels. It is pure: the same text gives
+the same stored text and the same turns.
 """
 
 import re
 import unicodedata
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from typing import Self
 
 from agent_skills_mcp.atlas.units import numbered_lines
 
@@ -31,7 +32,7 @@ def labelled_line() -> re.Pattern[str]:
 
 
 def word_limit() -> int:
-    """A matched label of more words is a label only when the user gave it a role."""
+    """A matched label of more words is a label only when the user listed it."""
     return 6
 
 
@@ -40,84 +41,46 @@ def label_key(label: str) -> str:
     return unicodedata.normalize("NFC", " ".join(unicodedata.normalize("NFC", label).split()).casefold())
 
 
-def is_numbered_speaker(role: str) -> bool:
-    return re.fullmatch(r"speaker \d+", label_key(role)) is not None
-
-
 @dataclass(frozen=True)
-class Roles:
-    """The role that the user gave for each label, by label key. Checked: each role is a label of its own."""
+class Turn:
+    """The lines from a labelled line to the line before the next labelled line, with the key of its label."""
 
-    by_label: Mapping[str, str]
-
-    @classmethod
-    def parse(cls, given: Mapping[str, str]) -> Self:
-        """Refuses a role that is not a label, a numbered speaker as a role, and two roles for one label."""
-        problems: list[str] = []
-        by_label: dict[str, str] = {}
-        for position, (label, role) in enumerate(sorted(given.items()), start=1):
-            text = " ".join(unicodedata.normalize("NFC", role).split())
-            if re.fullmatch(label_grammar(), text) is None or len(text.split()) > word_limit():
-                problems.append(
-                    f"role {position}: a role starts with a letter and has at most 60 letters, digits, spaces, "
-                    f"'_', '.', ',', \"'\" or '-', in at most {word_limit()} words"
-                )
-            elif is_numbered_speaker(text):
-                problems.append(f"role {position}: 'speaker <number>' is the role of a label without a role")
-            elif by_label.setdefault(label_key(label), text) != text:
-                problems.append(f"role {position}: another role is given for the same label")
-        if problems:
-            raise ValueError("; ".join(problems))
-        return cls(by_label)
+    first_line: int
+    last_line: int
+    label: str
 
 
 @dataclass(frozen=True)
 class ParsedTranscript:
-    """The text to store, the role of each speaker in order of first occurrence, and the count of replaced lines."""
+    """The text to store, its turns, and each label key with the label as its first line spells it, in that order."""
 
     text: str
-    speakers: tuple[str, ...]
-    replaced: int
+    turns: tuple[Turn, ...]
+    labels: Mapping[str, str]
 
 
-def parse_transcript(text: str, roles: Roles) -> ParsedTranscript:
+def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
     """
-    Replace the label of each labelled line with its role: the role the user gave, else `Speaker <n>`, numbered in
-    order of first occurrence among the labels without a role. The text is in NFC first. Square brackets around
-    the label and a note in parentheses after it go with the label. A line without a label stays as it is. Lines
-    end with a line feed. Raises `ValueError` when a label with a role still starts a stored line, as when a role
-    is another label of the transcript.
+    The text in NFC with a line feed after each line, and its turns. A labelled line starts a turn; the lines after
+    it without a label belong to it. Lines before the first label belong to no turn. `listed`: the label keys that
+    the user listed, which are labels at any number of words.
     """
     pattern = labelled_line()
-    speakers: dict[str, str] = {}
-    lines: list[str] = []
-    replaced = 0
-    for line in numbered_lines(unicodedata.normalize("NFC", text)):
+    lines = numbered_lines(unicodedata.normalize("NFC", text))
+    starts: list[tuple[int, str]] = []
+    labels: dict[str, str] = {}
+    for number, line in enumerate(lines, start=1):
         found = pattern.match(line)
         if found is None:
-            lines.append(line)
             continue
         key = label_key(found["label"])
-        if len(key.split()) > word_limit() and key not in roles.by_label:
-            lines.append(line)
+        if len(key.split()) > word_limit() and key not in listed:
             continue
-        if key not in speakers:
-            numbered = sum(1 for label in speakers if label not in roles.by_label)
-            speakers[key] = roles.by_label.get(key, f"Speaker {numbered + 1}")
-        parts = found.groupdict("")
-        close = "**" if parts["open"] and not parts["mid"] else ""
-        lines.append(f"{parts['lead']}{parts['open']}{speakers[key]}{parts['mid']}:{close}{line[found.end() :]}")
-        replaced += 1
-    left = sum(
-        1
-        for line in lines
-        if (found := pattern.match(line)) is not None and label_key(found["label"]) in roles.by_label
-    )
-    if left:
-        raise ValueError(
-            f"{left} stored lines would still start with a label that has a role: give roles that are not labels "
-            "of the transcript"
-        )
+        starts.append((number, key))
+        labels.setdefault(key, found["label"].strip())
+    ends = [number - 1 for number, _ in starts[1:]] + ([len(lines)] if starts else [])
     return ParsedTranscript(
-        text="".join(f"{line}\n" for line in lines), speakers=tuple(speakers.values()), replaced=replaced
+        text="".join(f"{line}\n" for line in lines),
+        turns=tuple(Turn(first, last, key) for (first, key), last in zip(starts, ends, strict=True)),
+        labels=labels,
     )

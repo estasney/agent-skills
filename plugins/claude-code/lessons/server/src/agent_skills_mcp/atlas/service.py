@@ -77,6 +77,7 @@ from agent_skills_mcp.atlas.index import (
     stored_text,
     things_named_in,
     unverified_by_models,
+    write_turns,
 )
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
@@ -99,7 +100,7 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
-from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, PersonRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import (
     LinkSearch,
     find_link_candidates,
@@ -122,7 +123,11 @@ from agent_skills_mcp.atlas.review import (
 from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
 from agent_skills_mcp.atlas.sources import SourceKind, kind_of_repo_file
 from agent_skills_mcp.atlas.statements import (
+    Authority,
+    AuthorityLevel,
     CodebaseDeclaration,
+    PersonDeclaration,
+    PersonRole,
     RuleScope,
     SystemDeclaration,
     comparison_key,
@@ -168,7 +173,7 @@ from agent_skills_mcp.atlas.tracking import (
     write_connections,
     write_summaries,
 )
-from agent_skills_mcp.atlas.transcripts import Roles, is_numbered_speaker, parse_transcript
+from agent_skills_mcp.atlas.transcripts import label_key, parse_transcript
 from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, SourceUnit, Window, document_revision
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
@@ -454,18 +459,31 @@ class TrackedRead:
 
 
 @dataclass(frozen=True)
+class GivenSpeaker:
+    """What the user gives for one speaker label: the person it names, the person's role and authority."""
+
+    person: PersonRef | None
+    role: str | None
+    authority: AuthorityLevel | None
+
+
+@dataclass(frozen=True)
+class FoundSpeaker:
+    """A speaker label of a transcript, the person it names and the count of its turns."""
+
+    label: str
+    person: str
+    turns: int
+
+
+@dataclass(frozen=True)
 class TranscriptRegistered:
-    """
-    A transcript stored with roles: its document, revision, lines whose label was replaced, speakers, those
-    numbered, and gone documents. It names no label.
-    """
+    """A transcript stored with its labels: its document, revision, speakers in order of first turn, gone documents."""
 
     key: str
     document: str
     revision: str
-    replaced: int
-    speakers: int
-    numbered: int
+    speakers: tuple[FoundSpeaker, ...]
     gone: int
 
 
@@ -941,13 +959,13 @@ class AtlasService:
         return key
 
     def track_transcript(
-        self, path: Path, name: str, roles: Mapping[str, str], now: AwareDatetime
+        self, path: Path, name: str | None, given: Mapping[str, GivenSpeaker], now: AwareDatetime
     ) -> TranscriptRegistered | Refused:
         """
-        Track a transcript and store it now, each speaker label replaced with its role: a build cannot do it later,
-        as the store never holds the labels. Registering it again reads the file again. The file name can hold a
-        person's name, so the document is named by the source name and the store keeps no path. Only the refusal
-        of a path that cannot be read names the path.
+        Track a transcript and store it now with its labels, and its turns: a turn belongs to the person that its
+        label names. Declares, by a script, a person for each label that names an undeclared person, with the label
+        as its name. Records the role and authority that the user gave as the user's statements. Registering it again
+        reads the file again.
         """
         try:
             data = path.read_bytes()
@@ -955,28 +973,89 @@ class AtlasService:
             return Refused((f"{path} is not a file that can be read",))
         text = text_of_bytes(data)
         if text is None:
-            return Refused(("the transcript is not UTF-8 text",))
+            return Refused((f"{path} is not UTF-8 text",))
+        listed = {label_key(label): speaker for label, speaker in given.items()}
+        parsed = parse_transcript(text, frozenset(listed))
         try:
-            key = f"transcript:{parse_bare_name(name)}"
-            parsed = parse_transcript(text, Roles.parse(roles))
-        except ValueError as error:
-            return Refused((str(error),))
-        document = f"{key}/transcript"
+            key = f"transcript:{parse_bare_name(parse_slug(path.stem if name is None else name))}"
+            persons: dict[str, PersonRef] = {}
+            for label in parsed.labels:
+                match listed.get(label):
+                    case GivenSpeaker(person=PersonRef() as person):
+                        persons[label] = person
+                    case GivenSpeaker() | None:
+                        persons[label] = PersonRef(kind="person", person=parse_bare_name(parse_slug(label)))
+                    case _ as unreachable:
+                        assert_never(unreachable)
+        except ValueError:
+            return Refused(("a speaker label holds no letter or digit of a person key: list it with a person",))
+        document = f"{key}/{path.name}"
+        revision = document_revision(parsed.text)
         script = Script(kind="script", name="add-transcript")
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
-            track(connection, self.project, key, SourceKind.transcript, None, None, None, None, now, None, None)
+            track(connection, self.project, key, SourceKind.transcript, None, None, None, None, now, None, path)
             seen = {found.document: found for found in documents_below(connection, key)}
             current = [self.agent_text(document, parsed.text, key, SourceKind.transcript)]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
+            declared = declared_keys(connection)
+            new_persons: dict[str, tuple[str, PersonRef]] = {}
+            for label, person in persons.items():
+                new_persons.setdefault(key_of(person), (label, person))
+            declarations = [
+                PersonDeclaration(kind="person", ref=person, name=parsed.labels[label])
+                for person_key, (label, person) in new_persons.items()
+                if person_key not in declared
+            ]
+            stated = [
+                statement
+                for label, speaker in listed.items()
+                if label in persons
+                for statement in (
+                    *(
+                        ()
+                        if speaker.role is None
+                        else (PersonRole(kind="person_role", subject=persons[label], role=speaker.role),)
+                    ),
+                    *(
+                        ()
+                        if speaker.authority is None
+                        else (Authority(kind="authority", subject=persons[label], authority=speaker.authority),)
+                    ),
+                )
+            ]
+            for statements, report in (
+                (declarations, Report(kind="report", origin="transcript", content=f"The speakers of {document}.")),
+                (
+                    stated,
+                    Report(kind="report", origin="user", content=f"The speakers of {document}, as the user said."),
+                ),
+            ):
+                if not statements:
+                    continue
+                match self.declare_in(connection, statements, report, script, now):
+                    case Refused() as refused:
+                        return refused
+                    case Accepted():
+                        pass
+                    case _ as unreachable:
+                        assert_never(unreachable)
+            write_turns(
+                connection,
+                document,
+                revision,
+                [(turn.first_line, turn.last_line, key_of(persons[turn.label])) for turn in parsed.turns],
+            )
             write_coverage(connection, self.project, key, [PartRead(document)])
+        turn_counts = Counter(turn.label for turn in parsed.turns)
         return TranscriptRegistered(
             key=key,
             document=document,
-            revision=document_revision(parsed.text),
-            replaced=parsed.replaced,
-            speakers=len(parsed.speakers),
-            numbered=sum(is_numbered_speaker(speaker) for speaker in parsed.speakers),
+            revision=revision,
+            speakers=tuple(
+                FoundSpeaker(spelled, key_of(persons[label]), turn_counts[label])
+                for label, spelled in parsed.labels.items()
+            ),
             gone=gone_count(readings),
         )
 

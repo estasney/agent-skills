@@ -6,10 +6,12 @@ from pydantic import AwareDatetime, Field
 
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script
+from agent_skills_mcp.atlas.confidence import Author, author_of
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -27,6 +29,8 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Name,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
@@ -47,6 +51,7 @@ type ControlledStatement = Annotated[
     | GlossaryDeclaration
     | CategoryDeclaration
     | ClassificationDeclaration
+    | PersonDeclaration
     | Name
     | Description
     | ConceptRelation
@@ -56,6 +61,8 @@ type ControlledStatement = Annotated[
     | Usage
     | KindOfSystem
     | Owner
+    | PersonRole
+    | Authority
     | PrimaryKey
     | ForeignKey
     | DatasetIndex
@@ -73,17 +80,28 @@ def accept_declarations(
     producer: Script | Agent | Person,
     recorded: AwareDatetime,
 ) -> Accepted | Refused:
-    """Accept or refuse direct statements."""
+    """Accept or refuse direct statements. Only the user states an authority: an agent's own is refused."""
     missing = undeclared(statements, declared)
     misplaced = glossary_problems(dict(enumerate(statements)), glossaries)
-    if missing or misplaced:
+    claims = tuple(Claim.record(statement, report, producer, recorded) for statement in statements)
+    not_the_user = [
+        position
+        for position, claim in enumerate(claims)
+        if isinstance(claim.statement, Authority) and author_of(claim) is not Author.person
+    ]
+    if missing or misplaced or not_the_user:
         return Refused(
             (
                 *(f"{key} is not declared: add its declaration to the statements" for key in missing),
                 *(f"statements.{problem.position}: {problem.text}" for problem in misplaced),
+                *(
+                    f"statements.{position}: only the user states an authority: record the user's words with the "
+                    "origin user"
+                    for position in not_the_user
+                ),
             )
         )
-    return Accepted(tuple(Claim.record(statement, report, producer, recorded) for statement in statements))
+    return Accepted(claims)
 
 
 def declared_codebases(statements: Sequence[ControlledStatement]) -> list[str]:
