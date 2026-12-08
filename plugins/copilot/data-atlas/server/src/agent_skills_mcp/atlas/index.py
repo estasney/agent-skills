@@ -825,12 +825,15 @@ def claims_with_ids(connection: Connection, claim_ids: Iterable[str]) -> dict[st
     return {found.claim.id: found for found in read_found(rows)}
 
 
-def relationships_of_fields(connection: Connection, dataset_key: str) -> list[Found]:
-    """Relationships on the dataset's fields."""
+def joins_and_keys_of_fields(connection: Connection, dataset_key: str) -> list[Found]:
+    """
+    Joins, primary keys, foreign keys and indexes on the dataset's fields. A foreign key mentions the fields of both
+    of its datasets, so it is found from either dataset.
+    """
     rows = connection.execute(
         select(orm.Claim.record, orm.Claim.state)
         .where(
-            orm.Claim.kind == "relationship",
+            orm.Claim.kind.in_(("relationship", "primary_key", "foreign_key", "index")),
             orm.Claim.id.in_(
                 select(orm.Mention.claim)
                 .join(orm.Thing, orm.Thing.key == orm.Mention.key)
