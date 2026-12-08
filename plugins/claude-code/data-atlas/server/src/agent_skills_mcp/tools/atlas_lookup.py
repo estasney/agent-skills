@@ -33,6 +33,7 @@ from agent_skills_mcp.atlas.index import (
     read_supports,
     rules_in_force,
     things_inside,
+    unrecognized_about,
     upstream_of,
 )
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
@@ -289,7 +290,7 @@ def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
                     shown.add(passage.source)
                     place = cite(support.claim)
                 said = " and ".join(spoken(speaker) for speaker in passage.speakers)
-                quoted = f'{place} ({passage.kind}) "{one_line(passage.quote)}"'
+                quoted = f'{place} ({passage.kind.value}) "{one_line(passage.quote)}"'
                 return quoted if not said else f"{quoted}, said by {said}"
             case CitedReport(origin=origin, content=content):
                 return f'reported by {one_line(origin)}: "{one_line(content)}"'
@@ -1025,13 +1026,15 @@ def atlas_about(
     citation`, with the claims that state the same fact separated by semicolons, for a concept without a glossary
     statement a line with its default glossary, then `contains:` and one line per contained thing, such as the
     categories of a glossary, each field of a dataset with its data type, or each dataset and process of a system,
-    then the count of rejected claims left out. A state that a person decided names the
+    then the count of rejected claims left out, then each claim that this version does not recognize, with its kind,
+    state and stored record. A state that a person decided names the
     person, and an unverified state names its producer. A document's revision is given at its first citation only.
     """
 
     def read(index: Connection) -> ToolResult:
         own = claims_about(index, key)
-        if not own:
+        unrecognized = unrecognized_about(index, key)
+        if not own and not unrecognized:
             return unknown_key(key)
         own_ids = {item.claim.id for item in own}
         about = [*own, *(item for item in joins_and_keys_of_fields(index, key) if item.claim.id not in own_ids)]
@@ -1062,6 +1065,10 @@ def atlas_about(
                 *default_glossary_lines(index, key, group_concept_claims(found).glossaries, ""),
                 *contained_lines,
                 *plain([f"({rejected} rejected claims left out)"] if rejected else []),
+                *plain(["not recognized by this version:"] if unrecognized else []),
+                *plain(
+                    f"  {claim.kind} | {claim.id} {state}: {one_line(claim.record)}" for claim, state in unrecognized
+                ),
             ],
         )
 

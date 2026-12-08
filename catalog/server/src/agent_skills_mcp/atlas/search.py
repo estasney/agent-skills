@@ -11,7 +11,7 @@ from typing import Protocol, assert_never
 
 from sqlalchemy import Connection, Engine
 
-from agent_skills_mcp.atlas.claims import Claim
+from agent_skills_mcp.atlas.claims import Claim, UnrecognizedClaim, stored_claim
 from agent_skills_mcp.atlas.index import find_things
 from agent_skills_mcp.atlas.queries.search import (
     build_claims_in_force_select,
@@ -246,7 +246,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
             case Owner(subject=subject, text=text) if key_of(subject) == key:
                 details.append(text)
             case KindOfSystem(subject=subject, system_kind=system_kind, product=product) if key_of(subject) == key:
-                details.extend((system_kind.replace("_", " "), *(() if product is None else (product,))))
+                details.extend((system_kind.value.replace("_", " "), *(() if product is None else (product,))))
             case Usage(concept=concept, text=text) if key_of(concept) == key:
                 details.append(text)
             case Formula(concept=concept, expression=expression) if key_of(concept) == key:
@@ -339,10 +339,16 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
 
 
 def read_statements_about(connection: Connection, keys: Sequence[str] | None) -> dict[str, list[AnyStatement]]:
-    """No keys, every thing. Oldest first."""
+    """No keys, every thing. Oldest first. A claim that this code does not recognize adds no text."""
     about: defaultdict[str, list[AnyStatement]] = defaultdict(list)
-    for key, record in connection.execute(build_claims_in_force_select(keys)):
-        about[key].append(Claim.model_validate_json(record).statement)
+    for key, claim_id, kind, record in connection.execute(build_claims_in_force_select(keys)):
+        match stored_claim(claim_id, kind, record):
+            case Claim(statement=statement):
+                about[key].append(statement)
+            case UnrecognizedClaim():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
     return about
 
 

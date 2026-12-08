@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.apache.mapping import NotExportedReason
 from agent_skills_mcp.atlas.apache.store import Exported, export_store, write_archive
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure
-from agent_skills_mcp.atlas.render import describe
+from agent_skills_mcp.atlas.render import describe, one_line
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep
 from agent_skills_mcp.models.atlas import AbsolutePath
 from agent_skills_mcp.settings import ServerSettings
@@ -68,6 +68,10 @@ def gap_lines(report: GapReport) -> list[str]:
             "source parts not read:",
             [f"  {item.source} {item.part}: {item.status} {item.reason}" for item in report.unread],
         ),
+        (
+            "claims that this version does not recognize:",
+            [f"  {claim.id} {claim.kind}: {one_line(claim.record)}" for claim in report.unrecognized],
+        ),
     ]
     lines = [line for header, shown in parts if shown for line in (header, *shown)]
     return lines or [
@@ -115,8 +119,9 @@ def atlas_export_gaps(
     What the atlas lacks for an Apache Atlas export, in parts: validation failures and missing required fields,
     each as `element attribute: problem`; recommended fields with how many elements of a type lack each; datasets
     and fields without a term; terms without a dataset or field; datasets of a relational database without a
-    primary key; the gap statements in force, where a trace stops; and the parts of tracked sources that their
-    latest read skipped or failed, each with its reason. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
+    primary key; the gap statements in force, where a trace stops; the parts of tracked sources that their latest
+    read skipped or failed, each with its reason; and the claims that this version does not recognize, each with
+    its kind and stored record. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
     """
     if refusal := empty_atlas_refusal(reader):
         return refusal

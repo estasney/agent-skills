@@ -7,8 +7,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import assert_never
 
+from agent_skills_mcp.atlas.base import known_or_other
 from agent_skills_mcp.atlas.claims import Claim, Passage, Person, Rejected, Report, State, Upheld
-from agent_skills_mcp.atlas.sources import DocumentRevision, Standing, StoredTurn, speakers_in
+from agent_skills_mcp.atlas.sources import (
+    DocumentRevision,
+    SourceKind,
+    SourceKindName,
+    Standing,
+    StoredTurn,
+    speakers_in,
+)
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 
 
@@ -33,7 +41,7 @@ class CitedPassage:
     """
 
     source: str
-    kind: str
+    kind: SourceKindName
     revision: str
     first_line: int
     last_line: int
@@ -84,7 +92,7 @@ def support_of(
         case Passage() as passage:
             evidence: CitedPassage | CitedReport = CitedPassage(
                 source=passage.document,
-                kind=kinds[DocumentRevision(passage.document, passage.revision)],
+                kind=known_or_other(SourceKind, kinds[DocumentRevision(passage.document, passage.revision)]),
                 revision=passage.revision,
                 first_line=passage.first_line,
                 last_line=passage.last_line,

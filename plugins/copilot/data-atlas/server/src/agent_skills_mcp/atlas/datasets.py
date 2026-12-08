@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from agent_skills_mcp.atlas.statements import RuleStatus, Transformation
+from agent_skills_mcp.atlas.statements import RuleStatus, TransformationName
 
 
 @dataclass(frozen=True)
@@ -18,7 +18,7 @@ class DatasetSource:
     """Whole-dataset derivation."""
 
     source: str
-    transformation: Transformation
+    transformation: TransformationName
     expression: str | None
 
 

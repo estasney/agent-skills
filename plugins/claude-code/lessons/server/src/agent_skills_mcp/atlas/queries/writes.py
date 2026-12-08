@@ -5,6 +5,7 @@ from sqlalchemy import Delete, Insert, delete, insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.base import OtherName
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
@@ -36,6 +37,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleScope,
     SystemDeclaration,
+    Transformation,
     Usage,
 )
 from agent_skills_mcp.atlas.units import DocumentText
@@ -155,13 +157,20 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                 insert(orm.Description).values(claim=claim.id, subject=key_of(statement.subject), text=statement.text)
             ]
         case Derivation():
+            match statement.transformation:
+                case Transformation() as known:
+                    direct = known.is_direct
+                case OtherName():
+                    direct = False
+                case _:
+                    assert_never(statement.transformation)
             return [
                 insert(orm.Derivation).values(
                     claim=claim.id,
                     target=key_of(statement.target),
                     source=key_of(statement.source),
                     transformation=statement.transformation.value,
-                    direct=int(statement.transformation.is_direct),
+                    direct=int(direct),
                     process=None if statement.process is None else key_of(statement.process),
                     expression=statement.expression,
                 )
@@ -190,7 +199,7 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                 insert(orm.ConceptRelation).values(
                     claim=claim.id,
                     subject=key_of(statement.subject),
-                    relation=statement.relation,
+                    relation=statement.relation.value,
                     other=key_of(statement.other),
                 )
             ]
@@ -217,7 +226,7 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                 insert(orm.SystemKind).values(
                     claim=claim.id,
                     system=key_of(statement.subject),
-                    system_kind=statement.system_kind,
+                    system_kind=statement.system_kind.value,
                     product=statement.product,
                 )
             ]
@@ -336,7 +345,7 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     claim=claim.id,
                     subject=key_of(statement.subject),
                     missing=statement.missing,
-                    cause=statement.cause,
+                    cause=statement.cause.value,
                 )
             ]
         case _:

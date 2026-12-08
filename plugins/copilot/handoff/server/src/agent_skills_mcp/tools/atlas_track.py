@@ -9,7 +9,6 @@ from fastmcp.tools import Tool, ToolResult
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.base import BARE_NAME_PATTERN
 from agent_skills_mcp.atlas.boundary import Refused
 from agent_skills_mcp.atlas.claims import State
 from agent_skills_mcp.atlas.coverage import (
@@ -46,6 +45,7 @@ from agent_skills_mcp.atlas.service import (
     Untracked,
     WholeText,
 )
+from agent_skills_mcp.atlas.sources import SourceKind, SourceKindName
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 from agent_skills_mcp.atlas.tracking import FileCount, MappedConnection, TrackedItem, join_names
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
@@ -633,14 +633,13 @@ def atlas_track_documents(
     ],
     name: Annotated[str | None, Field(description="The source name. Leave out to use the file or folder name.")] = None,
     kind: Annotated[
-        str,
+        SourceKindName,
         Field(
-            pattern=f"^{BARE_NAME_PATTERN}$",
-            description="The kind of the source. Leave out for written text. Another kind, such as wiki, is kept "
-            "as given. The source orders do not name it, so it comes after each kind that they name, equal with "
-            "every other such kind.",
+            description="The kind of the source. Leave out for written text. catalog, transcript and rendering have "
+            "their own tools. Another kind, such as wiki, is kept as written. The source orders do not name it, so "
+            "it comes after each kind that they name, equal with every other such kind.",
         ),
-    ] = "document",
+    ] = SourceKind.document,
     owner: Owner = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,

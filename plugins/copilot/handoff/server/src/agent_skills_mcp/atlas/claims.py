@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import AwareDatetime, Field, PositiveInt, model_validator
+from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key
@@ -129,6 +129,27 @@ class Claim(AtlasRecord):
         if self.id != expected:
             raise ValueError(f"id must be {expected}, the hash of the statement and evidence")
         return self
+
+
+@dataclass(frozen=True)
+class UnrecognizedClaim:
+    """
+    A stored claim that this code does not recognize, such as one that a newer version wrote: its statement has a
+    kind, a reference kind or a name of a closed list that this code does not know. It keeps the kind name of the
+    claim row and the stored record as written.
+    """
+
+    id: str
+    kind: str
+    record: str
+
+
+def stored_claim(claim_id: str, kind: str, record: str) -> Claim | UnrecognizedClaim:
+    """A claim row of the store: the claim that its record holds, or an unrecognized claim when it does not parse."""
+    try:
+        return Claim.model_validate_json(record)
+    except ValidationError:
+        return UnrecognizedClaim(claim_id, kind, record)
 
 
 class Upheld(AtlasRecord):

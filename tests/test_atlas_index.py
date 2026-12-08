@@ -53,7 +53,7 @@ from agent_skills_mcp.atlas.index import (
 )
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_lines, schema_lines
-from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
+from agent_skills_mcp.atlas.statements import Derivation, RuleStatus, Transformation
 from agent_skills_mcp.atlas.submission import RuleExpression
 from agent_skills_mcp.atlas.units import Reader, Window
 from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project
@@ -318,7 +318,11 @@ def test_origin_of_a_computed_column_shows_how_it_is_computed(company: Connectio
     """
     upstream = derivations(upstream_of(company, ["field:dw/sales/customers/region"]))
 
-    (direct,) = [derivation for derivation in upstream if derivation.transformation.is_direct]
+    (direct,) = [
+        derivation
+        for derivation in upstream
+        if isinstance(derivation.transformation, Transformation) and derivation.transformation.is_direct
+    ]
     assert key_of(direct.source) == "field:crm/public/customer/postal_code"
     assert direct.transformation.value == "transformation"
     assert direct.expression == "substr(postal_code, 1, 2)"
@@ -350,7 +354,11 @@ def test_column_whose_inputs_are_not_known_has_a_gap(company: Connection) -> Non
         select(orm.Gap.missing, orm.Gap.cause).where(orm.Gap.subject == "field:dw/sales/customers/total")
     ).all()
 
-    assert [derivation for derivation in upstream if derivation.transformation.is_direct] == []
+    assert [
+        derivation
+        for derivation in upstream
+        if isinstance(derivation.transformation, Transformation) and derivation.transformation.is_direct
+    ] == []
     assert gaps == [("derivation", "decided_at_run_time")]
 
 

@@ -47,7 +47,7 @@ from agent_skills_mcp.atlas.apache.typedefs import (
     TypesDef,
 )
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, FailureKind, validate
-from agent_skills_mcp.atlas.base import ClaimId
+from agent_skills_mcp.atlas.base import ClaimId, OtherName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -67,6 +67,7 @@ from agent_skills_mcp.atlas.refs import GlossaryRef
 from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
     SourceKind,
+    SourceKindName,
     SourceOrder,
     SourcePlace,
     StoredDocument,
@@ -129,6 +130,7 @@ def snapshot_of(
         default_glossaries={"shop-0000": GlossaryRef.model_validate(glossary("shop-0000"))},
         latest=max((stored.claim.recorded for stored in claims), default=None),
         turns=tuple(turns),
+        unrecognized=(),
     )
 
 
@@ -309,7 +311,7 @@ def test_each_source_order_puts_a_report_first_and_its_kinds_in_order(order: Sou
     Act: sort them by their place in one source order.
     Assert: the report first, then the kinds in the order for structure or for meaning.
     """
-    kinds: list[str | None] = [
+    kinds: list[SourceKindName | None] = [
         *reversed([SourceKind.catalog, SourceKind.code, SourceKind.document, SourceKind.transcript]),
         None,
     ]
@@ -327,7 +329,7 @@ def test_kinds_that_an_order_does_not_name_come_last_and_are_equal(order: Source
     Assert: the rendering and the unknown kind are equal, and both come after the transcript.
     """
     rendering, wiki, transcript = (
-        SourcePlace.of(kind, order) for kind in (SourceKind.rendering, "wiki", SourceKind.transcript)
+        SourcePlace.of(kind, order) for kind in (SourceKind.rendering, OtherName("wiki"), SourceKind.transcript)
     )
 
     assert (rendering == wiki, transcript < rendering, transcript < wiki) == (True, True, True)
@@ -1045,7 +1047,7 @@ def test_the_gap_report_lists_failures_lacking_fields_unlinked_assets_and_gaps()
     export = exported(*claims)
     failures = validate(export.entities, export.relationships, registry(), CustomAttributeLimits())
 
-    report = gap_report(export, failures, claims, ())
+    report = gap_report(export, failures, claims, (), ())
 
     assert [(failure.element, failure.attribute) for failure in report.failures] == [
         ("dataset:crm/public/customer_copy", "customAttributes.names")
@@ -1489,7 +1491,7 @@ def test_the_gap_report_counts_terms_without_abbreviation_or_usage_and_glossarie
     failures = validate(export.entities, export.relationships, registry(), CustomAttributeLimits())
 
     lacking = {
-        (item.type_name, item.attribute): item.lacking for item in gap_report(export, failures, claims, ()).lacking
+        (item.type_name, item.attribute): item.lacking for item in gap_report(export, failures, claims, (), ()).lacking
     }
 
     assert lacking[StandardEntity.term, "abbreviation"] == 2

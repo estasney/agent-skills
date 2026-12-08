@@ -24,8 +24,18 @@ from sqlalchemy import (
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDescription
-from agent_skills_mcp.atlas.base import ClaimId
-from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld, Verdict
+from agent_skills_mcp.atlas.base import ClaimId, known_or_other
+from agent_skills_mcp.atlas.claims import (
+    Claim,
+    Found,
+    Reading,
+    Rejected,
+    State,
+    UnrecognizedClaim,
+    Upheld,
+    Verdict,
+    stored_claim,
+)
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
@@ -352,9 +362,12 @@ def refresh_assuming(connection: Connection, project: str, identifiers: Iterable
 
 
 def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> None:
-    """A thing stays declared while another declaring claim is neither rejected nor stale."""
-    other = connection.scalar(
-        select(orm.Claim.record)
+    """
+    A thing stays declared while another declaring claim is neither rejected nor stale. A claim that this code does
+    not recognize declares nothing.
+    """
+    others = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record)
         .select_from(orm.Mention)
         .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
         .where(
@@ -364,25 +377,29 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
             orm.Claim.state.in_(State.in_force_values),
         )
         .order_by(orm.Claim.recorded, orm.Claim.id)
-        .limit(1)
     )
-    if other is None:
-        return
-    restored = Claim.model_validate_json(other)
-    statement = restored.statement
-    match statement:
-        case Declaration():
-            connection.execute(build_thing_insert(restored.id, statement))
-        case _:
-            raise TypeError(f"expected a declaration, got {statement.kind}")
+    for claim_id, kind, record in others:
+        match stored_claim(claim_id, kind, record):
+            case Claim(statement=Declaration() as statement):
+                connection.execute(build_thing_insert(ClaimId(claim_id), statement))
+                return
+            case Claim(statement=statement):
+                raise TypeError(f"expected a declaration, got {statement.kind}")
+            case UnrecognizedClaim():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
-    """Recompute state. Rejected stays."""
-    record, old, document, revision, project = connection.execute(
-        select(orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision, orm.Claim.project).where(
-            orm.Claim.id == claim_id
-        )
+    """
+    Recompute state. Rejected stays. A claim that this code does not recognize gets its state, and no row of the
+    statement tables.
+    """
+    kind, record, old, document, revision, project = connection.execute(
+        select(
+            orm.Claim.kind, orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision, orm.Claim.project
+        ).where(orm.Claim.id == claim_id)
     ).one()
     # A person's latest verdict decides.
     decided = connection.scalar(
@@ -410,14 +427,22 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
         case _:
             new = State.contested
     was_in_force = old is not None and State(old).in_force
+    match stored_claim(claim_id, kind, record):
+        case Claim() as held:
+            declared = declared_by(held.statement)
+            inserts = statement_inserts(held)
+        case UnrecognizedClaim():
+            declared = None
+            inserts = []
+        case _ as unreachable:
+            assert_never(unreachable)
     if was_in_force and not new.in_force:
         for statement in statement_deletes(claim_id):
             connection.execute(statement)
-        declared = declared_by(Claim.model_validate_json(record).statement)
         if declared is not None:
             restore_declaration(connection, declared, claim_id)
     if new.in_force and not was_in_force:
-        for statement in statement_inserts(Claim.model_validate_json(record)):
+        for statement in inserts:
             connection.execute(statement)
     connection.execute(update(orm.Claim).where(orm.Claim.id == claim_id).values(state=new))
 
@@ -605,8 +630,10 @@ def rules_in_force(connection: Connection, key: str, ignored_document: str | Non
         *(source for found in sources.values() for source in found),
     }
     scopes: defaultdict[str, defaultdict[str, list[Found]]] = defaultdict(lambda: defaultdict(list))
-    for rule, scope, record, state in connection.execute(rule_scopes_select(sorted(reached), ignored_document)):
-        scopes[rule][scope].append(Found(claim=Claim.model_validate_json(record), state=State(state)))
+    for rule, scope, claim_id, kind, record, state in connection.execute(
+        rule_scopes_select(sorted(reached), ignored_document)
+    ):
+        scopes[rule][scope].extend(read_found([(claim_id, kind, record, state)]))
     return rules_reaching(RuleGraph(key=key, containers=containers, sources=sources, scopes=scopes))
 
 
@@ -635,8 +662,35 @@ def required_rules(connection: Connection, dataset_key: str) -> list[RuleExpress
     ]
 
 
-def read_found(rows: Iterable[tuple[str, str | None]]) -> list[Found]:
-    return [Found(claim=Claim.model_validate_json(record), state=State(state)) for record, state in rows]
+def read_found(rows: Iterable[tuple[str, str, str, str | None]]) -> list[Found]:
+    """
+    The claims of claim rows with their states. A typed read leaves out each claim that this code does not
+    recognize: the lookup of a thing and the export list it.
+    """
+    found: list[Found] = []
+    for claim_id, kind, record, state in rows:
+        match stored_claim(claim_id, kind, record):
+            case Claim() as claim:
+                found.append(Found(claim=claim, state=State(state)))
+            case UnrecognizedClaim():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
+    return found
+
+
+def unrecognized_about(connection: Connection, key: str) -> list[tuple[UnrecognizedClaim, State]]:
+    """Each claim about one thing that this code does not recognize, with its state."""
+    found: list[tuple[UnrecognizedClaim, State]] = []
+    for claim_id, kind, record, state in connection.execute(claims_about_select(key)):
+        match stored_claim(claim_id, kind, record):
+            case UnrecognizedClaim() as unrecognized:
+                found.append((unrecognized, State(state)))
+            case Claim():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
+    return found
 
 
 def latest_revision(connection: Connection, document: str) -> str | None:
@@ -778,7 +832,7 @@ def datasets_in_namespace(connection: Connection, key: str) -> list[str]:
 def contents_of(connection: Connection, key: str) -> list[Contained]:
     """Contained things, each with its data types, the selected one first."""
     rows = connection.execute(
-        select(orm.Thing.key, orm.Claim.record, orm.Claim.state)
+        select(orm.Thing.key, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Thing)
         .outerjoin(orm.Mention, orm.Mention.key == orm.Thing.key)
         .outerjoin(
@@ -791,9 +845,9 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
         .order_by(orm.Thing.key, orm.Claim.id)
     )
     declarations: dict[str, list[Found]] = {}
-    for contained, record, state in rows:
+    for contained, claim_id, kind, record, state in rows:
         declarations.setdefault(contained, []).extend(
-            () if record is None else (Found(Claim.model_validate_json(record), State(state)),)
+            () if claim_id is None else read_found([(claim_id, kind, record, state)])
         )
     data_types = data_types_in_order(connection, declarations)
     return [Contained(key=contained, data_types=data_types[contained]) for contained in declarations]
@@ -802,8 +856,8 @@ def contents_of(connection: Connection, key: str) -> list[Contained]:
 def read_field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
     """By field key, the data types of its declarations that are not rejected, the selected one first."""
     declarations: defaultdict[str, list[Found]] = defaultdict(list)
-    for field, record, state in connection.execute(build_field_declarations_select(sorted(set(keys)))):
-        declarations[field].append(Found(Claim.model_validate_json(record), State(state)))
+    for field, claim_id, kind, record, state in connection.execute(build_field_declarations_select(sorted(set(keys)))):
+        declarations[field].extend(read_found([(claim_id, kind, record, state)]))
     return data_types_in_order(connection, declarations)
 
 
@@ -945,7 +999,7 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
         )
     )
     rows = connection.execute(
-        select(orm.Claim.id, orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(extracted))
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(extracted))
     ).all()
     verdicts = connection.execute(
         delete(orm.Verdict).where(
@@ -955,12 +1009,12 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
     ).rowcount
     declared = {
         key_of(ref): ref
-        for _, record, state in rows
-        if state is not None and State(state).in_force
-        for ref in [declared_by(Claim.model_validate_json(record).statement)]
+        for found in read_found(rows)
+        if found.state.in_force
+        for ref in [declared_by(found.claim.statement)]
         if ref is not None
     }
-    for claim_id, _, _ in rows:
+    for claim_id, _, _, _ in rows:
         for statement in statement_deletes(claim_id):
             connection.execute(statement)
     connection.execute(delete(orm.Kept).where(orm.Kept.claim.in_(extracted)))
@@ -981,7 +1035,11 @@ def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozense
 
 def claims_with_ids(connection: Connection, claim_ids: Iterable[str]) -> dict[str, Found]:
     """Held claims among `claim_ids`, by id."""
-    rows = connection.execute(select(orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(sorted(set(claim_ids)))))
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(
+            orm.Claim.id.in_(sorted(set(claim_ids)))
+        )
+    )
     return {found.claim.id: found for found in read_found(rows)}
 
 
@@ -991,7 +1049,7 @@ def joins_and_keys_of_fields(connection: Connection, dataset_key: str) -> list[F
     of its datasets, so it is found from either dataset.
     """
     rows = connection.execute(
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(
             orm.Claim.kind.in_(("relationship", "primary_key", "foreign_key", "index")),
             orm.Claim.id.in_(
@@ -1005,22 +1063,25 @@ def joins_and_keys_of_fields(connection: Connection, dataset_key: str) -> list[F
     return read_found(rows)
 
 
-def claims_about(connection: Connection, key: str) -> list[Found]:
-    """Every claim about one thing."""
-    rows = connection.execute(
-        select(orm.Claim.record, orm.Claim.state)
+def claims_about_select(key: str) -> Select[str, str, str, str | None]:
+    return (
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Mention)
         .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
         .where(orm.Mention.key == key)
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
-    return read_found(rows)
+
+
+def claims_about(connection: Connection, key: str) -> list[Found]:
+    """Every claim about one thing that this code recognizes."""
+    return read_found(connection.execute(claims_about_select(key)))
 
 
 def claims_citing(connection: Connection, window: Window) -> list[Found]:
     """Claims citing lines inside the window."""
     rows = connection.execute(
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(
             orm.Claim.document == window.document,
             orm.Claim.revision == window.revision,
@@ -1035,7 +1096,7 @@ def claims_citing(connection: Connection, window: Window) -> list[Found]:
 def claims_of_document(connection: Connection, document: str) -> list[Found]:
     """Claims citing the document at any revision."""
     rows = connection.execute(
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(orm.Claim.document == document)
         .order_by(orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line, orm.Claim.id)
     )
@@ -1046,7 +1107,7 @@ def kept_claims(connection: Connection, document: str) -> list[Found]:
     """Claims kept by the latest reading of the document."""
     latest = latest_reading(document).subquery()
     rows = connection.execute(
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Kept)
         .join(latest, latest.c.id == orm.Kept.reading)
         .join(orm.Claim, orm.Claim.id == orm.Kept.claim)
@@ -1057,8 +1118,8 @@ def kept_claims(connection: Connection, document: str) -> list[Found]:
 
 def unverified_by_models(connection: Connection) -> list[Claim]:
     """Script claims skip review."""
-    rows = connection.scalars(
-        select(orm.Claim.record)
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(
             orm.Claim.state == State.unverified,
             orm.Claim.evidence_kind == "passage",
@@ -1066,7 +1127,7 @@ def unverified_by_models(connection: Connection) -> list[Claim]:
         )
         .order_by(orm.Claim.document, orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line, orm.Claim.id)
     )
-    return [Claim.model_validate_json(record) for record in rows]
+    return [found.claim for found in read_found(rows)]
 
 
 def dataset_keys(connection: Connection, system_key: str) -> list[str]:
@@ -1146,7 +1207,9 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         descriptions=tuple(dict.fromkeys(descriptions[key])),
         writers=tuple(writers),
         sources=tuple(
-            DatasetSource(source=source, transformation=Transformation(transformation), expression=expression)
+            DatasetSource(
+                source=source, transformation=known_or_other(Transformation, transformation), expression=expression
+            )
             for source, transformation, expression in sources
         ),
         rules=tuple(rules_in_scope(connection, key, ignored_document=key)),
@@ -1194,11 +1257,13 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
         )
     )
     standing = standings(
-        Claim.model_validate_json(record)
-        for record in connection.scalars(
-            select(orm.Claim.record).where(
-                orm.Claim.kind.in_(["person", "person_role", "authority"]),
-                orm.Claim.state.in_(State.in_force_values),
+        found.claim
+        for found in read_found(
+            connection.execute(
+                select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(
+                    orm.Claim.kind.in_(["person", "person_role", "authority"]),
+                    orm.Claim.state.in_(State.in_force_values),
+                )
             )
         )
     )

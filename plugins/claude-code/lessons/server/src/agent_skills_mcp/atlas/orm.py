@@ -243,12 +243,12 @@ class Derivation(Readable):
     claim: Mapped[str] = claim_key()
     target: Mapped[str] = mapped_column(Text)
     source: Mapped[str] = mapped_column(Text)
-    transformation: Mapped[str] = mapped_column(Text)
+    transformation: Mapped[str] = mapped_column(Text, comment="A known transformation, or another one as written.")
     direct: Mapped[int] = mapped_column(
         Integer,
         comment=(
             "1 where the source supplies the value (identity, transformation, aggregation). "
-            "0 where it only selects rows or values (join, filter, others)."
+            "0 where it only selects rows or values (join, filter, others), and for another transformation."
         ),
     )
     process: Mapped[str | None] = mapped_column(Text, comment="The process that does it.")
@@ -297,7 +297,8 @@ class ConceptRelation(Readable):
             "Reads subject <relation> other: related_to, synonym, antonym, preferred_term (use subject, not other), "
             "replacement (subject replaces other), translation (subject is other in another language), "
             "narrower_than (subject is a kind of other, the parent concept), valid_value (subject is a value of "
-            "other), attribute_of (subject is a property of other) or same_as (one concept, two keys)."
+            "other), attribute_of (subject is a property of other), same_as (one concept, two keys), or another "
+            "kind as written."
         ),
     )
     other: Mapped[str] = mapped_column(Text)
@@ -384,7 +385,8 @@ class SystemKind(Readable):
     claim: Mapped[str] = claim_key()
     system: Mapped[str] = mapped_column(Text)
     system_kind: Mapped[str] = mapped_column(
-        Text, comment="relational_database, file_store, message_stream, interface or application."
+        Text,
+        comment="relational_database, file_store, message_stream, interface, application, or another kind as written.",
     )
     product: Mapped[str | None] = mapped_column(Text, comment="The database product or platform, as the source says.")
 
@@ -612,7 +614,11 @@ class Gap(Readable):
     claim: Mapped[str] = claim_key()
     subject: Mapped[str] = mapped_column(Text)
     missing: Mapped[str] = mapped_column(Text, comment="derivation, access or meaning.")
-    cause: Mapped[str] = mapped_column(Text, comment="Why the statement is missing.")
+    cause: Mapped[str] = mapped_column(
+        Text,
+        comment="Why the statement is missing: source_unavailable, decided_at_run_time, not_parsed, unknown_connection, "
+        "or another cause as written.",
+    )
 
 
 class Task(Base):

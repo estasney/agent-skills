@@ -13,7 +13,7 @@ from sqlalchemy import Connection, Engine, select
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, State
 from agent_skills_mcp.atlas.db import open_engines
-from agent_skills_mcp.atlas.index import find_things
+from agent_skills_mcp.atlas.index import find_things, read_found
 from agent_skills_mcp.atlas.refs import CodebaseRef, ProcessRef, SystemRef, key_of, parse_key
 from agent_skills_mcp.atlas.render import describe
 from agent_skills_mcp.atlas.search import (
@@ -200,12 +200,12 @@ def render_share_lines(found: Sequence[Share], top: int) -> list[str]:
 
 
 def read_claims_in_force(connection: Connection) -> list[Claim]:
-    rows = connection.scalars(
-        select(orm.Claim.record)
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(orm.Claim.state.in_(State.in_force_values))
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
-    return [Claim.model_validate_json(record) for record in rows]
+    return [found.claim for found in read_found(rows)]
 
 
 def read_names(connection: Connection, keys: Iterable[str]) -> dict[str, list[str]]:

@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import Field, model_validator
+from pydantic import Field, WithJsonSchema, WrapValidator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, OtherName, Text, one_open_list_problem, open_list_schema
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
     ClassificationRef,
@@ -212,6 +212,33 @@ class Cause(StrEnum):
     unknown_connection = "unknown_connection"
 
 
+# The open lists: a known name with its own behaviour, or any other name, kept as written.
+type TransformationName = Annotated[
+    Transformation | OtherName,
+    Field(union_mode="left_to_right"),
+    WrapValidator(one_open_list_problem),
+    WithJsonSchema(open_list_schema(Transformation)),
+]
+type ConceptRelationName = Annotated[
+    ConceptRelationKind | OtherName,
+    Field(union_mode="left_to_right"),
+    WrapValidator(one_open_list_problem),
+    WithJsonSchema(open_list_schema(ConceptRelationKind)),
+]
+type SystemKindName = Annotated[
+    SystemKind | OtherName,
+    Field(union_mode="left_to_right"),
+    WrapValidator(one_open_list_problem),
+    WithJsonSchema(open_list_schema(SystemKind)),
+]
+type CauseName = Annotated[
+    Cause | OtherName,
+    Field(union_mode="left_to_right"),
+    WrapValidator(one_open_list_problem),
+    WithJsonSchema(open_list_schema(Cause)),
+]
+
+
 class Declaration(AtlasRecord):
     """Declares the thing of `ref`."""
 
@@ -367,7 +394,7 @@ class Derivation(AtlasRecord):
     kind: Literal["derivation"]
     target: DataRef
     source: DataRef
-    transformation: Transformation
+    transformation: TransformationName
     process: ProcessRef | SkipJsonSchema[None] = Field(default=None)
     expression: OptionalCopy = Field(default=None, description="The text that computes the target.")
 
@@ -407,7 +434,7 @@ class Meaning(AtlasRecord):
 class ConceptRelation(AtlasRecord):
     kind: Literal["concept_relation"]
     subject: ConceptRef
-    relation: ConceptRelationKind
+    relation: ConceptRelationName
     other: ConceptRef
 
     @model_validator(mode="after")
@@ -452,7 +479,7 @@ class Usage(AtlasRecord):
 class KindOfSystem(AtlasRecord):
     kind: Literal["system_kind"]
     subject: SystemRef
-    system_kind: SystemKind
+    system_kind: SystemKindName
     product: OptionalCopy = Field(default=None, description="The database product or platform, such as PostgreSQL.")
 
 
@@ -588,7 +615,7 @@ class Gap(AtlasRecord):
     kind: Literal["gap"]
     subject: SubjectRef
     missing: Missing
-    cause: Cause
+    cause: CauseName
 
 
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:

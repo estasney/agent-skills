@@ -21,10 +21,10 @@ def walk_from(keys: Sequence[str]) -> CTE:
     return select(entry.c.value.label("key")).cte("reached", recursive=True)
 
 
-def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[str, str | None]:
-    """Record and state of each derivation joined to a reached key."""
+def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[str, str, str, str | None]:
+    """Id, kind, record and state of each derivation joined to a reached key."""
     return (
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(reached)
         .join(orm.Derivation, joined == reached.c.key)
         .join(orm.Claim, orm.Claim.id == orm.Derivation.claim)
@@ -32,7 +32,7 @@ def derivation_claims(reached: CTE, joined: SQLColumnExpression[str]) -> Select[
     )
 
 
-def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
+def upstream_select(keys: Sequence[str]) -> Select[str, str, str, str | None]:
     """Upstream derivations."""
     start = walk_from(keys)
     reached = start.union(
@@ -45,7 +45,7 @@ def upstream_select(keys: Sequence[str]) -> Select[str, str | None]:
     return derivation_claims(reached, orm.Derivation.target)
 
 
-def downstream_select(keys: Sequence[str]) -> Select[str, str | None]:
+def downstream_select(keys: Sequence[str]) -> Select[str, str, str, str | None]:
     """Downstream derivations."""
     start = walk_from(keys)
     reached = start.union(
@@ -89,11 +89,13 @@ def rule_walk(key: str, ignored_document: str | None) -> RuleWalk:
     )
 
 
-def rule_scopes_select(scopes: Sequence[str], ignored_document: str | None) -> Select[str, str, str, str | None]:
+def rule_scopes_select(
+    scopes: Sequence[str], ignored_document: str | None
+) -> Select[str, str, str, str, str, str | None]:
     """Scopes of rules."""
     view = orm.rule_in_scope
     return (
-        select(view.c.rule, view.c.scope, orm.Claim.record, orm.Claim.state)
+        select(view.c.rule, view.c.scope, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(view)
         .join(orm.Claim, orm.Claim.id == view.c.claim)
         .where(view.c.scope.in_(scopes), citing_other_than(ignored_document))

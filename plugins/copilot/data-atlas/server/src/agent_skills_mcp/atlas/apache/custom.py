@@ -113,6 +113,7 @@ class CustomRelation(StrEnum):
     process_field_inputs = "dataatlas_process_field_inputs"
     process_field_outputs = "dataatlas_process_field_outputs"
     term_attribute = "dataatlas_term_attribute"
+    term_relation = "dataatlas_term_relation"
     join_left = "dataatlas_join_left"
     join_right = "dataatlas_join_right"
     formula_term = "dataatlas_formula_term"
@@ -245,7 +246,12 @@ def custom_types() -> TypesDef:
                 CustomEntity.system,
                 StandardEntity.infrastructure,
                 "A deployed data store or application.",
-                AttributeDef(name="kind", type_name=CustomEnum.system_kind, is_optional=True),
+                AttributeDef(
+                    name="kind",
+                    type_name=CustomEnum.system_kind,
+                    is_optional=True,
+                    description="A known kind. Another one is the custom attribute kind.",
+                ),
                 AttributeDef(name="product", type_name="string", is_optional=True),
             ),
             entity(
@@ -280,7 +286,12 @@ def custom_types() -> TypesDef:
                 CustomEntity.derivation,
                 StandardEntity.process,
                 "A field gets data from another field or from a dataset, as the column lineage of the Hive model.",
-                AttributeDef(name="transformation", type_name=CustomEnum.transformation),
+                AttributeDef(
+                    name="transformation",
+                    type_name=CustomEnum.transformation,
+                    is_optional=True,
+                    description="A known transformation. Another one is the custom attribute transformation.",
+                ),
                 AttributeDef(name="expression", type_name="string", is_optional=True),
             ),
             entity(
@@ -313,7 +324,12 @@ def custom_types() -> TypesDef:
                 StandardEntity.referenceable,
                 "A trace stops at a dataset, field or process, with the cause.",
                 AttributeDef(name="missing", type_name=CustomEnum.missing),
-                AttributeDef(name="cause", type_name=CustomEnum.cause),
+                AttributeDef(
+                    name="cause",
+                    type_name=CustomEnum.cause,
+                    is_optional=True,
+                    description="A known cause. Another one is the custom attribute cause.",
+                ),
             ),
             entity(
                 CustomEntity.source,
@@ -437,6 +453,15 @@ def custom_types() -> TypesDef:
                 "A term is an attribute of another term.",
                 RelationshipEndDef(type_name=StandardEntity.term, name="attributes", cardinality=many),
                 RelationshipEndDef(type_name=StandardEntity.term, name="attributeOf", cardinality=many),
+                *glossary_relation_attributes,
+            ),
+            relation(
+                CustomRelation.term_relation,
+                RelationshipCategory.association,
+                "A term relates to another term by a kind that no standard glossary relation fits.",
+                RelationshipEndDef(type_name=StandardEntity.term, name="relatesTo", cardinality=many),
+                RelationshipEndDef(type_name=StandardEntity.term, name="relatedFrom", cardinality=many),
+                AttributeDef(name="kind", type_name="string", description="The kind of the relation, as written."),
                 *glossary_relation_attributes,
             ),
             relation(

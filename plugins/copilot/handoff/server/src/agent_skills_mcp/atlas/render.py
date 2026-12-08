@@ -101,7 +101,7 @@ def describe(statement: AnyStatement) -> str:
             restriction = "" if statement.restriction is None else f" where {statement.restriction}"
             text = f"{key_of(statement.asset)} stores {key_of(statement.concept)} ({statement.match}){restriction}"
         case ConceptRelation():
-            text = f"{key_of(statement.subject)} {statement.relation} {key_of(statement.other)}"
+            text = f"{key_of(statement.subject)} {statement.relation.value} {key_of(statement.other)}"
         case ConceptGlossary():
             text = f"{key_of(statement.concept)} is in {key_of(statement.glossary)}"
         case ConceptCategory():
@@ -112,7 +112,7 @@ def describe(statement: AnyStatement) -> str:
             text = f"{key_of(statement.concept)} usage: {statement.text}"
         case KindOfSystem():
             product = "" if statement.product is None else f" ({statement.product!r})"
-            text = f"{key_of(statement.subject)} is a {statement.system_kind}{product}"
+            text = f"{key_of(statement.subject)} is a {statement.system_kind.value}{product}"
         case Owner():
             text = f"{key_of(statement.subject)} is owned by {statement.text!r}"
         case PrimaryKey():
@@ -138,7 +138,7 @@ def describe(statement: AnyStatement) -> str:
             inputs = ", ".join(key_of(field) for field in statement.inputs)
             text = f"{key_of(statement.concept)} = {statement.expression} over {inputs}"
         case Gap():
-            text = f"{key_of(statement.subject)} has no known {statement.missing} ({statement.cause})"
+            text = f"{key_of(statement.subject)} has no known {statement.missing} ({statement.cause.value})"
         case _:
             assert_never(statement)
     return one_line(text)
