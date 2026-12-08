@@ -621,13 +621,11 @@ def field_names(fields: Sequence[FieldRef]) -> Custom:
 def declaration_spec(ref: Ref, placement: Placement) -> NodeSpec:
     """The entity of a declared thing with its name. A table also has the names of its path below its database."""
     node = placement.node(ref)
-    match ref:
-        case DatasetRef() as dataset if node.type_name is RdbmsEntity.table:
-            below = dataset.path[1:] if database_of(dataset, placement) is not None else dataset.path
-            name_path = "/".join(escaped_name(name) for name in below)
-            return NodeSpec(node, attributes=(("name", name_of(ref)), ("name_path", name_path)))
-        case _:
-            return NodeSpec(node, attributes=(("name", name_of(ref)),))
+    if isinstance(ref, DatasetRef) and node.type_name is RdbmsEntity.table:
+        below = ref.path[1:] if database_of(ref, placement) is not None else ref.path
+        name_path = "/".join(escaped_name(name) for name in below)
+        return NodeSpec(node, attributes=(("name", name_of(ref)), ("name_path", name_path)))
+    return NodeSpec(node, attributes=(("name", name_of(ref)),))
 
 
 def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
@@ -1292,12 +1290,8 @@ def place(scored: Sequence[Scored], default_glossaries: Mapping[str, GlossaryRef
                 assert_never(item.stored.claim.statement)
     present = present_keys(declared)
     fields: defaultdict[str, list[FieldRef]] = defaultdict(list)
-    for key in sorted(present):
-        match declared[key]:
-            case FieldRef() as field_ref:
-                fields[key_of(field_ref.container)].append(field_ref)
-            case _:
-                pass
+    for field_ref in (ref for key in sorted(present) if isinstance(ref := declared[key], FieldRef)):
+        fields[key_of(field_ref.container)].append(field_ref)
     placement = Placement(
         present=present,
         relational=frozenset(
