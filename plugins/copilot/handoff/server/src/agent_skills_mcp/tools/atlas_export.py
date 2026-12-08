@@ -1,0 +1,118 @@
+from collections import Counter
+from collections.abc import Sequence
+from typing import Annotated
+
+from fastmcp.tools import Tool, ToolResult
+from pydantic import Field
+from sqlalchemy import Engine
+
+from agent_skills_mcp.atlas.apache.gaps import GapReport
+from agent_skills_mcp.atlas.apache.mapping import NotExportedReason
+from agent_skills_mcp.atlas.apache.store import Exported, export_store, write_archive
+from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
+from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure
+from agent_skills_mcp.atlas.render import describe
+from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep
+from agent_skills_mcp.models.atlas import AbsolutePath
+from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.text_tools import plain_tool
+from agent_skills_mcp.tools.atlas_lookup import empty_atlas_refusal
+from agent_skills_mcp.tools.atlas_track import Page, paged
+
+
+def read_export(reader: Engine, release: AtlasRelease) -> Exported:
+    """One reader transaction."""
+    with reader.begin() as connection:
+        return export_store(connection, release, CustomAttributeLimits())
+
+
+def describe_export(exported: Exported, path: str, listed: str, release: AtlasRelease) -> list[str]:
+    export = exported.export
+    types = Counter(entity.type_name for entity in export.entities)
+    reasons = Counter(entry.reason for entry in export.not_exported)
+    not_exported = ", ".join(f"{reason} {reasons[reason]}" for reason in NotExportedReason if reasons[reason])
+    return [
+        f"wrote {path}: Apache Atlas {release.version} archive, {len(export.entities)} entities, "
+        f"{len(export.relationships)} relationships",
+        f"entities: {', '.join(f'{name} {count}' for name, count in sorted(types.items()))}",
+        f"statements: {len(export.exported)} exported, {len(export.not_exported)} not exported"
+        + (f" ({not_exported})" if not_exported else ""),
+        f"statements not exported, one JSON line each: {listed}",
+        f"validation: {len(exported.failures)} failures; atlas_export_gaps lists them"
+        if exported.failures
+        else "validation: passed",
+    ]
+
+
+def failure_lines(failures: Sequence[Failure]) -> list[str]:
+    return [f"  {failure.element} {failure.attribute}: {failure.kind}: {failure.detail}" for failure in failures]
+
+
+def gap_lines(report: GapReport) -> list[str]:
+    """Each part with a header line. A part with nothing to show is left out."""
+    parts = [
+        ("validation failures:", failure_lines(report.failures)),
+        ("missing required fields:", failure_lines(report.missing_required)),
+        (
+            "recommended fields that elements lack:",
+            [f"  {item.type_name} {item.attribute}: {item.lacking} of {item.total}" for item in report.lacking],
+        ),
+        ("datasets and fields without a term:", [f"  {key}" for key in report.assets_without_term]),
+        ("terms without a dataset or field:", [f"  {key}" for key in report.terms_without_asset]),
+        (
+            "gaps in force:",
+            [f"  {describe(stored.claim.statement)} | {stored.claim.id} {stored.state}" for stored in report.gaps],
+        ),
+    ]
+    lines = [line for header, shown in parts if shown for line in (header, *shown)]
+    return lines or ["No gaps: the export passes validation and lacks no field, term, asset or trace."]
+
+
+@plain_tool
+def atlas_export(
+    path: Annotated[
+        AbsolutePath,
+        Field(
+            description="Absolute path of the archive to write, such as /home/me/atlas-export.zip. Its folder must "
+            "exist. A file at the path is replaced."
+        ),
+    ],
+    reader: Engine = GetReaderDep,
+) -> ToolResult:
+    """
+    Write the atlas as an Apache Atlas export archive, and beside it, at the same path with `.not-exported.jsonl`
+    added, each statement that is not in the archive with its reason. The same atlas gives the same bytes. Returns
+    the counts of entities by type, relationships, exported statements and statements not exported by reason, and
+    the number of validation failures, which atlas_export_gaps lists. Reads the atlas only.
+    """
+    if refusal := empty_atlas_refusal(reader):
+        return refusal
+    if path.is_dir() or not path.parent.is_dir():
+        return ToolResult(
+            content=f"{path} is a folder, or its folder does not exist. Give the path of a file in a folder that exists.",
+            is_error=True,
+        )
+    release = AtlasRelease()
+    exported = read_export(reader, release)
+    listed = write_archive(exported, path)
+    return ToolResult(content="\n".join(describe_export(exported, str(path), str(listed), release)))
+
+
+@plain_tool
+def atlas_export_gaps(
+    page: Page = 1,
+    settings: ServerSettings = GetServerSettingsDep,
+    reader: Engine = GetReaderDep,
+) -> ToolResult:
+    """
+    What the atlas lacks for an Apache Atlas export, in parts: validation failures and missing required fields,
+    each as `element attribute: problem`; recommended fields with how many elements of a type lack each; datasets
+    and fields without a term; terms without a dataset or field; and the gap statements in force, where a trace
+    stops. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
+    """
+    if refusal := empty_atlas_refusal(reader):
+        return refusal
+    return paged(gap_lines(read_export(reader, AtlasRelease()).gaps), page, settings)
+
+
+ATLAS_EXPORT_TOOLS: list[Tool] = [atlas_export, atlas_export_gaps]

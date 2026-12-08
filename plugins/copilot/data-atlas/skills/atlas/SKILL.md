@@ -43,6 +43,7 @@ The text the user wrote with the request, if any.
 | Find concepts | Find concepts, below. |
 | Find concepts that are the same under other names ("are any concepts duplicates?") | Match concepts, below, without `proposals`. |
 | Contested claims, or the user decides a claim | Decisions in `build.md`. |
+| Export to Apache Atlas, or what the atlas lacks for it | `atlas_export` with an absolute file path in a folder that exists. Show its lines. For what is missing, `atlas_export_gaps`; read every page. |
 | A question about data, SQL from the atlas | Read `answer.md` in this skill's directory and follow it. |
 
 ## Repos
