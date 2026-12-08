@@ -49,8 +49,8 @@ def task_id_of(claimed: str) -> int:
 @pytest.mark.parametrize(
     ("name", "bound"),
     [
-        pytest.param("atlas_submit_findings", 8_033, id="findings"),
-        pytest.param("atlas_declare", 7_200, id="declarations"),
+        pytest.param("atlas_submit_findings", 9_677, id="findings"),
+        pytest.param("atlas_declare", 7_600, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),

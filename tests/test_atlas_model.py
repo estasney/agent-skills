@@ -289,6 +289,12 @@ def test_domain_model_is_one_json_schema_that_lists_each_kind() -> None:
         "rule_scope",
         "formula",
         "gap",
+        "glossary",
+        "category",
+        "concept_glossary",
+        "concept_category",
+        "abbreviation",
+        "usage",
     }
 
 

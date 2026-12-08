@@ -1273,6 +1273,7 @@ def test_concept_shows_its_parts_in_order(call_tool: ToolCaller, build_churn_atl
     lines = text.splitlines()
     assert [line for line in lines if not line.startswith(("  ", "("))] == [
         "definition:",
+        "glossary:",
         "relations:",
         "formula:",
         "stored in:",

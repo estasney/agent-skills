@@ -548,7 +548,7 @@ def claimed_latest_extract(database: Engines) -> ClaimedTask:
         for hour, text in enumerate((load_script(), changed))
     ]
     with database.writer.begin() as connection:
-        add_project(connection, build_test_project())
+        add_project(connection, build_test_project(), start())
         add_readings(connection, build_test_project().id, readings)
     units = split_into_units(script_document(), changed, max_lines=7)
     with transaction(database) as tasks:

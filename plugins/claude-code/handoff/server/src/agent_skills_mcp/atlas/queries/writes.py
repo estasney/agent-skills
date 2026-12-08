@@ -8,18 +8,25 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
+    AnyDeclaration,
+    CategoryDeclaration,
+    ConceptCategory,
+    ConceptGlossary,
     ConceptRelation,
     Declaration,
     Derivation,
     Description,
     Formula,
     Gap,
+    GlossaryDeclaration,
     Meaning,
     Name,
     Relationship,
     RuleScope,
     SystemDeclaration,
+    Usage,
 )
 from agent_skills_mcp.atlas.units import DocumentText
 
@@ -73,27 +80,48 @@ def build_claim_insert(project: str, claim: Claim) -> Insert:
     )
 
 
+def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
+    """The row of the declared thing. An existing row is kept."""
+    match statement:
+        case SystemDeclaration(part_of=SystemRef() as part_of):
+            container = part_of
+        case _:
+            container = container_of(statement.ref)
+    return (
+        sqlite_insert(orm.Thing)
+        .values(
+            key=key_of(statement.ref),
+            kind=statement.ref.kind,
+            container=None if container is None else key_of(container),
+            name=name_of(statement.ref),
+            claim=claim_id,
+        )
+        .on_conflict_do_nothing()
+    )
+
+
 def statement_inserts(claim: Claim) -> list[Insert]:
     """Existing thing kept."""
     statement = claim.statement
     match statement:
-        case Declaration():
-            match statement:
-                case SystemDeclaration(part_of=SystemRef() as part_of):
-                    container = part_of
-                case _:
-                    container = container_of(statement.ref)
+        case GlossaryDeclaration():
             return [
-                sqlite_insert(orm.Thing)
-                .values(
-                    key=key_of(statement.ref),
-                    kind=statement.ref.kind,
-                    container=None if container is None else key_of(container),
-                    name=name_of(statement.ref),
-                    claim=claim.id,
-                )
-                .on_conflict_do_nothing()
+                build_thing_insert(claim.id, statement),
+                insert(orm.Glossary).values(claim=claim.id, glossary=key_of(statement.ref), name=statement.name),
             ]
+        case CategoryDeclaration():
+            return [
+                build_thing_insert(claim.id, statement),
+                insert(orm.Category).values(
+                    claim=claim.id,
+                    category=key_of(statement.ref),
+                    glossary=key_of(statement.ref.container),
+                    name=statement.name,
+                    parent=None if statement.parent is None else key_of(statement.parent),
+                ),
+            ]
+        case Declaration():
+            return [build_thing_insert(claim.id, statement)]
         case Name():
             return [insert(orm.Name).values(claim=claim.id, subject=key_of(statement.subject), name=statement.name)]
         case Description():
@@ -140,6 +168,24 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     other=key_of(statement.other),
                 )
             ]
+        case ConceptGlossary():
+            return [
+                insert(orm.ConceptGlossary).values(
+                    claim=claim.id, concept=key_of(statement.concept), glossary=key_of(statement.glossary)
+                )
+            ]
+        case ConceptCategory():
+            return [
+                insert(orm.ConceptCategory).values(
+                    claim=claim.id, concept=key_of(statement.concept), category=key_of(statement.category)
+                )
+            ]
+        case Abbreviation():
+            return [
+                insert(orm.Abbreviation).values(claim=claim.id, concept=key_of(statement.concept), text=statement.text)
+            ]
+        case Usage():
+            return [insert(orm.Usage).values(claim=claim.id, concept=key_of(statement.concept), text=statement.text)]
         case Relationship():
             return [
                 insert(orm.Relationship).values(
@@ -202,6 +248,12 @@ def statement_deletes(claim_id: str) -> list[Delete]:
         delete(orm.Access).where(orm.Access.claim == claim_id),
         delete(orm.Meaning).where(orm.Meaning.claim == claim_id),
         delete(orm.ConceptRelation).where(orm.ConceptRelation.claim == claim_id),
+        delete(orm.Glossary).where(orm.Glossary.claim == claim_id),
+        delete(orm.Category).where(orm.Category.claim == claim_id),
+        delete(orm.ConceptGlossary).where(orm.ConceptGlossary.claim == claim_id),
+        delete(orm.ConceptCategory).where(orm.ConceptCategory.claim == claim_id),
+        delete(orm.Abbreviation).where(orm.Abbreviation.claim == claim_id),
+        delete(orm.Usage).where(orm.Usage.claim == claim_id),
         delete(orm.Relationship).where(orm.Relationship.claim == claim_id),
         delete(orm.RelationshipField).where(orm.RelationshipField.claim == claim_id),
         delete(orm.RuleScope).where(orm.RuleScope.claim == claim_id),

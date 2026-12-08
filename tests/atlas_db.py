@@ -1,5 +1,6 @@
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, Self
 
@@ -43,7 +44,7 @@ class Atlases:
             self.opened[key] = Engines(*self.stack.enter_context(open_engines(key / "atlas.sqlite")))
         database = self.opened[key]
         with database.writer.begin() as connection:
-            add_project(connection, build_test_project())
+            add_project(connection, build_test_project(), datetime(2026, 12, 1, tzinfo=UTC))
         return database
 
 

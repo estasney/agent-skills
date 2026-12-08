@@ -522,9 +522,10 @@ def test_declared_keys_are_the_things_with_a_live_declaration(customers: Connect
     """
     Arrange: a system, a table and two fields declared by a catalog and a script.
     Act: read the declared keys.
-    Assert: each declared thing is there.
+    Assert: each declared thing is there, with the default glossary of the project.
     """
     assert declared_keys(customers) == {
+        "glossary:shop-0000",
         "system:crm",
         "dataset:crm/public/customer",
         "field:crm/public/customer/email",
@@ -556,7 +557,7 @@ def test_thing_stays_declared_while_another_declaration_lives(databases: Atlases
     database = indexed(databases, tmp_path, [first, second], [verdict])
 
     with database.reader.connect() as connection:
-        assert declared_keys(connection) == {"system:crm"}
+        assert declared_keys(connection) == {"glossary:shop-0000", "system:crm"}
 
 
 def test_claims_about_a_thing_render_one_line_each(customers: Connection) -> None:
@@ -638,13 +639,13 @@ def test_claim_counts_hold_every_state(company: Connection) -> None:
     """
     Arrange: claims with one upheld and one rejected.
     Act: count the claims by state.
-    Assert: every state is counted, and the counts add up to all claims.
+    Assert: every state is counted, and the counts add up to all claims with the default glossary of the project.
     """
     counts = claim_counts(company)
 
     assert list(counts) == list(State)
     assert (counts[State.upheld], counts[State.rejected], counts[State.stale]) == (1, 1, 0)
-    assert sum(counts.values()) == len(company_statements())
+    assert sum(counts.values()) == len(company_statements()) + 1
 
 
 def test_read_only_query_reads_the_index_tables_and_the_view(company: Connection) -> None:
@@ -688,7 +689,7 @@ def test_read_only_query_refuses_what_is_not_a_read_of_the_index(
         query_read_only(company, sql, parameters, 10)
 
     with company_database.reader.connect() as connection:
-        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
+        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements()) + 1
 
 
 def test_read_only_query_runs_one_statement_only(company: Connection) -> None:
@@ -755,7 +756,7 @@ def test_read_only_query_reads_a_parameter_as_plain_data(
     assert matched.rows == ((0,),)
     assert echoed.rows == ((value,),)
     with company_database.reader.connect() as connection:
-        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements())
+        assert connection.scalar(select(func.count()).select_from(orm.Claim)) == len(company_statements()) + 1
 
 
 def test_read_only_query_names_every_name_without_a_value_and_every_unused_value(company: Connection) -> None:

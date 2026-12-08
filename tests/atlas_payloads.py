@@ -29,6 +29,14 @@ def rule(name: str) -> Payload:
     return {"kind": "rule", "rule": name}
 
 
+def glossary(name: str) -> Payload:
+    return {"kind": "glossary", "glossary": name}
+
+
+def category(glossary: str, name: str) -> Payload:
+    return {"kind": "category", "glossary": glossary, "category": name}
+
+
 def parse(payload: Payload) -> AnyStatement:
     return TypeAdapter[AnyStatement](Statement).validate_python(payload)
 

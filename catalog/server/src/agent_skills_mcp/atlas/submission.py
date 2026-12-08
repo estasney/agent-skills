@@ -8,11 +8,14 @@ from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
+from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
 from agent_skills_mcp.atlas.refs import (
+    CategoryRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
     FieldRef,
+    GlossaryRef,
     NamespaceRef,
     ProcessRef,
     Ref,
@@ -21,8 +24,11 @@ from agent_skills_mcp.atlas.refs import (
     key_of,
 )
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
     AnyStatement,
+    CategoryDeclaration,
+    ConceptCategory,
     ConceptRelation,
     DatasetDeclaration,
     Derivation,
@@ -37,25 +43,30 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    Usage,
     declared_by,
     mentioned_by,
     undeclared,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
-# Agents cannot declare systems, codebases or concepts.
+# Agents cannot declare systems, codebases, concepts or glossaries, or put a concept in a glossary.
 type ExtractedStatement = Annotated[
     NamespaceDeclaration
     | DatasetDeclaration
     | FieldDeclaration
     | ProcessDeclaration
     | RuleDeclaration
+    | CategoryDeclaration
     | Name
     | Description
     | Derivation
     | Access
     | Meaning
     | ConceptRelation
+    | ConceptCategory
+    | Abbreviation
+    | Usage
     | Relationship
     | RuleScope
     | Formula
@@ -134,6 +145,8 @@ class Grounding:
     """Rules in force on each dataset of `rule_comparison_datasets`."""
     held_scopes: Sequence[RuleScope]
     """Held scopes on the targets of `dataset_flows`."""
+    glossaries: GlossaryGrounding
+    """Category parents, and the glossaries of the concepts that the findings name."""
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
@@ -252,7 +265,16 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
     match ref:
         case DatasetRef() | FieldRef():
             return dataset_of(ref)
-        case SystemRef() | CodebaseRef() | NamespaceRef() | ProcessRef() | ConceptRef() | RuleRef():
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+        ):
             return None
         case _:
             assert_never(ref)
@@ -348,6 +370,12 @@ def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, groundi
         *undeclared_problems(findings, grounding.declared),
         *rule_problems(findings, grounding),
         *repeated_rule_problems(findings, grounding),
+        *(
+            Problem((problem.position,), problem.text)
+            for problem in glossary_problems(
+                {position: finding.statement for position, finding in findings.items()}, grounding.glossaries
+            )
+        ),
     ]
 
 

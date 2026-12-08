@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, assert_never
 
@@ -25,6 +26,7 @@ from agent_skills_mcp.atlas.index import (
     index_tables,
     query_read_only,
     read_field_data_types,
+    read_home_glossaries,
     read_meaning_gaps,
     read_relationships_between,
     relationships_of_fields,
@@ -34,10 +36,12 @@ from agent_skills_mcp.atlas.index import (
 )
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
+    CategoryRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
     FieldRef,
+    GlossaryRef,
     NamespaceRef,
     ProcessRef,
     Ref,
@@ -56,10 +60,13 @@ from agent_skills_mcp.atlas.search import (
     read_statements_about,
 )
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
     AccessMode,
     AnyStatement,
     Cardinality,
+    ConceptCategory,
+    ConceptGlossary,
     ConceptRelation,
     ConceptRelationKind,
     Declaration,
@@ -75,6 +82,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     RuleStatus,
+    Usage,
     declared_by,
 )
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
@@ -134,6 +142,10 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             | Access()
             | Meaning()
             | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
             | Relationship()
             | RuleScope()
             | Formula()
@@ -264,7 +276,17 @@ def with_container(ref: Ref) -> set[str]:
     match ref:
         case FieldRef():
             return {key_of(ref), key_of(ref.container)}
-        case SystemRef() | CodebaseRef() | NamespaceRef() | DatasetRef() | ProcessRef() | ConceptRef() | RuleRef():
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+        ):
             return {key_of(ref)}
         case _:
             assert_never(ref)
@@ -345,6 +367,10 @@ def stops_trace(statement: AnyStatement) -> bool:
             | Access()
             | Meaning()
             | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
             | Relationship()
             | RuleScope()
             | Formula()
@@ -369,6 +395,10 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
                 | Derivation()
                 | Meaning()
                 | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
                 | Relationship()
                 | RuleScope()
                 | Formula()
@@ -436,7 +466,10 @@ class ConceptClaims:
     """Meanings in match order."""
 
     declarations: tuple[Found, ...]
-    names: tuple[Found, ...]
+    details: tuple[Found, ...]
+    """Names, descriptions, abbreviations and usages."""
+    glossaries: tuple[Found, ...]
+    categories: tuple[Found, ...]
     relations: tuple[tuple[Found, ConceptRelation], ...]
     formulas: tuple[tuple[Found, Formula], ...]
     meanings: tuple[tuple[Found, Meaning], ...]
@@ -444,7 +477,9 @@ class ConceptClaims:
 
 def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
     declarations: list[Found] = []
-    names: list[Found] = []
+    details: list[Found] = []
+    glossaries: list[Found] = []
+    categories: list[Found] = []
     relations: list[tuple[Found, ConceptRelation]] = []
     formulas: list[tuple[Found, Formula]] = []
     meanings: list[tuple[Found, Meaning]] = []
@@ -452,26 +487,52 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
         match item.claim.statement:
             case Declaration():
                 declarations.append(item)
-            case Name():
-                names.append(item)
+            case Name() | Description() | Abbreviation() | Usage():
+                details.append(item)
+            case ConceptGlossary():
+                glossaries.append(item)
+            case ConceptCategory():
+                categories.append(item)
             case ConceptRelation() as relation:
                 relations.append((item, relation))
             case Formula() as formula:
                 formulas.append((item, formula))
             case Meaning() as meaning:
                 meanings.append((item, meaning))
-            case Description() | Derivation() | Access() | Relationship() | RuleScope() | Gap():
+            case Derivation() | Access() | Relationship() | RuleScope() | Gap():
                 pass
             case _:
                 assert_never(item.claim.statement)
     order = list(Match)
     return ConceptClaims(
         declarations=tuple(declarations),
-        names=tuple(names),
+        details=tuple(details),
+        glossaries=tuple(glossaries),
+        categories=tuple(categories),
         relations=tuple(relations),
         formulas=tuple(formulas),
         meanings=tuple(sorted(meanings, key=lambda pair: order.index(pair[1].match))),
     )
+
+
+def default_glossary_lines(index: Connection, key: str, found: Iterable[Found], indent: str) -> list[Line]:
+    """
+    For a concept without a glossary statement in force, the default glossary of the project of each of its
+    declarations in force. Nothing for a thing of another kind.
+    """
+    if any(isinstance(item.claim.statement, ConceptGlossary) and item.state.in_force for item in found):
+        return []
+    homes = sorted(read_home_glossaries(index, [key]).get(key, frozenset()))
+    return plain(f"{indent}{key} is in {glossary}, the default glossary of its project" for glossary in homes)
+
+
+def build_glossary_lines(index: Connection, key: str, claims: ConceptClaims) -> list[Line]:
+    """The glossary of the concept, then its categories."""
+    return [
+        *facts(("  ", found) for found in claims.glossaries),
+        *default_glossary_lines(index, key, claims.glossaries, "  "),
+        *facts(("  ", found) for found in claims.categories),
+    ]
 
 
 def find_dataset(asset: DatasetRef | FieldRef) -> str:
@@ -493,7 +554,7 @@ def build_relation_lines(index: Connection, key: str, relations: Sequence[tuple[
     narrower = [
         key_of(relation.subject)
         for _, relation in relations
-        if relation.relation is ConceptRelationKind.narrower_than and key_of(relation.other) == key
+        if relation.relation is ConceptRelationKind.parent_concept and key_of(relation.other) == key
     ]
     counts = count_assets(index, narrower)
 
@@ -525,6 +586,10 @@ def find_rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | No
                 | Access()
                 | Meaning()
                 | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
                 | Relationship()
                 | RuleScope()
                 | Formula()
@@ -618,7 +683,8 @@ def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) ->
         *facts(("  ", found) for found in gaps),
     ]
     return [
-        *build_part("definition:", facts(("  ", found) for found in [*claims.declarations, *claims.names])),
+        *build_part("definition:", facts(("  ", found) for found in [*claims.declarations, *claims.details])),
+        *build_part("glossary:", build_glossary_lines(index, key, claims)),
         *build_part("relations:", build_relation_lines(index, key, claims.relations)),
         *build_part("formula:", facts(("  ", found) for found, _ in claims.formulas)),
         *build_part("stored in:", bounded(stored_lines, settings.listed_assets, narrow)),
@@ -660,7 +726,7 @@ def atlas_locate(
     """
     project = project_of(working_dir)
     with writer.begin() as connection:
-        add_project(connection, project)
+        add_project(connection, project, datetime.now(UTC))
     return ToolResult(content=project.id)
 
 
@@ -755,9 +821,11 @@ def atlas_about(
 ) -> ToolResult:
     """
     List every claim about the thing with this key that is not rejected: declaration, names, descriptions, meanings,
-    accesses, derivations, rule scopes and gaps, and for a dataset the relationships of its fields. Returns one line
-    per fact, `fact | claim state, citation`, with the claims that state the same fact separated by semicolons, then
-    `contains:` and one line per contained thing, such as each field of a dataset with its data type or each dataset
+    accesses, derivations, rule scopes and gaps, for a concept its glossary, categories, abbreviations, usages and
+    relations, and for a dataset the relationships of its fields. Returns one line per fact, `fact | claim state,
+    citation`, with the claims that state the same fact separated by semicolons, for a concept without a glossary
+    statement a line with its default glossary, then `contains:` and one line per contained thing, such as the
+    categories of a glossary, such as each field of a dataset with its data type or each dataset
     and process of a system, then the count of rejected claims left out. A state that a person decided names the
     person, and an unverified state names its producer. A document's revision is given at its first citation only.
     """
@@ -789,6 +857,7 @@ def atlas_about(
                     "Select from the claim and mention tables with atlas_query to filter by kind, "
                     "with the key and the kind in parameters.",
                 ),
+                *default_glossary_lines(index, key, found, ""),
                 *contained_lines,
                 *plain([f"({rejected} rejected claims left out)"] if rejected else []),
             ],
@@ -879,7 +948,7 @@ def atlas_concept(
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
-    """Gather what a query about one concept key needs, such as concept:churn. Returns parts: definition, relations, formula, stored in, rules, joins, not known. Each line is `fact | claim state, citation`. Claims in force only."""
+    """Gather what a query about one concept key needs, such as concept:churn. Returns parts: definition (with names, descriptions, abbreviations and usages), glossary (with categories), relations, formula, stored in, rules, joins, not known. Each line is `fact | claim state, citation`. Claims in force only."""
 
     def read(index: Connection) -> ToolResult:
         declared = declared_ref(index, key)
@@ -888,7 +957,17 @@ def atlas_concept(
                 return unknown_key(key)
             case ConceptRef():
                 return answer(index, build_concept_lines(index, key, settings.atlas))
-            case SystemRef() | CodebaseRef() | NamespaceRef() | DatasetRef() | FieldRef() | ProcessRef() | RuleRef():
+            case (
+                SystemRef()
+                | CodebaseRef()
+                | NamespaceRef()
+                | DatasetRef()
+                | FieldRef()
+                | ProcessRef()
+                | RuleRef()
+                | GlossaryRef()
+                | CategoryRef()
+            ):
                 return ToolResult(content=f"{key} is not a concept. Call atlas_about with it.", is_error=True)
             case _:
                 assert_never(declared)

@@ -6,10 +6,14 @@ from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.datasets import DescribedDataset
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
     AnyStatement,
+    CategoryDeclaration,
     CodebaseDeclaration,
+    ConceptCategory,
     ConceptDeclaration,
+    ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
     Derivation,
@@ -17,6 +21,7 @@ from agent_skills_mcp.atlas.statements import (
     FieldDeclaration,
     Formula,
     Gap,
+    GlossaryDeclaration,
     Meaning,
     Name,
     NamespaceDeclaration,
@@ -25,6 +30,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     SystemDeclaration,
+    Usage,
 )
 
 
@@ -51,6 +57,11 @@ def describe(statement: AnyStatement) -> str:
         case RuleDeclaration():
             expression = "" if statement.expression is None else f" [{statement.expression}]"
             text = f"declared {key_of(statement.ref)}: {statement.description}{expression}"
+        case GlossaryDeclaration():
+            text = f"declared {key_of(statement.ref)} named {statement.name!r}"
+        case CategoryDeclaration():
+            parent = "" if statement.parent is None else f" in {key_of(statement.parent)}"
+            text = f"declared {key_of(statement.ref)} named {statement.name!r}{parent}"
         case Name():
             text = f"{key_of(statement.subject)} is named {statement.name!r}"
         case Description():
@@ -68,6 +79,14 @@ def describe(statement: AnyStatement) -> str:
             text = f"{key_of(statement.asset)} stores {key_of(statement.concept)} ({statement.match}){restriction}"
         case ConceptRelation():
             text = f"{key_of(statement.subject)} {statement.relation} {key_of(statement.other)}"
+        case ConceptGlossary():
+            text = f"{key_of(statement.concept)} is in {key_of(statement.glossary)}"
+        case ConceptCategory():
+            text = f"{key_of(statement.concept)} is in {key_of(statement.category)}"
+        case Abbreviation():
+            text = f"{key_of(statement.concept)} is abbreviated {statement.text!r}"
+        case Usage():
+            text = f"{key_of(statement.concept)} usage: {statement.text}"
         case Relationship():
             pairs = " and ".join(
                 f"{key_of(left)} = {key_of(right)}" for left, right in zip(statement.left, statement.right, strict=True)

@@ -10,11 +10,13 @@ from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.refs import (
+    CategoryRef,
     CodebaseRef,
     ConceptRef,
     DataRef,
     DatasetRef,
     FieldRef,
+    GlossaryRef,
     NamespaceRef,
     ProcessRef,
     Ref,
@@ -35,7 +37,7 @@ class SourceCopy:
 OptionalText = Text | SkipJsonSchema[None]
 OptionalCopy = Annotated[OptionalText, SourceCopy()]
 type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
-type AnyStatement = (
+type AnyDeclaration = (
     SystemDeclaration
     | CodebaseDeclaration
     | NamespaceDeclaration
@@ -44,12 +46,21 @@ type AnyStatement = (
     | ProcessDeclaration
     | ConceptDeclaration
     | RuleDeclaration
+    | GlossaryDeclaration
+    | CategoryDeclaration
+)
+type AnyStatement = (
+    AnyDeclaration
     | Name
     | Description
     | Derivation
     | Access
     | Meaning
     | ConceptRelation
+    | ConceptGlossary
+    | ConceptCategory
+    | Abbreviation
+    | Usage
     | Relationship
     | RuleScope
     | Formula
@@ -106,18 +117,31 @@ class Match(StrEnum):
     related = "related"
 
 
+# Each value reads as a sentence: subject <value> other.
 class ConceptRelationKind(StrEnum):
     """
-    same_as: one concept under two names.
-    narrower_than: each subject is an instance of other.
-    attribute_of: a property of other.
     related_to: linked otherwise.
+    synonym: same meaning.
+    antonym: opposite meaning.
+    preferred_term: use subject, not other.
+    replacement: subject replaces other.
+    translation: other in another language.
+    narrower_than: a kind of other.
+    valid_value: a value of other.
+    attribute_of: a property of other.
+    same_as: one concept, two keys.
     """
 
+    related = "related_to"
+    synonym = "synonym"
+    antonym = "antonym"
+    preferred_term = "preferred_term"
+    replacement = "replacement"
+    translation = "translation"
+    parent_concept = "narrower_than"
+    valid_value = "valid_value"
+    attribute = "attribute_of"
     same_as = "same_as"
-    narrower_than = "narrower_than"
-    attribute_of = "attribute_of"
-    related_to = "related_to"
 
 
 class Cardinality(StrEnum):
@@ -217,6 +241,34 @@ class RuleDeclaration(Declaration):
     expression: OptionalText = Field(default=None, description="The condition as a query would write it.")
 
 
+class GlossaryDeclaration(Declaration):
+    """A vocabulary for one domain."""
+
+    kind: Literal["glossary"]
+    ref: GlossaryRef
+    name: Text
+
+
+class CategoryDeclaration(Declaration):
+    """Groups terms of its glossary."""
+
+    kind: Literal["category"]
+    ref: CategoryRef
+    name: Text
+    parent: CategoryRef | SkipJsonSchema[None] = Field(default=None, description="In the same glossary.")
+
+    @model_validator(mode="after")
+    def check_parent(self) -> Self:
+        if self.parent == self.ref:
+            raise ValueError("a category cannot be its own parent")
+        if self.parent is not None and self.parent.glossary != self.ref.glossary:
+            raise ValueError(
+                f"the parent must be in glossary:{self.ref.glossary}, the glossary of the category, "
+                f"not in glossary:{self.parent.glossary}"
+            )
+        return self
+
+
 class Name(AtlasRecord):
     """Name, acronym, synonym."""
 
@@ -287,6 +339,38 @@ class ConceptRelation(AtlasRecord):
         return self
 
 
+class ConceptGlossary(AtlasRecord):
+    """The glossary that the concept belongs to. Without it, the default glossary of its project."""
+
+    kind: Literal["concept_glossary"]
+    concept: ConceptRef
+    glossary: GlossaryRef
+
+
+class ConceptCategory(AtlasRecord):
+    """In a category of its glossary."""
+
+    kind: Literal["concept_category"]
+    concept: ConceptRef
+    category: CategoryRef
+
+
+class Abbreviation(AtlasRecord):
+    """Short form of its name."""
+
+    kind: Literal["abbreviation"]
+    concept: ConceptRef
+    text: Text = Field(description="Copied from the source.")
+
+
+class Usage(AtlasRecord):
+    """How it is used."""
+
+    kind: Literal["usage"]
+    concept: ConceptRef
+    text: Text = Field(description="Copied from the source.")
+
+
 class Relationship(AtlasRecord):
     """Join on paired fields."""
 
@@ -352,6 +436,8 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
     match statement:
         case SystemDeclaration(part_of=SystemRef() as part_of):
             return (part_of,)
+        case CategoryDeclaration(parent=CategoryRef() as parent):
+            return (statement.ref.container, parent)
         case Declaration():
             container = container_of(statement.ref)
             return () if container is None else (container,)
@@ -366,6 +452,12 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.asset, statement.concept)
         case ConceptRelation():
             return (statement.subject, statement.other)
+        case ConceptGlossary():
+            return (statement.concept, statement.glossary)
+        case ConceptCategory():
+            return (statement.concept, statement.category)
+        case Abbreviation() | Usage():
+            return (statement.concept,)
         case Relationship():
             return (*statement.left, *statement.right)
         case RuleScope():
@@ -376,6 +468,16 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.subject,)
         case _:
             assert_never(statement)
+
+
+def named_concepts(statements: Iterable[AnyStatement]) -> set[str]:
+    """The keys of the concepts that the statements mention or declare."""
+    named: set[str] = set()
+    for statement in statements:
+        declared = declared_by(statement)
+        refs = (*mentioned_by(statement), *(() if declared is None else (declared,)))
+        named.update(key_of(ref) for ref in refs if isinstance(ref, ConceptRef))
+    return named
 
 
 def declared_by(statement: AnyStatement) -> Ref | None:
@@ -389,6 +491,10 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             | Access()
             | Meaning()
             | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
             | Relationship()
             | RuleScope()
             | Formula()

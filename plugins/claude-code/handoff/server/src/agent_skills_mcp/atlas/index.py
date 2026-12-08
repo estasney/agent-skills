@@ -23,11 +23,15 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDescription
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
+from agent_skills_mcp.atlas.glossary import GlossaryGrounding
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
+    build_category_parents_select,
     build_field_data_types_select,
+    build_home_glossaries_select,
     build_meaning_gaps_select,
     build_relationships_between_select,
+    build_stated_glossaries_select,
 )
 from agent_skills_mcp.atlas.queries.lineage import (
     downstream_select,
@@ -41,6 +45,7 @@ from agent_skills_mcp.atlas.queries.search import build_mentioned_keys_select
 from agent_skills_mcp.atlas.queries.writes import (
     build_claim_insert,
     build_document_insert,
+    build_thing_insert,
     statement_deletes,
     statement_inserts,
     utc_text,
@@ -48,6 +53,7 @@ from agent_skills_mcp.atlas.queries.writes import (
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
 from agent_skills_mcp.atlas.statements import (
     AccessMode,
+    Declaration,
     RuleScope,
     RuleStatus,
     Transformation,
@@ -269,9 +275,15 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
         .order_by(orm.Claim.recorded, orm.Claim.id)
         .limit(1)
     )
-    if other is not None:
-        for statement in statement_inserts(Claim.model_validate_json(other)):
-            connection.execute(statement)
+    if other is None:
+        return
+    restored = Claim.model_validate_json(other)
+    statement = restored.statement
+    match statement:
+        case Declaration():
+            connection.execute(build_thing_insert(restored.id, statement))
+        case _:
+            raise TypeError(f"expected a declaration, got {statement.kind}")
 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
@@ -642,6 +654,9 @@ def find_things(connection: Connection, text: str) -> list[str]:
         select(orm.Thing.key.label("key")).where(holds_text(orm.Thing.name)),
         select(orm.Name.subject).where(holds_text(orm.Name.name)),
         select(orm.Description.subject).where(holds_text(orm.Description.text)),
+        select(orm.Abbreviation.concept).where(holds_text(orm.Abbreviation.text)),
+        select(orm.Glossary.glossary).where(holds_text(orm.Glossary.name)),
+        select(orm.Category.category).where(holds_text(orm.Category.name)),
     ).subquery()
     return list(connection.scalars(select(found.c.key).order_by(found.c.key)))
 
@@ -696,6 +711,35 @@ def read_relationships_between(connection: Connection, datasets: Iterable[str]) 
 
 def read_meaning_gaps(connection: Connection, datasets: Iterable[str]) -> list[Found]:
     return read_found(connection.execute(build_meaning_gaps_select(sorted(set(datasets)))))
+
+
+def grouped(rows: Iterable[tuple[str, str]]) -> dict[str, frozenset[str]]:
+    groups: defaultdict[str, set[str]] = defaultdict(set)
+    for key, value in rows:
+        groups[key].add(value)
+    return {key: frozenset(values) for key, values in groups.items()}
+
+
+def read_home_glossaries(connection: Connection, concepts: Iterable[str]) -> dict[str, frozenset[str]]:
+    """By concept, the default glossary of the project of each of its declarations in force."""
+    return grouped(connection.execute(build_home_glossaries_select(sorted(set(concepts)))))
+
+
+def read_glossary_grounding(connection: Connection, project: str, concepts: Iterable[str]) -> GlossaryGrounding:
+    """What the glossary checks of a submission by the project need, for the concepts that it names."""
+    named = sorted(set(concepts))
+    return GlossaryGrounding(
+        parents=grouped(
+            (category, parent)
+            for category, parent in connection.execute(build_category_parents_select())
+            if parent is not None
+        ),
+        stated_glossaries=grouped(connection.execute(build_stated_glossaries_select(named))),
+        home_glossaries=read_home_glossaries(connection, named),
+        default_glossary=connection.execute(
+            select(orm.DefaultGlossary.glossary).where(orm.DefaultGlossary.project == project)
+        ).scalar_one(),
+    )
 
 
 def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:

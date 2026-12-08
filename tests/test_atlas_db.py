@@ -1,11 +1,12 @@
 import errno
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import URL, create_engine, event, func, insert, select, text
@@ -14,8 +15,12 @@ from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription
-from agent_skills_mcp.atlas.db import time_bound
+from agent_skills_mcp.atlas.claims import Claim, Person, Report
+from agent_skills_mcp.atlas.db import migration_config, time_bound
+from agent_skills_mcp.atlas.index import add_records
+from agent_skills_mcp.atlas.projects import Project, default_glossary_claim
 from tests.atlas_db import Atlases
+from tests.atlas_payloads import concept, parse
 
 
 def atlas_dir(tmp_path: Path) -> Path:
@@ -365,7 +370,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0011"
+    assert version == "0012"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -466,3 +471,73 @@ def test_writer_connections_check_foreign_keys_and_wait_for_the_lock(tmp_path: P
     assert len(drivers) == 2
     assert read == [(1, 1, 300_000)] * 2
     assert refused == ["FOREIGN KEY constraint failed"] * 2
+
+
+def test_migration_gives_each_project_of_an_older_store_its_default_glossary(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before glossaries, with a project, a concept and a relation of the earlier
+    kind narrower_than in it.
+    Act: open the store, which migrates it to the head.
+    Assert: the project names its default glossary, the glossary is declared by the claim that the script that adds a
+    project writes, and the earlier claims, their states and their index rows stay.
+    """
+    path = atlas_dir(tmp_path) / "atlas.sqlite"
+    project = Project(id="Shop_Repo-0000", origin="example.com/acme/shop")
+    recorded = datetime(2026, 12, 1, tzinfo=UTC)
+    report = Report(kind="report", origin="user", content="The user said so.")
+    person = Person(kind="person", name="ann")
+    earlier = [
+        Claim.record(parse({"kind": "concept", "ref": concept(name), "definition": "Words."}), report, person, recorded)
+        for name in ("customer", "party")
+    ] + [
+        Claim.record(
+            parse(
+                {
+                    "kind": "concept_relation",
+                    "subject": concept("customer"),
+                    "relation": "narrower_than",
+                    "other": concept("party"),
+                }
+            ),
+            report,
+            person,
+            recorded,
+        )
+    ]
+    engine = create_engine(f"sqlite:///{path}")
+    config = migration_config()
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0011")
+        connection.execute(text("insert into project (id, origin) values (:id, :origin)"), vars(project))
+        add_records(connection, project.id, earlier)
+    engine.dispose()
+
+    with Atlases() as databases, databases.open(path.parent).reader.connect() as connection:
+        glossary = connection.scalar(
+            select(orm.DefaultGlossary.glossary).where(orm.DefaultGlossary.project == project.id)
+        )
+        claims = dict(connection.execute(select(orm.Claim.id, orm.Claim.state)).all())
+        things = dict(connection.execute(select(orm.Thing.key, orm.Thing.kind)).all())
+        named = connection.execute(select(orm.Glossary.glossary, orm.Glossary.name)).all()
+        relations = connection.execute(select(orm.ConceptRelation.relation)).scalars().all()
+        stored = Claim.model_validate_json(
+            connection.execute(select(orm.Claim.record).where(orm.Claim.kind == "glossary")).scalar_one()
+        )
+
+    expected = default_glossary_claim(project, recorded)
+    assert glossary == "glossary:shop-repo-0000"
+    assert stored.id == expected.id
+    assert stored.statement == expected.statement
+    assert claims == {**{claim.id: "unverified" for claim in earlier}, expected.id: "unverified"}
+    assert things == {"concept:customer": "concept", "concept:party": "concept", glossary: "glossary"}
+    assert named == [(glossary, project.id)]
+    assert relations == ["narrower_than"]
+    assert [claim.statement for claim in earlier][2] == parse(
+        {
+            "kind": "concept_relation",
+            "subject": concept("customer"),
+            "relation": "narrower_than",
+            "other": concept("party"),
+        }
+    )

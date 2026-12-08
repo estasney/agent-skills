@@ -49,3 +49,31 @@ def build_meaning_gaps_select(datasets: Sequence[str]) -> Select[str, str | None
         .where(orm.Gap.missing == Missing.meaning, or_(orm.Gap.subject.in_(datasets), orm.Gap.subject.in_(fields)))
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
+
+
+def build_category_parents_select() -> Select[str, str | None]:
+    """Each category, with the parent that one of its declarations in force gives, or null."""
+    return select(orm.Category.category, orm.Category.parent)
+
+
+def build_stated_glossaries_select(concepts: Sequence[str]) -> Select[str, str]:
+    """The glossaries that the glossary statements in force give each concept."""
+    return select(orm.ConceptGlossary.concept, orm.ConceptGlossary.glossary).where(
+        orm.ConceptGlossary.concept.in_(concepts)
+    )
+
+
+def build_home_glossaries_select(concepts: Sequence[str]) -> Select[str, str]:
+    """The default glossary of the project of each declaration in force of each concept."""
+    return (
+        select(orm.Mention.key, orm.DefaultGlossary.glossary)
+        .distinct()
+        .select_from(orm.Mention)
+        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+        .join(orm.DefaultGlossary, orm.DefaultGlossary.project == orm.Claim.project)
+        .where(
+            orm.Mention.key.in_(concepts),
+            orm.Claim.kind == "concept",
+            orm.Claim.state.in_(State.in_force_values),
+        )
+    )

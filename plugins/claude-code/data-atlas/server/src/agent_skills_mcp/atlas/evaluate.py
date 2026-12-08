@@ -28,8 +28,11 @@ from agent_skills_mcp.atlas.search import (
     split_name_words,
 )
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
     Access,
     AnyStatement,
+    ConceptCategory,
+    ConceptGlossary,
     ConceptRelation,
     Declaration,
     Derivation,
@@ -41,6 +44,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleScope,
     RuleStatus,
+    Usage,
 )
 from agent_skills_mcp.models.base import Model
 from agent_skills_mcp.settings import ServerSettings, load_user_settings
@@ -95,7 +99,19 @@ def find_expected_key(statement: AnyStatement) -> str | None:
             return key_of(left[0].container)
         case Derivation(target=target):
             return key_of(target)
-        case RuleScope() | Declaration() | Name() | Description() | Access() | ConceptRelation() | Gap():
+        case (
+            RuleScope()
+            | Declaration()
+            | Name()
+            | Description()
+            | Access()
+            | ConceptRelation()
+            | ConceptGlossary()
+            | ConceptCategory()
+            | Abbreviation()
+            | Usage()
+            | Gap()
+        ):
             return None
         case _:
             assert_never(statement)

@@ -60,7 +60,11 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
     return StoreSnapshot(
         claims=claims,
         documents=documents,
-        projects=tuple(connection.scalars(select(orm.Project.id).order_by(orm.Project.id))),
+        default_glossaries=dict(
+            connection.execute(
+                select(orm.DefaultGlossary.project, orm.DefaultGlossary.glossary).order_by(orm.DefaultGlossary.project)
+            ).all()
+        ),
         latest=None if latest is None else datetime.fromisoformat(latest),
     )
 

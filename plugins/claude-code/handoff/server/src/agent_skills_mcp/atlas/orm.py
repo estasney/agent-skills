@@ -63,6 +63,19 @@ class Project(Readable):
     origin: Mapped[str] = mapped_column(Text, unique=True, comment="Normalized origin URL, or path.")
 
 
+class DefaultGlossary(Readable):
+    __tablename__ = "default_glossary"
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": "The default glossary of each project: a concept without a glossary statement is in it.",
+        },
+    )
+
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    glossary: Mapped[str] = mapped_column(Text, comment="Key of the glossary.")
+
+
 class Document(Readable):
     __tablename__ = "document"
     __table_args__ = ({"sqlite_strict": True},)
@@ -180,8 +193,8 @@ class Thing(Readable):
     container: Mapped[str | None] = mapped_column(
         Text,
         comment=(
-            "Key of the thing to declare first: the holding system, codebase, namespace or dataset, or the system "
-            "a system is part of. A dataset's namespaces are the leading names of its key path."
+            "Key of the thing to declare first: the holding system, codebase, namespace, dataset or glossary, or the "
+            "system a system is part of. A dataset's namespaces are the leading names of its key path."
         ),
     )
     name: Mapped[str] = mapped_column(Text, comment="Last name of the key.")
@@ -270,8 +283,88 @@ class ConceptRelation(Readable):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     claim: Mapped[str] = claim_key()
     subject: Mapped[str] = mapped_column(Text)
-    relation: Mapped[str] = mapped_column(Text)
+    relation: Mapped[str] = mapped_column(
+        Text,
+        comment=(
+            "Reads subject <relation> other: related_to, synonym, antonym, preferred_term (subject is used in place "
+            "of other), replacement (subject replaces other), translation (subject translates other), narrower_than "
+            "(other is the parent concept), valid_value (subject is a value of other), attribute_of or same_as."
+        ),
+    )
     other: Mapped[str] = mapped_column(Text)
+
+
+class Glossary(Readable):
+    __tablename__ = "glossary"
+    __table_args__ = ({"sqlite_strict": True, "comment": "The name that a glossary declaration gives."},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    glossary: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+
+
+class Category(Readable):
+    __tablename__ = "category"
+    __table_args__ = (
+        Index("category_glossary", "glossary"),
+        {"sqlite_strict": True, "comment": "A category of terms, as a category declaration gives it."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    category: Mapped[str] = mapped_column(Text)
+    glossary: Mapped[str] = mapped_column(Text, comment="The glossary that holds the category.")
+    name: Mapped[str] = mapped_column(Text)
+    parent: Mapped[str | None] = mapped_column(Text, comment="The category that holds it, in the same glossary.")
+
+
+class ConceptGlossary(Readable):
+    __tablename__ = "concept_glossary"
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": "The glossary of a concept. A concept without a row is in the default glossary of its project.",
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    concept: Mapped[str] = mapped_column(Text)
+    glossary: Mapped[str] = mapped_column(Text)
+
+
+class ConceptCategory(Readable):
+    __tablename__ = "concept_category"
+    __table_args__ = (
+        Index("concept_category_category", "category"),
+        {"sqlite_strict": True, "comment": "A concept is in a category of its glossary."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    concept: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+
+
+class Abbreviation(Readable):
+    __tablename__ = "abbreviation"
+    __table_args__ = ({"sqlite_strict": True, "comment": "The short form of the name of a concept."},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    concept: Mapped[str] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Text)
+
+
+class Usage(Readable):
+    __tablename__ = "usage"
+    __table_args__ = ({"sqlite_strict": True, "comment": "How a concept is used."},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    concept: Mapped[str] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Text)
 
 
 class Relationship(Readable):

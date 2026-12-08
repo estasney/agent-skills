@@ -113,9 +113,9 @@ def test_track_repo_reads_no_file(tmp_path: Path, call_tool: ToolCaller) -> None
         "load.sql",
     ]
     assert listed.splitlines()[0] == f"codebase:billing-api {root} tracked, no files chosen"
-    assert "unverified 1" in listed
+    assert "unverified 2" in listed
     assert read_documents(tmp_path) == []
-    assert read_producers(tmp_path) == [("script", "track")]
+    assert sorted(set(read_producers(tmp_path))) == [("script", "locate"), ("script", "track")]
 
 
 def test_tracking_claim_is_unverified_by_script_track(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -364,8 +364,8 @@ def test_untrack_keeps_claims_and_documents(tmp_path: Path, call_tool: ToolCalle
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["a.sql"]})
     call_tool("atlas_read_tracked", base)
-    claims = call_tool("atlas_tracked", base).splitlines()[-1]
     documents = read_documents(tmp_path)
+    claims = call_tool("atlas_tracked", base).splitlines()[-1]
 
     untracked = call_tool("atlas_untrack", {**base, "key": "codebase:etl"})
     listed = call_tool("atlas_tracked", base).splitlines()
@@ -638,7 +638,11 @@ def test_generated_files_are_listed_apart(tmp_path: Path, call_tool: ToolCaller,
             "notes.md": "# Notes\n\nDO NOT EDIT the lockfile.\n",
             "jobs/a.sql": "select 1\n",
             "jobs/out.sql": "select 2\n",
-            **({".gitattributes": "jobs/out.sql linguist-generated\nCargo.lock -linguist-generated\n"} if in_git else {}),
+            **(
+                {".gitattributes": "jobs/out.sql linguist-generated\nCargo.lock -linguist-generated\n"}
+                if in_git
+                else {}
+            ),
         },
     )
     if in_git:
@@ -803,7 +807,10 @@ def harness_limits() -> list[ParameterSet]:
     """The result limits of each harness in the catalog, as the build passes them to the server."""
     return [
         pytest.param(harness.result_limits, id=harness.name)
-        for harness in (load_yaml(Harness, path) for path in sorted((Path(__file__).parents[1] / "catalog" / "harnesses").glob("*.yaml")))
+        for harness in (
+            load_yaml(Harness, path)
+            for path in sorted((Path(__file__).parents[1] / "catalog" / "harnesses").glob("*.yaml"))
+        )
     ]
 
 
@@ -836,9 +843,7 @@ def summarized_repo(
 
 @pytest.mark.parametrize("limits", harness_limits())
 @pytest.mark.parametrize("files", [10, 1000, 4000])
-def test_each_page_of_summaries_fits_one_tool_result(
-    tmp_path: Path, files: int, limits: Sequence[ResultLimit]
-) -> None:
+def test_each_page_of_summaries_fits_one_tool_result(tmp_path: Path, files: int, limits: Sequence[ResultLimit]) -> None:
     """
     Arrange: a tracked repository of a growing number of files, each with a stored summary, on a server given
     one harness's result limits.
