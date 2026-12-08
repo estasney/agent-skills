@@ -34,8 +34,10 @@
 | Dataset | A collection of records that share fields. | System | `dataset:<system>/<names>` |
 | Field | One named value in the records of a dataset. | Dataset | `field:<system>/<dataset names>/<field>` |
 | Process | A unit of logic that runs and reads or writes data. | System or Codebase | `process:<home key>/<names>` |
-| Concept | A business idea, apart from where it is stored. | none | `concept:<concept>` |
+| Concept | A business idea, apart from where it is stored. The term of a glossary. | none | `concept:<concept>` |
 | Rule | A condition on data. | none | `rule:<rule>` |
+| Glossary | A vocabulary for one domain. | none | `glossary:<glossary>` |
+| Category | A group of terms in one glossary. | Glossary | `category:<glossary>/<category>` |
 
 The path of a process follows one rule:
 1. A process in a database: its qualified name there, split at the dots. The home is the system.
@@ -53,13 +55,51 @@ A statement can mention only declared things. A declaration needs its container 
 | Derivation | A dataset or field gets data from another, with the process and expression where known. One statement per source. | transformation | Where data comes from. Renames. Partial inputs. Upstream systems. |
 | Access | A process reads or writes a dataset or field. | mode | Which process populates a table. Which columns a service needs. |
 | Meaning | A dataset or field stores a concept. A `narrower` match can give the condition that selects the part. | match | Which columns hold the same data. |
-| Concept relation | One concept is narrower than, an attribute of, or related to another. | relation | How concepts relate. |
+| Concept relation | One concept relates to another by one kind of section 4.1. | relation | How concepts relate. |
+| Glossary declaration | A glossary exists, with its name. | none | Which vocabularies exist. |
+| Category declaration | A category of the glossary of its key exists, with its name and an optional parent category. | none | How a glossary groups its terms. |
+| Concept glossary | A concept belongs to a glossary. | none | Which vocabulary a concept is in. |
+| Concept category | A concept is in a category. | none | How a glossary groups its terms. |
+| Abbreviation | The short form of a concept's name. | none | What an abbreviation means. |
+| Usage | How a concept is used. | none | How to use a term. |
 | Relationship | Records of two datasets match on paired fields. | cardinality | How to join. |
 | Rule scope | A rule applies to a system, dataset or field. Status `required`: a reader must apply it. Status `holds`: the data already meets it. A system scope can name a field: the rule then applies only to datasets with a field of that name. | status | Which filters a query must apply. |
 | Formula | A concept is computed by an expression over fields. | none | How a metric is computed. |
 | Gap | A dataset, field or process has a derivation, an access or a meaning that the source does not show, and why. | missing, cause | Where a trace stops. |
 
 Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value.
+
+### 4.1 Concept relation kinds
+A concept relation reads as a sentence: subject, relation value, other. The value is the stored text. The closed list:
+
+| Kind | Value | Meaning | Direction |
+|---|---|---|---|
+| related | `related_to` | The concepts are linked in another way. | none |
+| synonym | `synonym` | The concepts have the same meaning under two names. | none |
+| antonym | `antonym` | The concepts have opposite meanings. | none |
+| preferred term | `preferred_term` | People should use the subject in place of the other. | The subject is the preferred term. |
+| replacement | `replacement` | The subject replaces the other, which is no longer used. | The subject is the replacement. |
+| translation | `translation` | The subject is the other in another language. | The subject is the translation. |
+| parent concept | `narrower_than` | Each subject is an instance of the other. | The other is the parent concept. |
+| valid value | `valid_value` | The subject is one of the values that the other can take. | The subject is the valid value. |
+| attribute | `attribute_of` | The subject is a property of the other. | The subject is the attribute. |
+| same as | `same_as` | The two keys name one concept. | none |
+
+1. The values `related_to`, `narrower_than` and `attribute_of` are the values of the earlier kinds. A stored claim keeps its value and its meaning.
+2. A same-as relation is a relation like the others. It does not merge the two concepts.
+
+### 4.2 Glossaries, categories and terms
+1. A concept is a term. A term belongs to one glossary.
+2. The key of a concept does not name its glossary. A concept glossary statement gives the glossary. It is a single-valued field of the concept.
+3. A concept without a concept glossary statement in force is in the default glossary of the project of its best declaration (section 15.4). A lookup that does not choose one declaration shows the default glossary of the project of each declaration in force.
+4. Each project has one default glossary. Its key is the project id as a bare name: the runs of lowercase letters and digits of the id, joined by `-`. Its name is the project id. The table `default_glossary` holds the key of each project.
+5. The script `locate` declares the default glossary when `atlas_locate` adds the project. The claim has a report as evidence, with origin `locate`. Migration 0012 writes the same claim for each project of an earlier store.
+6. A user can declare more glossaries. An agent cannot declare a glossary.
+7. A category belongs to the glossary of its key. It has a name. It has one parent category at most, in the same glossary.
+8. A term can be in any number of categories of its own glossary.
+9. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
+10. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
+11. A category declaration mentions its glossary and its parent. Each must be declared first.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -122,7 +162,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 1. The project is the git repository that holds the agent's working directory, or that directory when no repository holds it. Clones of one remote are one project.
 2. The project id is `<project folder>-<hash>`. The hash is of the normalized `origin` URL, or of the path without a remote. Normalized: lower-case host and path, no scheme, user, port or `.git`.
-3. `atlas_locate` adds the project to the `project` table and returns its id. Each build tool takes it as `project`.
+3. `atlas_locate` adds the project to the `project` table and returns its id. Each build tool takes it as `project`. A new project gets its default glossary in the same transaction (section 4.2).
 4. Each claim and each reading names its project. A codebase belongs to the project that declared it. Another project cannot declare it or add its sources.
 5. The `document` table holds the text of each document revision that a reading saw: source files, the rows of a catalog import, the definitions of views and routines, and dataset renderings. A gone document has an empty text.
 6. A rows file is a staging file. `atlas_import_catalog` deletes it after the import commits.
@@ -148,8 +188,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 ## 9. Database
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
-    1. The records: `project`, `document`, `claim`, `reading`, `kept` and `verdict`.
-    2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records.
+    1. The records: `project`, `default_glossary`, `document`, `claim`, `reading`, `kept` and `verdict`.
+    2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records. A declaration adds a row of `thing`. A glossary declaration also adds a row of `glossary`, and a category declaration a row of `category`. The other new statements have the tables `concept_glossary`, `concept_category`, `abbreviation` and `usage`.
     3. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
     4. The tracking: the table `tracked` (section 8.1). No record points at it.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
@@ -239,10 +279,10 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
-| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. | A statement that does not parse. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase or concept. |
+| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. | A statement that does not parse. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept or glossary. A concept glossary statement. A category check of section 11.5. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
-| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, names, descriptions, concept relations and rule scopes, with a report as evidence. The producer is the agent. | A mention of an undeclared thing. Any derivation, access, meaning, formula or gap. |
+| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages and rule scopes, with a report as evidence. The producer is the agent. | A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
 | Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a mention of an undeclared thing. Each problem names its line. |
 
@@ -301,6 +341,14 @@ Each boundary parses its input and checks it before a record is written. One pro
 3. An extract task writes the accepted findings as claims at once, in the same transaction. A review task keeps them until the comparison (section 11.1).
 4. The result counts the accepted findings and lists the problems of the refused ones. The worker submits again only the refused findings, corrected. A repeated finding that the atlas already holds adds nothing (section 7.1).
 
+### 11.5 Category checks
+The controlled declarations boundary and the extraction boundary check categories. A problem refuses the statement or the finding that has it.
+1. A category whose parent is in another glossary does not parse.
+2. A category that is its own parent does not parse.
+3. A category whose parent chain returns to the category itself is refused. The chain follows the parents of the category declarations in force and of the same submission. A category with two parents in force follows both.
+4. A concept category statement whose category is in another glossary than the concept is refused. The glossaries of the concept are those that its concept glossary statements in force and in the same submission give. Without one, they are the default glossaries of the projects of its declarations in force, and the default glossary of the submitting project when the same submission declares the concept.
+5. An agent can state a category, a concept category, an abbreviation, a usage and each concept relation kind as a finding with a passage. An agent cannot state a glossary or a concept glossary: the finding does not parse. A concept that an agent links to a category is in the default glossary of its project unless a person states another.
+
 ## 12. Rule check for derivations
 1. A submission that derives a dataset, or one of its fields, from another dataset forms a dataset flow. A field stands for its dataset.
 2. For each flow, the script gets the rules that a scope of their own requires on the source dataset or on its containers, as rule propagation (section 13) decides them. A rule that reaches the source only through derivations is left out.
@@ -332,8 +380,8 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_estimate` | atlas skill | New, changed and unchanged files that a build of the tracked repos reads. No model. Writes nothing. |
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
-| `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project when it is new. |
-| `atlas_declare` | atlas skill | Record systems, codebases, concepts and other controlled statements that a person made. |
+| `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project and its default glossary when it is new. |
+| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories and other controlled statements that a person made, with the checks of section 11.5. |
 | `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
@@ -346,12 +394,12 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
-| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. |
+| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, for a dataset also the relationships of its fields, then the things it contains, then the count of rejected claims that it left out. For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. |
 | `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | atlas skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | atlas skill | The rules in force for a thing, with status, declaration and deciding scopes. |
 | `atlas_concept` | atlas skill | What a query about one concept needs, in one result (section 14.1). |
-| `atlas_query` | atlas skill | One select statement on the index tables and the view, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
+| `atlas_query` | atlas skill | One select statement on the index tables and the view, the glossary tables included, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
 | `atlas_schema` | atlas skill | The index tables and the view, with their comments. |
 | `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path, and the statements not exported beside it (section 15). Returns counts. Reads the atlas only. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7). Writes nothing. |
@@ -365,21 +413,22 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 ### 14.1 Lookup by concept
 1. `atlas_concept` takes a concept key. An unknown key gets the answer of the other lookup tools. A key of another kind is refused with a line that names `atlas_about`.
 2. The result has these parts, in this order. Each part starts with a header line. A part with nothing to show is left out.
-    1. `definition:` the declaration and the names.
-    2. `relations:` each concept relation that names the concept, both ways, one hop. A concept that is `narrower_than` it gets the count of assets that store it.
-    3. `formula:` each formula, with its expression and input fields.
-    4. `stored in:` each meaning, by match: exact, narrower, broader, related. A field shows its data type. A narrower match shows its restriction. At most `listed_assets` lines.
-    5. `rules:` the required rules in force (section 13) of each dataset of a listed asset or a formula input, with the expression. Rules that hold are left out and counted in one line.
-    6. `joins:` each relationship in force between two of those datasets. Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
-    7. `not known:` no asset, no formula, and each gap of meaning on one of those datasets or its fields.
+    1. `definition:` the declaration, the names, the descriptions, the abbreviations and the usages.
+    2. `glossary:` each concept glossary statement, else the default glossary of the project of each declaration (section 4.2), then each concept category statement.
+    3. `relations:` each concept relation that names the concept, both ways, one hop. A concept that is `narrower_than` it gets the count of assets that store it.
+    4. `formula:` each formula, with its expression and input fields.
+    5. `stored in:` each meaning, by match: exact, narrower, broader, related. A field shows its data type. A narrower match shows its restriction. At most `listed_assets` lines.
+    6. `rules:` the required rules in force (section 13) of each dataset of a listed asset or a formula input, with the expression. Rules that hold are left out and counted in one line.
+    7. `joins:` each relationship in force between two of those datasets. Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
+    8. `not known:` no asset, no formula, and each gap of meaning on one of those datasets or its fields.
 3. Only claims in force are shown. The last line counts the rejected claims about the concept.
-4. Parts 5 and 6 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
+4. Parts 6 and 7 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
 5. One reader transaction.
 
 ### 14.2 Search by meaning
 1. The index is one vexicon space, `atlas-things`, one entry per declared thing. Cache of the database. Store `<data_dir>/atlas-search/`, apart from the vexicon tool group.
 2. Entry id: hash of the key. Metadata: `key`, `kind`, `system`.
-3. One pure function writes entry text from claims in force only: kind, name words, names, descriptions, definitions, expressions, data type, stored concepts.
+3. One pure function writes entry text from claims in force only: kind, name words, names, abbreviations, descriptions, definitions, usages, expressions, data type, stored concepts. The name of a glossary or a category in its declaration counts as a name.
 4. Port `ThingSearch`. The adapter runs the pinned vexicon with `uvx` as an MCP client. Tests use an in-memory adapter.
 5. The adapter exists when the user settings allow vexicon and the server pins a release. The `atlas` tool group does not serve the `vexicon_` tools.
 6. Stamp in space metadata: claim, verdict and reading counts, newest time.
@@ -387,7 +436,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 8. While the ledger holds an open task (pending, claimed or judging), a build tool does not sync. It writes the paused stamp instead. A commit that ends the last open task starts one whole rebuild and does not wait for it.
 9. Lookup with missing or other stamp: rebuild whole first. Lookup with the paused stamp: search the index as it is, and say in the last line that it is behind while a build runs.
 10. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
-11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
+11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. A substring match also searches abbreviations and the names of glossaries and categories. The kinds include `glossary` and `category`. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
 12. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
 13. Index missing, failed or slow: substring matches, then a note.
 
@@ -419,8 +468,14 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 
 | Model element | Atlas element |
 |---|---|
-| Project | `AtlasGlossary`, qualified name `glossary:<project id>`. One for each project. |
-| Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. A `AtlasGlossaryTermAnchor` links it to the glossary of the project of its best declaration. |
+| Glossary declaration | `AtlasGlossary`. The name is `name`. |
+| Category declaration | `AtlasGlossaryCategory`. The name is `name`. `AtlasGlossaryCategoryAnchor` links it to its glossary. `AtlasGlossaryCategoryHierarchyLink` links the parent, end 1, to it, end 2. |
+| Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. |
+| Concept glossary | `AtlasGlossaryTermAnchor` from the glossary to the term. |
+| Concept without a concept glossary in force | `AtlasGlossaryTermAnchor` from the default glossary of the project of its best declaration (section 4.2). |
+| Concept category | `AtlasGlossaryTermCategorization` from the category, end 1, to the term, end 2. It carries `status` and `description`. |
+| Abbreviation | `abbreviation` of the term. |
+| Usage | `usage` of the term. |
 | System, codebase declaration | `dataatlas_system`, `dataatlas_codebase`. `part_of` is the relationship `dataatlas_system_parts`. |
 | Namespace declaration | `dataatlas_namespace`, with `level`. |
 | Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. |
@@ -428,30 +483,36 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Process declaration | `Process`, linked to its system or codebase by `dataatlas_process_home`. |
 | Rule declaration | `dataatlas_rule`. The description is `description`; the expression is `expression`. |
 | Name | The `customAttributes` key `names` of the entity: a JSON array of the names in sorted order. |
-| Description | `description`. On a term, `shortDescription`. On a rule, `userDescription`. |
+| Description | `description`. On a term, a glossary or a category, `shortDescription`. On a rule, `userDescription`. |
 | Derivation | `dataatlas_derivation`, a subtype of `Process`, for a dataset or a field at either end. Its `inputs` is the source and its `outputs` the target. It has `transformation` and `expression`. Its qualified name is `derivation:<target key><-<source key>`. |
 | Derivation with a known process | As above. The qualified name ends with `@` and the process key. `dataatlas_derivation_process` links the process to it. The derivation adds no `inputs` or `outputs` to the process: access statements do that. |
 | Derivation without a known process | As above, with the custom attribute `known_process` `false`. |
 | Access to a dataset | `inputs` (read) or `outputs` (write) of the process. |
 | Access to a field | `dataatlas_process_field_inputs` or `dataatlas_process_field_outputs`. |
 | Meaning | `AtlasGlossarySemanticAssignment`. The match is its `description`. The restriction is its `expression`. It also carries `status`, `source`, `confidence` and `createdBy`. |
-| Concept relation `same_as` | `AtlasGlossarySynonym`, ends in qualified name order. |
+| Concept relation `same_as` or `synonym` | `AtlasGlossarySynonym`, ends in qualified name order. |
 | Concept relation `related_to` | `AtlasGlossaryRelatedTerm`, ends in qualified name order. |
-| Concept relation `narrower_than` | `AtlasGlossaryIsARelationship`. The other concept is end 1, the generic term. |
+| Concept relation `antonym` | `AtlasGlossaryAntonym`, ends in qualified name order. |
+| Concept relation `preferred_term` | `AtlasGlossaryPreferredTerm`. The other concept is end 1, whose `preferredTerms` lists the subject. |
+| Concept relation `replacement` | `AtlasGlossaryReplacementTerm`. The other concept is end 1, whose `replacedBy` lists the subject. |
+| Concept relation `translation` | `AtlasGlossaryTranslation`. The subject is end 1, whose `translatedTerms` lists the other concept. |
+| Concept relation `narrower_than` | `AtlasGlossaryIsARelationship`. The other concept is end 1, the generic term, whose `classifies` lists the subject. |
+| Concept relation `valid_value` | `AtlasGlossaryValidValue`. The subject is end 1, whose `validValuesFor` lists the other concept. |
 | Concept relation `attribute_of` | `dataatlas_term_attribute`. The other concept is end 1. |
 | Relationship | `dataatlas_join`, with `cardinality`. `dataatlas_join_left` and `dataatlas_join_right` link it to each field of a side once, with `positions`: the places of the field in that side, from 1, in ascending order. A field can be at several places of one side. |
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
 | Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
 | Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. |
-| Claim | `dataatlas_evidence`, qualified name the claim id, linked by `dataatlas_evidence_supports` or `dataatlas_evidence_supports_term` to each entity that the claim supports. |
+| Claim | `dataatlas_evidence`, qualified name the claim id, linked to each entity that the claim supports: a term by `dataatlas_evidence_supports_term`, a glossary by `dataatlas_evidence_supports_glossary`, a category by `dataatlas_evidence_supports_category`, any other entity by `dataatlas_evidence_supports`. |
 | Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. Its `kind` is the kind of the revision that the first exported claim of the document, in claim id order, cites. |
 
 1. The qualified name of a thing is its key. A statement entity takes a qualified name from its statement: `join:`, `rule_scope:`, `formula:`, `gap:` and `derivation:`. A join and a formula end with a digest of the statement.
-2. Each glossary relation carries `status`, `source` and `description`. `source` is the citation of the claim: `<document>@<revision>#L<first>-L<last>`, or `report of <origin>`. The `description` of a term relation is the quote.
-3. Each entity that a claim states carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity and an evidence entity take them from their own claims. A glossary and a source carry neither: no statement states them.
+2. Each glossary relation between two terms carries `status`, `source` and `description`. A term categorization carries `status` and `description`: its type has no `source`. An anchor and a category hierarchy link carry nothing. `source` is the citation of the claim: `<document>@<revision>#L<first>-L<last>`, or `report of <origin>`. The `description` of a term relation is the quote.
+3. Each entity that a claim states carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity and an evidence entity take them from their own claims. A source carries neither: no statement states it.
 4. A producer is written by role: `script <name>`, `agent <name>` or `person`. A person's name is never written.
 5. A system whose `part_of` system is not in the export gets no `dataatlas_system_parts`. The claim is still exported.
 6. A same-as relation is exported as a synonym. Merging is not part of the export yet.
+7. End 1 of a relationship holds the attribute that the end 1 definition names, and its values are the end 2 entities. The ends of each glossary relation type follow the glossary model file of the release. The validation checks them.
 
 #### 15.1.1 Custom types
 
@@ -472,10 +533,11 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_evidence` | `Referenceable` | `statement` (JSON), `evidence_kind`, `producer`, `recorded` (required); `revision`, `first_line`, `last_line`, `quote`, `origin`, `content` |
 
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing` and `dataatlas_cause`. Their members are the members of the closed lists of the model.
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports` and `dataatlas_evidence_supports_term`.
-3. `dataatlas_term_attribute` has the attributes of a standard glossary relation.
-4. `dataatlas_join_left` and `dataatlas_join_right` have `positions`, an `array<int>`, required.
-5. The service type of each custom type is `data_atlas`. Its version is `1.0`.
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary` and `dataatlas_evidence_supports_category`.
+3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
+4. `dataatlas_term_attribute` has the attributes of a standard glossary relation.
+5. `dataatlas_join_left` and `dataatlas_join_right` have `positions`, an `array<int>`, required.
+6. The service type of each custom type is `data_atlas`. Its version is `1.0`.
 
 ### 15.2 Confidence
 The export computes a confidence for each claim when it reads the claim. The first row that applies gives the value.
@@ -532,6 +594,11 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `transformation`, `expression` of a derivation | Derivation | structure |
 | `cardinality` of a join | Relationship | structure |
 | `longDescription` of a term | Concept declaration | meaning |
+| `name` of a glossary | Glossary declaration | meaning |
+| `name`, `parentCategory` of a category | Category declaration | meaning |
+| `anchor` of a term | Concept glossary | meaning |
+| `abbreviation` of a term | Abbreviation | meaning |
+| `usage` of a term | Usage | meaning |
 | `description`, `expression` of a rule | Rule declaration | meaning |
 | `description`, `shortDescription`, `userDescription` | Description | meaning |
 | `description`, `expression` of a term assignment | Meaning | meaning |
@@ -543,7 +610,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 1. Each claim is in the export or in the list of statements not exported, never in both.
 2. The list gives one reason for each claim:
     1. `rejected`: the claim is rejected.
-    2. `conflict`: another claim gave the single-valued field another value (section 15.4).
+    2. `conflict`: another claim gave the single-valued field another value (section 15.4), or a concept category places the term in a category of another glossary than the glossary of the term in the export.
     3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration.
 3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order.
 
@@ -551,7 +618,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 1. The archive has the layout of an Atlas export archive: `atlas-export-info.json`, `atlas-export-order.json`, `atlas-typesdef.json`, and one `<guid>.json` per entity.
 2. The type definition file holds the custom types only. The standard types are in every Atlas server.
 3. The identifier of an entity is a version 5 UUID of its type and its qualified name, in one fixed namespace. The identifier of a relationship is a version 5 UUID of its type and the qualified names of both ends.
-4. The entity order puts containers and the ends of relationships first: glossaries, terms, systems and codebases, namespaces, datasets, fields, rules, processes, statement entities, sources, evidence. Within one tier the order is by qualified name.
+4. The entity order puts containers and the ends of relationships first: glossaries, categories, terms, systems and codebases, namespaces, datasets, fields, rules, processes, statement entities, sources, evidence. Within one tier the order is by qualified name.
 5. Each relationship is written once, in the relationship attributes of the end that comes later in the entity order.
 6. The export info holds the Atlas release, the counts of entities by type, and the time of the latest claim, verdict or reading in the atlas. It never holds the time of the export. Its status is always `SUCCESS`.
 7. Each archive entry has the fixed time 1980-01-01 00:00:00. The entries are in sorted order. JSON keys are sorted.
@@ -586,6 +653,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Field | `data_type`, `description` |
 | Term | `shortDescription`, `longDescription`, `abbreviation`, `usage` |
 | Glossary | `shortDescription` |
+| Category | none |
 | Rule | `expression` |
 | Derivation | `expression` |
 
@@ -638,6 +706,10 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 28. The estimate counts files only, not tokens. The definitions of a catalog import are not counted.
 29. `atlas_read_tracked` deletes an imported rows file, as `atlas_import_catalog` does. The next build needs a new export at the same path.
 30. The state in `atlas_tracked` comes from documents and tasks. A repo whose files changed on disk still shows `built` until a build reads them. `atlas_estimate` shows the change.
+31. The category checks look at the statements of one submission and the claims in force. A stale category claim that comes back into force can close a parent chain into a cycle. No check runs then.
+32. Two project ids with one bare form share one default glossary.
+33. A concept declared in two projects has two default glossaries. The boundary accepts a category of either. The export anchors the term to one, and a categorization into the other is not exported, with the reason `conflict`.
+34. Migration 0012 has no downgrade. The earlier schema cannot hold the new statements.
 
 ## 18. Concepts and modules
 
@@ -652,6 +724,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Extraction boundary, rule check | `atlas/submission.py` |
 | Review and judgments, a person's verdicts | `atlas/review.py` |
 | Controlled declarations | `atlas/declaration.py` |
+| The glossaries of a term at a boundary, category cycles, terms in a category of another glossary | `atlas/glossary.py` |
 | Catalog import, file names of catalog documents | `atlas/catalog.py` |
 | Engines, pragmas, the authorizer, the time bound, migration at open | `atlas/db.py` |
 | Tables and the view | `atlas/orm.py`, `atlas/migrations/` |
@@ -661,7 +734,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Values of SQL from an agent, table descriptions | `atlas/agent_sql.py` |
 | Tasks and leases | `atlas/ledger.py` |
 | Text lines of results and renderings | `atlas/render.py` |
-| Projects | `atlas/projects.py` |
+| Projects, the default glossary of a project | `atlas/projects.py` |
 | Build operations of one project | `atlas/service.py` |
 | Tracked things, repo layout, excluded directories | `atlas/tracking.py` |
 | Search index of things: entries, stamp, port, sync, `atlas_find` order and reasons | `atlas/search.py`, `atlas/queries/search.py` |
