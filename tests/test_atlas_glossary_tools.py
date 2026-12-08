@@ -232,3 +232,44 @@ def test_export_writes_the_glossary_category_and_term(call_tool: ToolCaller, pro
     types = json.dumps(written)
     for type_name in ("AtlasGlossary", "AtlasGlossaryCategory", "AtlasGlossaryTerm"):
         assert f'"{type_name}"' in types
+
+
+def test_declare_accepts_a_category_before_the_declaration_of_its_glossary(call_tool: ToolCaller, project: str) -> None:
+    """
+    Arrange: a located project.
+    Act: declare a category, then in the same call the glossary that holds it.
+    Assert: both statements are recorded.
+    """
+    declared = declare(
+        call_tool,
+        project,
+        [
+            {"kind": "category", "ref": category("finance", "revenue"), "name": "Revenue"},
+            {"kind": "glossary", "ref": glossary("finance"), "name": "Finance"},
+        ],
+    )
+
+    assert declared.startswith("Recorded 2 claims")
+
+
+def test_declare_accepts_a_concept_category_before_the_concept_glossary_statement(
+    call_tool: ToolCaller, project: str
+) -> None:
+    """
+    Arrange: the finance glossary with a category, and a concept in the default glossary.
+    Act: put the concept in the category, then in the same call move it to the finance glossary.
+    Assert: both statements are recorded.
+    """
+    declare(call_tool, project, finance_statements()[:2])
+    declare(call_tool, project, [{"kind": "concept", "ref": concept("churn"), "definition": "A customer who left."}])
+
+    declared = declare(
+        call_tool,
+        project,
+        [
+            {"kind": "concept_category", "concept": concept("churn"), "category": category("finance", "revenue")},
+            {"kind": "concept_glossary", "concept": concept("churn"), "glossary": glossary("finance")},
+        ],
+    )
+
+    assert declared.startswith("Recorded 2 claims")
