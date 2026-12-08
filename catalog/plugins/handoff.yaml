@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../schemas/plugin.schema.json
 name: handoff
-version: 0.1.24
+version: 0.1.25
 description: Save a handoff note at the end of a session and resume from it in the next.
 skills:
   - handoff
