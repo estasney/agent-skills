@@ -81,12 +81,12 @@ def problems_of(result: Imported | Refused) -> tuple[str, ...]:
             return ()
 
 
-def test_catalog_becomes_declarations_types_comments_and_a_relationship() -> None:
+def test_catalog_becomes_declarations_types_comments_and_a_foreign_key() -> None:
     """
     Arrange: a catalog of two schemas with a commented table and a foreign key on two columns.
     Act: import it.
     Assert: the columns are declared with their types, the comment is a description, and the foreign key is one
-    relationship that pairs both columns in key order.
+    foreign key statement that pairs both columns in key order, and no join.
     """
     statements = [claim.statement for claim in imported(run(rows_file(*shop_rows()), first_of_december())).claims]
 
@@ -96,13 +96,12 @@ def test_catalog_becomes_declarations_types_comments_and_a_relationship() -> Non
     assert parse(
         {"kind": "description", "subject": dataset("shop", "crm", "store"), "text": "One physical store."}
     ) in (statements)
-    assert [statement for statement in statements if statement.kind == "relationship"] == [
+    assert [statement for statement in statements if statement.kind in {"relationship", "foreign_key"}] == [
         parse(
             {
-                "kind": "relationship",
-                "left": [field("shop", "sales", "orders", "region"), field("shop", "sales", "orders", "store_no")],
-                "right": [field("shop", "crm", "store", "region"), field("shop", "crm", "store", "store_no")],
-                "cardinality": "many_to_one",
+                "kind": "foreign_key",
+                "fields": [field("shop", "sales", "orders", "region"), field("shop", "sales", "orders", "store_no")],
+                "references": [field("shop", "crm", "store", "region"), field("shop", "crm", "store", "store_no")],
             }
         )
     ]
@@ -180,8 +179,8 @@ def test_same_file_content_gives_the_same_claim_ids_and_a_new_revision_new_ones(
     [
         pytest.param("not json", "line 3: Invalid JSON", id="a line that is not JSON"),
         pytest.param(
-            {"kind": "index", "system": "shop", "path": ["crm", "store"]},
-            "line 3: Input tag 'index' found using 'kind' does not match any of the expected tags",
+            {"kind": "trigger", "system": "shop", "path": ["crm", "store"]},
+            "line 3: Input tag 'trigger' found using 'kind' does not match any of the expected tags",
             id="an unknown row type",
         ),
         pytest.param(
