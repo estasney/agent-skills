@@ -80,7 +80,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 | preferred term | `preferred_term` | People should use the subject in place of the other. | The subject is the preferred term. |
 | replacement | `replacement` | The subject replaces the other, which is no longer used. | The subject is the replacement. |
 | translation | `translation` | The subject is the other in another language. | The subject is the translation. |
-| parent concept | `narrower_than` | Each subject is an instance of the other. | The other is the parent concept. |
+| parent concept | `narrower_than` | The subject is a kind of the other. | The other is the parent concept. |
 | valid value | `valid_value` | The subject is one of the values that the other can take. | The subject is the valid value. |
 | attribute | `attribute_of` | The subject is a property of the other. | The subject is the attribute. |
 | same as | `same_as` | The two keys name one concept. | none |
@@ -93,13 +93,15 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 2. The key of a concept does not name its glossary. A concept glossary statement gives the glossary. It is a single-valued field of the concept.
 3. A concept without a concept glossary statement in force is in the default glossary of the project of its best declaration (section 15.4). A lookup that does not choose one declaration shows the default glossary of the project of each declaration in force.
 4. Each project has one default glossary. Its key is the project id as a bare name: the runs of lowercase letters and digits of the id, joined by `-`. Its name is the project id. The table `default_glossary` holds the key of each project.
-5. The script `locate` declares the default glossary when `atlas_locate` adds the project. The claim has a report as evidence, with origin `locate`. Migration 0012 writes the same claim for each project of an earlier store.
-6. A user can declare more glossaries. An agent cannot declare a glossary.
-7. A category belongs to the glossary of its key. It has a name. It has one parent category at most, in the same glossary.
-8. A term can be in any number of categories of its own glossary.
-9. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
-10. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
-11. A category declaration mentions its glossary and its parent. Each must be declared first.
+5. The default glossary is a fact of the project, not of a claim. It exists while its project exists, whatever the state of its declaration claim.
+6. The script `locate` declares the default glossary when `atlas_locate` adds the project. The claim has a report as evidence, with origin `locate`. Its time is the time of the addition.
+7. Migration 0012 writes the same claim for each project of an earlier store. Its time is the time of the latest claim of the project, else the time of the latest claim of the store, else the creation time of the revision. The migration reads no clock, so two migrations of one store give equal stores.
+8. A user can declare more glossaries. An agent cannot declare a glossary.
+9. A category belongs to the glossary of its key. It has a name. It has one parent category at most, in the same glossary.
+10. A term can be in any number of categories of its own glossary.
+11. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
+12. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
+13. A category declaration mentions its glossary and its parent. Each must be declared first.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -473,6 +475,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. |
 | Concept glossary | `AtlasGlossaryTermAnchor` from the glossary to the term. |
 | Concept without a concept glossary in force | `AtlasGlossaryTermAnchor` from the default glossary of the project of its best declaration (section 4.2). |
+| Default glossary of a project | `AtlasGlossary`, for each project, also when its declaration claim is rejected or absent. Without a declaration in the export, its name is the project id, and it carries no state and no confidence. |
 | Concept category | `AtlasGlossaryTermCategorization` from the category, end 1, to the term, end 2. It carries `status` and `description`. |
 | Abbreviation | `abbreviation` of the term. |
 | Usage | `usage` of the term. |
@@ -508,11 +511,13 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 
 1. The qualified name of a thing is its key. A statement entity takes a qualified name from its statement: `join:`, `rule_scope:`, `formula:`, `gap:` and `derivation:`. A join and a formula end with a digest of the statement.
 2. Each glossary relation between two terms carries `status`, `source` and `description`. A term categorization carries `status` and `description`: its type has no `source`. An anchor and a category hierarchy link carry nothing. `source` is the citation of the claim: `<document>@<revision>#L<first>-L<last>`, or `report of <origin>`. The `description` of a term relation is the quote.
-3. Each entity that a claim states carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity and an evidence entity take them from their own claims. A source carries neither: no statement states it.
+3. Each entity that a claim states carries `state` and `confidence` in its `customAttributes`. They come from its best declaration, by the single-value choice with the rank for structure. A statement entity and an evidence entity take them from their own claims. A source carries neither: no statement states it. A default glossary without a declaration in the export carries neither.
 4. A producer is written by role: `script <name>`, `agent <name>` or `person`. A person's name is never written.
 5. A system whose `part_of` system is not in the export gets no `dataatlas_system_parts`. The claim is still exported.
 6. A same-as relation is exported as a synonym. Merging is not part of the export yet.
 7. End 1 of a relationship holds the attribute that the end 1 definition names, and its values are the end 2 entities. The ends of each glossary relation type follow the glossary model file of the release. The validation checks them.
+8. Each term has exactly one `AtlasGlossaryTermAnchor`, and each category exactly one `AtlasGlossaryCategoryAnchor`. A concept glossary statement that names a glossary that is not in the export is not exported, with the reason `container not in force`, and the term takes the default glossary.
+9. A category declaration whose parent chain returns to its own category is not exported, with the reason `conflict`. The chain follows the parents of every category declaration that is not rejected. A category without another declaration is then not in the export, and the statements that need it follow the rule for a thing that is not in the export.
 
 #### 15.1.1 Custom types
 
@@ -610,8 +615,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 1. Each claim is in the export or in the list of statements not exported, never in both.
 2. The list gives one reason for each claim:
     1. `rejected`: the claim is rejected.
-    2. `conflict`: another claim gave the single-valued field another value (section 15.4), or a concept category places the term in a category of another glossary than the glossary of the term in the export.
-    3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration.
+    2. `conflict`: another claim gave the single-valued field another value (section 15.4), a concept category places the term in a category of another glossary than the glossary of the term in the export, or a category declaration closes a parent cycle (section 15.1, item 9).
+    3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
 3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order.
 
 ### 15.6 Archive and determinism
@@ -706,10 +711,11 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 28. The estimate counts files only, not tokens. The definitions of a catalog import are not counted.
 29. `atlas_read_tracked` deletes an imported rows file, as `atlas_import_catalog` does. The next build needs a new export at the same path.
 30. The state in `atlas_tracked` comes from documents and tasks. A repo whose files changed on disk still shows `built` until a build reads them. `atlas_estimate` shows the change.
-31. The category checks look at the statements of one submission and the claims in force. A stale category claim that comes back into force can close a parent chain into a cycle. No check runs then.
+31. The category checks of the boundaries look at the statements of one submission and the claims in force. A stale or rejected category claim that comes back into force can close a parent chain into a cycle. The boundaries do not see it, and the index keeps the cycle. The export does not write it (section 15.1, item 9).
 32. Two project ids with one bare form share one default glossary.
 33. A concept declared in two projects has two default glossaries. The boundary accepts a category of either. The export anchors the term to one, and a categorization into the other is not exported, with the reason `conflict`.
 34. Migration 0012 has no downgrade. The earlier schema cannot hold the new statements.
+35. For a single-valued field, an earlier statement of a person wins over a later statement of a person: the single-value choice prefers the earliest time. A user who moves a term to another glossary must reject the earlier concept glossary statement. Until then, the boundary accepts a category of either glossary, and the export keeps only the selected glossary. A later change gives the latest statement of a person precedence.
 
 ## 18. Concepts and modules
 
