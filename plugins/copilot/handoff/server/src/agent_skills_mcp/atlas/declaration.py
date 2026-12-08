@@ -27,6 +27,9 @@ from agent_skills_mcp.atlas.statements import (
     GlossaryDeclaration,
     KindOfSystem,
     Name,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -66,7 +69,10 @@ type ControlledStatement = Annotated[
     | ForeignKey
     | DatasetIndex
     | ClassificationAssignment
-    | RuleScope,
+    | RuleScope
+    | OpenDeclaration
+    | OpenFieldValue
+    | OpenRelation,
     Field(discriminator="kind"),
 ]
 

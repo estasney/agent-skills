@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    OpenRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -45,6 +46,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonRole,
     PrimaryKey,
@@ -87,7 +91,10 @@ type ExtractedStatement = Annotated[
     | Relationship
     | RuleScope
     | Formula
-    | Gap,
+    | Gap
+    | OpenDeclaration
+    | OpenFieldValue
+    | OpenRelation,
     Field(discriminator="kind"),
 ]
 
@@ -293,6 +300,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
             | CategoryRef()
             | ClassificationRef()
             | PersonRef()
+            | OpenRef()
         ):
             return None
         case _:

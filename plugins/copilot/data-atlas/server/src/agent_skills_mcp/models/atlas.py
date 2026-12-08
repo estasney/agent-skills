@@ -7,6 +7,7 @@ from pydantic import AfterValidator, Field
 from agent_skills_mcp.atlas.agent_sql import SqlParameter
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.ledger import LeaseId, TaskId
+from agent_skills_mcp.atlas.refs import key_of, parse_key
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.models.names import Slug
 
@@ -42,8 +43,22 @@ AgentName = Annotated[Slug, AfterValidator(parse_slug), Field(description="Your 
 ModelName = Annotated[Text, Field(description="The model you run on, such as haiku.")]
 SubmittedTaskId = Annotated[LeaseId, Field(description="The task id that your atlas_claim_task call printed.")]
 FailedTaskId = Annotated[TaskId, Field(ge=1, description="A task id that atlas_progress lists on a failed task.")]
+
+
+def key_in_its_form(key: str) -> str:
+    """
+    The key of an open element in the one form of its kind name and name. Any other key stays as written: a key of
+    a known kind is in its form already, and a key that does not parse names no thing, which the lookup says.
+    """
+    try:
+        return key_of(parse_key(key))
+    except ValueError:
+        return key
+
+
 ThingKey = Annotated[
     str,
+    AfterValidator(key_in_its_form),
     Field(
         min_length=1,
         description="The key of one thing as atlas_find returns it: its kind, a colon and its path, "

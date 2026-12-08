@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import OtherName
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
-from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
+from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, kind_name, name_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -30,6 +30,8 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -104,7 +106,7 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
         sqlite_insert(orm.Thing)
         .values(
             key=key_of(statement.ref),
-            kind=statement.ref.kind,
+            kind=kind_name(statement.ref),
             container=None if container is None else key_of(container),
             name=name_of(statement.ref),
             claim=claim_id,
@@ -348,6 +350,22 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     cause=statement.cause.value,
                 )
             ]
+        case OpenFieldValue():
+            return [
+                insert(orm.OpenField).values(
+                    claim=claim.id, element=key_of(statement.element), field=statement.field_name, value=statement.value
+                )
+            ]
+        case OpenRelation():
+            return [
+                insert(orm.OpenRelation).values(
+                    claim=claim.id,
+                    subject=key_of(statement.subject),
+                    relation=statement.relation,
+                    other=key_of(statement.other),
+                    description=statement.description,
+                )
+            ]
         case _:
             assert_never(statement)
 
@@ -381,4 +399,6 @@ def statement_deletes(claim_id: str) -> list[Delete]:
         delete(orm.Formula).where(orm.Formula.claim == claim_id),
         delete(orm.FormulaInput).where(orm.FormulaInput.claim == claim_id),
         delete(orm.Gap).where(orm.Gap.claim == claim_id),
+        delete(orm.OpenField).where(orm.OpenField.claim == claim_id),
+        delete(orm.OpenRelation).where(orm.OpenRelation.claim == claim_id),
     ]

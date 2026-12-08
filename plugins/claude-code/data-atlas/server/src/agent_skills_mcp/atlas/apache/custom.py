@@ -32,6 +32,8 @@ class StandardEntity(StrEnum):
     glossary = "AtlasGlossary"
     category = "AtlasGlossaryCategory"
     term = "AtlasGlossaryTerm"
+    internal = "__internal"
+    """The supertype of the glossary types, which are not referenceable."""
 
 
 class StandardRelation(StrEnum):
@@ -99,6 +101,7 @@ class CustomEntity(StrEnum):
     foreign_key = "dataatlas_foreign_key"
     dataset_index = "dataatlas_index"
     person = "dataatlas_person"
+    open_element = "dataatlas_open_element"
 
 
 class CustomRelation(StrEnum):
@@ -137,6 +140,10 @@ class CustomRelation(StrEnum):
     dataset_indexes = "dataatlas_dataset_indexes"
     index_fields = "dataatlas_index_fields"
     evidence_speakers = "dataatlas_evidence_speakers"
+    open_relation = "dataatlas_open_relation"
+    open_relation_to_glossary = "dataatlas_open_relation_to_glossary"
+    open_relation_from_glossary = "dataatlas_open_relation_from_glossary"
+    open_relation_in_glossary = "dataatlas_open_relation_in_glossary"
 
 
 class CustomEnum(StrEnum):
@@ -370,6 +377,12 @@ def custom_types() -> TypesDef:
                 StandardEntity.asset,
                 "An index on fields of a dataset.",
                 AttributeDef(name="is_unique", type_name="boolean"),
+            ),
+            entity(
+                CustomEntity.open_element,
+                StandardEntity.asset,
+                "An element of a kind that no known type fits. Its open fields are its custom attributes.",
+                AttributeDef(name="kind", type_name="string", description="The kind name, as written."),
             ),
         ),
         relationship_defs=(
@@ -646,6 +659,43 @@ def custom_types() -> TypesDef:
                 RelationshipEndDef(type_name=CustomEntity.dataset_index, name="fields", cardinality=many),
                 RelationshipEndDef(type_name=StandardEntity.dataset, name="inIndexes", cardinality=many),
                 key_positions,
+            ),
+            *(
+                relation(
+                    name,
+                    RelationshipCategory.association,
+                    f"An element relates to another by a kind that no known type fits, {ends}.",
+                    RelationshipEndDef(type_name=end1, name="openRelations", cardinality=many),
+                    RelationshipEndDef(type_name=end2, name="openRelatedFrom", cardinality=many),
+                    AttributeDef(name="kind", type_name="string", description="The kind name, as written."),
+                    AttributeDef(name="description", type_name="string", is_optional=True),
+                )
+                for name, end1, end2, ends in (
+                    (
+                        CustomRelation.open_relation,
+                        StandardEntity.referenceable,
+                        StandardEntity.referenceable,
+                        "between two entities that are not glossary types",
+                    ),
+                    (
+                        CustomRelation.open_relation_to_glossary,
+                        StandardEntity.referenceable,
+                        StandardEntity.internal,
+                        "from an entity that is not a glossary type to a glossary, category or term",
+                    ),
+                    (
+                        CustomRelation.open_relation_from_glossary,
+                        StandardEntity.internal,
+                        StandardEntity.referenceable,
+                        "from a glossary, category or term to an entity that is not a glossary type",
+                    ),
+                    (
+                        CustomRelation.open_relation_in_glossary,
+                        StandardEntity.internal,
+                        StandardEntity.internal,
+                        "between two glossaries, categories or terms",
+                    ),
+                )
             ),
         ),
     )

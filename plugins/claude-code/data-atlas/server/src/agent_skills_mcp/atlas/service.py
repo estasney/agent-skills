@@ -50,6 +50,7 @@ from agent_skills_mcp.atlas.coverage import (
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations, declared_codebases
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
+    OpenNamesHeld,
     SeenDocument,
     add_documents,
     add_records,
@@ -67,6 +68,7 @@ from agent_skills_mcp.atlas.index import (
     held_claim_ids,
     kept_claims,
     latest_revision,
+    open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
     refresh_assuming,
@@ -245,6 +247,8 @@ class Assignment:
     declared: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
+    open_names: OpenNamesHeld
+    """The names of the open forms that the atlas holds."""
     connections: tuple[MappedConnection, ...] = ()
     scopes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """Each tracked system that has scopes, with them."""
@@ -1856,6 +1860,7 @@ class AtlasService:
             repo = next((item.key for item in tracked if claimed.unit.document.startswith(f"{item.key}/")), None)
             connections = tuple(connections_in(read_connections(connection, self.project), repo).values())
             scopes = tuple((item.key, item.scopes) for item in tracked if item.scopes)
+            open_names = open_names_held(connection)
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),
@@ -1863,6 +1868,7 @@ class AtlasService:
             left_out=len(in_unit) - len(first) + named.left_out + len(general[room:]),
             connections=connections,
             scopes=scopes,
+            open_names=open_names,
         )
 
     def submit_findings(

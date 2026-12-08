@@ -1,8 +1,9 @@
 """The gap report of an export: what the store lacks for Atlas."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import assert_never
 
 from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, StandardEntity, StandardRelation, TypeName
@@ -36,6 +37,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -86,13 +90,18 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             | CustomEntity.primary_key
             | CustomEntity.foreign_key
             | CustomEntity.dataset_index
+            | CustomEntity.open_element
             | RdbmsEntity.database
             | RdbmsEntity.table_index
             | RdbmsEntity.foreign_key
         ):
             return ()
         case (
-            StandardEntity.referenceable | StandardEntity.asset | StandardEntity.dataset | StandardEntity.infrastructure
+            StandardEntity.referenceable
+            | StandardEntity.asset
+            | StandardEntity.dataset
+            | StandardEntity.infrastructure
+            | StandardEntity.internal
         ):
             raise ValueError(f"the export writes no entity of type {type_name}")
         case _:
@@ -119,6 +128,23 @@ class UnreadPart:
     reason: SkipReason | FailReason
 
 
+class OpenForm(StrEnum):
+    """The open form that holds a name."""
+
+    element = "element kind"
+    relation = "relation kind"
+    field = "field"
+
+
+@dataclass(frozen=True, order=True)
+class OpenNameCount:
+    """A name of an open form, with the count of its claims in force: a place where the known model has no type."""
+
+    form: OpenForm
+    name: str
+    claims: int
+
+
 @dataclass(frozen=True)
 class GapReport:
     failures: tuple[Failure, ...]
@@ -139,6 +165,8 @@ class GapReport:
     """Each part of a tracked source that its latest read did not read."""
     unrecognized: tuple[UnrecognizedClaim, ...]
     """Each claim that this code does not recognize, in claim id order."""
+    open_names: tuple[OpenNameCount, ...]
+    """Each name of an open form, with the count of its claims in force."""
 
 
 def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
@@ -183,11 +211,72 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | Join()
                 | RuleScope()
                 | Formula()
+                | OpenDeclaration()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
                 assert_never(stored.claim.statement)
     return sorted(found, key=lambda stored: stored.claim.id)
+
+
+def open_name_counts(claims: Iterable[StoredClaim]) -> list[OpenNameCount]:
+    """
+    Each kind name of an open element, each kind name of an open relation and each field name of an open field
+    value, with the count of its claims in force, by form and name.
+    """
+    counts: Counter[tuple[OpenForm, str]] = Counter()
+    for stored in claims:
+        if not stored.state.in_force:
+            continue
+        match stored.claim.statement:
+            case OpenDeclaration(ref=ref):
+                counts[OpenForm.element, ref.element_kind] += 1
+            case OpenRelation(relation=relation):
+                counts[OpenForm.relation, relation] += 1
+            case OpenFieldValue(field_name=field):
+                counts[OpenForm.field, field] += 1
+            case (
+                SystemDeclaration()
+                | CodebaseDeclaration()
+                | NamespaceDeclaration()
+                | DatasetDeclaration()
+                | FieldDeclaration()
+                | ProcessDeclaration()
+                | ConceptDeclaration()
+                | RuleDeclaration()
+                | GlossaryDeclaration()
+                | CategoryDeclaration()
+                | ClassificationDeclaration()
+                | PersonDeclaration()
+                | KindOfSystem()
+                | Owner()
+                | PersonRole()
+                | Authority()
+                | PrimaryKey()
+                | ForeignKey()
+                | DatasetIndex()
+                | ClassificationAssignment()
+                | Name()
+                | Description()
+                | Derivation()
+                | Access()
+                | Meaning()
+                | ConceptRelation()
+                | ConceptGlossary()
+                | ConceptCategory()
+                | Abbreviation()
+                | Usage()
+                | Join()
+                | RuleScope()
+                | Formula()
+                | Gap()
+            ):
+                pass
+            case _:
+                assert_never(stored.claim.statement)
+    return sorted(OpenNameCount(form, name, count) for (form, name), count in counts.items())
 
 
 def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
@@ -215,7 +304,7 @@ def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
 def gap_report(
     export: AtlasExport,
     failures: Iterable[Failure],
-    claims: Iterable[StoredClaim],
+    claims: Sequence[StoredClaim],
     unread: Iterable[UnreadPart],
     unrecognized: Iterable[UnrecognizedClaim],
 ) -> GapReport:
@@ -256,4 +345,5 @@ def gap_report(
         gaps=tuple(gaps_in_force(claims)),
         unread=tuple(sorted(set(unread))),
         unrecognized=tuple(sorted(unrecognized, key=lambda claim: claim.id)),
+        open_names=tuple(open_name_counts(claims)),
     )

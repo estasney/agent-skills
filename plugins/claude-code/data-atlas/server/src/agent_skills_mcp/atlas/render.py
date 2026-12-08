@@ -31,6 +31,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -62,6 +65,7 @@ def describe(statement: AnyStatement) -> str:
             | NamespaceDeclaration()
             | DatasetDeclaration()
             | ProcessDeclaration()
+            | OpenDeclaration()
         ):
             text = f"declared {key_of(statement.ref)}"
         case FieldDeclaration():
@@ -139,6 +143,11 @@ def describe(statement: AnyStatement) -> str:
             text = f"{key_of(statement.concept)} = {statement.expression} over {inputs}"
         case Gap():
             text = f"{key_of(statement.subject)} has no known {statement.missing} ({statement.cause.value})"
+        case OpenFieldValue():
+            text = f"{key_of(statement.element)} {statement.field_name}: {statement.value}"
+        case OpenRelation():
+            described = "" if statement.description is None else f": {statement.description}"
+            text = f"{key_of(statement.subject)} {statement.relation} {key_of(statement.other)}{described}"
         case _:
             assert_never(statement)
     return one_line(text)

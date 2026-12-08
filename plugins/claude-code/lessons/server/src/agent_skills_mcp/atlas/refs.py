@@ -7,15 +7,27 @@ from pydantic import (
     Field,
     GetJsonSchemaHandler,
     ModelWrapValidatorHandler,
+    ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
     WithJsonSchema,
     WrapValidator,
+    field_validator,
     model_validator,
 )
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
-from agent_skills_mcp.atlas.base import BARE_NAME_PATTERN, AtlasRecord, Names, ParsedBareName, Text, parse_bare_name
+from agent_skills_mcp.atlas.base import (
+    BARE_NAME_PATTERN,
+    AtlasRecord,
+    Names,
+    OpenName,
+    ParsedBareName,
+    StoredRecord,
+    Text,
+    parse_bare_name,
+)
 
 
 class KeyedRef(AtlasRecord):
@@ -309,6 +321,68 @@ class ProcessRef(KeyedRef):
     )
 
 
+class OpenRef(KeyedRef):
+    """
+    An element of a kind that no known kind fits. Its kind name and its name are in the one form of a name. A kind
+    name that is the kind of a known element is refused.
+    """
+
+    key_form = "<kind>:<name>"
+
+    kind: Literal["open"]
+    element_kind: OpenName = Field(description="The kind name, in short lowercase words.")
+    name: OpenName
+
+    @field_validator("element_kind")
+    @classmethod
+    def not_a_known_kind(cls, value: str, info: ValidationInfo) -> str:
+        if isinstance(info.context, StoredRecord):
+            return value
+        known = {
+            ref_type.key_form.split(":", 1)[0]: ref_type.key_form
+            for ref_type in (
+                SystemRef,
+                CodebaseRef,
+                NamespaceRef,
+                DatasetRef,
+                FieldRef,
+                ProcessRef,
+                ConceptRef,
+                RuleRef,
+                GlossaryRef,
+                CategoryRef,
+                ClassificationRef,
+                PersonRef,
+            )
+        }
+        if value in known:
+            raise ValueError(f"{value} is a known kind: use its key {known[value]}")
+        return value
+
+
+def escaped_kind(kind: str) -> str:
+    """Escape %, / and the : that ends a kind."""
+    return escaped_name(kind).replace(":", "%3A")
+
+
+def unescaped_kind(text: str) -> str:
+    """Reverse `escaped_kind`."""
+    escapes = {"%25": "%", "%2F": "/", "%3A": ":"}
+    return re.sub("%25|%2F|%3A", lambda escape: escapes[escape.group()], text)
+
+
+def open_ref(kind: str, name: str) -> OpenRef:
+    """The open element of the kind name and the name of a key, each in its form, with a problem as one line."""
+    try:
+        return OpenRef(kind="open", element_kind=unescaped_kind(kind), name=unescaped_name(name))
+    except ValidationError as error:
+        problems = (
+            f"{'.'.join(str(part) for part in detail['loc'])} {str(detail['msg']).removeprefix('Value error, ')}"
+            for detail in error.errors()
+        )
+        raise ValueError(f"must be {OpenRef.key_form}: {'; '.join(problems)}") from error
+
+
 type AnyRef = (
     SystemRef
     | CodebaseRef
@@ -322,6 +396,7 @@ type AnyRef = (
     | CategoryRef
     | ClassificationRef
     | PersonRef
+    | OpenRef
 )
 type DataRef = Annotated[
     DatasetRef | FieldRef,
@@ -339,25 +414,27 @@ type ScopeRef = Annotated[
     ),
 ]
 type OwnedRef = Annotated[
-    SystemRef | DatasetRef | CodebaseRef,
+    SystemRef | DatasetRef | CodebaseRef | OpenRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
-        key_schema("A system, dataset or codebase key.", SystemRef, DatasetRef, CodebaseRef), mode="validation"
+        key_schema("A system, dataset, codebase or open element key.", SystemRef, DatasetRef, CodebaseRef, OpenRef),
+        mode="validation",
     ),
 ]
 type ClassifiedRef = Annotated[
-    ConceptRef | SystemRef | NamespaceRef | DatasetRef | FieldRef,
+    ConceptRef | SystemRef | NamespaceRef | DatasetRef | FieldRef | OpenRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
         key_schema(
-            "A concept, system, namespace, dataset or field key.",
+            "A concept, system, namespace, dataset, field or open element key.",
             ConceptRef,
             SystemRef,
             NamespaceRef,
             DatasetRef,
             FieldRef,
+            OpenRef,
         ),
         mode="validation",
     ),
@@ -380,7 +457,8 @@ type Ref = Annotated[
     | GlossaryRef
     | CategoryRef
     | ClassificationRef
-    | PersonRef,
+    | PersonRef
+    | OpenRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
@@ -398,6 +476,7 @@ type Ref = Annotated[
             CategoryRef,
             ClassificationRef,
             PersonRef,
+            OpenRef,
         ),
         mode="validation",
     ),
@@ -413,7 +492,8 @@ type NamedRef = Annotated[
     | RuleRef
     | GlossaryRef
     | CategoryRef
-    | PersonRef,
+    | PersonRef
+    | OpenRef,
     Field(discriminator="kind"),
     WrapValidator(ref_from_key),
     WithJsonSchema(
@@ -430,6 +510,7 @@ type NamedRef = Annotated[
             GlossaryRef,
             CategoryRef,
             PersonRef,
+            OpenRef,
         ),
         mode="validation",
     ),
@@ -468,6 +549,8 @@ def key_of(ref: Ref) -> str:
             return f"classification:{ref.classification}"
         case PersonRef():
             return f"person:{ref.person}"
+        case OpenRef():
+            return f"{escaped_kind(ref.element_kind)}:{escaped_name(ref.name)}"
         case _:
             assert_never(ref)
 
@@ -527,10 +610,13 @@ def parse_key(key: str) -> AnyRef:
             return ClassificationRef(kind="classification", classification=parse_bare_name(body(ClassificationRef)))
         case "person":
             return PersonRef(kind="person", person=parse_person_name(key.split(":", 1)[1]))
+        case _ if ":" in key:
+            kind, name = key.split(":", 1)
+            return open_ref(kind, name)
         case _:
             raise ValueError(
-                "must be a key that starts with system:, codebase:, namespace:, dataset:, field:, process:, concept:, "
-                "rule:, glossary:, category:, classification: or person:"
+                "must be a key: a kind, ':' and a name, such as dataset:<system>/<name>/... or, for an element of a "
+                f"kind that no known kind fits, {OpenRef.key_form}"
             )
 
 
@@ -541,7 +627,16 @@ def container_of(ref: Ref) -> SystemRef | CodebaseRef | NamespaceRef | DatasetRe
             return ref.container
         case ProcessRef():
             return ref.home
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | ClassificationRef() | PersonRef():
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | ClassificationRef()
+            | PersonRef()
+            | OpenRef()
+        ):
             return None
         case _:
             assert_never(ref)
@@ -570,6 +665,8 @@ def name_of(ref: Ref) -> str:
             return ref.classification
         case PersonRef():
             return ref.person
+        case OpenRef():
+            return ref.name
         case _:
             assert_never(ref)
 
@@ -593,7 +690,32 @@ def enclosing_of(ref: Ref) -> SystemRef | NamespaceRef | DatasetRef | None:
             | ClassificationRef()
             | PersonRef()
             | ProcessRef()
+            | OpenRef()
         ):
             return None
+        case _:
+            assert_never(ref)
+
+
+def kind_name(ref: AnyRef) -> str:
+    """The kind of a thing: its known kind, or the kind name of an open element."""
+    match ref:
+        case OpenRef():
+            return ref.element_kind
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+        ):
+            return ref.kind
         case _:
             assert_never(ref)

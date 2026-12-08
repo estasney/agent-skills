@@ -87,6 +87,8 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonRole,
     PrimaryKey,
@@ -215,6 +217,34 @@ class NamedInText:
     things: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
+
+
+@dataclass(frozen=True)
+class OpenNamesHeld:
+    """The names of the open forms that claims in force hold, so that an agent reuses one before it writes another."""
+
+    element_kinds: tuple[str, ...]
+    relations: tuple[str, ...]
+    fields: tuple[str, ...]
+
+
+def open_names_held(connection: Connection) -> OpenNamesHeld:
+    """Each kind name of an open element, each kind name of an open relation and each open field name, in order."""
+    return OpenNamesHeld(
+        element_kinds=tuple(
+            connection.scalars(
+                select(orm.Thing.kind)
+                .distinct()
+                .join(orm.Claim, orm.Claim.id == orm.Thing.claim)
+                .where(orm.Claim.kind == "open_element")
+                .order_by(orm.Thing.kind)
+            )
+        ),
+        relations=tuple(
+            connection.scalars(select(orm.OpenRelation.relation).distinct().order_by(orm.OpenRelation.relation))
+        ),
+        fields=tuple(connection.scalars(select(orm.OpenField.field).distinct().order_by(orm.OpenField.field))),
+    )
 
 
 def latest_reading(document: str) -> Select[int, str]:
@@ -815,7 +845,7 @@ def write_turns(connection: Connection, document: str, revision: str, turns: Seq
 
 
 def find_things(connection: Connection, text: str) -> list[str]:
-    """Fuzzy name search."""
+    """Fuzzy name search. An open element is also found by its kind name."""
 
     def joined_with_spaces(value: SQLColumnExpression[str] | str) -> ColumnElement[str]:
         return func.replace(func.replace(func.lower(value), "_", " "), "-", " ")
@@ -830,6 +860,9 @@ def find_things(connection: Connection, text: str) -> list[str]:
         select(orm.Abbreviation.concept).where(holds_text(orm.Abbreviation.text)),
         select(orm.Glossary.glossary).where(holds_text(orm.Glossary.name)),
         select(orm.Category.category).where(holds_text(orm.Category.name)),
+        select(orm.Thing.key)
+        .join(orm.Claim, orm.Claim.id == orm.Thing.claim)
+        .where(orm.Claim.kind == "open_element", holds_text(orm.Thing.kind)),
     ).subquery()
     return list(connection.scalars(select(found.c.key).order_by(found.c.key)))
 
@@ -918,6 +951,8 @@ def data_types_in_order(
                     | RuleScope()
                     | Formula()
                     | Gap()
+                    | OpenFieldValue()
+                    | OpenRelation()
                 ):
                     pass
                 case _:

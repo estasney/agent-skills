@@ -46,6 +46,8 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonRole,
     PrimaryKey,
@@ -127,6 +129,8 @@ def find_expected_key(statement: AnyStatement) -> str | None:
             | DatasetIndex()
             | ClassificationAssignment()
             | Gap()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
             return None
         case _:

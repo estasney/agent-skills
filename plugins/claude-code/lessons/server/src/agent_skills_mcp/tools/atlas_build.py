@@ -208,6 +208,15 @@ def assignment_text(assignment: Assignment) -> str:
             ),
             *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
             *connection_lines(assignment),
+            *(
+                f"open {form} held: {', '.join(names)}"
+                for form, names in (
+                    ("element kinds", assignment.open_names.element_kinds),
+                    ("relation kinds", assignment.open_names.relations),
+                    ("field names", assignment.open_names.fields),
+                )
+                if names
+            ),
         )
     )
 

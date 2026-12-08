@@ -1,7 +1,7 @@
 import asyncio
 from collections.abc import Sequence
 
-from agent_skills_mcp.atlas.search import SearchEntry, ThingKind, split_name_words
+from agent_skills_mcp.atlas.search import SearchEntry, SearchKind, split_name_words
 
 
 class FakeThingSearch:
@@ -40,12 +40,14 @@ class FakeThingSearch:
         self.entries.clear()
         self.stamp = None
 
-    async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
+    async def search(self, queries: Sequence[str], kinds: Sequence[SearchKind], limit: int) -> list[str]:
         self.queries.append(list(queries))
         await asyncio.sleep(self.delay)
         self.check()
         if self.ranked is not None:
-            return [key for key in self.ranked if not kinds or key.split(":", 1)[0] in kinds][:limit]
+            return [key for key in self.ranked if not kinds or key.split(":", 1)[0] in {kind.value for kind in kinds}][
+                :limit
+            ]
         words = {word for query in queries for word in split_name_words(query)}
         scored = [
             (len(words & set(split_name_words(entry.text.replace(".", " ")))), entry.key)

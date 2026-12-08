@@ -123,6 +123,23 @@ class OpenList[K: Enum]:
         }
 
 
+def open_name_form(value: str, info: core_schema.ValidationInfo) -> str:
+    """
+    A name that the agent or the user chooses for an open form, such as a kind name or a field name: an input is
+    put in its form, and a stored name is read as written. Only a name without a character that is not blank is
+    refused.
+    """
+    if isinstance(info.context, StoredRecord):
+        return value
+    form = name_form(value)
+    if not form:
+        raise ValueError("must hold a character that is not blank")
+    return form
+
+
+type OpenName = Annotated[str, AfterValidator(open_name_form)]
+
+
 def known_or_other[K: Enum](known: type[K], stored: str) -> K | OtherName:
     """A stored name of an open list: the known name that it spells, else another name as written."""
     return next((member for member in known if member.value == stored), OtherName(stored))

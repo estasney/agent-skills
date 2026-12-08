@@ -8,7 +8,7 @@ from typing import Annotated, Literal, Self, assert_never
 from pydantic import Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OtherName, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
     ClassificationRef,
@@ -21,6 +21,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamedRef,
     NamespaceRef,
+    OpenRef,
     OwnedRef,
     PersonRef,
     ProcessRef,
@@ -55,6 +56,7 @@ type AnyDeclaration = (
     | CategoryDeclaration
     | ClassificationDeclaration
     | PersonDeclaration
+    | OpenDeclaration
 )
 type AnyStatement = (
     AnyDeclaration
@@ -80,6 +82,8 @@ type AnyStatement = (
     | RuleScope
     | Formula
     | Gap
+    | OpenFieldValue
+    | OpenRelation
 )
 type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 
@@ -322,6 +326,13 @@ class PersonDeclaration(Declaration):
     kind: Literal["person"]
     ref: PersonRef
     name: Text
+
+
+class OpenDeclaration(Declaration):
+    """An element of a kind that no known kind fits. Use a known kind when one fits."""
+
+    kind: Literal["open_element"]
+    ref: OpenRef
 
 
 class AuthorityLevel(StrEnum):
@@ -598,6 +609,31 @@ class Gap(AtlasRecord):
     cause: CauseName
 
 
+class OpenFieldValue(AtlasRecord):
+    """A value of a field that no known statement holds. One value per field of an element."""
+
+    kind: Literal["open_field"]
+    element: NamedRef
+    field_name: OpenName = Field(description="The field name, in short lowercase words.")
+    value: Text = Field(description="Copied from the source.")
+
+
+class OpenRelation(AtlasRecord):
+    """Subject relates to other by a kind that no known statement fits."""
+
+    kind: Literal["open_relation"]
+    subject: NamedRef
+    relation: OpenName = Field(description="The kind name of the relation, in short lowercase words.")
+    other: NamedRef
+    description: OptionalCopy = Field(default=None, description="What the source says of the relation.")
+
+    @model_validator(mode="after")
+    def check_distinct(self) -> Self:
+        if self.subject == self.other:
+            raise ValueError("subject and other must differ")
+        return self
+
+
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
     """Must be declared first."""
     match statement:
@@ -643,6 +679,10 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.concept, *statement.inputs)
         case Gap():
             return (statement.subject,)
+        case OpenFieldValue():
+            return (statement.element,)
+        case OpenRelation():
+            return (statement.subject, statement.other)
         case _:
             assert_never(statement)
 
@@ -684,6 +724,8 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             | RuleScope()
             | Formula()
             | Gap()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
             return None
         case _:
