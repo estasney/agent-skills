@@ -26,6 +26,8 @@
 4. A bare name is lowercase words joined by `-`. It has no prefix such as `system:`.
 5. Inside a name, `%` is written `%25` and `/` is written `%2F`. Only the exact form that the code prints is accepted.
 6. A tool's input schema shows each reference as one string with a pattern, not as an object.
+7. A key whose kind is not a known kind is the key of an open element: `<kind name>:<name>` (section 4.7). Inside the kind name, `%` is written `%25`, `/` is written `%2F` and `:` is written `%3A`.
+8. A key without a colon is refused. The problem names the key forms.
 
 | Thing | Meaning | Container | Key form |
 |---|---|---|---|
@@ -39,6 +41,7 @@
 | Glossary | A vocabulary for one domain. | none | `glossary:<glossary>` |
 | Category | A group of terms in one glossary. | Glossary | `category:<glossary>/<category>` |
 | Classification | A label that a person puts on terms and assets, such as personal data. | none | `classification:<classification>` |
+| Open element | A thing of a kind that no known kind fits (section 4.7). | none | `<kind name>:<name>` |
 
 The path of a process follows one rule:
 1. A process in a database: its qualified name there, split at the dots. The home is the system.
@@ -74,6 +77,9 @@ A statement can mention only declared things. A declaration needs its container 
 | Rule scope | A rule applies to a system, dataset or field. Status `required`: a reader must apply it. Status `holds`: the data already meets it. A system scope can name a field: the rule then applies only to datasets with a field of that name. | status | Which filters a query must apply. |
 | Formula | A concept is computed by an expression over fields. | none | How a metric is computed. |
 | Gap | A dataset, field or process has a derivation, an access or a meaning that the source does not show, and why. | missing, cause (open) | Where a trace stops. |
+| Open element declaration | A thing of a kind that no known kind fits exists (section 4.7). | none | What exists that the model has no type for. |
+| Open field value | The value of a field of a thing, by a field name that no statement holds. | none | A fact of a thing that the model has no field for. |
+| Open relation | One thing relates to another by a kind that no statement fits, with an optional description. | none | How two things relate when the model has no relation for it. |
 
 Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value. Another transformation is not known to supply the value: the column `direct` of its row is 0.
 
@@ -180,6 +186,33 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
     3. The lookup shows another name as stored.
     4. The export writes another name in a generic form that carries it as stored (section 15.1). The export never fails for another name and never leaves its claim out.
 16. The extractor, the verifier and the atlas skill use a known name when one fits and write another name in plain words when none fits. They never choose a known name that says something else.
+
+### 4.7 Open forms
+1. An open form holds a fact that no known statement fits. The open forms are the open element, the open field value and the open relation.
+2. An open element is a thing of a kind that no known kind fits. It has a kind name and a name. The statement `open_element` declares it.
+3. The key of an open element is its kind name, a colon and its name. One key form serves every kind name.
+4. An open field value gives the value of one field of one thing. The thing is a known thing or an open element. The field has a field name.
+5. An open field value is single-valued for each thing and field name. The single-value choice selects the value, with the source order for meaning (section 15.4).
+6. An open relation relates a subject to another thing by a kind name. Each of the two things is a known thing or an open element. The two things differ.
+7. An open relation can give a description. The description copies the source.
+8. A classification is not a thing of an open field value or an open relation. A classification has no entity in the export.
+9. A boundary puts a kind name, a field name and the name in a key in the form of section 4.6, item 8.
+10. Only a name that holds no character that is not blank is refused. A name has no length bound.
+11. A kind name whose form is a known kind is refused. The problem names the known kind and its key form.
+12. A stored open name is read as written, as the names of section 4.6, item 14 are.
+13. A name, a description, an owner and a classification assignment can be about an open element.
+14. Each open statement is a claim. It has evidence, a state, verdicts and support as any other claim.
+15. A person states open forms through `atlas_declare`. An agent or a script states them as any other statement. The extractor and the verifier state them as findings through `atlas_submit_findings`.
+16. A submission or a declaration records each statement that parses. A refused open form does not stop the other statements.
+17. One implementation serves every kind name, relation kind and field name. A new name needs no code change, no migration and no schema change.
+18. When to use an open form:
+    1. Use a known statement when one fits.
+    2. When none fits, use an open form. Write each kind name and field name as a short name in lowercase words.
+    3. Before writing a new name, reuse a kind name, relation kind or field name that the store holds. The claim-task result and the gap report list them.
+    4. Never drop a fact for lack of a type.
+19. `atlas_about` on a thing shows its open field values and each open relation at either end, each with its support. The values of one open field are in the order of the single-value choice, the selected value first.
+20. The search entry of an open element has its kind name as its kind (section 14.2).
+21. The export writes each open form in a generic type that carries its names (section 15.1).
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -379,6 +412,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     6. The tracking: the table `tracked` (section 8.1). No record points at it.
     7. The coverage: the table `coverage` (section 8.5). Agent SQL and the export can read it.
     8. The persons and turns: the tables `person`, `person_role`, `authority` (section 4.5) and `turn` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
+    9. The open forms (section 4.7): an open element declaration adds a row of `thing` whose `kind` is the kind name. An open field value adds a row of `open_field`, and an open relation a row of `open_relation`. Agent SQL can read them.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
@@ -391,6 +425,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 11. Migration 0014 adds the kind of each document revision and each tracked source, the readers of each reading, the path of a tracked source, and the tables `coverage`, `person`, `person_role`, `authority` and `turn`. It gives each earlier row its value by the rules of sections 7.2 and 8.2, and leaves every other value as it was. The new tables start empty. Two migrations of one store give equal stores. It has no downgrade.
 12. A migration runs with foreign keys on. Migration 0014 adds the columns `kind` of `document` and `readers` of `reading` with the empty text as a default, gives each row its value, and then builds each of the two tables again without the default, under deferred foreign keys. The schema of a migrated store then equals the schema of `orm.py` for those tables.
 13. A reading whose revision has no document row gets version 1 of the extractor as its readers: the extractor reads every document that a script does not read whole.
+14. Migration 0015 adds the tables `open_field` and `open_relation` and their indexes. It moves no row and changes no row. The new tables start empty. Two migrations of one store give equal stores. It has no downgrade.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -416,6 +451,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
     2. For a dataset rendering: all concepts, and the other declared things that the rendering names. It does not repeat the fields and rules of the rendered dataset.
     3. For a review task: also the processes and rules that the claims of the unit declared.
+    4. Each open element kind name, open relation kind and open field name that the store holds, on one line each, so that an agent reuses them (section 4.7).
 
 ### 10.1 Task states
 
@@ -641,7 +677,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 ### 14.2 Search by meaning
 1. The index is one vexicon space, `atlas-things`, one entry per declared thing. Cache of the database. Store `<data_dir>/atlas-search/`, apart from the vexicon tool group.
 2. Entry id: hash of the key. Metadata: `key`, `kind`, `system`.
-3. One pure function writes entry text from claims in force only: kind, name words, names, abbreviations, descriptions, definitions, usages, expressions, data type, owners, system kinds, stored concepts. The name of a glossary, a category or a classification in its declaration counts as a name. The description of a classification in its declaration counts as a description.
+3. One pure function writes entry text from claims in force only: kind, name words, names, abbreviations, descriptions, definitions, usages, expressions, data type, owners, system kinds, stored concepts, and each open field value as its field name and its value. The kind of an open element is its kind name in words. The name of a glossary, a category or a classification in its declaration counts as a name. The description of a classification in its declaration counts as a description.
 4. Port `ThingSearch`. The adapter runs the pinned vexicon with `uvx` as an MCP client. Tests use an in-memory adapter.
 5. The adapter exists when the user settings allow vexicon and the server pins a release. The `atlas` tool group does not serve the `vexicon_` tools.
 6. Stamp in space metadata: claim, verdict and reading counts, newest time.
@@ -649,7 +685,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 8. While the ledger holds an open task (pending, claimed or judging), a build tool does not sync. It writes the paused stamp instead. A commit that ends the last open task starts one whole rebuild and does not wait for it.
 9. Lookup with missing or other stamp: rebuild whole first. Lookup with the paused stamp: search the index as it is, and say in the last line that it is behind while a build runs.
 10. A failure of the index never fails a build tool or a lookup. A wait past `search_time` ends the wait, not the work.
-11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. A substring match also searches abbreviations and the names of glossaries, categories and classifications. The kinds include `glossary`, `category` and `classification`. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
+11. `atlas_find(text, kind)`: substring matches in key order, then meaning matches, concepts first. A substring match also searches abbreviations and the names of glossaries, categories and classifications. The kinds include `glossary`, `category` and `classification`, and each kind name of an open element. A `kind` is put in the form of section 4.6, item 8. A match on the kind name of an open element has the reason `kind <kind name>`. Queries: whole text and each word of 3+ letters. No key twice, at most `listed_matches`.
 12. Each line is `key | reason`: `name`, `also named <name>`, `stores <concept> (<match>)`, or the first 80 characters of a description or definition.
 13. Index missing, failed or slow: substring matches, then a note.
 
@@ -726,6 +762,9 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
 | Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
 | Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. Another cause is the custom attribute `cause`, and the attribute `cause` stays empty. |
+| Open element declaration | `dataatlas_open_element`, with `kind` the kind name and `name` the name of its key. Every kind name shares this one type. |
+| Open field value | The custom attribute `open_<field name>` of the entity of its thing. |
+| Open relation | An open relation type of section 15.1.1, with `kind` the kind name and the optional `description`. The subject is end 1, whose `openRelations` lists the other thing. The kind is part of the identifier of the relationship, so two kinds between two things are two relationships. |
 | Claim | `dataatlas_evidence`, qualified name the claim id, linked to each entity that the claim supports: a term by `dataatlas_evidence_supports_term`, a glossary by `dataatlas_evidence_supports_glossary`, a category by `dataatlas_evidence_supports_category`, any other entity by `dataatlas_evidence_supports`. |
 | Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. Its `kind` is the stored kind of the revision that the first exported claim of the document, in claim id order, cites (section 8.2). |
 
@@ -738,6 +777,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 7. End 1 of a relationship holds the attribute that the end 1 definition names, and its values are the end 2 entities. The ends of each glossary relation type follow the glossary model file of the release. The validation checks them.
 8. Each term has exactly one `AtlasGlossaryTermAnchor`, and each category exactly one `AtlasGlossaryCategoryAnchor`. A concept glossary statement that names a glossary that is not in the export is not exported, with the reason `container not in force`, and the term takes the default glossary.
 9. A category declaration whose parent chain returns to its own category is not exported, with the reason `conflict`. The chain follows the parents of every category declaration that is not rejected. A category without another declaration is then not in the export, and the statements that need it follow the rule for a thing that is not in the export.
+10. The custom attribute key of an open field value that breaks the limits of Atlas (section 15.7, item 1.9) is a validation failure. The gap report lists it.
 
 #### 15.1.1 Custom types
 
@@ -760,9 +800,10 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_primary_key` | `Referenceable` | none |
 | `dataatlas_foreign_key` | `Referenceable` | `constraint_name` |
 | `dataatlas_index` | `Asset` | `is_unique` (required) |
+| `dataatlas_open_element` | `Asset` | `kind` (required) |
 
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists and the known names of the open lists of the model. An enum attribute of an open list is optional: another name is a custom attribute of the same key (section 4.6).
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields` and `dataatlas_evidence_speakers`.
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields`, `dataatlas_evidence_speakers` and the four open relation types.
 7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to each person who speaks in its lines, when the person is in the export.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation. `dataatlas_term_relation` has them too, and `kind`, a required string.
@@ -771,6 +812,8 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 7. An end that a system, a dataset or a field can take accepts the relational types too. `dataatlas_system_parts` has `Asset` at both ends. `dataatlas_process_home` has `Asset` at end 1. The field ends of `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_join_left`, `dataatlas_join_right` and `dataatlas_formula_inputs` are `DataSet`.
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
 9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional.
+10. Atlas has two roots of entity types: the glossary types descend from `__internal`, every other type from `Referenceable`. So an open relation has four types, one for each pair of roots of its ends: `dataatlas_open_relation` between two entities that are not glossary types, `dataatlas_open_relation_to_glossary` to a glossary type, `dataatlas_open_relation_from_glossary` from a glossary type, and `dataatlas_open_relation_in_glossary` between two glossary types.
+11. Each open relation type has the ends `openRelations` and `openRelatedFrom`, both of cardinality set, `kind`, a required string, and `description`, an optional string.
 
 #### 15.1.2 Relational systems
 1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim comes after each claim in force by the state step. A system is relational when the selected kind is `relational_database`.
@@ -870,6 +913,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `isUnique` or `is_unique`, and the fields of an index | Index | structure |
 | `name`, `description` of a classification type | Classification declaration | meaning |
 | `propagate` of a classification on an entity | Classification assignment | meaning |
+| `open_<field name>` of an entity | Open field value | meaning |
 | `state` of an entity | Its declarations | structure |
 | `status`, `source` of a glossary relation | Its claims | meaning |
 
@@ -919,6 +963,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     6. The gap statements in force.
     7. The parts of tracked sources that their latest read did not read, each with its source, its status and its reason (section 8.5).
     8. The claims that this version does not recognize, each with its id, its kind and its stored record (section 5.1).
+    9. The open names, where the known model has no type: each open element kind name, open relation kind and open field name, with its count of claims in force (section 4.7).
 3. The recommended fields:
 
 | Type | Fields |
@@ -935,6 +980,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Category | none |
 | Rule | `expression` |
 | Derivation | `expression` |
+| Open element | none |
 
 ### 15.8 Concerns of the export
 1. The export was not imported into a running Atlas server. Its shapes follow the Java sources of the release.
@@ -1000,13 +1046,13 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 44. A parse of a transcript cannot tell spoken text that starts like a label from a label. Such a line starts a turn of a person named by its first words.
 45. A folder that the read does not enter is one part. The count of files below it is not known.
 46. Another name of an open list is kept in its form. Two agents can write two names for one kind, such as `data_lake` and `lake`. No check merges them.
-47. A reference key of a kind that this version does not know is refused at each boundary. Only a stored claim with such a key is read, as an unrecognized claim.
+47. A reference key of a kind that this version does not know is the key of an open element at each boundary (section 4.7). So a kind that a later version adds is an open element for this version. A stored claim whose reference has a kind that this version does not know is read as an unrecognized claim.
 
 ## 18. Concepts and modules
 
 | Concept | Module in `catalog/server/src/agent_skills_mcp/` |
 |---|---|
-| Bare names, claim ids, other names of open lists | `atlas/base.py` |
+| Bare names, claim ids, other names of open lists, the form of an open name | `atlas/base.py` |
 | Things, references, keys | `atlas/refs.py` |
 | Statements, comparison key | `atlas/statements.py` |
 | Claims, evidence, producers, verdicts, claim states, readings, the quote check of kept claims, the reading of a changed document, unrecognized claims | `atlas/claims.py` |
@@ -1043,6 +1089,6 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | The mapping of claims to Atlas elements, single-value choice, statements not exported | `atlas/apache/mapping.py` |
 | Validation against the type definitions | `atlas/apache/validate.py` |
 | Archive layout and bytes | `atlas/apache/archive.py` |
-| Gap report | `atlas/apache/gaps.py` |
+| Gap report, the count of open names | `atlas/apache/gaps.py` |
 | Read the store for the export, write the archive | `atlas/apache/store.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py` |

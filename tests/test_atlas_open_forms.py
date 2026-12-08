@@ -497,3 +497,64 @@ def test_an_open_element_takes_a_description_an_owner_and_a_classification(
     assert "One view of each customer." in about
     assert "growth team" in about
     assert "classification:pii" in about
+
+
+def test_a_kind_name_with_a_separator_is_escaped_in_its_key() -> None:
+    """
+    Arrange: an open element whose kind name holds a slash and a colon, and whose name holds a colon.
+    Act: write its key and parse the key again.
+    Assert: the slash and the colon of the kind name are escaped in the key, and the key parses to the same element.
+    """
+    element = OpenRef.model_validate({"kind": "open", "element_kind": "data/pro:duct", "name": "a:b"})
+
+    key = key_of(element)
+
+    assert (key, TypeAdapter[AnyRef](Ref).validate_python(key)) == ("data%2Fpro%3Aduct:a:b", element)
+
+
+@pytest.mark.parametrize(
+    ("payload", "problem"),
+    [
+        pytest.param(
+            {"kind": "open_field", "element": "classification:pii", "field_name": "x", "value": "y"},
+            "classification",
+            id="a field value of a classification",
+        ),
+        pytest.param(
+            {"kind": "open_relation", "subject": PRODUCT, "relation": "feeds", "other": PRODUCT},
+            "subject and other must differ",
+            id="a relation of a thing to itself",
+        ),
+    ],
+)
+def test_an_open_statement_about_a_classification_or_of_one_thing_is_refused(payload: Payload, problem: str) -> None:
+    """
+    Arrange: an open field value of a classification, or an open relation of a thing to itself.
+    Act: parse the statement.
+    Assert: it is refused with its problem.
+    """
+    with pytest.raises(ValueError, match=problem):
+        TypeAdapter[AnyStatement](Statement).validate_python(payload)
+
+
+def test_a_field_name_beyond_the_custom_attribute_limits_is_a_validation_failure(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an atlas with the shop and an open field value whose field name is longer than an Atlas custom
+    attribute key may be.
+    Act: export it and read the gap report.
+    Assert: the export writes the archive and does not pass validation, and the gap report names the key.
+    """
+    name = "a_field_name_that_is_longer_than_the_limit_of_atlas_keys"
+    value = from_user(
+        {"kind": "open_field", "element": "dataset:crm/public/customer", "field_name": name, "value": "v"}
+    )
+    fill(data_dir, [*shop(), value])
+
+    exported = call_tool("atlas_export", {"path": str(tmp_path / "atlas.zip")})
+    report = call_tool("atlas_export_gaps", {})
+
+    assert (tmp_path / "atlas.zip").exists()
+    assert exported.splitlines()[-1] != "validation: passed"
+    assert f"open_{name}" in report
