@@ -636,7 +636,7 @@ def atlas_track_documents(
         SourceKindName,
         Field(
             description="The kind of the source. Leave out for written text. catalog, transcript and rendering have "
-            "their own tools. Another kind, such as wiki, is kept as written. The source orders do not name it, so "
+            "their own tools. Another kind, such as wiki, is written in plain words. The source orders do not name it, so "
             "it comes after each kind that they name, equal with every other such kind.",
         ),
     ] = SourceKind.document,

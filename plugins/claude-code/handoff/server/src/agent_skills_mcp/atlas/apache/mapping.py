@@ -45,12 +45,11 @@ from agent_skills_mcp.atlas.claims import (
     Claim,
     Passage,
     Person,
-    Rejected,
     Report,
     Script,
     State,
+    StoredVerdict,
     UnrecognizedClaim,
-    Upheld,
 )
 from agent_skills_mcp.atlas.glossary import returns_to
 from agent_skills_mcp.atlas.precedence import (
@@ -142,7 +141,7 @@ class StoredClaim:
     claim: Claim
     state: State
     project: str
-    verdicts: tuple[Upheld | Rejected, ...]
+    verdicts: tuple[StoredVerdict, ...]
 
 
 @dataclass(frozen=True)

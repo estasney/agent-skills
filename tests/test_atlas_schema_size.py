@@ -52,13 +52,14 @@ def task_id_of(claimed: str) -> int:
         # Grew by the category, concept category, abbreviation and usage findings and six concept relation kinds,
         # then by the system kind with its product, owner, primary key, foreign key, index and classification
         # assignment findings, then by the person role finding. Measured again when the transformation, the concept
-        # relation, the system kind and the cause became open lists.
-        pytest.param("atlas_submit_findings", 12_947, id="findings"),
+        # relation, the system kind and the cause became open lists, and when they took a name in plain words.
+        pytest.param("atlas_submit_findings", 12_895, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
         # then by the classification, system kind with its product, owner, primary key, foreign key, index and
         # classification assignment statements, then by the person, person role and authority statements. Measured
-        # again when the concept relation and the system kind became open lists.
-        pytest.param("atlas_declare", 12_035, id="declarations"),
+        # again when the concept relation and the system kind became open lists, and when they took a name in plain
+        # words and the tool recorded each statement that parses.
+        pytest.param("atlas_declare", 12_059, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),

@@ -6,9 +6,7 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Self, assert_never
 
-from pydantic import Field, WithJsonSchema, WrapValidator
-
-from agent_skills_mcp.atlas.base import ClaimId, OtherName, one_open_list_problem, open_list_schema
+from agent_skills_mcp.atlas.base import ClaimId, OpenList, OtherName
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
@@ -58,12 +56,7 @@ class SourceKind(StrEnum):
     rendering = "rendering"
 
 
-type SourceKindName = Annotated[
-    SourceKind | OtherName,
-    Field(union_mode="left_to_right"),
-    WrapValidator(one_open_list_problem),
-    WithJsonSchema(open_list_schema(SourceKind)),
-]
+type SourceKindName = Annotated[SourceKind | OtherName, OpenList(SourceKind)]
 
 
 class SourceOrder(StrEnum):

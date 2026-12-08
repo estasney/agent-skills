@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import Field, WithJsonSchema, WrapValidator, model_validator
+from pydantic import Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OtherName, Text, one_open_list_problem, open_list_schema
+from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OtherName, Text
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
     ClassificationRef,
@@ -212,31 +212,11 @@ class Cause(StrEnum):
     unknown_connection = "unknown_connection"
 
 
-# The open lists: a known name with its own behaviour, or any other name, kept as written.
-type TransformationName = Annotated[
-    Transformation | OtherName,
-    Field(union_mode="left_to_right"),
-    WrapValidator(one_open_list_problem),
-    WithJsonSchema(open_list_schema(Transformation)),
-]
-type ConceptRelationName = Annotated[
-    ConceptRelationKind | OtherName,
-    Field(union_mode="left_to_right"),
-    WrapValidator(one_open_list_problem),
-    WithJsonSchema(open_list_schema(ConceptRelationKind)),
-]
-type SystemKindName = Annotated[
-    SystemKind | OtherName,
-    Field(union_mode="left_to_right"),
-    WrapValidator(one_open_list_problem),
-    WithJsonSchema(open_list_schema(SystemKind)),
-]
-type CauseName = Annotated[
-    Cause | OtherName,
-    Field(union_mode="left_to_right"),
-    WrapValidator(one_open_list_problem),
-    WithJsonSchema(open_list_schema(Cause)),
-]
+# The open lists: a known name with its own behaviour, or any other name in one form.
+type TransformationName = Annotated[Transformation | OtherName, OpenList(Transformation)]
+type ConceptRelationName = Annotated[ConceptRelationKind | OtherName, OpenList(ConceptRelationKind)]
+type SystemKindName = Annotated[SystemKind | OtherName, OpenList(SystemKind)]
+type CauseName = Annotated[Cause | OtherName, OpenList(Cause)]
 
 
 class Declaration(AtlasRecord):

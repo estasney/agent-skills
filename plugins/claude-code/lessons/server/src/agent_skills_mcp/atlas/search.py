@@ -11,7 +11,7 @@ from typing import Protocol, assert_never
 
 from sqlalchemy import Connection, Engine
 
-from agent_skills_mcp.atlas.claims import Claim, UnrecognizedClaim, stored_claim
+from agent_skills_mcp.atlas.claims import Claim, Found, UnrecognizedClaim, stored_claim
 from agent_skills_mcp.atlas.index import find_things
 from agent_skills_mcp.atlas.queries.search import (
     build_claims_in_force_select,
@@ -341,9 +341,9 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
 def read_statements_about(connection: Connection, keys: Sequence[str] | None) -> dict[str, list[AnyStatement]]:
     """No keys, every thing. Oldest first. A claim that this code does not recognize adds no text."""
     about: defaultdict[str, list[AnyStatement]] = defaultdict(list)
-    for key, claim_id, kind, record in connection.execute(build_claims_in_force_select(keys)):
-        match stored_claim(claim_id, kind, record):
-            case Claim(statement=statement):
+    for key, claim_id, kind, record, state in connection.execute(build_claims_in_force_select(keys)):
+        match stored_claim(claim_id, kind, record, state):
+            case Found(claim=Claim(statement=statement)):
                 about[key].append(statement)
             case UnrecognizedClaim():
                 pass
@@ -384,24 +384,33 @@ class Snapshot:
 
 
 def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapshot:
-    """No keys, every thing."""
+    """
+    No keys, every thing. A thing row of a kind or a key that this code does not know, such as one that a newer
+    version wrote, gets no entry.
+    """
     wanted = None if keys is None else find_affected_keys(connection, keys)
     things = dict(connection.execute(build_things_select(wanted)).all())
     about = read_statements_about(connection, sorted(things))
     stored = {concept for key in things for concept, _ in collect_own_texts(key, about.get(key, ())).stored}
     definitions = read_concept_definitions(connection, stored)
-
-    def build_entry(key: str, kind: str) -> SearchEntry:
-        ref = parse_key(key)
-        return SearchEntry(
-            key=key,
-            kind=ThingKind(kind),
-            system=find_system(ref),
-            text=write_entry_text(ref, about.get(key, ()), definitions),
-        )
-
+    kinds = {kind.value: kind for kind in ThingKind}
+    entries: list[SearchEntry] = []
+    for key, kind in things.items():
+        try:
+            ref = parse_key(key)
+        except ValueError:
+            continue
+        if kind in kinds:
+            entries.append(
+                SearchEntry(
+                    key=key,
+                    kind=kinds[kind],
+                    system=find_system(ref),
+                    text=write_entry_text(ref, about.get(key, ()), definitions),
+                )
+            )
     return Snapshot(
-        entries=tuple(build_entry(key, kind) for key, kind in things.items()),
+        entries=tuple(entries),
         gone=tuple(key for key in wanted or () if key not in things),
         stamp=read_database_stamp(connection),
     )

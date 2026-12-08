@@ -76,6 +76,7 @@ from agent_skills_mcp.atlas.index import (
     seen_document,
     stored_text,
     things_named_in,
+    unrecognized_of_document,
     unverified_by_models,
     write_turns,
 )
@@ -811,6 +812,7 @@ class AtlasService:
                 source.text,
                 source.readers,
                 claims_of_document(connection, source.document),
+                unrecognized_of_document(connection, source.document),
                 producer,
                 now,
             )
@@ -1905,7 +1907,7 @@ class AtlasService:
                 new_claims = ()
             case _:
                 assert_never(task.kind)
-        accepted = (*task.accepted, *checked.claims)
+        accepted = (*(claim for claim in task.accepted if isinstance(claim, Claim)), *checked.claims)
         if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
             match tasks.refuse(task, problems, checked.claims):
                 case ClaimedTask(attempts=attempts):

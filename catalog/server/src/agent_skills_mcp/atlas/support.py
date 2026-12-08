@@ -8,7 +8,17 @@ from dataclasses import dataclass
 from typing import assert_never
 
 from agent_skills_mcp.atlas.base import known_or_other
-from agent_skills_mcp.atlas.claims import Claim, Passage, Person, Rejected, Report, State, Upheld
+from agent_skills_mcp.atlas.claims import (
+    Claim,
+    Passage,
+    Person,
+    Rejected,
+    Report,
+    State,
+    StoredVerdict,
+    UnrecognizedVerdict,
+    Upheld,
+)
 from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
     SourceKind,
@@ -60,11 +70,15 @@ class CitedReport:
 
 @dataclass(frozen=True)
 class Support:
-    """A claim with its evidence, each verdict on it in the order the atlas recorded them, and its state."""
+    """
+    A claim with its evidence, each verdict on it in the order the atlas recorded them, and its state. A verdict
+    that this code does not recognize is kept apart, as stored, and takes no part in the choice of a value.
+    """
 
     claim: Claim
     evidence: CitedPassage | CitedReport
     verdicts: tuple[Upheld | Rejected, ...]
+    unrecognized_verdicts: tuple[UnrecognizedVerdict, ...]
     state: State
 
     @property
@@ -79,7 +93,7 @@ class Support:
 def support_of(
     claim: Claim,
     state: State,
-    verdicts: Sequence[Upheld | Rejected],
+    verdicts: Sequence[StoredVerdict],
     kinds: Mapping[DocumentRevision, str],
     turns: Sequence[StoredTurn],
     standing: Mapping[str, Standing],
@@ -112,7 +126,13 @@ def support_of(
             evidence = CitedReport(origin=report.origin, content=report.content)
         case _:
             assert_never(claim.evidence)
-    return Support(claim=claim, evidence=evidence, verdicts=tuple(verdicts), state=state)
+    return Support(
+        claim=claim,
+        evidence=evidence,
+        verdicts=tuple(verdict for verdict in verdicts if not isinstance(verdict, UnrecognizedVerdict)),
+        unrecognized_verdicts=tuple(verdict for verdict in verdicts if isinstance(verdict, UnrecognizedVerdict)),
+        state=state,
+    )
 
 
 def speaker(person: str, standing: Standing | None) -> Speaker:

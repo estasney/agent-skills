@@ -333,6 +333,10 @@ def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
                     *([item.detail] if item.detail else []),
                     cited(supports[item.found.claim.id]),
                     *(judged(verdict) for verdict in supports[item.found.claim.id].verdicts),
+                    *(
+                        f"a verdict not recognized by this version: {one_line(verdict.record)}"
+                        for verdict in supports[item.found.claim.id].unrecognized_verdicts
+                    ),
                 ]
             )
             for item in stated
@@ -1067,7 +1071,8 @@ def atlas_about(
                 *plain([f"({rejected} rejected claims left out)"] if rejected else []),
                 *plain(["not recognized by this version:"] if unrecognized else []),
                 *plain(
-                    f"  {claim.kind} | {claim.id} {state}: {one_line(claim.record)}" for claim, state in unrecognized
+                    f"  {claim.kind} | {claim.id} {claim.state or 'no state'}: {one_line(claim.record)}"
+                    for claim in unrecognized
                 ),
             ],
         )

@@ -220,9 +220,9 @@ def test_an_assignment_of_an_undeclared_classification_is_refused() -> None:
             id="a primary key without fields",
         ),
         pytest.param(
-            {"kind": "system_kind", "subject": system("dw"), "system_kind": "Data Warehouse"},
-            "must be a known name, or another name of lowercase words",
-            id="a system kind that is neither a known name nor another name in its form",
+            {"kind": "system_kind", "subject": system("dw"), "system_kind": " \t "},
+            "must be a known name or another name in plain words",
+            id="a system kind without a character that is not blank",
         ),
         pytest.param(
             {"kind": "name", "subject": classification("pii"), "name": "Personal"},
@@ -233,8 +233,8 @@ def test_an_assignment_of_an_undeclared_classification_is_refused() -> None:
 )
 def test_a_statement_that_breaks_a_key_rule_does_not_parse(statement: Payload, problem: str) -> None:
     """
-    Arrange: a key, an index or a foreign key whose lists break a rule, a system kind that is neither a known name
-    nor another name in its form, or a name of a classification.
+    Arrange: a key, an index or a foreign key whose lists break a rule, a system kind
+    without a character that is not blank, or a name of a classification.
     Act: parse it.
     Assert: parsing fails with the rule, so every boundary refuses it.
     """

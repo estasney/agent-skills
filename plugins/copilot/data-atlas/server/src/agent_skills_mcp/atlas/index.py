@@ -5,7 +5,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import assert_never
 
-from pydantic import TypeAdapter
 from sqlalchemy import (
     ColumnElement,
     Connection,
@@ -31,10 +30,11 @@ from agent_skills_mcp.atlas.claims import (
     Reading,
     Rejected,
     State,
+    StoredVerdict,
     UnrecognizedClaim,
     Upheld,
-    Verdict,
     stored_claim,
+    stored_verdict,
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
@@ -367,7 +367,7 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
     not recognize declares nothing.
     """
     others = connection.execute(
-        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Mention)
         .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
         .where(
@@ -378,12 +378,12 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
         )
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
-    for claim_id, kind, record in others:
-        match stored_claim(claim_id, kind, record):
-            case Claim(statement=Declaration() as statement):
+    for claim_id, kind, record, state in others:
+        match stored_claim(claim_id, kind, record, state):
+            case Found(claim=Claim(statement=Declaration() as statement)):
                 connection.execute(build_thing_insert(ClaimId(claim_id), statement))
                 return
-            case Claim(statement=statement):
+            case Found(claim=Claim(statement=statement)):
                 raise TypeError(f"expected a declaration, got {statement.kind}")
             case UnrecognizedClaim():
                 pass
@@ -393,25 +393,31 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
 
 def refresh_state(connection: Connection, claim_id: str) -> None:
     """
-    Recompute state. Rejected stays. A claim that this code does not recognize gets its state, and no row of the
-    statement tables.
+    Recompute state. Rejected stays. A claim that this code does not recognize gets its state from its verdicts and
+    the readings of its document, and this code never deletes or writes a row of the statement tables for it. A
+    claim whose state this code does not know keeps it.
     """
     kind, record, old, document, revision, project = connection.execute(
         select(
             orm.Claim.kind, orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision, orm.Claim.project
         ).where(orm.Claim.id == claim_id)
     ).one()
-    # A person's latest verdict decides.
+    if old is not None and old not in {state.value for state in State}:
+        return
+    # A person's latest verdict decides. A verdict of an outcome that this code does not know counts for nothing.
+    known = orm.Verdict.outcome.in_(["upheld", "rejected"])
     decided = connection.scalar(
         select(orm.Verdict.outcome)
-        .where(orm.Verdict.claim == claim_id, orm.Verdict.producer_kind == "person")
+        .where(orm.Verdict.claim == claim_id, orm.Verdict.producer_kind == "person", known)
         .order_by(orm.Verdict.recorded.desc(), orm.Verdict.id.desc())
         .limit(1)
     )
     outcomes = (
         [decided]
         if decided is not None
-        else sorted(connection.scalars(select(orm.Verdict.outcome).distinct().where(orm.Verdict.claim == claim_id)))
+        else sorted(
+            connection.scalars(select(orm.Verdict.outcome).distinct().where(orm.Verdict.claim == claim_id, known))
+        )
     )
     match outcomes:
         case ["rejected"]:
@@ -426,24 +432,22 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
             new = State.upheld
         case _:
             new = State.contested
-    was_in_force = old is not None and State(old).in_force
-    match stored_claim(claim_id, kind, record):
-        case Claim() as held:
-            declared = declared_by(held.statement)
-            inserts = statement_inserts(held)
+    was_in_force = old in State.in_force_values
+    match stored_claim(claim_id, kind, record, new):
+        case Found(claim=held):
+            if was_in_force and not new.in_force:
+                for statement in statement_deletes(claim_id):
+                    connection.execute(statement)
+                declared = declared_by(held.statement)
+                if declared is not None:
+                    restore_declaration(connection, declared, claim_id)
+            if new.in_force and not was_in_force:
+                for statement in statement_inserts(held):
+                    connection.execute(statement)
         case UnrecognizedClaim():
-            declared = None
-            inserts = []
+            pass
         case _ as unreachable:
             assert_never(unreachable)
-    if was_in_force and not new.in_force:
-        for statement in statement_deletes(claim_id):
-            connection.execute(statement)
-        if declared is not None:
-            restore_declaration(connection, declared, claim_id)
-    if new.in_force and not was_in_force:
-        for statement in inserts:
-            connection.execute(statement)
     connection.execute(update(orm.Claim).where(orm.Claim.id == claim_id).values(state=new))
 
 
@@ -547,12 +551,19 @@ def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
 
 
 def with_key_paths(containers: Mapping[str, str]) -> dict[str, str]:
-    """Containers, with each dataset in the namespaces its key path names, then the system."""
+    """
+    Containers, with each dataset in the namespaces its key path names, then the system. A key that this code does
+    not know, such as one that a newer version wrote, adds no container.
+    """
     enclosing = dict(containers)
     pending = list(containers)
     while pending:
         inner = pending.pop()
-        match parse_key(inner):
+        try:
+            ref = parse_key(inner)
+        except ValueError:
+            continue
+        match ref:
             case DatasetRef() | NamespaceRef() as ref if (outer := enclosing_of(ref)) is not None:
                 outer_key = key_of(outer)
                 if outer_key not in enclosing:
@@ -669,9 +680,9 @@ def read_found(rows: Iterable[tuple[str, str, str, str | None]]) -> list[Found]:
     """
     found: list[Found] = []
     for claim_id, kind, record, state in rows:
-        match stored_claim(claim_id, kind, record):
-            case Claim() as claim:
-                found.append(Found(claim=claim, state=State(state)))
+        match stored_claim(claim_id, kind, record, state):
+            case Found() as held:
+                found.append(held)
             case UnrecognizedClaim():
                 pass
             case _ as unreachable:
@@ -679,18 +690,23 @@ def read_found(rows: Iterable[tuple[str, str, str, str | None]]) -> list[Found]:
     return found
 
 
-def unrecognized_about(connection: Connection, key: str) -> list[tuple[UnrecognizedClaim, State]]:
-    """Each claim about one thing that this code does not recognize, with its state."""
-    found: list[tuple[UnrecognizedClaim, State]] = []
-    for claim_id, kind, record, state in connection.execute(claims_about_select(key)):
-        match stored_claim(claim_id, kind, record):
+def read_unrecognized(rows: Iterable[tuple[str, str, str, str | None]]) -> list[UnrecognizedClaim]:
+    """The claims of claim rows that this code does not recognize, with their states as stored."""
+    found: list[UnrecognizedClaim] = []
+    for claim_id, kind, record, state in rows:
+        match stored_claim(claim_id, kind, record, state):
             case UnrecognizedClaim() as unrecognized:
-                found.append((unrecognized, State(state)))
-            case Claim():
+                found.append(unrecognized)
+            case Found():
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
     return found
+
+
+def unrecognized_about(connection: Connection, key: str) -> list[UnrecognizedClaim]:
+    """Each claim about one thing that this code does not recognize."""
+    return read_unrecognized(connection.execute(claims_about_select(key)))
 
 
 def latest_revision(connection: Connection, document: str) -> str | None:
@@ -1093,14 +1109,22 @@ def claims_citing(connection: Connection, window: Window) -> list[Found]:
     return read_found(rows)
 
 
-def claims_of_document(connection: Connection, document: str) -> list[Found]:
-    """Claims citing the document at any revision."""
-    rows = connection.execute(
+def document_claims_select(document: str) -> Select[str, str, str, str | None]:
+    return (
         select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(orm.Claim.document == document)
         .order_by(orm.Claim.revision, orm.Claim.first_line, orm.Claim.last_line, orm.Claim.id)
     )
-    return read_found(rows)
+
+
+def claims_of_document(connection: Connection, document: str) -> list[Found]:
+    """Claims citing the document at any revision."""
+    return read_found(connection.execute(document_claims_select(document)))
+
+
+def unrecognized_of_document(connection: Connection, document: str) -> list[UnrecognizedClaim]:
+    """The claims citing the document at any revision that this code does not recognize."""
+    return read_unrecognized(connection.execute(document_claims_select(document)))
 
 
 def kept_claims(connection: Connection, document: str) -> list[Found]:
@@ -1232,13 +1256,13 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
     """
     held = {item.claim.id: item for item in found}
     ids = sorted(held)
-    adapter = TypeAdapter[Upheld | Rejected](Verdict)
-    verdicts: defaultdict[str, list[Upheld | Rejected]] = defaultdict(list)
-    for record in connection.scalars(
-        select(orm.Verdict.record).where(orm.Verdict.claim.in_(ids)).order_by(orm.Verdict.recorded, orm.Verdict.id)
+    verdicts: defaultdict[str, list[StoredVerdict]] = defaultdict(list)
+    for claim_id, record in connection.execute(
+        select(orm.Verdict.claim, orm.Verdict.record)
+        .where(orm.Verdict.claim.in_(ids))
+        .order_by(orm.Verdict.recorded, orm.Verdict.id)
     ):
-        verdict = adapter.validate_json(record)
-        verdicts[verdict.claim].append(verdict)
+        verdicts[claim_id].append(stored_verdict(claim_id, record))
     cited = select(orm.Claim.document, orm.Claim.revision).where(orm.Claim.id.in_(ids)).distinct().subquery()
     kinds = {
         DocumentRevision(document, revision): kind

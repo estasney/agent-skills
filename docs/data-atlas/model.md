@@ -158,21 +158,28 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 ### 4.6 Open and closed lists
 1. A list of names that describes the world of the organization is open. The open lists: the kind of a system (section 4.3), the kind of a concept relation (section 4.1), the transformation of a derivation (section 4), the cause of a gap, and the kind of a source (section 8.2).
 2. An open list has known names. A known name has its own behaviour in the lookup, the source orders and the export.
-3. Any other name is valid in an open list. The atlas keeps it as written and gives it the generic behaviour of its list.
+3. Any other name is valid in an open list. The atlas puts it in one form and gives it the generic behaviour of its list.
 4. The level of a namespace is free text that copies the source. It is open already.
 5. A list of names that describes the procedure of the skill is closed: the state, the method of a verdict, the reason of a rejection, the form of evidence, the authority of a person, the reason of a statement not exported, and the reasons of the coverage of a part. These lists are closed too: the access mode, the cardinality of a join, the match of a meaning, the status of a rule scope and the missing statement of a gap.
 6. A closed list accepts only its members.
-7. A boundary parses a name of an open list into a known name or another name. A known name is parsed first, so a known name never becomes another name.
-8. Another name in an input is lowercase letters and digits, in words joined by `_` or `-`, of at most 60 characters. A name that is neither a known name nor in this form is refused with one problem.
-9. The tool schema of an open list is text of at most 60 characters. Its description lists the known names with their meaning and says that another name is valid when none fits, and that a known name that does not fit is never chosen.
-10. The store keeps each name as written, a known name in its present spelling. No database constraint limits a column to the known names, so the open lists need no migration.
-11. A name that the store holds is read as the known name that it spells, else as another name as written. This read does not check the form of item 8.
-12. The generic behaviour of another name:
+7. A name of an open list in an input is any text of at most 120 characters that holds a character that is not blank. Other input is refused with one problem.
+8. A boundary puts a name of an open list in one form:
+    1. The name is put in Unicode normal form NFC and case folded.
+    2. Each run of blanks, `-` and `_` becomes one `_`.
+    3. No `_` stays at the start or the end.
+    4. Letters and digits of any script stay.
+9. "Data Lake", "data-lake" and "DATA_LAKE" all give `data_lake`. A name in another script, such as "データレイク", stays as it is.
+10. When the form of a name equals the form of a known name, the name is that known name. "Relational Database" gives the known `relational_database`. So a store never holds a known name and a spelling of it as two values.
+11. Any other name is another name in its form.
+12. The tool schema of an open list is text of at most 120 characters. Its description lists the known names with their meaning, says that another name in plain words is valid when none fits, and says that a known name that does not fit is never chosen.
+13. The store keeps each name in the form that it was written in. No database constraint limits a column to the known names, so the open lists need no migration.
+14. A name that the store holds is read as written, of any length and any characters. It is the known name that it spells, else another name. This read never puts it in a form, never raises, and never turns the claim into an unrecognized claim. A claim that an older or newer version stored in another spelling keeps that spelling.
+15. The generic behaviour of another name:
     1. Another transformation is not known to supply the value. The trace and the rule propagation follow it as any derivation.
     2. Another source kind comes after each kind that the source orders name, equal with every other kind that they do not name (section 15.4).
-    3. The lookup shows another name as written.
-    4. The export writes another name in a generic form that carries it as written (section 15.1). The export never fails for another name and never leaves its claim out.
-13. The extractor, the verifier and the atlas skill use a known name when one fits and write another name when none fits. They never choose a known name that says something else.
+    3. The lookup shows another name as stored.
+    4. The export writes another name in a generic form that carries it as stored (section 15.1). The export never fails for another name and never leaves its claim out.
+16. The extractor, the verifier and the atlas skill use a known name when one fits and write another name in plain words when none fits. They never choose a known name that says something else.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -187,12 +194,22 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 
 ### 5.1 Claims that this version does not recognize
 1. A store can hold a claim that this version does not parse, such as one that a newer version wrote: a statement kind, a reference kind or a name of a closed list that this version does not know, or a record in another form.
-2. Each read of a claim row parses it into a claim or into an unrecognized claim. An unrecognized claim holds the id and the kind of its row and the stored record as written. Reading it never raises.
-3. An unrecognized claim keeps its row and its state. A change of state adds and removes no row of the statement tables for it, and it declares no thing.
-4. A typed read leaves it out: a trace, the rules, the joins, the search index, the review plan, the reading of a changed document and the statements of a unit. It cannot be kept by a new revision, so it goes stale when its document changes.
-5. `atlas_about` lists each unrecognized claim that mentions the thing, after the other lines, with its kind, its id, its state and its stored record. A thing with only unrecognized claims is not unknown.
-6. The export lists each unrecognized claim as not exported, with the reason `unrecognized`, its kind and its stored record (section 15.5).
-7. The gap report lists each unrecognized claim with its id, its kind and its stored record (section 15.7).
+2. A claim whose state is not a state that this version knows is an unrecognized claim too.
+3. Each read of a claim row parses it into a claim with its state, or into an unrecognized claim. An unrecognized claim holds the id, the kind, the stored record and the stored state of its row as written. Reading it never raises.
+4. The state of an unrecognized claim follows its verdicts and the readings of its document, as the state of each other claim. A claim whose state this version does not know keeps that state.
+5. This version never deletes and never writes a row of the statement tables for an unrecognized claim. A row that a newer version wrote for it stays, the `thing` row too. So a thing that a claim in force declares keeps its row.
+6. The reading of a changed document parses the evidence of each unrecognized claim that cites it on its own. When the statement, the evidence and the time parse, the claim follows the keep rule by its quote, as each other claim. Its statement is compared by its kind and its stored statement. When they do not parse, a claim in force is kept and a stale claim stays stale.
+7. A claim accepted for a waiting task that this version does not parse stays in the task as stored. It takes no part in the comparison of a review.
+8. A typed read leaves it out: a trace, the rules, the joins, the search index, the review plan and the statements of a unit.
+9. What this version cannot do with a claim that it does not understand:
+    1. It can add a statement that an unrecognized claim already holds again, under another id.
+    2. The review plan leaves unrecognized claims out.
+    3. The search adds no text for them.
+10. `atlas_about` lists each unrecognized claim that mentions the thing, after the other lines, with its kind, its id, its stored state and its stored record. A thing with only unrecognized claims is not unknown.
+11. The export lists each unrecognized claim as not exported, with the reason `unrecognized`, its kind and its stored record (section 15.5).
+12. The gap report lists each unrecognized claim with its id, its kind and its stored record (section 15.7).
+13. A stored verdict that this version does not parse, such as one with a method or a reason that a newer version wrote, is an unrecognized verdict. It is kept with the claim of its row and its stored record. The support of the claim shows it as stored. It takes no part in the choice of a value. A verdict whose outcome this version does not know takes no part in the state of its claim.
+14. A thing row of a kind or a key that this version does not know gets no entry in the search index, and adds no container to a trace.
 
 ## 6. Verdicts and states
 1. A verdict is a separate record on one claim. It has a producer and a time.
@@ -297,7 +314,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 ### 8.3 Document sources
 1. `atlas_track_documents` takes an absolute path of a file or a folder of written text, an optional name, an optional kind and an optional owner. It reads no file.
 2. The key is `documents:` and the name, or the file or folder name made into a bare name.
-3. The kind is a known source kind or another name in the form of section 4.6, `document` when left out. The kinds `catalog`, `transcript` and `rendering` are refused: those sources have readers of their own.
+3. The kind is a known source kind or another name, put in the form of section 4.6, `document` when left out. The kinds `catalog`, `transcript` and `rendering` are refused: those sources have readers of their own.
 4. A path that does not exist is refused. A path inside the root of a tracked repo of the project is refused: its files are read as files of the repo, and a written-text file of a repo keeps the kind `document`.
 5. `atlas_read_tracked` reads a document source: a file, or each file below the folder outside excluded, dot and ignored folders. Each text file becomes a document named by the key, `/` and its path relative to the folder, or the file name. The thing it is about is the key. Its reader is `agent`, so it gets extract tasks by the same path as a file of a repo, with line numbers as locations.
 6. A file that is gone from the source gets a reading of the empty text, as a file of a repo does.
@@ -465,6 +482,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 1. A problem about an undeclared thing suggests up to three declared keys of the same kind with the same last name.
 2. A slug field says in its schema and in its error that it takes the bare name.
 3. Each build tool refuses a project that `atlas_locate` did not add. Each lookup tool refuses an atlas without claims.
+4. `atlas_declare` refuses a statement that does not parse alone. When the other arguments parse, it records each statement that parses and lists the problems of the others, as `atlas_submit_findings` does. A check of the statements that parse still refuses them together.
 
 ### 11.1 Review
 1. A claim belongs to a unit in two cases:
@@ -516,7 +534,7 @@ Each boundary parses its input and checks it before a record is written. One pro
     2. A field list holds fields of more than one dataset.
     3. A field list names a field twice.
     4. The two field lists of a foreign key differ in length.
-    5. A name of an open list is neither a known name nor another name in the form of section 4.6. A name of a closed list is not one of its members.
+    5. A name of an open list has no character that is not blank, or is longer than section 4.6 allows. A name of a closed list is not one of its members.
     6. A name or a description is about a classification.
 2. A key, a foreign key or an index that names an undeclared field is refused, as any mention of an undeclared thing.
 3. A classification assignment whose classification is not declared is refused in the same way.
@@ -575,7 +593,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and document source, import the rows file of each tracked system, record the coverage, and read again what a newer reader version reads (section 7.2). |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project and its default glossary when it is new. |
-| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories, classifications and other controlled statements that a person made, with the checks of sections 11.5 and 11.6. |
+| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories, classifications and other controlled statements that a person made, with the checks of sections 11.5 and 11.6. Records each statement that parses and lists the problems of the others (section 11). |
 | `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
@@ -749,9 +767,10 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation. `dataatlas_term_relation` has them too, and `kind`, a required string.
 5. `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_primary_key_fields`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_referenced_fields` and `dataatlas_index_fields` have `positions`, an `array<int>`, required.
-6. The service type of each custom type is `data_atlas`. Its version is `1.0`.
+6. The service type of each custom type is `data_atlas`. Its version is `1.0` when it was added. Each change of a type raises its version.
 7. An end that a system, a dataset or a field can take accepts the relational types too. `dataatlas_system_parts` has `Asset` at both ends. `dataatlas_process_home` has `Asset` at end 1. The field ends of `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_join_left`, `dataatlas_join_right` and `dataatlas_formula_inputs` are `DataSet`.
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
+9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional.
 
 #### 15.1.2 Relational systems
 1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim comes after each claim in force by the state step. A system is relational when the selected kind is `relational_database`.
@@ -980,7 +999,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 43. The keys of document sources and transcripts are not things. Two projects that track a source under one key share its documents, as no declaration claims the key for one project.
 44. A parse of a transcript cannot tell spoken text that starts like a label from a label. Such a line starts a turn of a person named by its first words.
 45. A folder that the read does not enter is one part. The count of files below it is not known.
-46. Another name of an open list is kept as written. Two agents can write two names for one kind, such as `data_lake` and `lake`. No check merges them.
+46. Another name of an open list is kept in its form. Two agents can write two names for one kind, such as `data_lake` and `lake`. No check merges them.
 47. A reference key of a kind that this version does not know is refused at each boundary. Only a stored claim with such a key is read, as an unrecognized claim.
 
 ## 18. Concepts and modules

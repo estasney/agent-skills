@@ -114,7 +114,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     unparsed = refusal(
         call_tool,
         "atlas_submit_findings",
-        {**base, "task_id": 1, "findings": [finding({**identity(), "transformation": "copy rows"}, 1, "select id")]},
+        {**base, "task_id": 1, "findings": [finding({**identity(), "transformation": " "}, 1, "select id")]},
     )
     accepted = call_tool(
         "atlas_submit_findings",
@@ -160,8 +160,8 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     assert numbered_lines(unparsed) == [
         "Accepted 0 findings and refused the findings below. Submit again only the refused findings, corrected. "
         "Attempts left: 2.",
-        "- findings.0.statement.derivation.transformation: Value error, must be a known name, or another name of "
-        "lowercase words joined by '_' or '-', at most 60 characters",
+        "- findings.0.statement.derivation.transformation: Value error, must be a known name or another name in "
+        "plain words, at most 120 characters",
     ]
     assert accepted == "Accepted 2 claims. Task done."
     assert planned == "Planned 1 review tasks."

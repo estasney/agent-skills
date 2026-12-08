@@ -182,14 +182,17 @@ def custom_types() -> TypesDef:
         )
         return EnumDef(name=name, element_defs=elements, service_type="data_atlas", type_version="1.0")
 
-    def entity(name: CustomEntity, supertype: TypeName, description: str, *attributes: AttributeDef) -> EntityDef:
+    def entity(
+        name: CustomEntity, supertype: TypeName, description: str, *attributes: AttributeDef, version: str = "1.0"
+    ) -> EntityDef:
+        """`version`: the type version, raised at each change of the type."""
         return EntityDef(
             name=name,
             super_types=(supertype,),
             description=description,
             attribute_defs=attributes,
             service_type="data_atlas",
-            type_version="1.0",
+            type_version=version,
         )
 
     def relation(
@@ -253,6 +256,7 @@ def custom_types() -> TypesDef:
                     description="A known kind. Another one is the custom attribute kind.",
                 ),
                 AttributeDef(name="product", type_name="string", is_optional=True),
+                version="1.1",
             ),
             entity(
                 CustomEntity.namespace,
@@ -293,6 +297,7 @@ def custom_types() -> TypesDef:
                     description="A known transformation. Another one is the custom attribute transformation.",
                 ),
                 AttributeDef(name="expression", type_name="string", is_optional=True),
+                version="1.1",
             ),
             entity(
                 CustomEntity.dataset_join,
@@ -330,6 +335,7 @@ def custom_types() -> TypesDef:
                     is_optional=True,
                     description="A known cause. Another one is the custom attribute cause.",
                 ),
+                version="1.1",
             ),
             entity(
                 CustomEntity.source,

@@ -2,12 +2,23 @@ import hashlib
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import AwareDatetime, Field, PositiveInt, ValidationError, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PositiveInt,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
-from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, StoredRecord, Text
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key
 from agent_skills_mcp.atlas.units import ReaderVersion, SourceUnit, document_revision
 
@@ -132,24 +143,21 @@ class Claim(AtlasRecord):
 
 
 @dataclass(frozen=True)
-class UnrecognizedClaim:
+class UnrecognizedFinding:
     """
-    A stored claim that this code does not recognize, such as one that a newer version wrote: its statement has a
-    kind, a reference kind or a name of a closed list that this code does not know. It keeps the kind name of the
-    claim row and the stored record as written.
+    A claim accepted beside a refusal of a waiting task that this code does not parse, such as one that a newer
+    version stored. It is kept as stored while the task waits, and takes no part in the comparison of a review.
     """
 
-    id: str
-    kind: str
-    record: str
+    record: dict[str, JsonValue]
 
 
-def stored_claim(claim_id: str, kind: str, record: str) -> Claim | UnrecognizedClaim:
-    """A claim row of the store: the claim that its record holds, or an unrecognized claim when it does not parse."""
+def accepted_claim(entry: dict[str, JsonValue]) -> Claim | UnrecognizedFinding:
+    """An entry of the claims accepted so far for a task: the claim it holds, or an unrecognized finding."""
     try:
-        return Claim.model_validate_json(record)
+        return Claim.model_validate(entry, context=StoredRecord())
     except ValidationError:
-        return UnrecognizedClaim(claim_id, kind, record)
+        return UnrecognizedFinding(entry)
 
 
 class Upheld(AtlasRecord):
@@ -173,6 +181,29 @@ class Rejected(AtlasRecord):
         if self.replacement == self.claim:
             raise ValueError("a claim cannot replace itself")
         return self
+
+
+@dataclass(frozen=True)
+class UnrecognizedVerdict:
+    """
+    A stored verdict that this code does not recognize, such as one with a method or a reason that a newer version
+    wrote. It keeps the claim of the verdict row and the record as written. It takes no part in the choice of a
+    value.
+    """
+
+    claim: str
+    record: str
+
+
+type StoredVerdict = Upheld | Rejected | UnrecognizedVerdict
+
+
+def stored_verdict(claim_id: str, record: str) -> StoredVerdict:
+    """A verdict row of the store: the verdict that its record holds, or an unrecognized verdict."""
+    try:
+        return TypeAdapter[Upheld | Rejected](Verdict).validate_json(record, context=StoredRecord())
+    except ValidationError:
+        return UnrecognizedVerdict(claim_id, record)
 
 
 class Reading(AtlasRecord):
@@ -200,6 +231,32 @@ class Found:
 
     claim: Claim
     state: State
+
+
+@dataclass(frozen=True)
+class UnrecognizedClaim:
+    """
+    A stored claim that this code does not recognize, such as one that a newer version wrote: its record does not
+    parse, or its state is not a state that this code knows. It keeps the kind name, the record and the state of
+    the claim row as written.
+    """
+
+    id: str
+    kind: str
+    record: str
+    state: str | None
+
+
+def stored_claim(claim_id: str, kind: str, record: str, state: str | None) -> Found | UnrecognizedClaim:
+    """A claim row of the store: the claim that its record holds with its state, or an unrecognized claim."""
+    try:
+        claim = Claim.model_validate_json(record, context=StoredRecord())
+    except ValidationError:
+        return UnrecognizedClaim(claim_id, kind, record, state)
+    known = next((member for member in State if member.value == state), None)
+    if known is None:
+        return UnrecognizedClaim(claim_id, kind, record, state)
+    return Found(claim=claim, state=known)
 
 
 def stated_by_a_person(claim: Claim) -> bool:
@@ -238,29 +295,30 @@ def quote_occurs(quote: str, text: str) -> bool:
     return " ".join(quote.split()) in " ".join(text.split())
 
 
+def quote_held(evidence: Evidence, text: str) -> bool:
+    """A passage whose quote occurs in the text. A report quotes nothing."""
+    match evidence:
+        case Passage(quote=quote):
+            return quote_occurs(quote, text)
+        case Report():
+            return False
+        case _:
+            assert_never(evidence)
+
+
 def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
     """Ids of claims quoted in the text."""
-    quoted: list[ClaimId] = []
-    for claim in claims:
-        match claim.evidence:
-            case Passage(quote=quote):
-                if quote_occurs(quote, text):
-                    quoted.append(claim.id)
-            case Report():
-                pass
-            case _:
-                assert_never(claim.evidence)
-    return tuple(quoted)
+    return tuple(claim.id for claim in claims if quote_held(claim.evidence, text))
 
 
-def cited_revision(claim: Claim) -> str | None:
-    match claim.evidence:
+def cited_revision(evidence: Evidence) -> str | None:
+    match evidence:
         case Passage(revision=revision):
             return revision
         case Report():
             return None
         case _:
-            assert_never(claim.evidence)
+            assert_never(evidence)
 
 
 def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None:
@@ -268,31 +326,80 @@ def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None
     return next((unit for unit in units if claims_quoted_in(unit.text, [claim])), None)
 
 
+class StoredCitation(BaseModel):
+    """
+    The parts of a stored claim record that the keep rule of a reading reads. A claim that this code does not
+    recognize may still give them.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    statement: JsonValue
+    evidence: Evidence
+    recorded: AwareDatetime
+
+
+@dataclass(frozen=True)
+class Citing:
+    """A claim of a document as the keep rule of a reading sees it: the text that compares its statement."""
+
+    id: str
+    statement: str
+    evidence: Evidence
+    recorded: datetime
+    stale: bool
+
+
+def citing_of(found: Found) -> Citing:
+    claim = found.claim
+    return Citing(claim.id, comparison_key(claim.statement), claim.evidence, claim.recorded, found.state is State.stale)
+
+
 def reading_of(
     document: str,
     text: str,
     readers: tuple[ReaderVersion, ...],
     document_claims: Iterable[Found],
+    unrecognized: Iterable[UnrecognizedClaim],
     producer: Script,
     recorded: AwareDatetime,
 ) -> Reading:
-    """Keep older claims whose quote still in text."""
+    """
+    Keep the older claims whose quote is still in the text. A claim that this code does not recognize follows the
+    same rule when its statement, evidence and time parse, compared by its kind and stored statement. Else it is
+    kept when it is in force and left out when it is stale, so that it keeps its state.
+    """
     revision = document_revision(text)
-    not_rejected = [found for found in document_claims if found.state is not State.rejected]
-    held = {comparison_key(found.claim.statement) for found in not_rejected if cited_revision(found.claim) == revision}
+    citing = [citing_of(found) for found in document_claims if found.state is not State.rejected]
+    as_stored: list[str] = []
+    for claim in unrecognized:
+        if claim.state == State.rejected:
+            continue
+        try:
+            parts = StoredCitation.model_validate_json(claim.record)
+        except ValidationError:
+            if claim.state in State.in_force_values:
+                as_stored.append(claim.id)
+            continue
+        statement = json.dumps(["unrecognized", claim.kind, parts.statement], sort_keys=True)
+        citing.append(Citing(claim.id, statement, parts.evidence, parts.recorded, claim.state == State.stale))
+    held = {each.statement for each in citing if cited_revision(each.evidence) == revision}
     candidates = sorted(
-        (found for found in not_rejected if cited_revision(found.claim) != revision),
-        key=lambda found: (found.state is State.stale, found.claim.recorded, found.claim.id),
+        (each for each in citing if cited_revision(each.evidence) != revision),
+        key=lambda each: (each.stale, each.recorded, each.id),
     )
-    quoted = set(claims_quoted_in(text, (found.claim for found in candidates)))
-    kept: list[ClaimId] = []
-    for found in candidates:
-        statement = comparison_key(found.claim.statement)
-        if found.claim.id in quoted and statement not in held:
-            kept.append(found.claim.id)
-            held.add(statement)
+    kept: list[str] = []
+    for each in candidates:
+        if quote_held(each.evidence, text) and each.statement not in held:
+            kept.append(each.id)
+            held.add(each.statement)
     return Reading(
-        document=document, revision=revision, producer=producer, recorded=recorded, kept=tuple(kept), readers=readers
+        document=document,
+        revision=revision,
+        producer=producer,
+        recorded=recorded,
+        kept=tuple(ClaimId(claim_id) for claim_id in (*kept, *as_stored)),
+        readers=readers,
     )
 
 
