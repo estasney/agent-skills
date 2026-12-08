@@ -687,6 +687,26 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
     assert dump(first / "atlas.sqlite") == dump(second / "atlas.sqlite")
 
 
+def created_by_orm(path: Path) -> Path:
+    """A store that the metadata of `orm.py` creates, without a migration."""
+    engine = create_engine(f"sqlite:///{path}")
+    orm.Base.metadata.create_all(engine)
+    engine.dispose()
+    return path
+
+
+def column_shapes(path: Path) -> dict[str, set[tuple[object, ...]]]:
+    """
+    The columns of the tables that the migration to source kinds builds again, each with its type, not null,
+    default and primary key position.
+    """
+    with sqlite3.connect(path) as connection:
+        return {
+            table: {tuple(row[1:]) for row in connection.execute(f"pragma table_info('{table}')")}
+            for table in ("document", "reading")
+        }
+
+
 def test_migration_to_source_kinds_records_the_kind_and_readers_that_the_store_implied(tmp_path: Path) -> None:
     """
     Arrange: a store at the revision before source kinds, with a rows file that a script read, a view definition,
@@ -765,6 +785,8 @@ def test_migration_to_source_kinds_records_the_kind_and_readers_that_the_store_i
         **{document: '{"atlas-extractor": 1}' for document, reader, _ in documents if reader == "agent"},
     }
     assert tracked == {"codebase:shop": "code", "system:shop": "catalog"}
+    assert "" not in readers.values()
+    assert column_shapes(first / "atlas.sqlite") == column_shapes(created_by_orm(tmp_path / "orm.sqlite"))
     assert after[orm.Coverage.__tablename__] == []
     assert [row[:5] for row in after["document"]] == before["document"]
     assert [row[:6] for row in after["reading"]] == before["reading"]

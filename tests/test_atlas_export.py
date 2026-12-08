@@ -346,6 +346,29 @@ def test_each_known_kind_has_its_two_ranks_and_an_unknown_kind_has_none() -> Non
     }
 
 
+def test_an_unknown_kind_and_a_rendering_are_equal_in_rank() -> None:
+    """
+    Arrange: a passage of a revision of an unknown kind, and one of a rendering.
+    Act: compare their ranks for structure and for meaning, each way.
+    Assert: neither ranks before the other.
+    """
+    kinds = {DocumentRevision("wiki/a", "r1"): "wiki", DocumentRevision("dataset:crm/a", "r1"): SourceKind.rendering}
+    wiki, rendering = (
+        Passage(kind="passage", document=key.document, revision=key.revision, first_line=1, last_line=1, quote="a")
+        for key in kinds
+    )
+
+    orders = [
+        (
+            Rank.of(wiki, kinds, applies) < Rank.of(rendering, kinds, applies),
+            Rank.of(rendering, kinds, applies) < Rank.of(wiki, kinds, applies),
+        )
+        for applies in RankKind
+    ]
+
+    assert orders == [(False, False), (False, False)]
+
+
 def test_a_report_ranks_first_and_a_kind_without_a_rank_last() -> None:
     """
     Arrange: a report, a catalog passage, a code passage and a rendering passage.

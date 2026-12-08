@@ -253,7 +253,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     3. A file of a document source: the kind of the source.
     4. A transcript: `transcript`.
     5. A dataset rendering: `rendering`.
-5. A kind that the code does not know is stored and exported as given. It has no rank, so it ranks last (section 15.4).
+5. A kind that the code does not know is stored and exported as given. It has no rank, so it ranks last, equal with a rendering and with every other kind without a rank (section 15.4).
 6. Migration 0014 gave each earlier document revision the kind that the export derived from it before, by the rule that item 4 and its first, second and fifth points give, with the addition that any document that a script read is `catalog`. No export changed.
 
 ### 8.3 Document sources
@@ -316,7 +316,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
 9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
 10. Migration 0013 adds the tables of section 4.3 and their indexes. It moves no row and changes no row. Two migrations of one store give equal stores. It has no downgrade.
 11. Migration 0014 adds the kind of each document revision and each tracked source, the readers of each reading, the path of a tracked source, and the table `coverage`. It gives each earlier row its value by the rules of sections 7.2 and 8.2, and leaves every other value as it was. The coverage table starts empty. Two migrations of one store give equal stores. It has no downgrade.
-12. A migration runs with foreign keys on, so it adds a column to a table that other rows refer to and does not build that table again. SQLite adds a column that is not null only with a default. The columns `kind` of `document` and `readers` of `reading` have the empty text as their default. The migration gives each row its value, and the code always writes the column.
+12. A migration runs with foreign keys on. Migration 0014 adds the columns `kind` of `document` and `readers` of `reading` with the empty text as a default, gives each row its value, and then builds each of the two tables again without the default, under deferred foreign keys. The schema of a migrated store then equals the schema of `orm.py` for those tables.
+13. A reading whose revision has no document row gets version 1 of the extractor as its readers: the extractor reads every document that a script does not read whole.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -767,7 +768,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | transcript | What a person believes or decides | 4 | 2 |
 | rendering | A dataset rendering that the atlas wrote | none | none |
 
-6. A kind without a rank comes last: a rendering, and a kind that the code does not know.
+6. A kind without a rank comes last: a rendering, and a kind that the code does not know. Kinds without a rank are equal in rank.
 7. The single-valued fields and their rank kind:
 
 | Field | Statement | Rank |
