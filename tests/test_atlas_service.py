@@ -103,7 +103,9 @@ def etl() -> CodebaseRef:
 
 def declare(service: AtlasService, *statements: Payload) -> None:
     parsed = TypeAdapter(list[ControlledStatement]).validate_python(list(statements))
-    match service.declare(parsed, Report(kind="report", origin="the user", content="We run shop."), person(), now()):
+    match service.declare(
+        dict(enumerate(parsed)), Report(kind="report", origin="the user", content="We run shop."), person(), now()
+    ):
         case Accepted():
             pass
         case Refused(problems=problems):

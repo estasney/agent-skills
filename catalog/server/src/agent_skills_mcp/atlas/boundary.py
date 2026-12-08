@@ -8,6 +8,8 @@ from agent_skills_mcp.atlas.claims import Claim
 @dataclass(frozen=True)
 class Accepted:
     claims: tuple[Claim, ...]
+    problems: tuple[str, ...] = ()
+    """The problems of the statements that were refused while these claims were accepted."""
 
 
 @dataclass(frozen=True)

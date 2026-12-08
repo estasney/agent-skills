@@ -31,7 +31,7 @@ def declare(
     payloads: list[Payload], declared: set[str], glossaries: GlossaryGrounding | None = None
 ) -> Accepted | Refused:
     return accept_declarations(
-        statements(payloads),
+        dict(enumerate(statements(payloads))),
         Report(kind="report", origin="data steward", content="The CRM holds customers in public.customer."),
         declared,
         glossaries or grounding(),
@@ -88,14 +88,16 @@ def test_thing_without_its_container_is_refused() -> None:
     """
     Arrange: a field whose dataset neither the atlas nor the submission declares.
     Act: accept the declarations.
-    Assert: it is refused and the problem names the missing dataset.
+    Assert: it is refused and the problem names the statement and the missing dataset.
     """
     result = declare(
         [{"kind": "field", "ref": field("crm", "public", "customer", "customer_id")}],
         {"system:crm"},
     )
 
-    assert result == Refused(("dataset:crm/public/customer is not declared: add its declaration to the statements",))
+    assert result == Refused(
+        ("statements.0: dataset:crm/public/customer is not declared: add its declaration to the statements",)
+    )
 
 
 @pytest.mark.parametrize(

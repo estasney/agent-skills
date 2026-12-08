@@ -364,7 +364,7 @@ class Declarer(Model):
 
 def declared_result(
     declarer: Declarer,
-    statements: Sequence[ControlledStatement],
+    statements: Mapping[int, ControlledStatement],
     unparsed: tuple[str, ...],
     settings: ServerSettings,
     writer: Engine,
@@ -387,12 +387,12 @@ def declared_result(
     follow(index, service)
     limit = settings.atlas.listed_problems
     match result:
-        case Accepted(claims=claims) if unparsed:
+        case Accepted(claims=claims, problems=problems) if unparsed or problems:
             head = (
                 f"Recorded {len(claims)} claims and refused the statements below. Declare again only the refused "
                 "statements, corrected."
             )
-            return ToolResult(content="\n".join((head, *problem_lines(unparsed, limit))), is_error=True)
+            return ToolResult(content="\n".join((head, *problem_lines((*unparsed, *problems), limit))), is_error=True)
         case Accepted(claims=claims):
             return ToolResult(content=f"Recorded {len(claims)} claims.")
         case Refused(problems=problems):
@@ -416,7 +416,7 @@ def declare_what_parses(
     parsed, _ = items_that_parse(arguments.get("statements"), TypeAdapter[ControlledStatement](ControlledStatement))
     if not parsed:
         return refused(problems, settings.atlas.listed_problems)
-    return declared_result(declarer, list(parsed.values()), problems, settings, writer, index)
+    return declared_result(declarer, parsed, problems, settings, writer, index)
 
 
 class DeclarationTool(FunctionTool):
@@ -461,7 +461,7 @@ def atlas_declare(
     Records each statement that parses. Returns the count of recorded claims and the problems of the others.
     """
     declarer = Declarer(project=project, origin=origin, content=content, agent=agent, model=model)
-    return declared_result(declarer, statements, (), settings, writer, index)
+    return declared_result(declarer, dict(enumerate(statements)), (), settings, writer, index)
 
 
 @plain_tool

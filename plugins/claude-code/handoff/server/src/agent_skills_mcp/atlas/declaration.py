@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from typing import Annotated
 
@@ -39,6 +40,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     SystemDeclaration,
     Usage,
+    declared_by,
     undeclared,
 )
 
@@ -78,36 +80,53 @@ type ControlledStatement = Annotated[
 
 
 def accept_declarations(
-    statements: Sequence[ControlledStatement],
+    statements: Mapping[int, ControlledStatement],
     report: Report,
     declared: AbstractSet[str],
     glossaries: GlossaryGrounding,
     producer: Script | Agent | Person,
     recorded: AwareDatetime,
 ) -> Accepted | Refused:
-    """Accept or refuse direct statements. Only the user states an authority: an agent's own is refused."""
-    missing = undeclared(statements, declared)
-    misplaced = glossary_problems(dict(enumerate(statements)), glossaries)
-    claims = tuple(Claim.record(statement, report, producer, recorded) for statement in statements)
-    not_the_user = [
-        position
-        for position, claim in enumerate(claims)
-        if isinstance(claim.statement, Authority) and not stated_by_a_person(claim)
-    ]
-    if missing or misplaced or not_the_user:
-        return Refused(
-            (
-                *(f"{key} is not declared: add its declaration to the statements" for key in missing),
-                *(f"statements.{problem.position}: {problem.text}" for problem in misplaced),
-                *(
-                    f"statements.{position}: only the user states an authority: record the user's words with the "
-                    "origin user"
-                    for position in not_the_user
-                ),
-            )
-        )
-    return Accepted(claims)
+    """
+    Accept each direct statement, by its position, that has no problem. Refuse a statement that names a thing that
+    is not declared, and then each statement that names a thing that only a refused statement declares. Only the user
+    states an authority: an agent's own is refused. Refused when no statement is accepted.
+    """
+    claims = {
+        position: Claim.record(statement, report, producer, recorded) for position, statement in statements.items()
+    }
+    problems: defaultdict[int, list[str]] = defaultdict(list)
+    for problem in glossary_problems(dict(statements), glossaries):
+        problems[problem.position].append(problem.text)
+    for position, claim in claims.items():
+        if isinstance(claim.statement, Authority) and not stated_by_a_person(claim):
+            problems[position].append("only the user states an authority: record the user's words with the origin user")
+    while True:
+        kept = {position: statement for position, statement in statements.items() if position not in problems}
+        declarers: defaultdict[str, list[int]] = defaultdict(list)
+        for position, statement in statements.items():
+            if position in problems and (ref := declared_by(statement)) is not None:
+                declarers[key_of(ref)].append(position)
+        known = declared | {key_of(ref) for statement in kept.values() if (ref := declared_by(statement)) is not None}
+        more = {
+            position: [
+                f"{key} is declared only by the refused {', '.join(f'statements.{other}' for other in declarers[key])}"
+                if key in declarers
+                else f"{key} is not declared: add its declaration to the statements"
+                for key in missing
+            ]
+            for position, statement in kept.items()
+            if (missing := undeclared([statement], known))
+        }
+        if not more:
+            break
+        problems.update(more)
+    lines = tuple(f"statements.{position}: {text}" for position in sorted(problems) for text in problems[position])
+    accepted = tuple(claim for position, claim in claims.items() if position not in problems)
+    if not accepted:
+        return Refused(lines)
+    return Accepted(accepted, lines)
 
 
-def declared_codebases(statements: Sequence[ControlledStatement]) -> list[str]:
+def declared_codebases(statements: Iterable[ControlledStatement]) -> list[str]:
     return [key_of(statement.ref) for statement in statements if isinstance(statement, CodebaseDeclaration)]

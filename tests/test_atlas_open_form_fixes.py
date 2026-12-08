@@ -7,6 +7,7 @@ from agent_skills_mcp.atlas.claims import Person, Reason, Rejected
 from tests.atlas_db import build_test_project, fill, locate_project
 from tests.atlas_payloads import Payload, system
 from tests.conftest import ToolCaller
+from tests.test_atlas_build_tools import refusal
 from tests.test_atlas_export import from_user, moment, read_in, shop
 from tests.test_atlas_open_lists import ExportedEntity, exported_entities
 
@@ -254,3 +255,43 @@ def test_an_open_form_of_a_classification_is_an_entity_without_a_link_to_it(
     assert open_relation.attributes["other_key"] == "classification:pii"
     assert "dataatlas_open_relation_subject" in text_of(open_relation)
     assert "dataatlas_open_relation_other" not in text_of(open_relation)
+
+
+def test_a_declaration_refuses_only_the_statements_that_name_an_undeclared_element(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a project without the system crm.
+    Act: declare a dataset of crm, an open field value of that dataset, an open element with an open field value,
+    and an open field value of an element that no statement declares, in one call.
+    Assert: the open element and its value are recorded; the dataset, the value that depends on it and the value of
+    the undeclared element are refused, each with its reason.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    declared = refusal(
+        call_tool,
+        "atlas_declare",
+        {
+            **base,
+            "statements": [
+                {"kind": "dataset", "ref": CUSTOMER},
+                {"kind": "open_field", "element": CUSTOMER, "field_name": "refresh", "value": "daily"},
+                {"kind": "open_element", "ref": PRODUCT},
+                {"kind": "open_field", "element": PRODUCT, "field_name": "owner team", "value": "growth"},
+                {"kind": "open_field", "element": "report:monthly_sales", "field_name": "owner", "value": "finance"},
+            ],
+            "origin": "user",
+            "content": "Customer 360 belongs to the growth team.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+    things = call_tool("atlas_query", {"sql": "select key from thing order by 1"})
+
+    lines = declared.splitlines()
+    assert lines[0].startswith("Recorded 2 claims and refused the statements below.")
+    assert "- statements.0: system:crm is not declared: add its declaration to the statements" in lines
+    assert "- statements.1: dataset:crm/public/customer is declared only by the refused statements.0" in lines
+    assert "- statements.4: report:monthly_sales is not declared: add its declaration to the statements" in lines
+    assert PRODUCT in things.splitlines()
