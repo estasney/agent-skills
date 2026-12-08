@@ -515,12 +515,12 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
     )
 
 
-def default_glossary_lines(index: Connection, key: str, found: Iterable[Found], indent: str) -> list[Line]:
+def default_glossary_lines(index: Connection, key: str, glossaries: Iterable[Found], indent: str) -> list[Line]:
     """
-    For a concept without a glossary statement in force, the default glossary of the project of each of its
-    declarations in force. Nothing for a thing of another kind.
+    For a concept without a glossary statement in force among `glossaries`, its concept glossary claims, the default
+    glossary of the project of each of its declarations in force. Nothing for a thing of another kind.
     """
-    if any(isinstance(item.claim.statement, ConceptGlossary) and item.state.in_force for item in found):
+    if any(item.state.in_force for item in glossaries):
         return []
     homes = sorted(read_home_glossaries(index, [key]).get(key, frozenset()))
     return plain(f"{indent}{key} is in {glossary}, the default glossary of its project" for glossary in homes)
@@ -825,8 +825,8 @@ def atlas_about(
     relations, and for a dataset the relationships of its fields. Returns one line per fact, `fact | claim state,
     citation`, with the claims that state the same fact separated by semicolons, for a concept without a glossary
     statement a line with its default glossary, then `contains:` and one line per contained thing, such as the
-    categories of a glossary, such as each field of a dataset with its data type or each dataset
-    and process of a system, then the count of rejected claims left out. A state that a person decided names the
+    categories of a glossary, each field of a dataset with its data type, or each dataset and process of a system,
+    then the count of rejected claims left out. A state that a person decided names the
     person, and an unverified state names its producer. A document's revision is given at its first citation only.
     """
 
@@ -857,7 +857,7 @@ def atlas_about(
                     "Select from the claim and mention tables with atlas_query to filter by kind, "
                     "with the key and the kind in parameters.",
                 ),
-                *default_glossary_lines(index, key, found, ""),
+                *default_glossary_lines(index, key, group_concept_claims(found).glossaries, ""),
                 *contained_lines,
                 *plain([f"({rejected} rejected claims left out)"] if rejected else []),
             ],
