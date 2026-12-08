@@ -145,6 +145,15 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 6. A join statement and a foreign key that pair the same fields give one join line, which cites both claims. The line shows the join of the first claim.
 7. `atlas_about` on a dataset also shows each foreign key as a key fact, apart from the join lines.
 
+### 4.5 Persons
+1. A person is a declared thing with the key `person:<person name>` and a name. The store holds the names of speakers as the sources give them. Section 8.4 gives the form of a person name.
+2. A person has an optional role, as text that the user or the source gives, and an authority from a closed list: `authoritative`, `informed`, `unknown`.
+3. Without an authority statement a person has the authority `unknown`.
+4. The role and the authority are single-valued statements. Section 8.4 says which claim gives each.
+5. Only the user states an authority. The boundary refuses an authority statement whose author is not a person (section 15.2).
+6. The user and an agent with evidence state a role.
+7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name.
+
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
 2. The id of a claim is `c-` and 16 hexadecimal digits of a hash of the statement and the evidence. Fields at their default are not hashed. The producer and the time are not hashed.
@@ -180,7 +189,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 
 ## 7. Readings and the stale rule
 1. A reading says: the atlas saw this document at this revision at this time. It has no line range.
-2. A reading also lists the claims that it keeps (`kept`).
+2. A reading also lists the claims that it keeps (`kept`), and the version of each reader of the revision (section 7.2).
 3. The revision of a document is the first 16 hexadecimal digits of a SHA-256 hash of its text.
 4. A script writes readings when it plans or imports a document. The producer is a script. A worker's submission writes no reading.
 5. A script writes a reading only if the latest reading of the document has another revision.
@@ -192,7 +201,8 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 11. A document that a plan covered before and that is gone now gets a reading at the revision of the empty text. The empty text keeps no claim, so all its claims that are not rejected go stale.
 12. When a reading is loaded, the index computes the state of each claim of that document again. A claim goes stale when the new revision is seen, not when a worker finishes.
 13. When the script writes a reading, the unfinished tasks of other revisions of the document end as superseded (section 10.1).
-14. The same rule covers source files, definition files, dataset renderings and catalog rows files. A meaning claim on a field line that did not change survives a new rendering.
+14. The same rule covers source files, definition files, dataset renderings, catalog rows files, the files of document sources and transcripts. A meaning claim on a field line that did not change survives a new rendering.
+15. A script also writes a reading of a document whose latest reading names an older version of one of its readers. The new reading has the same revision. It keeps no claim: the claims of the document cite that revision and stay in force.
 
 ### 7.1 A statement that the atlas already holds
 1. A claim holds its statement while it is unverified, upheld or contested.
@@ -201,6 +211,17 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 4. Two statements are the same statement when their comparison keys are equal (section 11.1).
 5. A stale claim holds no statement, and neither does a rejected claim whose quote is gone. A new revision can therefore state it again as a new claim.
 
+### 7.2 Reader versions
+1. A reader turns the text of a source into claims or into stored text. The readers: the catalog import script (`catalog-import`), the prompt of the extractor agent (`atlas-extractor`) and the transcript parser (`transcript-parser`).
+2. Each reader has a version, a whole number from 1. The column `readers` of a reading holds the version of each reader of the revision, as a JSON object by reader name.
+3. A catalog rows file has the reader `catalog-import`. A transcript has `transcript-parser` and `atlas-extractor`. Every other document has `atlas-extractor`.
+4. A document is due when its latest reading names an older version of one of its readers than the current one, or lacks one of them.
+5. `atlas_read_tracked` reads the due documents of each item again, after it reads the item. A due rows file is imported again from its stored text. Any other due document gets a new reading at its revision, with the current readers of its kind at their current versions, and every task of that revision ends as superseded, done and failed tasks included. The map then lists it, and a plan names its units again.
+6. A transcript is not read again for a new parser version: the store does not hold the labels and persons that the user gave at registration. Its new reading keeps the recorded version of the parser. `atlas_read_tracked` names such a transcript, and the user registers it again with its speakers.
+7. A second build on unchanged sources, with no new reader version, writes no reading, adds no claim and removes none.
+8. The current versions are the defaults of `ReaderVersions` in `atlas/readers.py`. The service takes them through its constructor.
+9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader are each file that changes its output: `atlas/catalog.py` and `atlas/units.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` and `atlas/units.py` for the extractor, `atlas/transcripts.py` and `atlas/units.py` for the transcript parser. The digest is of the name and the bytes of each file, in that order. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
+
 ## 8. Projects and documents
 One database holds the atlas of every project. Systems and datasets are shared by projects.
 
@@ -208,13 +229,13 @@ One database holds the atlas of every project. Systems and datasets are shared b
 2. The project id is `<project folder>-<hash>`. The hash is of the normalized `origin` URL, or of the path without a remote. Normalized: lower-case host and path, no scheme, user, port or `.git`.
 3. `atlas_locate` adds the project to the `project` table and returns its id. Each build tool takes it as `project`. A new project gets its default glossary in the same transaction (section 4.2).
 4. Each claim and each reading names its project. A codebase belongs to the project that declared it. Another project cannot declare it or add its sources.
-5. The `document` table holds the text of each document revision that a reading saw: source files, the rows of a catalog import, the definitions of views and routines, and dataset renderings. A gone document has an empty text.
+5. The `document` table holds the text of each document revision that a reading saw: source files, the rows of a catalog import, the definitions of views and routines, dataset renderings, the files of document sources and transcripts. A gone document has an empty text. Each revision has the kind of its source (section 8.2).
 6. A rows file is a staging file. `atlas_import_catalog` deletes it after the import commits.
 7. One line splitter is used everywhere. It splits only at line feeds and removes the carriage return of a CRLF ending.
 
 ### 8.1 Tracked things
 1. The owner tracks repositories and sources. Tracking writes a declaration and a row of the `tracked` table in one transaction. It reads no file and starts no build.
-2. A row has the project, the key (`codebase:<name>` or `system:<name>`), the root directory of a codebase, the optional rows file of a system, the patterns of a codebase as JSON, the optional owner, the time added and the time untracked (null while tracked).
+2. A row has the project, the key (`codebase:<name>`, `system:<name>`, `documents:<name>` or `transcript:<name>`), the kind of the source (section 8.2), the root directory of a codebase, the path of a document source, the optional rows file of a system, the patterns of a codebase as JSON, the optional owner, the time added and the time untracked (null while tracked).
 3. `atlas_track_repo` takes an absolute directory path, an optional name and optional patterns. The key is `codebase:` and the name, or the directory name made into a bare name. A path that is not a directory is refused.
 4. The declaration is a claim with a report as evidence, through the code path of `atlas_declare`. The producer is the script `track`, and the report's origin is the text `user`. The tools take no person name.
 5. There are no default patterns: no list of folder names fits every repo. The agent chooses the patterns of each repo from its layout and stores them with a second `atlas_track_repo` call. A repo without patterns stores null: `atlas_track_repo` returns its layout, `atlas_tracked` shows that no file patterns are set, and `atlas_estimate` and `atlas_read_tracked` name it and read nothing of it. An empty list clears the patterns.
@@ -227,8 +248,80 @@ One database holds the atlas of every project. Systems and datasets are shared b
 12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
 13. `atlas_repo_files` reads no file content. It lists the most common file suffixes of a tracked repo outside excluded directories, at most `suffixes` (default 30), each with its file count and the five folders that hold most of them, and the repo's patterns if set. A folder is the first two parts of a file's directory below the root, `.` for the root. A file without a suffix counts under its name.
 14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files. No tokens and no price: before a build the agent says which files it will scan and which concepts it will link them to.
-15. `atlas_read_tracked` is the first step of a build. For each tracked repo with patterns it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure.
+15. `atlas_read_tracked` is the first step of a build. For each tracked repo with patterns it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure of the tool. It also reads each tracked document source, records the coverage of each source (section 8.5) and reads again each due document (section 7.2).
 16. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
+17. `atlas_track_documents` and `atlas_track_transcript` track sources that are not things: they write no declaration (sections 8.3 and 8.4).
+
+### 8.2 Source kinds
+1. Each tracked source and each document revision has a kind. The kind is text from an open list. A new kind needs no change to the stored model.
+2. The known kinds: `catalog`, `code`, `document`, `transcript` and `rendering`.
+3. A tracked repo has the kind `code`, a tracked system `catalog`, a document source the kind it was tracked with, a transcript `transcript`.
+4. The kind of a document revision is set once, when a script stores it, and never derived later:
+    1. A rows file, and the definition of a view or a routine that a catalog import keeps: `catalog`.
+    2. A file of a repo whose suffix is `.md`, `.markdown`, `.txt`, `.rst` or `.adoc`, in any letter case: `document`. Any other file of a repo: `code`.
+    3. A file of a document source: the kind of the source.
+    4. A transcript: `transcript`.
+    5. A dataset rendering: `rendering`.
+5. A kind that the code does not know is stored and exported as given. It has no rank, so it ranks last, equal with a rendering and with every other kind without a rank (section 15.4).
+6. Migration 0014 gave each earlier document revision the kind that the export derived from it before, by the rule that item 4 and its first, second and fifth points give, with the addition that any document that a script read is `catalog`. No export changed.
+
+### 8.3 Document sources
+1. `atlas_track_documents` takes an absolute path of a file or a folder of written text, an optional name, an optional kind and an optional owner. It reads no file.
+2. The key is `documents:` and the name, or the file or folder name made into a bare name.
+3. The kind is a bare name, `document` when left out. The kinds `catalog`, `transcript` and `rendering` are refused: those sources have readers of their own.
+4. A path that does not exist is refused. A path inside the root of a tracked repo of the project is refused: its files are read as files of the repo, and a written-text file of a repo keeps the kind `document`.
+5. `atlas_read_tracked` reads a document source: a file, or each file below the folder outside excluded, dot and ignored folders. Each text file becomes a document named by the key, `/` and its path relative to the folder, or the file name. The thing it is about is the key. Its reader is `agent`, so it gets extract tasks by the same path as a file of a repo, with line numbers as locations.
+6. A file that is gone from the source gets a reading of the empty text, as a file of a repo does.
+
+### 8.4 Transcripts
+1. A transcript is a UTF-8 text file. Its locations are line numbers.
+2. `atlas_track_transcript` takes an absolute file path, an optional name and, for each speaker label, an optional person key, role and authority. The key is `transcript:` and the name, or the file name without its suffix made into a bare name. The document is the key, `/` and the file name. The tracked row keeps the path.
+3. The tool reads the file and stores it at once, unlike the other tracking tools. Registering the transcript again reads the file again.
+4. The store keeps the text with its speaker labels unchanged. The parser puts it in Unicode normalization form C, splits lines at line feeds, removes the carriage return of a CRLF ending and ends each line with a line feed. The revision is computed on that text.
+5. A labelled line starts with a lead, then the label, then a colon that a space, a tab or the end of the line follows.
+6. The lead is optional spaces, tabs and quote markers `>`, then an optional time.
+7. A time is digits, `:`, `.` and `,` in square brackets, or hours and minutes with optional seconds and fraction followed by a blank.
+8. Labels that differ only in letter case, in spaces or in Unicode composition are one label. The label key is the label in that one form.
+9. The parser matches the labels that the user listed first, by their label keys. A listed label matches at any length and with any character. When listed labels of more than one length match a line, the longest is its label.
+10. A line that starts with no listed label has a label when the label fits the general grammar.
+11. Under the general grammar a label starts with a letter or a digit and has at most 60 letters, digits, spaces, `_`, `.`, `,`, `'`, `&`, `/` or `-`. A colon that no blank follows, as in a time of day, ends no label.
+12. Under the general grammar a label has at most six words.
+13. A label may be in square brackets. A note in parentheses may follow it before the colon. A label may be bold: `**` before it and `**` before or after its colon. A listed label may include its note.
+14. A line whose start has the form of a label is a labelled line, even when it is spoken text, such as a line that starts with `Note:`.
+15. A labelled line starts a turn. The lines after it without a label belong to the same turn. A line before the first label belongs to no turn and has no speaker.
+16. The table `turn` holds the turns of each transcript revision: the first line, the last line and the person.
+17. The person of a label is the person key that the user gives for it, else `person:` and the person name of the label key. Two labels, or the labels of two transcripts, name one person when they have one key.
+18. A person name holds each letter and digit of the label key, of any script. It holds the words of the label key with `-` between them. Inside a word, `%` is written `%25`, `/` is written `%2F` and `-` is written `%2D`. Each bare name is a person name.
+19. Two labels with different label keys give two persons, unless the user gives them one person key. No label makes the registration fail.
+20. The role and authority given at registration are statements of the user. A label that the user does not list gets its person with no role and no authority statement.
+21. A label that the user listed and that no line has still gets its person, with the role and authority that the user gave.
+22. A person rejected the declaration of a person when its declaration claim has a verdict of rejection. The person key of a label may name such a person. The registration then records no role and no authority for the label. The label still ends the turn before it. Its lines belong to no turn and have no speaker.
+23. A registration writes the tracked row, the reading, the person claims, the turns and the coverage in one transaction. A label without a declared person stops none of these writes.
+24. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
+25. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
+26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. A person without a role or authority claim in force keeps the single-value choice of section 15.4.
+27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
+28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
+29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
+
+### 8.5 Coverage
+1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.
+2. A part is a file, named as its document: the key, `/` and the path. A folder that the read does not enter is a part too, named with a `/` at its end. The files below it are not listed.
+3. The reasons of a skipped part, a closed list:
+    1. `excluded`: a folder whose name is on the list of excluded directories or starts with `.` (section 8.1, item 6).
+    2. `ignored`: a folder or a file that git or a .gitignore file ignores.
+    3. `not_selected`: a file of a repo that no chosen file pattern names. Every file of a repo without patterns is not selected.
+4. The reasons of a failed part, a closed list:
+    1. `not_text`: a chosen file that holds a zero byte or is not UTF-8.
+    2. `unreadable`: a chosen file that the system refused to read.
+    3. `missing`: the path of a document source, or the rows file of a system that was never imported, is not there.
+    4. `refused`: the catalog import refused the rows file.
+5. A file named in a pattern is read wherever it is, so an excluded folder can be skipped while a file in it is read.
+6. The rows file of a system is deleted after its import. A missing rows file of a system that was imported before leaves the coverage of that import as it is.
+7. A system's coverage lists its rows file and each definition that the import kept. A transcript's coverage is its document, read at registration.
+8. `atlas_coverage` lists the coverage of the project, of every source or of the given keys: first the counts by status, then each source with its parts, read first, then skipped, then failed, each with its reason. It is paged like the other paged tools.
+9. The gap report of the export lists each part that was not read (section 15.7).
+10. `atlas_untrack` removes the coverage of the source in the project. `atlas_coverage` and the gap report list only the parts of sources that are tracked now.
 
 ## 9. Database
 1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
@@ -238,6 +331,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
     4. A primary key and an index have one row per field, with the position of the field in the list, from 1. A foreign key has one row per pair of a field and the field that it refers to at the same position.
     5. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
     6. The tracking: the table `tracked` (section 8.1). No record points at it.
+    7. The coverage: the table `coverage` (section 8.5). Agent SQL and the export can read it.
+    8. The persons and turns: the tables `person`, `person_role`, `authority` (section 4.5) and `turn` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
@@ -247,6 +342,9 @@ One database holds the atlas of every project. Systems and datasets are shared b
 8. The server's lifespan holds the engines. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
 9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
 10. Migration 0013 adds the tables of section 4.3 and their indexes. It moves no row and changes no row. Two migrations of one store give equal stores. It has no downgrade.
+11. Migration 0014 adds the kind of each document revision and each tracked source, the readers of each reading, the path of a tracked source, and the tables `coverage`, `person`, `person_role`, `authority` and `turn`. It gives each earlier row its value by the rules of sections 7.2 and 8.2, and leaves every other value as it was. The new tables start empty. Two migrations of one store give equal stores. It has no downgrade.
+12. A migration runs with foreign keys on. Migration 0014 adds the columns `kind` of `document` and `readers` of `reading` with the empty text as a default, gives each row its value, and then builds each of the two tables again without the default, under deferred foreign keys. The schema of a migrated store then equals the schema of `orm.py` for those tables.
+13. A reading whose revision has no document row gets version 1 of the extractor as its readers: the extractor reads every document that a script does not read whole.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -256,11 +354,13 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 ## 10. Units and tasks
 1. A unit is a window of numbered lines of one document at one revision.
-2. A unit's text comes from one of three sources:
+2. A unit's text comes from one of these sources:
     1. A file below the root directory of a system or codebase. The document name is the home key, `/`, and the file's relative POSIX path.
     2. A definition of a view or routine from a catalog import.
     3. A rendering of one dataset. The document name is the dataset's key.
-3. The `document` table keeps each revision with its text, the key of the thing it is about, and its reader. A script reads a catalog rows file whole, so its reader is `script` and it gets no task. Every other document's reader is `agent`.
+    4. A file of a document source (section 8.3).
+    5. A transcript, with its labels (section 8.4).
+3. The `document` table keeps each revision with its text, the key of the thing it is about, its kind (section 8.2) and its reader. A script reads a catalog rows file whole, so its reader is `script` and it gets no task. Every other document's reader is `agent`.
 4. The planner decides the units. `atlas_map` lists each document whose reader is `agent`, whose latest revision has text and no extract task that is not superseded. `atlas_plan` takes named batches of slices. Each named document must be in the map, and its slices must be in range, apart, and cover each non-blank line. A batch name with open tasks is refused. Line numbers are the document's own line numbers.
 5. A task is one unit, a kind (`extract` or `review`), a batch and a position in it. One agent works one batch in position order. A review task takes the batch and position of its extract task.
 6. A task names a document revision, so a worker and its verifier read the same text, also after the file changed.
@@ -436,11 +536,14 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_track_repo` | atlas skill | Declare and track a codebase by its directory (section 8.1). Reads no file content. Without patterns, returns the layout. |
 | `atlas_repo_files` | atlas skill | The layout of a tracked repo by file suffix and folder, and its patterns. Reads no file content. |
 | `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file and the parts in use. Reads no file. |
+| `atlas_track_documents` | atlas skill | Track a file or a folder of written text outside every repo as a document source, with its kind (section 8.3). Reads no file. |
+| `atlas_track_transcript` | atlas skill | Track a transcript, store it now with its labels and turns, and record the person, role and authority that the user gives for each label (section 8.4). |
+| `atlas_coverage` | atlas skill | The parts of each tracked source at its latest read, by status, with counts first, paged (section 8.5). Writes nothing. |
 | `atlas_map_connections` | atlas skill | Record which system and scope each connection identifier in code reaches, for every repo or for one. |
 | `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
 | `atlas_untrack` | atlas skill | Stop tracking a thing. Its claims, documents and tasks stay. |
 | `atlas_estimate` | atlas skill | New, changed and unchanged files that a build of the tracked repos reads. No model. Writes nothing. |
-| `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and import the rows file of each tracked system. |
+| `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and document source, import the rows file of each tracked system, record the coverage, and read again what a newer reader version reads (section 7.2). |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project and its default glossary when it is new. |
 | `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories, classifications and other controlled statements that a person made, with the checks of sections 11.5 and 11.6. |
@@ -516,6 +619,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 5. A build starts with `atlas_read_tracked`. Concepts come only from the owner. The meaning round runs only when a concept is declared.
 6. Each worker takes one open batch and pulls its tasks until none is left. The orchestrator starts a worker for each next open batch when one finishes, so one worker at a time also finishes the build.
 7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a go for one small model pass, a proposal, the owner's pick, then `atlas_declare`.
+8. Written text outside a repo is added with `atlas_track_documents`. A transcript is added with `atlas_track_transcript`: the agent passes, for each speaker label, the person, role and authority that the owner gives, and never infers an authority. An ask about what a build read or left out goes to `atlas_coverage`.
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
@@ -574,7 +678,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
 | Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. |
 | Claim | `dataatlas_evidence`, qualified name the claim id, linked to each entity that the claim supports: a term by `dataatlas_evidence_supports_term`, a glossary by `dataatlas_evidence_supports_glossary`, a category by `dataatlas_evidence_supports_category`, any other entity by `dataatlas_evidence_supports`. |
-| Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. Its `kind` is the kind of the revision that the first exported claim of the document, in claim id order, cites. |
+| Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. Its `kind` is the stored kind of the revision that the first exported claim of the document, in claim id order, cites (section 8.2). |
 
 1. The qualified name of a thing is its key. A statement entity takes a qualified name from its statement: `join:`, `rule_scope:`, `formula:`, `gap:` and `derivation:`. A join and a formula end with a digest of the statement.
 2. Each glossary relation between two terms carries `status`, `source` and `description`. A term categorization carries `status` and `description`: its type has no `source`. An anchor and a category hierarchy link carry nothing. `source` is the citation of the claim: `<document>@<revision>#L<first>-L<last>`, or `report of <origin>`. The `description` of a term relation is the quote.
@@ -602,13 +706,15 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_rule_scope` | `Referenceable` | `status` (required), `having_field` |
 | `dataatlas_gap` | `Referenceable` | `missing` (required), `cause` (required) |
 | `dataatlas_source` | `Asset` | `kind` (required) |
+| `dataatlas_person` | `Asset` | `role`, `authority`; `name` from the declaration, `qualifiedName` the person key |
 | `dataatlas_evidence` | `Referenceable` | `statement` (JSON), `evidence_kind`, `producer`, `recorded` (required); `revision`, `first_line`, `last_line`, `quote`, `origin`, `content` |
 | `dataatlas_primary_key` | `Referenceable` | none |
 | `dataatlas_foreign_key` | `Referenceable` | `constraint_name` |
 | `dataatlas_index` | `Asset` | `is_unique` (required) |
 
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists of the model.
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes` and `dataatlas_index_fields`.
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields` and `dataatlas_evidence_speakers`.
+7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to each person who speaks in its lines, when the person is in the export.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation.
 5. `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_primary_key_fields`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_referenced_fields` and `dataatlas_index_fields` have `positions`, an `array<int>`, required.
@@ -677,20 +783,22 @@ The export computes a confidence for each claim when it reads the claim. The fir
 An Atlas entity has no such status. An entity that a claim states carries `state` and `confidence` in its `customAttributes` (section 15.1, item 3).
 
 ### 15.4 One value for a single-valued field
-1. A single-valued field with more than one claim in force gets one value. The export selects the highest confidence, then the smallest rank number, then the earliest time, then the smallest claim id.
-2. A stale claim competes with confidence 0.
-3. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
-4. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
-5. A report has rank 0. The rank of a passage comes from the kind of the document revision that it cites. The key of a document is its name and its revision, and each revision has its own reader and the thing it is about:
+1. A single-valued field with more than one claim in force gets one value. The export selects the highest confidence, then the smallest rank number, then the highest speaker authority, then the earliest time, then the smallest claim id.
+2. The speaker authority orders `authoritative`, then `informed`, then `unknown`. Evidence that is not a transcript passage, and a transcript passage with no speaker, count as `unknown`. A passage that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
+3. A stale claim competes with confidence 0.
+4. Each other claim with another value is not exported, with the reason conflict. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
+5. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
+5. A report has rank 0. The rank of a passage comes from the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind:
 
-| Kind | Document | Rank for structure | Rank for meaning |
+| Kind | What it states | Rank for structure | Rank for meaning |
 |---|---|---|---|
-| catalog | A document that a script read, or a document below `catalog/` | 1 | 3 |
-| code | Any other file | 2 | 4 |
-| document | A file whose suffix is `.md`, `.markdown`, `.txt`, `.rst` or `.adoc` | 3 | 1 |
-| rendering | A dataset rendering | none | none |
+| catalog | The assets that exist, with types and keys | 1 | 3 |
+| code | What the system does: structure, queries, transformations | 2 | 4 |
+| document | Written definitions and rules | 3 | 1 |
+| transcript | What a person believes or decides | 4 | 2 |
+| rendering | A dataset rendering that the atlas wrote | none | none |
 
-6. A kind without a rank comes last.
+6. A kind without a rank comes last: a rendering, and a kind that the code does not know. Kinds without a rank are equal in rank.
 7. The single-valued fields and their rank kind:
 
 | Field | Statement | Rank |
@@ -759,6 +867,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     4. The datasets, fields, tables and columns without a term, and the terms without a dataset or field.
     5. The tables of relational systems without a primary key.
     6. The gap statements in force.
+    7. The parts of tracked sources that their latest read did not read, each with its source, its status and its reason (section 8.5).
 3. The recommended fields:
 
 | Type | Fields |
@@ -777,10 +886,9 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Derivation | `expression` |
 
 ### 15.8 Concerns of the export
-1. The export does not write source parts that a build did not read. The atlas does not record them yet.
-2. The export was not imported into a running Atlas server. Its shapes follow the Java sources of the release.
-3. A source often does not give the product of a relational system. The catalog import takes it only from the system row. The export of a relational system without a product lacks `rdbms_type`.
-4. The qualified name of a term is its key in the atlas. The Atlas glossary service gives a term the form `name@glossary` when it creates one, so an import can rename the term. This is not tested.
+1. The export was not imported into a running Atlas server. Its shapes follow the Java sources of the release.
+2. A source often does not give the product of a relational system. The catalog import takes it only from the system row. The export of a relational system without a product lacks `rdbms_type`.
+3. The qualified name of a term is its key in the atlas. The Atlas glossary service gives a term the form `name@glossary` when it creates one, so an import can rename the term. This is not tested.
 
 ## 16. How each question is answered
 
@@ -833,6 +941,13 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 36. Migration 0013 has no downgrade. The earlier schema cannot hold the new statements.
 37. Joins that catalog imports before migration 0013 wrote from foreign keys stay in force while their quotes occur in the rows file. The same rows file then gives a foreign key and a join for one constraint.
 38. The owner of a tracked thing and an owner statement are two facts. Tracking with an owner writes no owner statement.
+39. Migration 0014 has no downgrade. The earlier schema cannot hold the kinds and the reader versions.
+40. The digest of a reader covers its own files and `atlas/units.py` only. A change to another module that a reader calls, such as the statement models, gives the reader no new version. A change of form only, such as a formatter's, gives it one.
+41. The extractor is one prompt for every kind that an agent reads. A new version of it reads every document of an agent again, of every kind. The verifier prompt has no version.
+42. A transcript whose file changes is read only when it is registered again. `atlas_read_tracked` says so for each transcript.
+43. The keys of document sources and transcripts are not things. Two projects that track a source under one key share its documents, as no declaration claims the key for one project.
+44. A parse of a transcript cannot tell spoken text that starts like a label from a label. Such a line starts a turn of a person named by its first words.
+45. A folder that the read does not enter is one part. The count of files below it is not known.
 
 ## 18. Concepts and modules
 
@@ -864,7 +979,10 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Vexicon adapter of the search index | `vexicon_search.py` |
 | Question set | `atlas/evaluate.py` |
 | Confidence of a claim | `atlas/confidence.py` |
-| Source kinds and ranks | `atlas/sources.py` |
+| Source kinds and ranks, the kind of a file of a repo | `atlas/sources.py` |
+| Reader names and versions, due readers | `atlas/units.py`, `atlas/readers.py` |
+| Transcript parser: labels and turns | `atlas/transcripts.py` |
+| Coverage of a read: parts, statuses, reasons, the table | `atlas/coverage.py` |
 | The packaged Atlas model files, type definition models | `atlas/apache/typedefs.py`, `atlas/apache/models/` |
 | Atlas instance models: entities, relationships, export info | `atlas/apache/instances.py` |
 | Custom type names and definitions | `atlas/apache/custom.py` |

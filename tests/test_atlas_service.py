@@ -36,6 +36,7 @@ from agent_skills_mcp.atlas.ledger import (
     TaskState,
 )
 from agent_skills_mcp.atlas.plan import Batch, Slice
+from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef
 from agent_skills_mcp.atlas.review import Judged, Judgment
 from agent_skills_mcp.atlas.search import ThingIndex, build_paused_stamp, read_database_stamp
@@ -57,13 +58,13 @@ from agent_skills_mcp.atlas.service import (
 )
 from agent_skills_mcp.atlas.statements import RuleStatus
 from agent_skills_mcp.atlas.submission import Finding
-from agent_skills_mcp.atlas.units import DocumentText, document_revision
+from agent_skills_mcp.atlas.units import document_revision
 from agent_skills_mcp.settings import AtlasSettings
 from agent_skills_mcp.tools.atlas_build import follow
 from tests.atlas_db import Atlases, build_test_project
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
 from tests.atlas_search import FakeThingSearch
-from tests.atlas_units import batches_of
+from tests.atlas_units import batches_of, code_text, read_by_extractor
 
 
 def now() -> datetime:
@@ -75,7 +76,9 @@ def service_settings() -> AtlasSettings:
 
 
 def open_service(atlas: Path, databases: Atlases) -> AtlasService:
-    return AtlasService(databases.open_with_project(atlas).writer, service_settings(), build_test_project().id)
+    return AtlasService(
+        databases.open_with_project(atlas).writer, service_settings(), build_test_project().id, ReaderVersions()
+    )
 
 
 def person() -> Agent:
@@ -225,6 +228,7 @@ def readings_by(service: AtlasService, producer: str) -> list[Reading]:
         ).all()
         return [
             Reading(
+                readers=read_by_extractor(),
                 document=document,
                 revision=revision,
                 producer=Script(kind="script", name=producer),
@@ -393,7 +397,7 @@ def test_sources_skip_files_that_are_not_text_or_outside_the_root(tmp_path: Path
     result = service.add_sources(etl(), root, ["**/*.sql"], now())
     task = claimed(service, TaskKind.extract, extractor())
 
-    assert result == SourcesAdded(files=1, not_text=1, gone=0)
+    assert result == SourcesAdded(files=1, not_text=1, unreadable=0, gone=0)
     assert (task.unit.document, task.about) == ("codebase:etl/jobs/load.sql", "codebase:etl")
     (reading,) = readings_by(service, "add-sources")
     assert (reading.document, reading.revision, reading.producer) == (
@@ -426,8 +430,8 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
     sql = service.add_sources(etl(), root, ["*.sql"], now() + timedelta(hours=2))
     after_sql = service.progress().claims[State.stale]
 
-    assert notes == SourcesAdded(files=1, not_text=0, gone=0)
-    assert sql == SourcesAdded(files=0, not_text=0, gone=1)
+    assert notes == SourcesAdded(files=1, not_text=0, unreadable=0, gone=0)
+    assert sql == SourcesAdded(files=0, not_text=0, unreadable=0, gone=1)
     assert (after_notes, after_sql) == (0, 1)
     readings = readings_by(service, "add-sources")
     assert (readings[-1].document, readings[-1].revision) == ("codebase:etl/load.sql", document_revision(""))
@@ -753,6 +757,7 @@ def test_the_list_of_declared_things_is_bounded(tmp_path: Path, atlas_databases:
         atlas_databases.open_with_project(tmp_path).writer,
         service_settings().model_copy(update={"listed_keys": 2}),
         build_test_project().id,
+        ReaderVersions(),
     )
 
     assignment = claim_any(service, TaskKind.extract, extractor(), now())
@@ -880,7 +885,7 @@ def test_changed_line_makes_only_its_claim_stale(tmp_path: Path, atlas_databases
     states = claim_states(service)
     things_after, scopes_after = statement_rows(service)
 
-    assert again == SourcesAdded(files=1, not_text=0, gone=0)
+    assert again == SourcesAdded(files=1, not_text=0, unreadable=0, gone=0)
     assert states[claims.id.id] is State.stale
     assert {states[claim.id] for claim in (claims.rule, claims.scope, claims.customer)} == {State.upheld}
     assert len(verdicts_by(service, "atlas-verifier")) == 4
@@ -945,7 +950,7 @@ def test_rejected_claim_stays_rejected_when_its_file_changes_or_goes(tmp_path: P
     after_delete = claim_states(service)
 
     assert after_change[claims.id.id] is State.rejected
-    assert gone == SourcesAdded(files=0, not_text=0, gone=1)
+    assert gone == SourcesAdded(files=0, not_text=0, unreadable=0, gone=1)
     assert after_delete[claims.id.id] is State.rejected
     assert {after_delete[claim.id] for claim in (claims.rule, claims.scope, claims.customer)} == {State.stale}
 
@@ -1273,7 +1278,7 @@ def test_tasks_of_an_older_revision_end_when_the_document_changes(tmp_path: Path
     assert TaskCount(TaskKind.extract, TaskState.superseded, 1) in counts
     assert not any(count.state is TaskState.failed for count in counts)
     assert current.unit.revision == document_revision(load_sql("select customer_id"))
-    assert restored == SourcesAdded(files=1, not_text=0, gone=0)
+    assert restored == SourcesAdded(files=1, not_text=0, unreadable=0, gone=0)
     assert claimed(service, TaskKind.extract, extractor()).id == old.id
 
 
@@ -1291,12 +1296,13 @@ def test_judgments_are_recorded_after_a_reading_from_another_clone(tmp_path: Pat
     review = claimed(service, TaskKind.review, verifier())
     service.submit_findings(review.lease, [], now())
     with service.writer.begin() as connection:
-        add_documents(connection, [DocumentText("codebase:etl/load.sql", "-- another text\n", "codebase:etl")])
+        add_documents(connection, [code_text("codebase:etl/load.sql", "-- another text\n", "codebase:etl")])
         add_records(
             connection,
             build_test_project().id,
             readings=[
                 Reading(
+                    readers=read_by_extractor(),
                     document="codebase:etl/load.sql",
                     revision=document_revision("-- another text\n"),
                     producer=Script(kind="script", name="add-sources"),
@@ -1657,7 +1663,7 @@ def test_index_waits_while_tasks_are_open_and_rebuilds_once_when_the_last_ends(
     batches = [batch.batch for batch in service.progress().tasks.batches]
 
     def complete(batch: str) -> AtlasService:
-        worker = AtlasService(service.writer, service_settings(), service.project)
+        worker = AtlasService(service.writer, service_settings(), service.project, ReaderVersions())
         assignment = worker.claim_task(TaskKind.extract, batch, extractor(), now())
         if assignment is None:
             pytest.fail(f"no task in batch {batch}")

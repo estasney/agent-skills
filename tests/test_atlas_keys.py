@@ -36,6 +36,7 @@ from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import add_records
 from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project, fill
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, system
+from tests.atlas_units import read_by_extractor
 from tests.conftest import ToolCaller
 from tests.test_atlas_catalog import first_of_december as catalog_day
 from tests.test_atlas_catalog import imported, problems_of, rows_file, run
@@ -543,13 +544,25 @@ def test_key_rows_leave_with_a_stale_claim_and_return_when_the_claim_returns_to_
     before = key_rows(database)
 
     with database.writer.begin() as connection:
-        changed = [Reading(document="docs/model.md", revision="r2", producer=reader, recorded=recorded())]
+        changed = [
+            Reading(
+                readers=read_by_extractor(),
+                document="docs/model.md",
+                revision="r2",
+                producer=reader,
+                recorded=recorded(),
+            )
+        ]
         add_cited_revisions(connection, [], changed)
         add_records(connection, build_test_project().id, readings=changed)
     stale = key_rows(database)
     with database.writer.begin() as connection:
         again = Reading(
-            document="docs/model.md", revision="r1", producer=reader, recorded=recorded() + timedelta(hours=1)
+            readers=read_by_extractor(),
+            document="docs/model.md",
+            revision="r1",
+            producer=reader,
+            recorded=recorded() + timedelta(hours=1),
         )
         add_records(connection, build_test_project().id, readings=[again])
     restored = key_rows(database)
@@ -1058,7 +1071,10 @@ def test_the_gap_report_names_kinds_owners_and_tables_without_a_primary_key() ->
     export = exported(*claims)
 
     report = gap_report(
-        export, validate(export.entities, export.relationships, registry_of(export), CustomAttributeLimits()), claims
+        export,
+        validate(export.entities, export.relationships, registry_of(export), CustomAttributeLimits()),
+        claims,
+        (),
     )
 
     lacking = {(item.type_name, item.attribute): (item.lacking, item.total) for item in report.lacking}

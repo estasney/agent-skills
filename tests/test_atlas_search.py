@@ -38,6 +38,7 @@ from agent_skills_mcp.vexicon_search import parse_metadata_lines
 from tests.atlas_db import Atlases, add_cited_revisions, build_test_project, fill, records_by
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, system
 from tests.atlas_search import FakeThingSearch
+from tests.atlas_units import read_by_extractor
 
 
 def build_recorded_time() -> datetime:
@@ -132,6 +133,7 @@ def build_billing_atlas(data_dir: Path) -> Path:
         reason=Reason.wrong_thing,
     )
     later = Reading(
+        readers=read_by_extractor(),
         document="crm:notes.md",
         revision="00000000000000ff",
         producer=Script(kind="script", name="add-sources"),

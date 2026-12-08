@@ -22,6 +22,7 @@ from agent_skills_mcp.atlas.refs import (
     NamedRef,
     NamespaceRef,
     OwnedRef,
+    PersonRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -53,6 +54,7 @@ type AnyDeclaration = (
     | GlossaryDeclaration
     | CategoryDeclaration
     | ClassificationDeclaration
+    | PersonDeclaration
 )
 type AnyStatement = (
     AnyDeclaration
@@ -68,6 +70,8 @@ type AnyStatement = (
     | Usage
     | KindOfSystem
     | Owner
+    | PersonRole
+    | Authority
     | PrimaryKey
     | ForeignKey
     | DatasetIndex
@@ -303,6 +307,41 @@ class ClassificationDeclaration(Declaration):
     ref: ClassificationRef
     name: Text
     description: Text
+
+
+class PersonDeclaration(Declaration):
+    """A person who speaks in a source, with the name that the source or the user gives."""
+
+    kind: Literal["person"]
+    ref: PersonRef
+    name: Text
+
+
+class AuthorityLevel(StrEnum):
+    """
+    How far the words of a person decide a question, from the most: authoritative, informed, unknown. A person
+    without an authority statement is unknown.
+    """
+
+    authoritative = "authoritative"
+    informed = "informed"
+    unknown = "unknown"
+
+
+class PersonRole(AtlasRecord):
+    """The role of a person, such as a job title, as the user or the source gives it. One per person."""
+
+    kind: Literal["person_role"]
+    subject: PersonRef
+    role: Text
+
+
+class Authority(AtlasRecord):
+    """The authority of a person. One per person. Only the user states it."""
+
+    kind: Literal["authority"]
+    subject: PersonRef
+    authority: AuthorityLevel
 
 
 class Name(AtlasRecord):
@@ -578,7 +617,7 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.concept,)
         case KindOfSystem():
             return (statement.subject,)
-        case Owner():
+        case Owner() | PersonRole() | Authority():
             return (statement.subject,)
         case PrimaryKey() | DatasetIndex():
             return statement.fields
@@ -625,6 +664,8 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             | Usage()
             | KindOfSystem()
             | Owner()
+            | PersonRole()
+            | Authority()
             | PrimaryKey()
             | ForeignKey()
             | DatasetIndex()

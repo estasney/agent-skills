@@ -64,9 +64,15 @@ def gap_lines(report: GapReport) -> list[str]:
             "gaps in force:",
             [f"  {describe(stored.claim.statement)} | {stored.claim.id} {stored.state}" for stored in report.gaps],
         ),
+        (
+            "source parts not read:",
+            [f"  {item.source} {item.part}: {item.status} {item.reason}" for item in report.unread],
+        ),
     ]
     lines = [line for header, shown in parts if shown for line in (header, *shown)]
-    return lines or ["No gaps: the export passes validation and lacks no field, term, asset or trace."]
+    return lines or [
+        "No gaps: the export passes validation and lacks no field, term, asset or trace, and every source part was read."
+    ]
 
 
 @plain_tool
@@ -109,7 +115,8 @@ def atlas_export_gaps(
     What the atlas lacks for an Apache Atlas export, in parts: validation failures and missing required fields,
     each as `element attribute: problem`; recommended fields with how many elements of a type lack each; datasets
     and fields without a term; terms without a dataset or field; datasets of a relational database without a
-    primary key; and the gap statements in force, where a trace stops. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
+    primary key; the gap statements in force, where a trace stops; and the parts of tracked sources that their
+    latest read skipped or failed, each with its reason. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
     """
     if refusal := empty_atlas_refusal(reader):
         return refusal

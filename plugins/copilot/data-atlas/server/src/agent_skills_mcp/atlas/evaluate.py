@@ -31,6 +31,7 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyStatement,
+    Authority,
     ClassificationAssignment,
     ConceptCategory,
     ConceptGlossary,
@@ -46,6 +47,7 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     Owner,
+    PersonRole,
     PrimaryKey,
     Relationship,
     RuleScope,
@@ -118,6 +120,8 @@ def find_expected_key(statement: AnyStatement) -> str | None:
             | Usage()
             | KindOfSystem()
             | Owner()
+            | PersonRole()
+            | Authority()
             | PrimaryKey()
             | ForeignKey()
             | DatasetIndex()

@@ -1,3 +1,4 @@
+import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -51,6 +52,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     utc_text,
 )
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
+from agent_skills_mcp.atlas.sources import standings
 from agent_skills_mcp.atlas.statements import (
     AccessMode,
     Declaration,
@@ -61,7 +63,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
 )
 from agent_skills_mcp.atlas.submission import RuleExpression
-from agent_skills_mcp.atlas.units import DocumentText, Window
+from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, ReaderVersion, Window
 
 
 @dataclass(frozen=True)
@@ -86,10 +88,72 @@ class RuleGraph:
 
 @dataclass(frozen=True)
 class SeenDocument:
-    """A seen document and the revision of its latest reading."""
+    """
+    A seen document at the revision of its latest reading, with the thing it is about, its kind, who extracts its
+    claims, and the readers that the reading recorded.
+    """
 
     document: str
     revision: str
+    about: str
+    kind: str
+    reader: Reader
+    readers: tuple[ReaderVersion, ...]
+
+
+def readers_text(readers: Iterable[ReaderVersion]) -> str:
+    """The stored form of the readers of a reading: a JSON object of each version by reader name, keys sorted."""
+    return json.dumps({found.reader.value: found.version for found in readers}, sort_keys=True)
+
+
+def parse_readers(stored: str) -> tuple[ReaderVersion, ...]:
+    """The readers of a stored reading, in reader name order."""
+    return tuple(
+        ReaderVersion(reader=ReaderName(reader), version=version)
+        for reader, version in sorted(json.loads(stored).items())
+    )
+
+
+def seen_select(condition: ColumnElement[bool]) -> Select[str, str, str, str, str, str]:
+    """The latest reading of each document whose readings meet the condition, with its revision's facts."""
+    newest = (
+        func.row_number()
+        .over(partition_by=orm.Reading.document, order_by=(orm.Reading.recorded.desc(), orm.Reading.id.desc()))
+        .label("newest")
+    )
+    readings = (
+        select(orm.Reading.document, orm.Reading.revision, orm.Reading.readers, newest).where(condition).subquery()
+    )
+    return (
+        select(
+            readings.c.document,
+            readings.c.revision,
+            orm.Document.about,
+            orm.Document.kind,
+            orm.Document.reader,
+            readings.c.readers,
+        )
+        .join(
+            orm.Document,
+            (orm.Document.document == readings.c.document) & (orm.Document.revision == readings.c.revision),
+        )
+        .where(readings.c.newest == 1)
+        .order_by(readings.c.document)
+    )
+
+
+def read_seen(connection: Connection, condition: ColumnElement[bool]) -> list[SeenDocument]:
+    return [
+        SeenDocument(
+            document=document,
+            revision=revision,
+            about=about,
+            kind=kind,
+            reader=Reader(reader),
+            readers=parse_readers(readers),
+        )
+        for document, revision, about, kind, reader, readers in connection.execute(seen_select(condition))
+    ]
 
 
 @dataclass(frozen=True)
@@ -391,6 +455,7 @@ def add_readings(connection: Connection, project: str, readings: Iterable[Readin
                 revision=reading.revision,
                 producer_name=reading.producer.name,
                 recorded=utc_text(reading.recorded),
+                readers=readers_text(reading.readers),
             )
             .returning(orm.Reading.id)
         ).scalar_one()
@@ -624,21 +689,32 @@ def processes_and_rules_declared_by(connection: Connection, claim_ids: Iterable[
 def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]:
     """Seen documents of a home."""
     prefix = f"{home_key}/"
-    newest = (
-        func.row_number()
-        .over(partition_by=orm.Reading.document, order_by=(orm.Reading.recorded.desc(), orm.Reading.id.desc()))
-        .label("newest")
-    )
     # substr, not like: like ignores case and reads % and _ as patterns.
-    readings = (
-        select(orm.Reading.document, orm.Reading.revision, newest)
-        .where(func.substr(orm.Reading.document, 1, len(prefix)) == prefix)
-        .subquery()
-    )
-    rows = connection.execute(
-        select(readings.c.document, readings.c.revision).where(readings.c.newest == 1).order_by(readings.c.document)
-    )
-    return [SeenDocument(document=document, revision=revision) for document, revision in rows]
+    return read_seen(connection, func.substr(orm.Reading.document, 1, len(prefix)) == prefix)
+
+
+def seen_document(connection: Connection, document: str) -> SeenDocument | None:
+    """None if unseen."""
+    return next(iter(read_seen(connection, orm.Reading.document == document)), None)
+
+
+def stored_text(connection: Connection, document: str, revision: str) -> str:
+    return connection.execute(
+        select(orm.Document.text).where(orm.Document.document == document, orm.Document.revision == revision)
+    ).scalar_one()
+
+
+def write_turns(connection: Connection, document: str, revision: str, turns: Sequence[tuple[int, int, str]]) -> None:
+    """Replace the turns of a transcript revision: first line, last line and person key of each."""
+    connection.execute(delete(orm.Turn).where(orm.Turn.document == document, orm.Turn.revision == revision))
+    if turns:
+        connection.execute(
+            insert(orm.Turn),
+            [
+                {"document": document, "revision": revision, "first_line": first, "last_line": last, "person": person}
+                for first, last, person in turns
+            ],
+        )
 
 
 def find_things(connection: Connection, text: str) -> list[str]:
@@ -1020,6 +1096,54 @@ def deciding_people(connection: Connection, claim_ids: Iterable[str]) -> dict[st
         .where(verdicts.c.latest == 1, orm.Claim.state == verdicts.c.outcome)
     )
     return dict(connection.execute(decided).all())
+
+
+def speaker_lines(connection: Connection, claim_ids: Iterable[str]) -> dict[str, str]:
+    """
+    By claim id, the persons who speak in the lines of its transcript passage, in order of their first turn there:
+    the name, then the role and authority when a claim in force states them.
+    """
+    in_force = [state.value for state in State if state.in_force]
+    names = dict(
+        connection.execute(
+            select(orm.Person.person, orm.Person.name)
+            .join(orm.Claim, orm.Claim.id == orm.Person.claim)
+            .where(orm.Claim.state.in_(in_force))
+            .order_by(orm.Claim.recorded, orm.Claim.id)
+        ).all()
+    )
+    standing = standings(
+        Claim.model_validate_json(record)
+        for record in connection.scalars(
+            select(orm.Claim.record).where(
+                orm.Claim.kind.in_(["person_role", "authority"]), orm.Claim.state.in_(in_force)
+            )
+        )
+    )
+    spoken = connection.execute(
+        select(orm.Claim.id, orm.Turn.person)
+        .join(
+            orm.Turn,
+            (orm.Turn.document == orm.Claim.document)
+            & (orm.Turn.revision == orm.Claim.revision)
+            & (orm.Turn.first_line <= orm.Claim.last_line)
+            & (orm.Turn.last_line >= orm.Claim.first_line),
+        )
+        .where(orm.Claim.id.in_(sorted(claim_ids)))
+        .order_by(orm.Claim.id, orm.Turn.first_line)
+    ).all()
+    speakers: defaultdict[str, list[str]] = defaultdict(list)
+    for claim, person in spoken:
+        if person in speakers[claim]:
+            continue
+        speakers[claim].append(person)
+
+    def described(person: str) -> str:
+        stated = standing.get(person)
+        known = [] if stated is None else [found for found in (stated.role, stated.authority) if found is not None]
+        return names.get(person, person) + (f" ({', '.join(known)})" if known else "")
+
+    return {claim: "said by " + "; ".join(described(person) for person in people) for claim, people in speakers.items()}
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:

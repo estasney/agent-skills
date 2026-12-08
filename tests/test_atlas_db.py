@@ -17,7 +17,7 @@ from sqlalchemy.pool import Pool
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription
-from agent_skills_mcp.atlas.claims import Claim, Person, Report
+from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Report
 from agent_skills_mcp.atlas.db import migration_config, time_bound
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.projects import Project, default_glossary_claim
@@ -120,12 +120,16 @@ def test_writers_wait_for_each_other(tmp_path: Path) -> None:
             with other.writer.begin() as connection:
                 entered.set()
                 connection.execute(
-                    insert(orm.Document).values(document="b", revision="r1", text="", about="x", reader="agent")
+                    insert(orm.Document).values(
+                        document="b", revision="r1", text="", about="x", reader="agent", kind="code"
+                    )
                 )
 
         with first.open(root).writer.begin() as connection:
             connection.execute(
-                insert(orm.Document).values(document="a", revision="r1", text="", about="x", reader="agent")
+                insert(orm.Document).values(
+                    document="a", revision="r1", text="", about="x", reader="agent", kind="code"
+                )
             )
             thread = threading.Thread(target=write)
             thread.start()
@@ -270,7 +274,7 @@ def test_reader_runs_a_recursive_query_with_a_join_and_an_aggregate(tmp_path: Pa
             connection.execute(
                 insert(orm.Document),
                 [
-                    {"document": "a", "revision": revision, "text": "", "about": "a", "reader": "agent"}
+                    {"document": "a", "revision": revision, "text": "", "about": "a", "reader": "agent", "kind": "code"}
                     for revision in ("r1", "r2")
                 ],
             )
@@ -372,7 +376,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0013"
+    assert version == "0014"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -387,7 +391,12 @@ def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
         with first.open(root).writer.begin() as connection:
             connection.execute(
                 insert(orm.Document).values(
-                    document="codebase:dw/jobs/load.sql", revision="r1", text="", about="x", reader="agent"
+                    document="codebase:dw/jobs/load.sql",
+                    revision="r1",
+                    text="",
+                    about="x",
+                    reader="agent",
+                    kind="code",
                 )
             )
             task_id = connection.execute(
@@ -629,7 +638,8 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
     Arrange: a store at the revision before system kinds, owners, keys and classifications, with a system, two
     tables, their fields and a join that a catalog import stated from a foreign key; and a copy of it.
     Act: open the store and the copy, which migrates each to the head.
-    Assert: every row of the earlier store stays, the new tables are empty, and both migrations give equal stores.
+    Assert: every row of the earlier store stays, apart from the tables that a later migration gives new columns,
+    the new tables are empty, and both migrations give equal stores.
     """
     first, second = atlas_dir(tmp_path), tmp_path / "copy"
     second.mkdir()
@@ -667,9 +677,127 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
         orm.DatasetIndex.__tablename__,
         orm.Classification.__tablename__,
         orm.ClassificationAssignment.__tablename__,
+        orm.Coverage.__tablename__,
+        orm.Person.__tablename__,
+        orm.PersonRole.__tablename__,
+        orm.Authority.__tablename__,
+        orm.Turn.__tablename__,
     }
-    kept = set(before) - {"alembic_version"}
+    given_columns_later = {orm.Document.__tablename__, orm.Reading.__tablename__, orm.Tracked.__tablename__}
+    kept = set(before) - {"alembic_version"} - given_columns_later
     assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
     assert set(after) - set(before) == added
     assert not [row for table in added for row in after[table]]
+    assert dump(first / "atlas.sqlite") == dump(second / "atlas.sqlite")
+
+
+def created_by_orm(path: Path) -> Path:
+    """A store that the metadata of `orm.py` creates, without a migration."""
+    engine = create_engine(f"sqlite:///{path}")
+    orm.Base.metadata.create_all(engine)
+    engine.dispose()
+    return path
+
+
+def column_shapes(path: Path) -> dict[str, set[tuple[object, ...]]]:
+    """
+    The columns of the tables that the migration to source kinds builds again, each with its type, not null,
+    default and primary key position.
+    """
+    with sqlite3.connect(path) as connection:
+        return {
+            table: {tuple(row[1:]) for row in connection.execute(f"pragma table_info('{table}')")}
+            for table in ("document", "reading")
+        }
+
+
+def test_migration_to_source_kinds_records_the_kind_and_readers_that_the_store_implied(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before source kinds, with a rows file that a script read, a view definition,
+    a rendering, a markdown file and a code file, a reading of each, a claim that cites the markdown file, a
+    tracked repo and a tracked system; and a copy of it.
+    Act: open the store and the copy, which migrates each to the head.
+    Assert: each document revision has the kind that the export derived before, each reading has version 1 of
+    the reader of its revision, each tracked thing has its kind, the coverage is empty, every other row stays,
+    and both migrations give equal stores.
+    """
+    first, second = atlas_dir(tmp_path), tmp_path / "copy"
+    second.mkdir()
+    shop = Project(id="shop-0000", origin="example.com/acme/shop")
+    claim = Claim.record(
+        parse({"kind": "concept", "ref": concept("churn"), "definition": "A lost customer."}),
+        Passage(
+            kind="passage",
+            document="codebase:shop/docs/terms.MD",
+            revision="r1",
+            first_line=1,
+            last_line=1,
+            quote="Churn",
+        ),
+        Agent(kind="agent", name="atlas-extractor", model="small"),
+        datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    documents = [
+        ("catalog/shop/rows.jsonl", "script", "system:shop"),
+        ("catalog/shop/definitions/dataset/crm/v.sql", "agent", "dataset:shop/crm/v"),
+        ("dataset:shop/crm/customer", "agent", "dataset:shop/crm/customer"),
+        ("codebase:shop/docs/terms.MD", "agent", "codebase:shop"),
+        ("codebase:shop/etl/load.py", "agent", "codebase:shop"),
+    ]
+    store_at(first / "atlas.sqlite", "0013", [shop], {})
+    with sqlite3.connect(first / "atlas.sqlite") as connection:
+        for document, reader, about in documents:
+            connection.execute(
+                "insert into document (document, revision, text, about, reader) values (?, 'r1', 'Churn', ?, ?)",
+                (document, about, reader),
+            )
+            connection.execute(
+                "insert into reading (document, revision, recorded, project, producer_name) "
+                "values (?, 'r1', '2026-12-01T00:00:00.000000+00:00', ?, 'add-sources')",
+                (document, shop.id),
+            )
+        for key in ("codebase:shop", "system:shop"):
+            connection.execute(
+                "insert into tracked (project, key, added) values (?, ?, '2026-12-01T00:00:00.000000+00:00')",
+                (shop.id, key),
+            )
+    engine = create_engine(f"sqlite:///{first / 'atlas.sqlite'}")
+    with engine.begin() as connection:
+        add_records(connection, shop.id, [claim])
+    engine.dispose()
+    (second / "atlas.sqlite").write_bytes((first / "atlas.sqlite").read_bytes())
+    before = rows_by_table(first / "atlas.sqlite")
+
+    with Atlases() as databases:
+        databases.open(first)
+        databases.open(second)
+    after = rows_by_table(first / "atlas.sqlite")
+    with sqlite3.connect(first / "atlas.sqlite") as connection:
+        kinds = dict(connection.execute("select document, kind from document").fetchall())
+        readers = dict(connection.execute("select document, readers from reading").fetchall())
+        tracked = dict(connection.execute("select key, kind from tracked").fetchall())
+
+    assert kinds == {
+        "catalog/shop/rows.jsonl": "catalog",
+        "catalog/shop/definitions/dataset/crm/v.sql": "catalog",
+        "dataset:shop/crm/customer": "rendering",
+        "codebase:shop/docs/terms.MD": "document",
+        "codebase:shop/etl/load.py": "code",
+    }
+    assert readers == {
+        "catalog/shop/rows.jsonl": '{"catalog-import": 1}',
+        **{document: '{"atlas-extractor": 1}' for document, reader, _ in documents if reader == "agent"},
+    }
+    assert tracked == {"codebase:shop": "code", "system:shop": "catalog"}
+    assert "" not in readers.values()
+    assert column_shapes(first / "atlas.sqlite") == column_shapes(created_by_orm(tmp_path / "orm.sqlite"))
+    assert [
+        row
+        for table in (orm.Coverage, orm.Person, orm.PersonRole, orm.Authority, orm.Turn)
+        for row in after[table.__tablename__]
+    ] == []
+    assert [row[:5] for row in after["document"]] == before["document"]
+    assert [row[:6] for row in after["reading"]] == before["reading"]
+    kept = set(before) - {"alembic_version", "document", "reading", "tracked"}
+    assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
     assert dump(first / "atlas.sqlite") == dump(second / "atlas.sqlite")

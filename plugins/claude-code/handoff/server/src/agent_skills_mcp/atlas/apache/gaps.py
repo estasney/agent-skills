@@ -9,9 +9,11 @@ from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, Stan
 from agent_skills_mcp.atlas.apache.instances import Entity
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
+from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -34,6 +36,8 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     NamespaceDeclaration,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     RuleDeclaration,
@@ -68,6 +72,8 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             return ()
         case CustomEntity.rule | CustomEntity.derivation:
             return ("expression",)
+        case CustomEntity.person:
+            return ("role",)
         case (
             StandardEntity.process
             | CustomEntity.dataset_join
@@ -102,6 +108,16 @@ class Lacking:
     total: int
 
 
+@dataclass(frozen=True, order=True)
+class UnreadPart:
+    """A part of a tracked source that its latest read did not read: skipped or failed, with the reason."""
+
+    source: str
+    part: str
+    status: CoverageStatus
+    reason: SkipReason | FailReason
+
+
 @dataclass(frozen=True)
 class GapReport:
     failures: tuple[Failure, ...]
@@ -118,6 +134,8 @@ class GapReport:
     """Each term without a dataset or field."""
     gaps: tuple[StoredClaim, ...]
     """Each gap statement in force."""
+    unread: tuple[UnreadPart, ...]
+    """Each part of a tracked source that its latest read did not read."""
 
 
 def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
@@ -142,6 +160,9 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | ClassificationDeclaration()
                 | KindOfSystem()
                 | Owner()
+                | PersonDeclaration()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()
@@ -185,7 +206,9 @@ def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
     )
 
 
-def gap_report(export: AtlasExport, failures: Iterable[Failure], claims: Iterable[StoredClaim]) -> GapReport:
+def gap_report(
+    export: AtlasExport, failures: Iterable[Failure], claims: Iterable[StoredClaim], unread: Iterable[UnreadPart]
+) -> GapReport:
     listed = sorted(failures)
     assigned = [
         relationship
@@ -221,4 +244,5 @@ def gap_report(export: AtlasExport, failures: Iterable[Failure], claims: Iterabl
             )
         ),
         gaps=tuple(gaps_in_force(claims)),
+        unread=tuple(sorted(set(unread))),
     )

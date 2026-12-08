@@ -29,6 +29,7 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
+from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef
 from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
 from agent_skills_mcp.atlas.render import bracketed
@@ -97,7 +98,7 @@ def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> Atl
             content=f"No project {project}. Call atlas_locate with your working directory and pass the id it returns.",
             is_error=True,
         )
-    return AtlasService(writer, settings, project)
+    return AtlasService(writer, settings, project, ReaderVersions())
 
 
 def problem_lines(problems: Sequence[str], limit: int) -> list[str]:

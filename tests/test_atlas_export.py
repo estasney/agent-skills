@@ -4,6 +4,7 @@ import random
 import zipfile
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import assert_never
@@ -59,9 +60,16 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.confidence import Author, author_of, confidence
 from agent_skills_mcp.atlas.refs import GlossaryRef
-from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, SourceKind, StoredDocument
+from agent_skills_mcp.atlas.sources import (
+    DocumentRevision,
+    Rank,
+    RankKind,
+    SourceKind,
+    StoredDocument,
+    StoredTurn,
+    ranked,
+)
 from agent_skills_mcp.atlas.statements import ConceptRelation, ConceptRelationKind
-from agent_skills_mcp.atlas.units import Reader
 from tests.atlas_payloads import Payload, category, concept, dataset, field, glossary, parse, process, rule, system
 
 
@@ -100,28 +108,31 @@ def held(claim: Claim, state: State = State.unverified, verdicts: Sequence[Uphel
 
 
 def documents_of(claims: Sequence[StoredClaim]) -> tuple[StoredDocument, ...]:
-    """Each cited revision of a document, read by an agent and about itself, as a source file is."""
+    """Each cited revision of a document, as a code file."""
     cited = {
         DocumentRevision(stored.claim.evidence.document, stored.claim.evidence.revision)
         for stored in claims
         if isinstance(stored.claim.evidence, Passage)
     }
-    return tuple(
-        StoredDocument(cited.document, cited.revision, Reader.agent, cited.document) for cited in sorted(cited)
-    )
+    return tuple(StoredDocument(cited.document, cited.revision, SourceKind.code) for cited in sorted(cited))
 
 
-def snapshot_of(*claims: StoredClaim, documents: Sequence[StoredDocument] | None = None) -> StoreSnapshot:
+def snapshot_of(
+    *claims: StoredClaim, documents: Sequence[StoredDocument] | None = None, turns: Sequence[StoredTurn] = ()
+) -> StoreSnapshot:
     return StoreSnapshot(
         claims=claims,
         documents=documents_of(claims) if documents is None else tuple(documents),
         default_glossaries={"shop-0000": GlossaryRef.model_validate(glossary("shop-0000"))},
         latest=max((stored.claim.recorded for stored in claims), default=None),
+        turns=tuple(turns),
     )
 
 
-def exported(*claims: StoredClaim, documents: Sequence[StoredDocument] | None = None) -> AtlasExport:
-    return build_export(snapshot_of(*claims, documents=documents), AtlasRelease())
+def exported(
+    *claims: StoredClaim, documents: Sequence[StoredDocument] | None = None, turns: Sequence[StoredTurn] = ()
+) -> AtlasExport:
+    return build_export(snapshot_of(*claims, documents=documents, turns=turns), AtlasRelease())
 
 
 def registry() -> TypeRegistry:
@@ -328,27 +339,47 @@ def test_words_of_the_user_count_as_stated_by_a_person() -> None:
     assert (author_of(from_user(payload)), author_of(read_in(payload, "a.md"))) == (Author.person, Author.agent)
 
 
-def test_the_kind_of_a_document_follows_from_what_the_store_knows() -> None:
+def test_each_known_kind_has_its_two_ranks_and_an_unknown_kind_has_none() -> None:
     """
-    Arrange: a rows file, a definition of a catalog import, a rendering, a markdown file and a code file.
-    Act: take the kind of each.
-    Assert: catalog, catalog, rendering, document and code.
+    Arrange: the known kinds and a kind that the code does not know.
+    Act: take the rank of each for structure and for meaning.
+    Assert: the ranks of the rank table, none for a rendering and none for the unknown kind.
     """
-    documents = [
-        StoredDocument("catalog/erp/rows.jsonl", "r", Reader.script, "system:erp"),
-        StoredDocument("catalog/erp/definitions/main/v_customer.sql", "r", Reader.agent, "dataset:erp/main/v_customer"),
-        StoredDocument("dataset:erp/main/customer", "r", Reader.agent, "dataset:erp/main/customer"),
-        StoredDocument("codebase:shop/docs/glossary.md", "r", Reader.agent, "codebase:shop"),
-        StoredDocument("codebase:shop/etl/load.py", "r", Reader.agent, "codebase:shop"),
+    kinds = [*SourceKind, "wiki"]
+
+    ranks = {kind: (ranked(kind, RankKind.structure), ranked(kind, RankKind.meaning)) for kind in kinds}
+
+    assert ranks == {
+        SourceKind.catalog: (1, 3),
+        SourceKind.code: (2, 4),
+        SourceKind.document: (3, 1),
+        SourceKind.transcript: (4, 2),
+        SourceKind.rendering: (None, None),
+        "wiki": (None, None),
+    }
+
+
+def test_an_unknown_kind_and_a_rendering_are_equal_in_rank() -> None:
+    """
+    Arrange: a passage of a revision of an unknown kind, and one of a rendering.
+    Act: compare their ranks for structure and for meaning, each way.
+    Assert: neither ranks before the other.
+    """
+    kinds = {DocumentRevision("wiki/a", "r1"): "wiki", DocumentRevision("dataset:crm/a", "r1"): SourceKind.rendering}
+    wiki, rendering = (
+        Passage(kind="passage", document=key.document, revision=key.revision, first_line=1, last_line=1, quote="a")
+        for key in kinds
+    )
+
+    orders = [
+        (
+            Rank.of(wiki, kinds, applies) < Rank.of(rendering, kinds, applies),
+            Rank.of(rendering, kinds, applies) < Rank.of(wiki, kinds, applies),
+        )
+        for applies in RankKind
     ]
 
-    assert [document.kind for document in documents] == [
-        SourceKind.catalog,
-        SourceKind.catalog,
-        SourceKind.rendering,
-        SourceKind.document,
-        SourceKind.code,
-    ]
+    assert orders == [(False, False), (False, False)]
 
 
 def test_a_report_ranks_first_and_a_kind_without_a_rank_last() -> None:
@@ -585,8 +616,8 @@ def test_the_highest_confidence_gives_a_single_value() -> None:
 
 def test_equal_confidence_gives_the_value_of_the_smallest_rank_for_the_field() -> None:
     """
-    Arrange: two descriptions of one dataset by agents, one in a code file and one in a markdown file, and two data
-    types of one field, one in a catalog definition and one in a markdown file.
+    Arrange: two descriptions of one dataset by agents, one in a code file and one in a file of the kind document,
+    and two data types of one field, one in a catalog definition and one in the file of the kind document.
     Act: export.
     Assert: the description comes from the markdown file, rank 1 for meaning; the data type from the catalog,
     rank 1 for structure.
@@ -602,8 +633,10 @@ def test_equal_confidence_gives_the_value_of_the_smallest_rank_for_the_field() -
     )
     in_notes = read_in({"kind": "field", "ref": typed, "data_type": "integer"}, "codebase:etl/glossary.md")
     claims = [*(held(claim) for claim in shop()), *(held(claim) for claim in (in_code, in_text, in_catalog, in_notes))]
+    recorded = {"codebase:etl/glossary.md": SourceKind.document, "catalog/crm/definitions/v.sql": SourceKind.catalog}
+    documents = [replace(found, kind=recorded.get(found.document, found.kind)) for found in documents_of(claims)]
 
-    export = exported(*claims)
+    export = exported(*claims, documents=documents)
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == "From the glossary."
     assert entity(export, "field:crm/public/customer/age").attributes["data_type"] == "smallint"
@@ -991,7 +1024,7 @@ def test_the_gap_report_lists_failures_lacking_fields_unlinked_assets_and_gaps()
     export = exported(*claims)
     failures = validate(export.entities, export.relationships, registry(), CustomAttributeLimits())
 
-    report = gap_report(export, failures, claims)
+    report = gap_report(export, failures, claims, ())
 
     assert [(failure.element, failure.attribute) for failure in report.failures] == [
         ("dataset:crm/public/customer_copy", "customAttributes.names")
@@ -1113,8 +1146,8 @@ def test_the_kind_of_a_source_follows_the_cited_revision() -> None:
     in_rows = read_in({"kind": "field", "ref": typed, "data_type": "smallint"}, "erp/rows", minutes=5, revision="r1")
     in_code = read_in({"kind": "field", "ref": typed, "data_type": "integer"}, "erp/rows", revision="r2")
     documents = [
-        StoredDocument("erp/rows", "r1", Reader.script, "system:crm"),
-        StoredDocument("erp/rows", "r2", Reader.agent, "system:crm"),
+        StoredDocument("erp/rows", "r1", SourceKind.catalog),
+        StoredDocument("erp/rows", "r2", SourceKind.code),
     ]
 
     export = exported(*(held(claim) for claim in shop()), held(in_rows), held(in_code), documents=documents)
@@ -1435,7 +1468,9 @@ def test_the_gap_report_counts_terms_without_abbreviation_or_usage_and_glossarie
     export = exported(*claims)
     failures = validate(export.entities, export.relationships, registry(), CustomAttributeLimits())
 
-    lacking = {(item.type_name, item.attribute): item.lacking for item in gap_report(export, failures, claims).lacking}
+    lacking = {
+        (item.type_name, item.attribute): item.lacking for item in gap_report(export, failures, claims, ()).lacking
+    }
 
     assert lacking[StandardEntity.term, "abbreviation"] == 2
     assert lacking[StandardEntity.term, "usage"] == 2
@@ -1567,3 +1602,34 @@ def test_categories_that_are_parents_of_each_other_are_not_exported() -> None:
         filed.id: NotExportedReason.container_not_in_force,
     }
     assert validate(export.entities, export.relationships, registry(), CustomAttributeLimits()) == ()
+
+
+def said_by_user(payload: Payload, minutes: int) -> Claim:
+    """A statement of the user, recorded at the minute."""
+    return Claim.record(
+        parse(payload), Report(kind="report", origin="user", content="the user said so"), extractor(), moment(minutes)
+    )
+
+
+def test_the_latest_role_and_authority_in_force_of_a_person_are_exported() -> None:
+    """
+    Arrange: a person, an earlier role and authority and a later role and authority, all stated by the user and in
+    force.
+    Act: export.
+    Assert: the person entity has the later role and authority, and the earlier claims are not exported.
+    """
+    person = said_by_user({"kind": "person", "ref": "person:ann", "name": "Ann"}, 0)
+    earlier = [
+        said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Analyst"}, 1),
+        said_by_user({"kind": "authority", "subject": "person:ann", "authority": "authoritative"}, 1),
+    ]
+    later = [
+        said_by_user({"kind": "person_role", "subject": "person:ann", "role": "Data engineer"}, 2),
+        said_by_user({"kind": "authority", "subject": "person:ann", "authority": "informed"}, 2),
+    ]
+
+    export = exported(*(held(claim) for claim in (*shop(), person, *earlier, *later)))
+
+    assert entity(export, "person:ann").attributes["role"] == "Data engineer"
+    assert entity(export, "person:ann").attributes["authority"] == "informed"
+    assert reasons(export) == {claim.id: NotExportedReason.conflict for claim in earlier}

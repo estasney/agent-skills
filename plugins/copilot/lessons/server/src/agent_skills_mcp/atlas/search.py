@@ -29,6 +29,7 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    PersonRef,
     ProcessRef,
     RuleRef,
     SystemRef,
@@ -41,6 +42,7 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyStatement,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -64,6 +66,8 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     NamespaceDeclaration,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     Relationship,
@@ -165,7 +169,14 @@ def list_own_names(ref: AnyRef) -> tuple[str, ...]:
         case FieldRef():
             return (*ref.path, ref.field)
         case (
-            SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | CategoryRef() | ClassificationRef()
+            SystemRef()
+            | CodebaseRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
         ):
             return (name_of(ref),)
         case _:
@@ -186,6 +197,7 @@ def find_system(ref: AnyRef) -> str | None:
             | GlossaryRef()
             | CategoryRef()
             | ClassificationRef()
+            | PersonRef()
         ):
             return None
         case _:
@@ -225,6 +237,10 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
             case ClassificationDeclaration(ref=ref, name=name, description=description) if key_of(ref) == key:
                 names.append(name)
                 descriptions.append(description)
+            case PersonDeclaration(ref=ref, name=name) if key_of(ref) == key:
+                names.append(name)
+            case PersonRole(subject=subject, role=role) if key_of(subject) == key:
+                details.append(role)
             case Abbreviation(concept=concept, text=text) if key_of(concept) == key:
                 names.append(text)
             case Owner(subject=subject, text=text) if key_of(subject) == key:
@@ -261,6 +277,9 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | Usage()
                 | KindOfSystem()
                 | Owner()
+                | PersonDeclaration()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()
@@ -302,6 +321,7 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
                 | GlossaryRef()
                 | CategoryRef()
                 | ClassificationRef()
+                | PersonRef()
             ):
                 return []
             case _:

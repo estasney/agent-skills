@@ -55,7 +55,7 @@ from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import cite, dataset_lines, describe, query_lines, schema_lines
 from agent_skills_mcp.atlas.statements import Derivation, RuleStatus
 from agent_skills_mcp.atlas.submission import RuleExpression
-from agent_skills_mcp.atlas.units import Window
+from agent_skills_mcp.atlas.units import Reader, Window
 from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project
 from tests.atlas_payloads import (
     Payload,
@@ -70,6 +70,7 @@ from tests.atlas_payloads import (
     rule_scope,
     system,
 )
+from tests.atlas_units import read_by_extractor
 
 
 def recorded() -> datetime:
@@ -1174,6 +1175,7 @@ def test_review_lists_the_processes_and_rules_that_claims_of_the_unit_declared(
 
 def reading(document: str, revision: str, hour: int) -> Reading:
     return Reading(
+        readers=read_by_extractor(),
         document=document,
         revision=revision,
         producer=Script(kind="script", name="add-sources"),
@@ -1207,8 +1209,22 @@ def test_documents_below_a_home_carry_their_latest_revision(databases: Atlases, 
         never_seen = latest_revision(connection, "codebase:billing/none.py")
 
     assert below == [
-        SeenDocument(document="codebase:billing/a.py", revision="r1"),
-        SeenDocument(document="codebase:billing/b.py", revision="r2"),
+        SeenDocument(
+            document="codebase:billing/a.py",
+            revision="r1",
+            about="codebase:billing/a.py",
+            kind="code",
+            reader=Reader.agent,
+            readers=read_by_extractor(),
+        ),
+        SeenDocument(
+            document="codebase:billing/b.py",
+            revision="r2",
+            about="codebase:billing/b.py",
+            kind="code",
+            reader=Reader.agent,
+            readers=read_by_extractor(),
+        ),
     ]
     assert latest == "r2"
     assert never_seen is None
@@ -1317,7 +1333,15 @@ def test_glossary_rows_leave_with_a_stale_claim_and_return_when_the_claim_return
     before = glossary_rows(database, claims)
 
     with database.writer.begin() as connection:
-        changed = [Reading(document="docs/glossary.md", revision="r2", producer=reader, recorded=recorded())]
+        changed = [
+            Reading(
+                readers=read_by_extractor(),
+                document="docs/glossary.md",
+                revision="r2",
+                producer=reader,
+                recorded=recorded(),
+            )
+        ]
         add_cited_revisions(connection, [], changed)
         add_records(connection, build_test_project().id, readings=changed)
     stale = glossary_rows(database, claims)
@@ -1327,6 +1351,7 @@ def test_glossary_rows_leave_with_a_stale_claim_and_return_when_the_claim_return
             build_test_project().id,
             readings=[
                 Reading(
+                    readers=read_by_extractor(),
                     document="docs/glossary.md",
                     revision="r1",
                     producer=reader,

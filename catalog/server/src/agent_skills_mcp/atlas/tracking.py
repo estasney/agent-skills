@@ -14,6 +14,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import BareName, parse_bare_name
+from agent_skills_mcp.atlas.coverage import Survey
 from agent_skills_mcp.atlas.queries.writes import utc_text
 from agent_skills_mcp.atlas.refs import escaped_name
 from agent_skills_mcp.models.base import parse_slug
@@ -22,12 +23,16 @@ from agent_skills_mcp.models.base import parse_slug
 @dataclass(frozen=True)
 class TrackedItem:
     key: str
+    kind: str
+    """The kind of the source."""
     root: Path | None
     catalog_path: Path | None
     patterns: tuple[str, ...] | None
     owner: str | None
     scopes: tuple[str, ...] = ()
     """The parts of a system in use, each the first names of its dataset paths joined by `/`. Empty: all of it."""
+    path: Path | None = None
+    """The file or folder of a document source, or the file of a transcript."""
 
 
 @dataclass(frozen=True)
@@ -166,16 +171,34 @@ def read_ignore_rules(root: Path) -> IgnoreRule:
 
 def walk_files(root: Path) -> Iterator[PurePosixPath]:
     """Relative paths of the files below the root, outside excluded, dot and ignored directories, and not ignored."""
-    excluded = list_excluded_directories()
+    yield from survey_files(root).files
+
+
+def survey_files(root: Path) -> Survey:
+    """
+    The walk of `walk_files`, with what it leaves out: the excluded and dot folders it does not enter, and the
+    folders and files that are ignored.
+    """
+    excluded_names = list_excluded_directories()
     is_ignored = read_ignore_rules(root)
-    for directory, directories, files in root.walk():
+    files: list[PurePosixPath] = []
+    excluded: list[PurePosixPath] = []
+    ignored_folders: list[PurePosixPath] = []
+    ignored_files: list[PurePosixPath] = []
+    for directory, directories, names in root.walk():
         relative = PurePosixPath(directory.relative_to(root).as_posix())
-        directories[:] = sorted(
-            name
-            for name in directories
-            if not name.startswith(".") and name not in excluded and not is_ignored(f"{relative / name}/")
-        )
-        yield from (relative / name for name in sorted(files) if not is_ignored(str(relative / name)))
+        entered: list[str] = []
+        for name in sorted(directories):
+            if name.startswith(".") or name in excluded_names:
+                excluded.append(relative / name)
+            elif is_ignored(f"{relative / name}/"):
+                ignored_folders.append(relative / name)
+            else:
+                entered.append(name)
+        directories[:] = entered
+        for name in sorted(names):
+            (ignored_files if is_ignored(str(relative / name)) else files).append(relative / name)
+    return Survey(tuple(files), tuple(excluded), tuple(ignored_folders), tuple(ignored_files))
 
 
 def read_generated_attributes(root: Path, names: Sequence[str]) -> dict[str, bool]:
@@ -294,12 +317,14 @@ def track(
     connection: Connection,
     project: str,
     key: str,
+    kind: str,
     root: Path | None,
     catalog_path: Path | None,
     patterns: Sequence[str] | None,
     owner: str | None,
     now: AwareDatetime,
     scopes: Sequence[str] | None = None,
+    path: Path | None = None,
 ) -> None:
     """
     Add or update. Any item keeps its earlier patterns, rows file, owner and scopes when none is given. An empty
@@ -308,7 +333,9 @@ def track(
     added = insert(orm.Tracked).values(
         project=project,
         key=key,
+        kind=kind,
         root=None if root is None else str(root),
+        path=None if path is None else str(path),
         catalog_path=None if catalog_path is None else str(catalog_path),
         patterns=None if patterns is None else list(patterns),
         owner=owner,
@@ -321,6 +348,8 @@ def track(
             index_elements=[orm.Tracked.project, orm.Tracked.key],
             set_={
                 "root": added.excluded.root,
+                "kind": added.excluded.kind,
+                "path": added.excluded.path,
                 "catalog_path": func.coalesce(added.excluded.catalog_path, orm.Tracked.catalog_path),
                 "patterns": func.coalesce(added.excluded.patterns, orm.Tracked.patterns),
                 "owner": func.coalesce(added.excluded.owner, orm.Tracked.owner),
@@ -335,11 +364,13 @@ def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
     rows = connection.execute(
         select(
             orm.Tracked.key,
+            orm.Tracked.kind,
             orm.Tracked.root,
             orm.Tracked.catalog_path,
             orm.Tracked.patterns,
             orm.Tracked.owner,
             orm.Tracked.scopes,
+            orm.Tracked.path,
         )
         .where(orm.Tracked.project == project, orm.Tracked.untracked.is_(None))
         .order_by(orm.Tracked.key)
@@ -347,13 +378,15 @@ def read_tracked(connection: Connection, project: str) -> list[TrackedItem]:
     return [
         TrackedItem(
             key=key,
+            kind=kind,
             root=None if root is None else Path(root),
             catalog_path=None if catalog_path is None else Path(catalog_path),
             patterns=tuple(patterns or ()) or None,
             owner=owner,
             scopes=tuple(scopes or ()),
+            path=None if path is None else Path(path),
         )
-        for key, root, catalog_path, patterns, owner, scopes in rows
+        for key, kind, root, catalog_path, patterns, owner, scopes, path in rows
     ]
 
 

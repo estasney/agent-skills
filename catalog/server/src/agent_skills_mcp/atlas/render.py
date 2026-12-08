@@ -9,6 +9,7 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AnyStatement,
+    Authority,
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
@@ -31,6 +32,8 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     NamespaceDeclaration,
     Owner,
+    PersonDeclaration,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     Relationship,
@@ -76,6 +79,12 @@ def describe(statement: AnyStatement) -> str:
             text = f"declared {key_of(statement.ref)} named {statement.name!r}{parent}"
         case ClassificationDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}: {statement.description}"
+        case PersonDeclaration():
+            text = f"declared {key_of(statement.ref)} named {statement.name!r}"
+        case PersonRole():
+            text = f"{key_of(statement.subject)} has the role {statement.role!r}"
+        case Authority():
+            text = f"{key_of(statement.subject)} is {statement.authority}"
         case Name():
             text = f"{key_of(statement.subject)} is named {statement.name!r}"
         case Description():

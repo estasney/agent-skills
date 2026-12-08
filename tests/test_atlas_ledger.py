@@ -26,10 +26,10 @@ from agent_skills_mcp.atlas.ledger import (
     TaskState,
 )
 from agent_skills_mcp.atlas.projects import add_project
-from agent_skills_mcp.atlas.units import DocumentText, SourceUnit, document_revision
+from agent_skills_mcp.atlas.units import SourceUnit, document_revision
 from agent_skills_mcp.settings import AtlasSettings
 from tests.atlas_db import Atlases, Engines, build_test_project
-from tests.atlas_units import split_into_units
+from tests.atlas_units import code_text, read_by_extractor, split_into_units
 
 
 def start() -> datetime:
@@ -57,8 +57,8 @@ def database(tmp_path: Path) -> Generator[Engines]:
             add_documents(
                 connection,
                 [
-                    DocumentText(script_document(), load_script(), "codebase:dw"),
-                    DocumentText(script_document(), load_script().replace("insert", "merge"), "codebase:dw"),
+                    code_text(script_document(), load_script(), "codebase:dw"),
+                    code_text(script_document(), load_script().replace("insert", "merge"), "codebase:dw"),
                 ],
             )
         yield opened
@@ -540,6 +540,7 @@ def claimed_latest_extract(database: Engines) -> ClaimedTask:
     changed = load_script().replace("insert", "merge")
     readings = [
         Reading(
+            readers=read_by_extractor(),
             document=script_document(),
             revision=document_revision(text),
             producer=Script(kind="script", name="add-sources"),

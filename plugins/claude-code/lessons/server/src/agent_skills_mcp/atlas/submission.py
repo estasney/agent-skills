@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    PersonRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -45,6 +46,7 @@ from agent_skills_mcp.atlas.statements import (
     Name,
     NamespaceDeclaration,
     Owner,
+    PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     Relationship,
@@ -57,7 +59,8 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
-# Agents cannot declare systems, codebases, concepts, glossaries or classifications, or put a concept in a glossary.
+# Agents cannot declare systems, codebases, concepts, glossaries, classifications or persons, put a concept in a
+# glossary, or state an authority.
 type ExtractedStatement = Annotated[
     NamespaceDeclaration
     | DatasetDeclaration
@@ -76,6 +79,7 @@ type ExtractedStatement = Annotated[
     | Usage
     | KindOfSystem
     | Owner
+    | PersonRole
     | PrimaryKey
     | ForeignKey
     | DatasetIndex
@@ -288,6 +292,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
             | GlossaryRef()
             | CategoryRef()
             | ClassificationRef()
+            | PersonRef()
         ):
             return None
         case _:

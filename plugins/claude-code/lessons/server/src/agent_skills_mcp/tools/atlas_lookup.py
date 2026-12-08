@@ -31,6 +31,7 @@ from agent_skills_mcp.atlas.index import (
     read_joins_between,
     read_meaning_gaps,
     rules_in_force,
+    speaker_lines,
     things_inside,
     upstream_of,
 )
@@ -44,6 +45,7 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    PersonRef,
     ProcessRef,
     Ref,
     RuleRef,
@@ -65,6 +67,7 @@ from agent_skills_mcp.atlas.statements import (
     Access,
     AccessMode,
     AnyStatement,
+    Authority,
     Cardinality,
     ClassificationAssignment,
     ConceptCategory,
@@ -84,6 +87,7 @@ from agent_skills_mcp.atlas.statements import (
     Missing,
     Name,
     Owner,
+    PersonRole,
     PrimaryKey,
     Relationship,
     RuleDeclaration,
@@ -155,6 +159,8 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             | Usage()
             | KindOfSystem()
             | Owner()
+            | PersonRole()
+            | Authority()
             | PrimaryKey()
             | ForeignKey()
             | DatasetIndex()
@@ -197,13 +203,13 @@ def bounded(lines: Sequence[Line], limit: int, narrow: str) -> list[Line]:
     return [*lines[:limit], Line(text=f"({len(lines) - limit} more lines cut. {narrow})", stated=())]
 
 
-def rendered(lines: Sequence[Line], decided_by: Mapping[str, str]) -> str:
+def rendered(lines: Sequence[Line], decided_by: Mapping[str, str], spoken: Mapping[str, str]) -> str:
     """
     Each fact, then its claims as `id state, detail, citation`, separated by semicolons. A state that a person's
     verdict decided is followed by `by person` and the person's name, from `decided_by` by claim id. An unverified
     state is followed by its producer, so that a claim of a verifier stands apart from one of an extractor. The first
     citation of a document gives its revision and later ones leave it out, unless the result cites the document at
-    two revisions.
+    two revisions. A citation of a transcript passage is followed by its speakers from `spoken` by claim id.
     """
     revisions: defaultdict[str, set[str]] = defaultdict(set)
     for line in lines:
@@ -218,6 +224,10 @@ def rendered(lines: Sequence[Line], decided_by: Mapping[str, str]) -> str:
     shown: set[str] = set()
 
     def citation(claim: Claim) -> str:
+        said = spoken.get(claim.id)
+        return cited(claim) if said is None else f"{cited(claim)}, {said}"
+
+    def cited(claim: Claim) -> str:
         match claim.evidence:
             case Passage() as passage if passage.document in shown and len(revisions[passage.document]) == 1:
                 return f"{passage.document}#L{passage.first_line}-L{passage.last_line}"
@@ -260,7 +270,7 @@ def rendered(lines: Sequence[Line], decided_by: Mapping[str, str]) -> str:
 def answer(index: Connection, lines: Sequence[Line]) -> ToolResult:
     """The rendered lines, with the person who decided each claim whose state a person's verdict decided."""
     claim_ids = {stated.found.claim.id for line in lines for stated in line.stated}
-    return ToolResult(content=rendered(lines, deciding_people(index, claim_ids)))
+    return ToolResult(content=rendered(lines, deciding_people(index, claim_ids), speaker_lines(index, claim_ids)))
 
 
 def live_claims_about(index: Connection, key: str) -> list[Found]:
@@ -300,6 +310,7 @@ def with_container(ref: Ref) -> set[str]:
             | GlossaryRef()
             | CategoryRef()
             | ClassificationRef()
+            | PersonRef()
         ):
             return {key_of(ref)}
         case _:
@@ -387,6 +398,8 @@ def stops_trace(statement: AnyStatement) -> bool:
             | Usage()
             | KindOfSystem()
             | Owner()
+            | PersonRole()
+            | Authority()
             | PrimaryKey()
             | ForeignKey()
             | DatasetIndex()
@@ -421,6 +434,8 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
                 | Usage()
                 | KindOfSystem()
                 | Owner()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()
@@ -533,6 +548,8 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
                 | Gap()
                 | KindOfSystem()
                 | Owner()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()
@@ -629,6 +646,8 @@ def find_rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | No
                 | Usage()
                 | KindOfSystem()
                 | Owner()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | ForeignKey()
                 | DatasetIndex()
@@ -741,6 +760,8 @@ def facts_and_joins(found: Iterable[Found]) -> tuple[list[Found], list[Found]]:
                 | Usage()
                 | KindOfSystem()
                 | Owner()
+                | PersonRole()
+                | Authority()
                 | PrimaryKey()
                 | DatasetIndex()
                 | ClassificationAssignment()
@@ -913,7 +934,7 @@ async def atlas_find(
                 ]
             )
         )
-    return ToolResult(content=rendered([*lines, *unavailable], {}))
+    return ToolResult(content=rendered([*lines, *unavailable], {}, {}))
 
 
 @plain_tool
@@ -1074,6 +1095,7 @@ def atlas_concept(
                 | GlossaryRef()
                 | CategoryRef()
                 | ClassificationRef()
+                | PersonRef()
             ):
                 return ToolResult(content=f"{key} is not a concept. Call atlas_about with it.", is_error=True)
             case _:

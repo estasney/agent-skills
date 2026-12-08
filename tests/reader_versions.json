@@ -1,0 +1,24 @@
+{
+  "atlas-extractor": [
+    {
+      "digest": "08a7c6d017c45c630dbae1161fedfc628eb2032695e67ca20a7714e008c8b7f5",
+      "version": 1
+    }
+  ],
+  "catalog-import": [
+    {
+      "digest": "6a0614f36645083e4170761a3dadc0387e9f3ea7e5d2f591c5b7af1db7da7aca",
+      "version": 1
+    }
+  ],
+  "transcript-parser": [
+    {
+      "digest": "3ce5a59888b38c19e72832917c33753ea43ee759546875277b788e0c02dcee74",
+      "version": 1
+    },
+    {
+      "digest": "c15499f27c7ff5563cbc9c133ed7fd3a942bdd7b70d548a86304ede7b84d16c7",
+      "version": 2
+    }
+  ]
+}
