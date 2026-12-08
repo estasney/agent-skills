@@ -28,8 +28,8 @@ class Speaker:
 @dataclass(frozen=True)
 class CitedPassage:
     """
-    A passage with the kind of its source revision, and the persons who speak in its lines. Only a transcript has
-    speakers.
+    A passage with the kind of its source revision, the persons who speak in its lines, and whether a line of it
+    has no speaker, such as a line before the first turn of a transcript. Only a transcript has speakers.
     """
 
     source: str
@@ -39,6 +39,7 @@ class CitedPassage:
     last_line: int
     quote: str
     speakers: tuple[Speaker, ...]
+    lines_without_speaker: bool
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,15 @@ def support_of(
                 last_line=passage.last_line,
                 quote=passage.quote,
                 speakers=tuple(speaker(person, standing.get(person)) for person in speakers_in(passage, turns)),
+                lines_without_speaker=any(
+                    not any(
+                        turn.document == passage.document
+                        and turn.revision == passage.revision
+                        and turn.first_line <= line <= turn.last_line
+                        for turn in turns
+                    )
+                    for line in range(passage.first_line, passage.last_line + 1)
+                ),
             )
         case Report() as report:
             evidence = CitedReport(origin=report.origin, content=report.content)

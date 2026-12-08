@@ -735,6 +735,32 @@ def test_a_stale_claim_is_exported_and_loses_to_a_claim_in_force() -> None:
     assert entity(export, stale_name.id).custom_attributes == {"state": "stale"}
 
 
+def test_a_claim_upheld_by_a_person_that_became_stale_loses_to_an_unverified_claim_from_the_new_text() -> None:
+    """
+    Arrange: a description of a dataset that a person upheld and whose text later changed, and an unverified
+    description read in the new text.
+    Act: export.
+    Assert: the unverified description is the value, and the state step decided against the stale one.
+    """
+    subject = dataset("crm", "public", "customer")
+    old = read_in({"kind": "description", "subject": subject, "text": "Old."}, "etl/copy.py")
+    new = read_in(
+        {"kind": "description", "subject": subject, "text": "New."},
+        "etl/copy.py",
+        minutes=1,
+        revision="fedcba9876543210",
+    )
+
+    export = exported(
+        *(held(claim) for claim in shop()),
+        held(old, State.stale, [upheld(Method.stated, Person(kind="person", name="ann"))]),
+        held(new),
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "New."
+    assert causes(export) == {old.id: Chosen(new.id, Step.state)}
+
+
 def test_identifiers_are_version_5_uuids_of_type_and_names() -> None:
     """
     Arrange: the shop, exported twice, the second time with its claims in another order.

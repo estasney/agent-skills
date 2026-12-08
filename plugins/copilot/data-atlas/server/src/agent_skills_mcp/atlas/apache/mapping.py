@@ -42,7 +42,14 @@ from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypesDef
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Rejected, Report, Script, State, Upheld
 from agent_skills_mcp.atlas.glossary import returns_to
-from agent_skills_mcp.atlas.precedence import Precedence, Step, single_valued_field
+from agent_skills_mcp.atlas.precedence import (
+    FieldChoice,
+    Precedence,
+    SingleValuedField,
+    Step,
+    in_field_order,
+    single_valued_field,
+)
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
     CodebaseRef,
@@ -65,7 +72,6 @@ from agent_skills_mcp.atlas.refs import (
 from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
     SourceOrder,
-    Standing,
     StoredDocument,
     StoredTurn,
     standings,
@@ -167,7 +173,7 @@ class Chosen:
 
 @dataclass(frozen=True)
 class Superseded:
-    """The latest claim in force, the selected one, gives the person another role or authority."""
+    """The standing claim, the selected one, gives the person another role or authority (`FieldChoice.latest`)."""
 
     selected: ClaimId
 
@@ -301,12 +307,17 @@ class Candidate:
     support: Support
 
 
-def field_order(candidate: Candidate) -> SourceOrder:
-    """The source order of the single-valued field that the statement of a candidate gives a value."""
-    field = single_valued_field(candidate.stored.claim.statement)
+def in_slot_order[T](competing: Sequence[tuple[Candidate, T]]) -> tuple[SingleValuedField, list[tuple[Candidate, T]]]:
+    """
+    The single-valued field that the claims of one slot give a value, and the claims in the order of that field,
+    by the one function that the lookup also uses.
+    """
+    field = single_valued_field(competing[0][0].stored.claim.statement)
     if field is None:
-        raise ValueError(f"the claim {candidate.stored.claim.id} gives no single-valued field a value")
-    return field.order
+        raise ValueError(f"the claim {competing[0][0].stored.claim.id} gives no single-valued field a value")
+    by_claim = {candidate.stored.claim.id: (candidate, value) for candidate, value in competing}
+    ordered = in_field_order((candidate.support for candidate, _ in competing), field)
+    return field, [by_claim[support.claim.id] for support in ordered]
 
 
 def export_guid(*names: str) -> str:
@@ -981,26 +992,34 @@ class Resolved:
     """
 
     values: dict[str, SlotValue]
-    conflicted: dict[ClaimId, Chosen]
+    conflicted: dict[ClaimId, Chosen | Superseded]
 
 
-def resolve(candidates: Sequence[tuple[Candidate, SlotValues]], order: SourceOrder) -> Resolved:
+def resolve(candidates: Sequence[tuple[Candidate, SlotValues]], field: SingleValuedField) -> Resolved:
     """
-    The single-value choice for one slot, with the candidates best first in the source order of the slot. The
-    first gives the values. A later candidate that gives another value to a field is in conflict with the candidate
-    that gave the value. A field that the values leave empty takes the value of the first later candidate in
-    agreement that gives one.
+    The value of one slot, with the candidates in the order of its field, the selected first. The first gives the
+    values. A later candidate that gives another value to a field is in conflict with the candidate that gave the
+    value. A field that the values leave empty takes the value of the first later candidate in agreement that
+    gives one.
     """
     values: dict[str, SlotValue] = {}
     given_by: dict[str, Candidate] = {}
-    conflicted: dict[ClaimId, Chosen] = {}
+    conflicted: dict[ClaimId, Chosen | Superseded] = {}
     for candidate, slot_values in candidates:
         given = {name: value for name, value in slot_values if value is not None}
         differing = [name for name, value in given.items() if name in values and not same_value(values[name], value)]
         if differing:
             selected = given_by[differing[0]]
-            step = Precedence.of(selected.support, order).deciding_step(Precedence.of(candidate.support, order))
-            conflicted[candidate.stored.claim.id] = Chosen(selected.stored.claim.id, step)
+            match field.choice:
+                case FieldChoice.precedence:
+                    step = Precedence.of(selected.support, field.order).deciding_step(
+                        Precedence.of(candidate.support, field.order)
+                    )
+                    conflicted[candidate.stored.claim.id] = Chosen(selected.stored.claim.id, step)
+                case FieldChoice.latest:
+                    conflicted[candidate.stored.claim.id] = Superseded(selected.stored.claim.id)
+                case _:
+                    assert_never(field.choice)
             continue
         given_by = {**dict.fromkeys(given, candidate), **given_by}
         values = {**given, **values}
@@ -1448,9 +1467,8 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
             foreign_key_names[foreign_key_identity(foreign_key)].append((item, (("name", foreign_key.name),)))
 
     def selected(competing: Sequence[tuple[Candidate, SlotValues]], name: str) -> SlotValue | None:
-        order = field_order(competing[0][0])
-        ordered = sorted(competing, key=lambda entry: Precedence.of(entry[0].support, order).steps)
-        return resolve(ordered, order).values.get(name)
+        field, ordered = in_slot_order(competing)
+        return resolve(ordered, field).values.get(name)
 
     placement = Placement(
         present=present,
@@ -1487,9 +1505,8 @@ def resolve_slots(
             slots[shape.slot.target, tuple(name for name, _ in shape.slot.values)].append((item, shape.slot))
     resolved: defaultdict[Target, list[tuple[Resolved, tuple[Candidate, ...]]]] = defaultdict(list)
     for (target, _), competing in slots.items():
-        order = field_order(competing[0][0])
-        ordered = sorted(competing, key=lambda entry: Precedence.of(entry[0].support, order).steps)
-        outcome = resolve([(item, slot.values) for item, slot in ordered], order)
+        field, ordered = in_slot_order(competing)
+        outcome = resolve([(item, slot.values) for item, slot in ordered], field)
         agreeing = tuple(item for item, _ in ordered if item.stored.claim.id not in outcome.conflicted)
         resolved[target].append((outcome, agreeing))
     return resolved
@@ -1601,60 +1618,6 @@ def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef], placem
     return specs
 
 
-def superseded_by_standing(
-    candidates: Iterable[Candidate], standing: Mapping[str, Standing]
-) -> dict[ClaimId, Superseded]:
-    """
-    The role and authority claims that give a person another value than the standing of the person, which the
-    latest claim in force gives. A person without a standing value keeps the single-value choice.
-    """
-
-    def standing_claim(statement: AnyStatement) -> ClaimId | None:
-        """The claim of the standing value that the statement differs from, if it differs."""
-        match statement:
-            case PersonRole(subject=subject, role=role):
-                person = standing.get(key_of(subject))
-                stated = None if person is None else person.role
-                return None if stated is None or stated.value == role else stated.claim
-            case Authority(subject=subject, authority=authority):
-                person = standing.get(key_of(subject))
-                level = None if person is None else person.authority
-                return None if level is None or level.value == authority else level.claim
-            case (
-                Declaration()
-                | KindOfSystem()
-                | ForeignKey()
-                | Owner()
-                | PrimaryKey()
-                | DatasetIndex()
-                | ClassificationAssignment()
-                | Name()
-                | Description()
-                | Derivation()
-                | Access()
-                | Meaning()
-                | ConceptRelation()
-                | ConceptGlossary()
-                | ConceptCategory()
-                | Abbreviation()
-                | Usage()
-                | Join()
-                | RuleScope()
-                | Formula()
-                | Gap()
-            ):
-                return None
-            case _:
-                assert_never(statement)
-
-    superseded: dict[ClaimId, Superseded] = {}
-    for item in candidates:
-        selected = standing_claim(item.stored.claim.statement)
-        if selected is not None:
-            superseded[item.stored.claim.id] = Superseded(selected)
-    return superseded
-
-
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     """Map the snapshot of a store to its Atlas export."""
     kinds = {DocumentRevision(document.document, document.revision): document.kind for document in snapshot.documents}
@@ -1667,16 +1630,12 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         if stored.state is not State.rejected
     ]
     placed = place(candidates, snapshot.default_glossaries)
-    superseded = superseded_by_standing((item for item, _ in placed.shaped), standing)
-    resolved = resolve_slots((item, shape) for item, shape in placed.shaped if item.stored.claim.id not in superseded)
+    resolved = resolve_slots(placed.shaped)
     in_conflict: dict[ClaimId, ConflictCause] = {
-        **superseded,
-        **{
-            claim: chosen
-            for outcomes in resolved.values()
-            for outcome, _ in outcomes
-            for claim, chosen in outcome.conflicted.items()
-        },
+        claim: cause
+        for outcomes in resolved.values()
+        for outcome, _ in outcomes
+        for claim, cause in outcome.conflicted.items()
     }
     placement = placed.placement
     terms = term_claims(placed.shaped, in_conflict.keys(), placement)

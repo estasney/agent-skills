@@ -1316,10 +1316,11 @@ def test_concept_groups_its_assets_by_match_with_type_and_restriction(
     call_tool: ToolCaller, build_churn_atlas: Path
 ) -> None:
     """
-    Arrange: a concept stored by a related, a broader, a narrower and an exact asset, recorded in that order.
+    Arrange: a concept stored by a related, a broader, a narrower and an exact asset, recorded in that order, and a
+    related asset whose claim is stale.
     Act: ask for the concept.
     Assert: the assets come exact, narrower, broader, related, each field with its data type and the narrower
-    match with its restriction.
+    match with its restriction; the stale claim is listed, as the export lists it.
     """
     text = call_tool("atlas_concept", {"key": "concept:churn"})
 
@@ -1327,6 +1328,7 @@ def test_concept_groups_its_assets_by_match_with_type_and_restriction(
         "  exact field:dw/sales/customers/churned_at type timestamp",
         "  narrower field:crm/public/customer/status type varchar(10) where status = 2",
         "  broader dataset:bi/marts/customer_regions",
+        "  related field:crm/public/customer/deleted_at type text",
         "  related field:erp/main/clients/client_no type text",
     ]
 
@@ -1384,11 +1386,14 @@ def test_concept_names_what_is_not_known(call_tool: ToolCaller, build_churn_atla
     assert "stored in:" not in unstored.splitlines()
 
 
-def test_concept_leaves_out_rejected_and_stale_claims(call_tool: ToolCaller, build_churn_atlas: Path) -> None:
+def test_concept_leaves_out_rejected_claims_and_shows_stale_ones(
+    call_tool: ToolCaller, build_churn_atlas: Path
+) -> None:
     """
     Arrange: a rejected meaning of the concept, and a meaning from a note that a later revision dropped.
     Act: ask for the concept.
-    Assert: neither asset is listed, the stale claim is stale, and the last line counts the one rejected claim.
+    Assert: the rejected asset is not listed, the stale meaning is listed with its state stale, as the export lists
+    it, and the last line counts the one rejected claim.
     """
     text = call_tool("atlas_concept", {"key": "concept:churn"})
     state = call_tool(
@@ -1397,7 +1402,8 @@ def test_concept_leaves_out_rejected_and_stale_claims(call_tool: ToolCaller, bui
     )
 
     assert lines_with(text, "postal_code") == []
-    assert lines_with(text, "field:crm/public/customer/deleted_at") == []
+    (stale,) = lines_with(text, "field:crm/public/customer/deleted_at")
+    assert f"{build_stale_churn_meaning().id} stale" in stale
     assert state.splitlines() == ["state", "stale"]
     assert text.splitlines()[-1] == "(1 rejected claims left out)"
 
@@ -1414,7 +1420,8 @@ def test_concept_refuses_a_key_of_another_kind(call_tool: ToolCaller, build_chur
 
 def test_concept_assets_are_cut_and_say_how_to_narrow(data_dir: Path, build_churn_atlas: Path) -> None:
     """
-    Arrange: a concept stored by four assets, and a server whose concept results list one asset.
+    Arrange: a concept stored by five assets, one of them by a stale claim, and a server whose concept results
+    list one asset.
     Act: ask for the concept.
     Assert: the exact asset, a line that says how to select the rest from the meaning table, and rules only for the
     dataset of the listed asset.
@@ -1423,6 +1430,6 @@ def test_concept_assets_are_cut_and_say_how_to_narrow(data_dir: Path, build_chur
 
     assert list_facts_under(text, "stored in:") == ["  exact field:dw/sales/customers/churned_at type timestamp"]
     cut = text.splitlines()[text.splitlines().index("rules:") - 1]
-    assert cut.startswith("(3 more lines cut. Select from the meaning table with atlas_query where concept = :concept")
+    assert cut.startswith("(4 more lines cut. Select from the meaning table with atlas_query where concept = :concept")
     assert '{"concept": "concept:churn"}' in cut
     assert lines_with(text, "requires rule:exclude-deleted-records") == []

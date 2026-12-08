@@ -3,14 +3,15 @@ The single-value choice: the rule of precedence that selects one value for a sin
 in force. It orders claims by stated steps. It is not a score and states no level.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Self, assert_never
 
 from agent_skills_mcp.atlas.base import ClaimId
-from agent_skills_mcp.atlas.claims import Person, State, Upheld, stated_by_a_person
-from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.claims import Agent, Person, Rejected, Script, State, Upheld, stated_by_a_person
+from agent_skills_mcp.atlas.refs import SystemRef, key_of
 from agent_skills_mcp.atlas.sources import SourceOrder, SourcePlace
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -84,24 +85,42 @@ class Precedence:
     @classmethod
     def of(cls, support: Support, order: SourceOrder) -> Self:
         """
-        A person upholds a claim when the latest verdict of a person upholds it. Evidence that is not a transcript
-        passage, and a passage without a speaker, count as authority unknown. A passage with several speakers
-        takes the lowest authority among them.
+        A person upholds a claim when the latest verdict of a person upholds it. A stale claim does not pass the
+        person step: a verdict on a text that has changed no longer holds. Evidence that is not a transcript
+        passage, and each line of a passage that no person speaks, count as authority unknown. A passage takes the
+        lowest authority among its lines.
         """
         if support.state is State.rejected:
             raise ValueError(f"the rejected claim {support.claim.id} does not compete for a value")
-        by_persons = [verdict for verdict in support.verdicts if isinstance(verdict.producer, Person)]
+        upheld_by_a_person = False
+        for verdict in support.verdicts:
+            match verdict.producer:
+                case Person():
+                    match verdict:
+                        case Upheld():
+                            upheld_by_a_person = True
+                        case Rejected():
+                            upheld_by_a_person = False
+                        case _:
+                            assert_never(verdict)
+                case Script() | Agent():
+                    pass
+                case _:
+                    assert_never(verdict.producer)
         match support.evidence:
-            case CitedPassage(kind=kind, speakers=speakers):
+            case CitedPassage(kind=kind, speakers=speakers, lines_without_speaker=lines_without_speaker):
                 place = SourcePlace.of(kind, order)
-                levels = [speaker.authority for speaker in speakers] or [AuthorityLevel.unknown]
+                levels = [
+                    *(speaker.authority for speaker in speakers),
+                    *([AuthorityLevel.unknown] if lines_without_speaker else []),
+                ]
             case CitedReport():
                 place = SourcePlace.of(None, order)
                 levels = [AuthorityLevel.unknown]
             case _:
                 assert_never(support.evidence)
         return cls(
-            by_person=stated_by_a_person(support.claim) or bool(by_persons and isinstance(by_persons[-1], Upheld)),
+            by_person=support.state is not State.stale and (stated_by_a_person(support.claim) or upheld_by_a_person),
             state=support.state,
             source=place,
             authority=max(levels, key=AuthorityLevel.precedence.index),
@@ -148,11 +167,20 @@ class SingleValuedField:
 
 
 def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
-    """The single-valued field that a statement gives a value, or None when the statement adds to the others."""
+    """
+    The single-valued field that a statement gives a value, or None when the statement adds to the others. A
+    declaration that gives its field no value does not compete for it.
+    """
     structure, meaning = SourceOrder.structure, SourceOrder.meaning
     match statement:
-        case SystemDeclaration(ref=ref) | NamespaceDeclaration(ref=ref) | FieldDeclaration(ref=ref):
+        case (
+            SystemDeclaration(ref=ref, part_of=SystemRef())
+            | NamespaceDeclaration(ref=ref, level=str())
+            | FieldDeclaration(ref=ref, data_type=str())
+        ):
             return SingleValuedField((statement.kind, key_of(ref)), structure)
+        case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
+            return None
         case (
             ConceptDeclaration(ref=ref)
             | RuleDeclaration(ref=ref)
@@ -198,3 +226,22 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             return None
         case _:
             assert_never(statement)
+
+
+def in_field_order(supports: Iterable[Support], field: SingleValuedField) -> list[Support]:
+    """
+    The claims of one single-valued field, the claim whose value is selected first. Every claim that is not
+    rejected competes. The single-value choice orders most fields. For the role and the authority of a person the
+    standing claim comes first, the latest claim in force, then the other claims in force from the latest, then the
+    stale claims from the latest.
+    """
+    match field.choice:
+        case FieldChoice.precedence:
+            return sorted(supports, key=lambda support: Precedence.of(support, field.order).steps)
+        case FieldChoice.latest:
+            latest_first = sorted(
+                supports, key=lambda support: (support.claim.recorded, support.claim.id), reverse=True
+            )
+            return sorted(latest_first, key=lambda support: support.state is State.stale)
+        case _:
+            assert_never(field.choice)

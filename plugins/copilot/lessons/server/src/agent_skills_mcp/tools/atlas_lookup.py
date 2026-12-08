@@ -35,7 +35,7 @@ from agent_skills_mcp.atlas.index import (
     things_inside,
     upstream_of,
 )
-from agent_skills_mcp.atlas.precedence import FieldChoice, Precedence, SingleValuedField, single_valued_field
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
@@ -206,23 +206,21 @@ def bounded(lines: Sequence[Line], limit: int, narrow: str) -> list[Line]:
 
 
 def in_choice_order(
-    stated: Iterable[Stated], field: SingleValuedField, supports: Mapping[ClaimId, Support]
+    stated: Sequence[Stated], field: SingleValuedField, supports: Mapping[ClaimId, Support]
 ) -> list[Stated]:
-    """The claims of one single-valued field, the claim that the rule of the field selects first."""
-    match field.choice:
-        case FieldChoice.precedence:
-            return sorted(stated, key=lambda item: Precedence.of(supports[item.found.claim.id], field.order).steps)
-        case FieldChoice.latest:
-            return sorted(stated, key=lambda item: (item.found.claim.recorded, item.found.claim.id), reverse=True)
-        case _:
-            assert_never(field.choice)
+    """The claims of one single-valued field in the order of the field, as the export orders them."""
+    claims = list(dict.fromkeys(item.found.claim.id for item in stated))
+    places = {
+        support.claim.id: place
+        for place, support in enumerate(in_field_order((supports[claim] for claim in claims), field))
+    }
+    return sorted(stated, key=lambda item: places[item.found.claim.id])
 
 
 def by_precedence(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> list[Line]:
     """
     The lines of the values of one single-valued field, and the claims of each, in the order of the rule that
-    selects one value: the selected value first. Each such line takes a place that one of them held. The single-value
-    choice orders most fields. The latest claim in force comes first for the role and the authority of a person.
+    selects one value: the selected value first. Each such line takes a place that one of them held.
     """
     places: defaultdict[SingleValuedField, list[int]] = defaultdict(list)
     for place, line in enumerate(lines):
@@ -234,11 +232,30 @@ def by_precedence(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) ->
         values = [
             replace(lines[place], stated=tuple(in_choice_order(lines[place].stated, field, supports))) for place in held
         ]
-        leading = in_choice_order((line.stated[0] for line in values), field, supports)
+        leading = in_choice_order([line.stated[0] for line in values], field, supports)
         values.sort(key=lambda line: leading.index(line.stated[0]))
         for place, line in zip(held, values, strict=True):
             ordered[place] = line
     return ordered
+
+
+def bounded_in_order(lines: Sequence[Line], supports: Mapping[ClaimId, Support], limit: int, narrow: str) -> list[Line]:
+    """
+    The lines in the order of the rule of each single-valued field, then cut at `limit`. The line of the selected
+    value of each single-valued field is never cut.
+    """
+    ordered = by_precedence(lines, supports)
+    seen: set[SingleValuedField] = set()
+    selected: set[int] = set()
+    for place, line in enumerate(ordered):
+        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        if field is not None and field not in seen:
+            seen.add(field)
+            selected.add(place)
+    kept = [line for place, line in enumerate(ordered) if place < limit or place in selected]
+    if len(kept) == len(ordered):
+        return kept
+    return [*kept, Line(text=f"({len(ordered) - len(kept)} more lines cut. {narrow})", stated=())]
 
 
 def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
@@ -837,7 +854,7 @@ def build_join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
 
 def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) -> list[Line]:
     about = claims_about(index, key)
-    claims = group_concept_claims(found for found in about if found.state.in_force)
+    claims = group_concept_claims(found for found in about if found.state is not State.rejected)
     rejected = sum(found.state is State.rejected for found in about)
     narrow = (
         "Select from the meaning table with atlas_query where concept = :concept, "
@@ -1031,11 +1048,13 @@ def atlas_about(
                 f"with parameters {json.dumps({'container': key})}.",
             ),
         ]
+        fact_lines = [*facts(("", item) for item in shown), *join_lines("", joins)]
         return answer(
             index,
             [
-                *bounded(
-                    [*facts(("", item) for item in shown), *join_lines("", joins)],
+                *bounded_in_order(
+                    fact_lines,
+                    read_supports(index, (stated.found for line in fact_lines for stated in line.stated)),
                     settings.atlas.listed_facts,
                     "Select from the claim and mention tables with atlas_query to filter by kind, "
                     "with the key and the kind in parameters.",

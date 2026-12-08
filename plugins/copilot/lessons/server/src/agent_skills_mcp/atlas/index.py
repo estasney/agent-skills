@@ -3,6 +3,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import assert_never
 
 from pydantic import TypeAdapter
 from sqlalchemy import (
@@ -27,10 +28,11 @@ from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Claim, Found, Reading, Rejected, State, Upheld, Verdict
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
     build_category_parents_select,
-    build_field_data_types_select,
+    build_field_declarations_select,
     build_home_glossaries_select,
     build_joins_between_select,
     build_meaning_gaps_select,
@@ -56,11 +58,33 @@ from agent_skills_mcp.atlas.queries.writes import (
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
 from agent_skills_mcp.atlas.sources import DocumentRevision, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
+    Abbreviation,
+    Access,
     AccessMode,
+    Authority,
+    ClassificationAssignment,
+    ConceptCategory,
+    ConceptGlossary,
+    ConceptRelation,
+    DatasetIndex,
     Declaration,
+    Derivation,
+    Description,
+    FieldDeclaration,
+    ForeignKey,
+    Formula,
+    Gap,
+    KindOfSystem,
+    Meaning,
+    Name,
+    Owner,
+    PersonRole,
+    PrimaryKey,
+    Relationship,
     RuleScope,
     RuleStatus,
     Transformation,
+    Usage,
     declared_by,
     mentioned_by,
 )
@@ -752,31 +776,88 @@ def datasets_in_namespace(connection: Connection, key: str) -> list[str]:
 
 
 def contents_of(connection: Connection, key: str) -> list[Contained]:
-    """Contained things with data types."""
+    """Contained things, each with its data types, the selected one first."""
     rows = connection.execute(
-        select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
+        select(orm.Thing.key, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Thing)
         .outerjoin(orm.Mention, orm.Mention.key == orm.Thing.key)
         .outerjoin(
             orm.Claim,
             (orm.Claim.id == orm.Mention.claim)
             & (orm.Claim.kind == orm.Thing.kind)
-            & orm.Claim.state.in_(State.in_force_values),
+            & (orm.Claim.state != State.rejected.value),
         )
         .where((orm.Thing.container == key) | orm.Thing.key.in_(datasets_in_namespace(connection, key)))
-        .order_by(orm.Thing.key, orm.Claim.recorded, orm.Claim.id)
+        .order_by(orm.Thing.key, orm.Claim.id)
     )
-    data_types: defaultdict[str, list[str]] = defaultdict(list)
-    for contained, data_type in rows:
-        data_types[contained].extend(() if data_type is None else (data_type,))
-    return [Contained(key=contained, data_types=tuple(dict.fromkeys(types))) for contained, types in data_types.items()]
+    declarations: dict[str, list[Found]] = {}
+    for contained, record, state in rows:
+        declarations.setdefault(contained, []).extend(
+            () if record is None else (Found(Claim.model_validate_json(record), State(state)),)
+        )
+    data_types = data_types_in_order(connection, declarations)
+    return [Contained(key=contained, data_types=data_types[contained]) for contained in declarations]
 
 
 def read_field_data_types(connection: Connection, keys: Iterable[str]) -> dict[str, tuple[str, ...]]:
-    data_types: defaultdict[str, list[str]] = defaultdict(list)
-    for field, data_type in connection.execute(build_field_data_types_select(sorted(set(keys)))):
-        data_types[field].extend(() if data_type is None else (data_type,))
-    return {field: tuple(dict.fromkeys(types)) for field, types in data_types.items()}
+    """By field key, the data types of its declarations that are not rejected, the selected one first."""
+    declarations: defaultdict[str, list[Found]] = defaultdict(list)
+    for field, record, state in connection.execute(build_field_declarations_select(sorted(set(keys)))):
+        declarations[field].append(Found(Claim.model_validate_json(record), State(state)))
+    return data_types_in_order(connection, declarations)
+
+
+def data_types_in_order(
+    connection: Connection, declarations: Mapping[str, Sequence[Found]]
+) -> dict[str, tuple[str, ...]]:
+    """
+    By thing key, the data types that its declarations give, in the order of the field, as the export selects one:
+    the selected data type first.
+    """
+    supports = read_supports(connection, (found for held in declarations.values() for found in held))
+    ordered: dict[str, tuple[str, ...]] = {}
+    for key, held in declarations.items():
+        typed: dict[ClaimId, str] = {}
+        field: SingleValuedField | None = None
+        for found in held:
+            match found.claim.statement:
+                case FieldDeclaration(data_type=str() as data_type) as statement:
+                    typed[found.claim.id] = data_type
+                    field = single_valued_field(statement)
+                case (
+                    Declaration()
+                    | Name()
+                    | Description()
+                    | Derivation()
+                    | Access()
+                    | Meaning()
+                    | ConceptRelation()
+                    | ConceptGlossary()
+                    | ConceptCategory()
+                    | Abbreviation()
+                    | Usage()
+                    | KindOfSystem()
+                    | Owner()
+                    | PersonRole()
+                    | Authority()
+                    | PrimaryKey()
+                    | ForeignKey()
+                    | DatasetIndex()
+                    | ClassificationAssignment()
+                    | Relationship()
+                    | RuleScope()
+                    | Formula()
+                    | Gap()
+                ):
+                    pass
+                case _:
+                    assert_never(found.claim.statement)
+        if field is None:
+            ordered[key] = ()
+            continue
+        in_order = in_field_order((supports[claim] for claim in typed), field)
+        ordered[key] = tuple(dict.fromkeys(typed[support.claim.id] for support in in_order))
+    return ordered
 
 
 def count_assets(connection: Connection, concepts: Iterable[str]) -> dict[str, int]:

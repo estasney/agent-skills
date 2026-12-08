@@ -299,7 +299,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 23. A registration writes the tracked row, the reading, the person claims, the turns and the coverage in one transaction. A label without a declared person stops none of these writes.
 24. The standing name of a person is the name of its latest declaration in force. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
 25. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
-26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. Its entry names the claim of the standing value as the selected claim. A person without a role or authority claim in force keeps the single-value choice of section 15.4.
+26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. Its entry names the claim of the standing value as the selected claim. A person without a role or authority claim in force takes the value of its latest stale claim. A lookup orders the role claims and the authority claims of a person the same way: the standing claim, then the other claims in force from the latest, then the stale claims from the latest.
 27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
 28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
 29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
@@ -574,7 +574,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
 5. The atlas skill tells an agent not to use a stale claim as a fact.
-6. A lookup gives its best answer and shows its sources. A single-valued field with more than one value in force shows the selected value first, then each other value in the order of the rule, each with its support. The single-value choice of section 15.4 orders most fields. The latest claim in force comes first for the role and the authority of a person, as for its standing (section 8.4). No conflict waits for the user.
+6. A lookup gives its best answer and shows its sources. A single-valued field with more than one value in force shows the selected value first, then each other value in the order of the rule, each with its support. The single-value choice of section 15.4 orders most fields. The role and the authority of a person come in the order of section 8.4, the standing claim first. A list of data types shows the selected data type first, by the same rule. A lookup orders its lines before it cuts them, and never cuts the line of the selected value of a single-valued field. No conflict waits for the user.
 
 ### 14.1 Lookup by concept
 1. `atlas_concept` takes a concept key. An unknown key gets the answer of the other lookup tools. A key of another kind is refused with a line that names `atlas_about`.
@@ -587,7 +587,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
     6. `rules:` the required rules in force (section 13) of each dataset of a listed asset or a formula input, with the expression. Rules that hold are left out and counted in one line.
     7. `joins:` each relationship in force between two of those datasets, and each foreign key in force between two of them as a join (section 4.4). Direct only. A `one_to_many` join is printed from its right side as `many_to_one`. The claim is not changed.
     8. `not known:` no asset, no formula, and each gap of meaning on one of those datasets or its fields.
-3. Only claims in force are shown. The last line counts the rejected claims about the concept.
+3. Each claim that is not rejected is shown, a stale claim with its state: the export lets it compete (section 15.4). The last line counts the rejected claims about the concept.
 4. Parts 6 and 7 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
 5. One reader transaction.
 
@@ -777,15 +777,15 @@ The atlas gives no score and no level to a claim. The answer to the question "wh
 An Atlas entity has no such status. An entity that a claim states carries `state` in its `customAttributes` (section 15.1, item 3).
 
 ### 15.4 One value for a single-valued field
-1. A single-valued field with more than one claim in force gets one value. The single-value choice selects, in this order:
-    1. A claim that a person stated or upheld. A person stated a claim when a person produced it, or when its evidence is a report with origin `user`. A person upheld a claim when the latest verdict of a person upholds it.
+1. A single-valued field with more than one claim that is not rejected gets one value. Every claim that is not rejected competes, in a lookup and in the export. A stale claim comes after each claim in force by the state step. The single-value choice selects, in this order:
+    1. A claim that a person stated or upheld. A person stated a claim when a person produced it, or when its evidence is a report with origin `user`. A person upheld a claim when the latest verdict of a person upholds it. A stale claim does not pass this step: the text that the person stated or upheld has changed.
     2. The state, in the order `upheld`, `unverified`, `contested`, `stale`.
     3. The source order of the field.
     4. The authority of the speaker, in the order `authoritative`, `informed`, `unknown`.
     5. The earliest recorded time.
     6. The smallest claim id.
 2. The choice is a rule of precedence. It is not a score and not a measure of how likely a claim is correct.
-3. Evidence that is not a transcript passage, and a transcript passage with no speaker, count as authority `unknown`. A passage that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
+3. Evidence that is not a transcript passage, and each line of a transcript passage that no person speaks, count as authority `unknown`. A passage takes the lowest authority among its lines: one that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
 4. Each other claim with another value is not exported, with the reason conflict. Its entry names the claim that gave the value and the step that decided between the two: the first step at which they differ. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
 5. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
 6. There are two source orders. Each is a rule of precedence, not a measure of how likely a source is correct:
@@ -793,6 +793,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     2. For meaning: `document`, `transcript`, `catalog`, `code`. A document records what people mean.
 7. A report comes before every kind in both orders. A kind that an order does not name comes after each kind that it names: a rendering, and a kind that the code does not know. Kinds that an order does not name are equal.
 8. The kind of a passage is the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind.
+9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type.
+10. One pure function orders the claims of a single-valued field, the claim of the selected value first: by the single-value choice, or for the role and the authority of a person by the order of section 8.4. A lookup and the export both use it with the same claims, so they give the same answer.
 9. The single-valued fields and their source order:
 
 | Field | Statement | Source order |
@@ -828,7 +830,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     1. `rejected`: the claim is rejected.
     2. `conflict`: another claim gave the single-valued field another value (section 15.4), a concept category places the term in a category of another glossary than the glossary of the term in the export, or a category declaration closes a parent cycle (section 15.1, item 9). The entry says what decided it, as a closed list of causes:
         1. `single-value choice`: the selected claim and the step of section 15.4 that decided.
-        2. `standing`: the selected claim, the latest role or authority claim in force of the person (section 8.4).
+        2. `standing`: the selected claim, the standing role or authority claim of the person (section 8.4).
         3. `parent cycle`: no claim is selected.
         4. `other glossary`: the glossary of the term. The anchor of a term may come from the default glossary without a claim, so the entry names the glossary and not a claim.
     3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
