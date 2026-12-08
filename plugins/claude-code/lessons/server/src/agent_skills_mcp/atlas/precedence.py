@@ -227,7 +227,9 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             return SingleValuedField((statement.kind, key_of(rule), key_of(scope), having), meaning)
         case OpenFieldValue(element=element, field_name=field):
             return SingleValuedField((statement.kind, key_of(element), field), meaning)
-        case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap() | OpenRelation():
+        case OpenRelation(subject=subject, relation=relation, other=other):
+            return SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning)
+        case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap():
             return None
         case _:
             assert_never(statement)

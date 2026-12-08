@@ -61,7 +61,9 @@ from agent_skills_mcp.atlas.precedence import (
     single_valued_field,
 )
 from agent_skills_mcp.atlas.refs import (
+    AnyRef,
     CategoryRef,
+    ClassificationRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
@@ -180,6 +182,8 @@ class NotExported:
     claim: ClaimId
     kind: str
     reason: Literal[NotExportedReason.rejected, NotExportedReason.container_not_in_force]
+    missing: tuple[str, ...] = ()
+    """For a container not in force, the key of each thing that the statement needs and the export lacks."""
 
 
 @dataclass(frozen=True)
@@ -468,6 +472,8 @@ def creation_tier(type_name: TypeName) -> int:
             | CustomEntity.primary_key
             | CustomEntity.foreign_key
             | CustomEntity.dataset_index
+            | CustomEntity.open_field_value
+            | CustomEntity.open_relation
             | RdbmsEntity.table_index
             | RdbmsEntity.foreign_key
         ):
@@ -733,20 +739,36 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
     return Shape(links=(link,), supports=(subject, other))
 
 
-def open_relation_type(subject: Node, other: Node) -> CustomRelation:
+def element_links(
+    statement: Node, element: AnyRef, placement: Placement, plain: CustomRelation, glossary: CustomRelation
+) -> tuple[Link, ...]:
     """
-    The open relation type whose ends take the two entities. Atlas has two roots of entity types: the glossary
-    types descend from `__internal`, every other type from `Referenceable`. So an end that is a glossary, a category
-    or a term takes the type whose end is `__internal`.
+    The link from the entity of an open statement to one element, or none when the element is a classification,
+    which has no entity. Atlas has two roots of entity types: the glossary types descend from `__internal`, every
+    other type from `Referenceable`. So an element that is a glossary, a category or a term takes the glossary link.
     """
-    glossary_types = {StandardEntity.glossary, StandardEntity.category, StandardEntity.term}
-    if subject.type_name in glossary_types:
-        if other.type_name in glossary_types:
-            return CustomRelation.open_relation_in_glossary
-        return CustomRelation.open_relation_from_glossary
-    if other.type_name in glossary_types:
-        return CustomRelation.open_relation_to_glossary
-    return CustomRelation.open_relation
+    match element:
+        case ClassificationRef():
+            return ()
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | PersonRef()
+            | OpenRef()
+        ):
+            held = placement.node(element)
+            glossary_types = {StandardEntity.glossary, StandardEntity.category, StandardEntity.term}
+            return (Link(glossary if held.type_name in glossary_types else plain, statement, held),)
+        case _:
+            assert_never(element)
 
 
 def positioned_links(
@@ -897,11 +919,11 @@ def index_shape(statement: DatasetIndex, placement: Placement) -> Shape:
     )
 
 
-def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
-    """What the statement adds to the export, or None when a thing it needs is not in the export."""
+def needed_by(statement: AnyStatement) -> tuple[Ref, ...]:
+    """The things that the export must hold for the statement to be exported."""
     match statement:
         case Declaration():
-            needed: tuple[Ref, ...] = (statement.ref,)
+            return (statement.ref,)
         case (
             Name()
             | Description()
@@ -928,10 +950,14 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             | OpenFieldValue()
             | OpenRelation()
         ):
-            needed = mentioned_by(statement)
+            return mentioned_by(statement)
         case _:
             assert_never(statement)
-    if any(key_of(ref) not in placement.present for ref in needed):
+
+
+def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
+    """What the statement adds to the export, or None when a thing it needs is not in the export."""
+    if any(key_of(ref) not in placement.present for ref in needed_by(statement)):
         return None
     match statement:
         case ClassificationDeclaration(ref=ref, name=name, description=description):
@@ -1054,12 +1080,42 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 supports=(gap,),
             )
         case OpenFieldValue(element=element, field_name=field, value=value):
-            node = placement.node(element)
-            return Shape(slot=Slot(node, ((f"open_{field}", Custom(value)),)), supports=(node,))
-        case OpenRelation(subject=subject, relation=relation, other=other):
-            start, end = placement.node(subject), placement.node(other)
+            held = Node(CustomEntity.open_field_value, f"open_field:{key_of(element)}#{field}")
             return Shape(
-                links=(Link(open_relation_type(start, end), start, end, kind=relation),), supports=(start, end)
+                nodes=(NodeSpec(held, attributes=(("element_key", key_of(element)), ("field_name", field))),),
+                links=element_links(
+                    held,
+                    element,
+                    placement,
+                    CustomRelation.open_field_value_element,
+                    CustomRelation.open_field_value_glossary_element,
+                ),
+                slot=Slot(held, (("value", value),)),
+                supports=(held,),
+            )
+        case OpenRelation(subject=subject, relation=relation, other=other, description=description):
+            related = Node(CustomEntity.open_relation, f"open_relation:{key_of(subject)}#{relation}@{key_of(other)}")
+            attributes = (("kind", relation), ("subject_key", key_of(subject)), ("other_key", key_of(other)))
+            return Shape(
+                nodes=(NodeSpec(related, attributes=attributes),),
+                links=(
+                    *element_links(
+                        related,
+                        subject,
+                        placement,
+                        CustomRelation.open_relation_subject,
+                        CustomRelation.open_relation_glossary_subject,
+                    ),
+                    *element_links(
+                        related,
+                        other,
+                        placement,
+                        CustomRelation.open_relation_other,
+                        CustomRelation.open_relation_glossary_other,
+                    ),
+                ),
+                slot=Slot(related, (("description", description),)),
+                supports=(related,),
             )
         case _:
             assert_never(statement)
@@ -1266,6 +1322,8 @@ def support_relation(type_name: TypeName) -> CustomRelation:
             | StandardEntity.internal
             | StandardEntity.process
             | CustomEntity.open_element
+            | CustomEntity.open_field_value
+            | CustomEntity.open_relation
             | CustomEntity.system
             | CustomEntity.namespace
             | CustomEntity.dataset
@@ -1370,23 +1428,6 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
                 "description": evidence_text(best.stored.claim),
                 **({} if link.kind is None else {"kind": link.kind}),
             }
-        case (
-            CustomRelation.open_relation
-            | CustomRelation.open_relation_to_glossary
-            | CustomRelation.open_relation_from_glossary
-            | CustomRelation.open_relation_in_glossary
-        ):
-            if link.kind is None:
-                raise ValueError(f"the open relation {link.type_name} carries the kind name of its claims")
-            attributes["kind"] = link.kind
-            described = [
-                (Precedence.of(candidate.support, SourceOrder.meaning).steps, statement.description)
-                for candidate in supporting
-                if isinstance(statement := candidate.stored.claim.statement, OpenRelation)
-                and statement.description is not None
-            ]
-            if described:
-                attributes["description"] = min(described)[1]
         case StandardRelation.term_categorization:
             best = min(supporting, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
             attributes |= {
@@ -1418,6 +1459,12 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
             | CustomRelation.derivation_process
             | CustomRelation.process_field_inputs
             | CustomRelation.process_field_outputs
+            | CustomRelation.open_field_value_element
+            | CustomRelation.open_field_value_glossary_element
+            | CustomRelation.open_relation_subject
+            | CustomRelation.open_relation_glossary_subject
+            | CustomRelation.open_relation_other
+            | CustomRelation.open_relation_glossary_other
             | CustomRelation.formula_term
             | CustomRelation.formula_inputs
             | CustomRelation.rule_scopes
@@ -1813,7 +1860,18 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.rejected) for stored in rejected),
         *(
             NotExported(
-                item.stored.claim.id, item.stored.claim.statement.kind, NotExportedReason.container_not_in_force
+                item.stored.claim.id,
+                item.stored.claim.statement.kind,
+                NotExportedReason.container_not_in_force,
+                tuple(
+                    sorted(
+                        {
+                            key
+                            for ref in needed_by(item.stored.claim.statement)
+                            if (key := key_of(ref)) not in placement.present
+                        }
+                    )
+                ),
             )
             for item in placed.unplaced
         ),

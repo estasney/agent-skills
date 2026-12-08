@@ -1,8 +1,14 @@
+import json
 from pathlib import Path
 
-from tests.atlas_db import build_test_project, fill
+import pytest
+
+from agent_skills_mcp.atlas.claims import Person, Reason, Rejected
+from tests.atlas_db import build_test_project, fill, locate_project
+from tests.atlas_payloads import Payload, system
 from tests.conftest import ToolCaller
-from tests.test_atlas_export import from_user, read_in, shop
+from tests.test_atlas_export import from_user, moment, read_in, shop
+from tests.test_atlas_open_lists import ExportedEntity, exported_entities
 
 PRODUCT = "data_product:customer_360"
 
@@ -52,3 +58,199 @@ def test_an_open_element_stays_declared_while_another_declaration_is_in_force(
     assert PRODUCT in things.splitlines()
     assert declared == "Recorded 1 claims."
     assert "owner_team: growth" in about
+
+
+def entities_of_type(entities: dict[str, ExportedEntity], type_name: str) -> list[ExportedEntity]:
+    return [entity for entity in entities.values() if entity.model_dump(by_alias=True).get("typeName") == type_name]
+
+
+def text_of(entity: ExportedEntity) -> str:
+    return entity.model_dump_json(by_alias=True)
+
+
+CUSTOMER = "dataset:crm/public/customer"
+COPY = "dataset:crm/public/customer_copy"
+
+
+def test_an_open_field_value_of_any_name_and_length_is_an_entity_that_passes_validation(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop with open field values of a dataset: a field name in Cyrillic, a field name longer than an
+    Atlas custom attribute key, and a value longer than an Atlas custom attribute value.
+    Act: export it.
+    Assert: the archive passes validation; each value is an open field value entity with the key of its element, its
+    field name and its value as written, linked to the dataset entity; the dataset has no custom attribute for them.
+    """
+    long_name = "a field name that is longer than the limit of fifty characters"
+    long_value = "v" * 600
+    values = [
+        from_user({"kind": "open_field", "element": CUSTOMER, "field_name": "Владелец", "value": "отдел продаж"}),
+        from_user({"kind": "open_field", "element": CUSTOMER, "field_name": long_name, "value": "x"}),
+        from_user({"kind": "open_field", "element": CUSTOMER, "field_name": "notes", "value": long_value}),
+    ]
+    fill(data_dir, [*shop(), *values])
+
+    entities = exported_entities(call_tool, tmp_path / "atlas.zip")
+
+    held = sorted(
+        (entity.attributes["element_key"], entity.attributes["field_name"], entity.attributes["value"])
+        for entity in entities_of_type(entities, "dataatlas_open_field_value")
+    )
+    assert held == sorted(
+        [
+            (CUSTOMER, "владелец", "отдел продаж"),
+            (CUSTOMER, long_name.replace(" ", "_"), "x"),
+            (CUSTOMER, "notes", long_value),
+        ]
+    )
+    assert all(
+        "dataatlas_open_field_value_element" in text_of(entity)
+        for entity in entities_of_type(entities, "dataatlas_open_field_value")
+    )
+    assert not [key for key in entities[CUSTOMER].custom_attributes if key.startswith("open_")]
+
+
+def test_two_open_relations_of_one_pair_and_a_relation_to_itself_are_each_an_entity(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop with two open relations of different kinds from one dataset to another, and an open relation
+    from a dataset to itself.
+    Act: export it.
+    Assert: the archive passes validation and holds three open relation entities, each with its kind and the keys
+    of its ends, linked to each end.
+    """
+    relations = [
+        from_user({"kind": "open_relation", "subject": COPY, "relation": "copies", "other": CUSTOMER}),
+        from_user({"kind": "open_relation", "subject": COPY, "relation": "replaces", "other": CUSTOMER}),
+        from_user({"kind": "open_relation", "subject": CUSTOMER, "relation": "deduplicates", "other": CUSTOMER}),
+    ]
+    fill(data_dir, [*shop(), *relations])
+
+    entities = exported_entities(call_tool, tmp_path / "atlas.zip")
+
+    exported = entities_of_type(entities, "dataatlas_open_relation")
+    held = sorted(
+        (entity.attributes["subject_key"], entity.attributes["kind"], entity.attributes["other_key"])
+        for entity in exported
+    )
+    assert held == sorted(
+        [(COPY, "copies", CUSTOMER), (COPY, "replaces", CUSTOMER), (CUSTOMER, "deduplicates", CUSTOMER)]
+    )
+    assert all(
+        "dataatlas_open_relation_subject" in text_of(entity) and "dataatlas_open_relation_other" in text_of(entity)
+        for entity in exported
+    )
+
+
+def test_an_open_relation_with_an_end_not_in_force_names_the_missing_end(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop, an open element whose only declaration a person rejected, and an open relation to it.
+    Act: export it.
+    Assert: the list beside the archive names the missing end of the open relation.
+    """
+    element = from_user({"kind": "open_element", "ref": PRODUCT})
+    relation = from_user({"kind": "open_relation", "subject": CUSTOMER, "relation": "feeds", "other": PRODUCT})
+    rejection = Rejected(
+        outcome="rejected",
+        claim=element.id,
+        producer=Person(kind="person", name="ann"),
+        recorded=moment(1),
+        reason=Reason.not_stated,
+    )
+    fill(data_dir, [*shop(), element, relation], [rejection])
+
+    call_tool("atlas_export", {"path": str(tmp_path / "atlas.zip")})
+
+    listed = [json.loads(line) for line in (tmp_path / "atlas.zip.not-exported.jsonl").read_text().splitlines()]
+    assert {
+        "claim": relation.id,
+        "kind": "open_relation",
+        "missing": [PRODUCT],
+        "reason": "container not in force",
+    } in listed
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(
+            {"kind": "open_relation", "subject": CUSTOMER, "relation": "deduplicates", "other": CUSTOMER},
+            id="a relation to itself",
+        ),
+        pytest.param(
+            {"kind": "open_field", "element": "classification:pii", "field_name": "steward", "value": "legal"},
+            id="a field value of a classification",
+        ),
+        pytest.param(
+            {"kind": "open_relation", "subject": CUSTOMER, "relation": "labelled", "other": "classification:pii"},
+            id="a relation to a classification",
+        ),
+    ],
+)
+def test_an_open_statement_of_one_thing_or_of_a_classification_is_stored(
+    tmp_path: Path, call_tool: ToolCaller, payload: Payload
+) -> None:
+    """
+    Arrange: a project with the system shop, its customer dataset and the classification pii.
+    Act: declare an open relation from a dataset to itself, or an open statement about the classification.
+    Assert: the tool records it.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    statements: list[Payload] = [
+        {"kind": "system", "ref": system("shop")},
+        {"kind": "dataset", "ref": "dataset:shop/crm/customer"},
+        {"kind": "classification", "ref": "classification:pii", "name": "PII", "description": "Personal data."},
+    ]
+    shop_payload = {
+        key: value.replace(CUSTOMER, "dataset:shop/crm/customer") if isinstance(value, str) else value
+        for key, value in payload.items()
+    }
+
+    declared = call_tool(
+        "atlas_declare",
+        {
+            **base,
+            "statements": [*statements, shop_payload],
+            "origin": "user",
+            "content": "The customer table holds personal data.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+
+    assert declared == "Recorded 4 claims."
+
+
+def test_an_open_form_of_a_classification_is_an_entity_without_a_link_to_it(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop with a classification, an open field value of it and an open relation from a dataset to it.
+    Act: export it.
+    Assert: the archive passes validation; each open form is an entity that carries the classification key, linked
+    to the dataset and not to the classification.
+    """
+    classification = from_user(
+        {"kind": "classification", "ref": "classification:pii", "name": "PII", "description": "Personal data."}
+    )
+    value = from_user(
+        {"kind": "open_field", "element": "classification:pii", "field_name": "steward", "value": "legal"}
+    )
+    relation = from_user(
+        {"kind": "open_relation", "subject": CUSTOMER, "relation": "labelled", "other": "classification:pii"}
+    )
+    fill(data_dir, [*shop(), classification, value, relation])
+
+    entities = exported_entities(call_tool, tmp_path / "atlas.zip")
+
+    (field_value,) = entities_of_type(entities, "dataatlas_open_field_value")
+    (open_relation,) = entities_of_type(entities, "dataatlas_open_relation")
+    assert field_value.attributes["element_key"] == "classification:pii"
+    assert "dataatlas_open_field_value_element" not in text_of(field_value)
+    assert open_relation.attributes["other_key"] == "classification:pii"
+    assert "dataatlas_open_relation_subject" in text_of(open_relation)
+    assert "dataatlas_open_relation_other" not in text_of(open_relation)

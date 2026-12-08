@@ -611,28 +611,22 @@ class Gap(AtlasRecord):
 
 
 class OpenFieldValue(AtlasRecord):
-    """A value of a field that no known statement holds. One value per field of an element."""
+    """A value of a field that no known statement holds. One value per field of an element of any kind."""
 
     kind: Literal["open_field"]
-    element: NamedRef
+    element: Ref
     field_name: OpenName = Field(description="The field name, in short lowercase words.")
     value: Text = Field(description="Copied from the source.")
 
 
 class OpenRelation(AtlasRecord):
-    """Subject relates to other by a kind that no known statement fits."""
+    """Subject relates to other by a kind that no known statement fits. The two can be one element."""
 
     kind: Literal["open_relation"]
-    subject: NamedRef
+    subject: Ref
     relation: OpenName = Field(description="The kind name of the relation, in short lowercase words.")
-    other: NamedRef
+    other: Ref
     description: OptionalCopy = Field(default=None, description="What the source says of the relation.")
-
-    @model_validator(mode="after")
-    def check_distinct(self) -> Self:
-        if self.subject == self.other:
-            raise ValueError("subject and other must differ")
-        return self
 
 
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:

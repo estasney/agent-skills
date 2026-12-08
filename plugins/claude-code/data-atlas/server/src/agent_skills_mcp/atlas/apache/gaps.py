@@ -91,6 +91,8 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             | CustomEntity.foreign_key
             | CustomEntity.dataset_index
             | CustomEntity.open_element
+            | CustomEntity.open_field_value
+            | CustomEntity.open_relation
             | RdbmsEntity.database
             | RdbmsEntity.table_index
             | RdbmsEntity.foreign_key

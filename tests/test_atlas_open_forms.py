@@ -289,9 +289,8 @@ def test_the_export_holds_each_open_form_and_passes_validation(tmp_path: Path, c
     Arrange: an atlas that took open forms through atlas_declare and atlas_submit_findings.
     Act: export it, which validates the archive.
     Assert: the archive passes validation; an open element is the open element entity with its kind name and its
-    names, an open
-    field value is a custom attribute of its element, and an open relation is the open relation type with its kind
-    name and description.
+    names, an open field value is an open field value entity linked to its element, and an open relation is an open
+    relation entity with its kind name and description, linked to both ends.
     """
     open_forms_atlas(tmp_path, call_tool)
 
@@ -301,14 +300,14 @@ def test_the_export_holds_each_open_form_and_passes_validation(tmp_path: Path, c
     product_text = product.model_dump_json(by_alias=True)
     assert '"typeName":"dataatlas_open_element"' in product_text
     assert (product.attributes["kind"], product.custom_attributes["names"]) == ("data_product", '["Customer 360"]')
-    assert entities[CUSTOMER].custom_attributes["open_refresh_schedule"] == "daily"
-    assert product.custom_attributes["open_owner_team"] == "growth"
-    assert entities[ACTIVE].custom_attributes["open_row_filter"] == "deleted_at is null"
-    assert '"dataatlas_open_relation"' in product_text
-    assert '"kind":"feeds"' in product_text
-    report_text = entities[REPORT].model_dump_json(by_alias=True)
-    assert '"kind":"published_in"' in report_text
-    assert '"description":"The product is a page of the report."' in report_text
+    assert entities[f"open_field:{CUSTOMER}#refresh_schedule"].attributes["value"] == "daily"
+    assert entities[f"open_field:{PRODUCT}#owner_team"].attributes["value"] == "growth"
+    assert entities[f"open_field:{ACTIVE}#row_filter"].attributes["value"] == "deleted_at is null"
+    feeds = entities[f"open_relation:{CUSTOMER}#feeds@{PRODUCT}"]
+    published = entities[f"open_relation:{PRODUCT}#published_in@{REPORT}"]
+    assert feeds.attributes["kind"] == "feeds"
+    assert '"dataatlas_open_relation_other"' in feeds.model_dump_json(by_alias=True)
+    assert published.attributes["description"] == "The product is a page of the report."
 
 
 def test_two_kind_names_share_one_entity_type(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -358,7 +357,7 @@ def test_a_conflict_of_one_open_field_takes_the_single_value_choice_in_lookup_an
     hourly = about.index("refresh_schedule: hourly")
     listed = (tmp_path / "atlas.zip.not-exported.jsonl").read_text()
     assert daily < hourly
-    assert entities[subject].custom_attributes["open_refresh_schedule"] == "daily"
+    assert entities[f"open_field:{subject}#refresh_schedule"].attributes["value"] == "daily"
     assert f'"claim": "{in_code.id}"' in listed
     assert f'"selected": "{by_user.id}"' in listed
     assert '"step": "person"' in listed
@@ -510,51 +509,3 @@ def test_a_kind_name_with_a_separator_is_escaped_in_its_key() -> None:
     key = key_of(element)
 
     assert (key, TypeAdapter[AnyRef](Ref).validate_python(key)) == ("data%2Fpro%3Aduct:a:b", element)
-
-
-@pytest.mark.parametrize(
-    ("payload", "problem"),
-    [
-        pytest.param(
-            {"kind": "open_field", "element": "classification:pii", "field_name": "x", "value": "y"},
-            "classification",
-            id="a field value of a classification",
-        ),
-        pytest.param(
-            {"kind": "open_relation", "subject": PRODUCT, "relation": "feeds", "other": PRODUCT},
-            "subject and other must differ",
-            id="a relation of a thing to itself",
-        ),
-    ],
-)
-def test_an_open_statement_about_a_classification_or_of_one_thing_is_refused(payload: Payload, problem: str) -> None:
-    """
-    Arrange: an open field value of a classification, or an open relation of a thing to itself.
-    Act: parse the statement.
-    Assert: it is refused with its problem.
-    """
-    with pytest.raises(ValueError, match=problem):
-        TypeAdapter[AnyStatement](Statement).validate_python(payload)
-
-
-def test_a_field_name_beyond_the_custom_attribute_limits_is_a_validation_failure(
-    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
-) -> None:
-    """
-    Arrange: an atlas with the shop and an open field value whose field name is longer than an Atlas custom
-    attribute key may be.
-    Act: export it and read the gap report.
-    Assert: the export writes the archive and does not pass validation, and the gap report names the key.
-    """
-    name = "a_field_name_that_is_longer_than_the_limit_of_atlas_keys"
-    value = from_user(
-        {"kind": "open_field", "element": "dataset:crm/public/customer", "field_name": name, "value": "v"}
-    )
-    fill(data_dir, [*shop(), value])
-
-    exported = call_tool("atlas_export", {"path": str(tmp_path / "atlas.zip")})
-    report = call_tool("atlas_export_gaps", {})
-
-    assert (tmp_path / "atlas.zip").exists()
-    assert exported.splitlines()[-1] != "validation: passed"
-    assert f"open_{name}" in report
