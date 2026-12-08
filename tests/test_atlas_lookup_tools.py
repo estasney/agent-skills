@@ -29,6 +29,7 @@ from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from tests.atlas_db import Atlases, add_cited_revisions, build_test_project, fill
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, process, rule, system
+from tests.atlas_units import read_by_extractor
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -1228,6 +1229,7 @@ def build_churn_atlas(data_dir: Path) -> Path:
         reason=Reason.wrong_thing,
     )
     later = Reading(
+        readers=read_by_extractor(),
         document="crm:notes.md",
         revision="00000000000000ff",
         producer=Script(kind="script", name="add-sources"),

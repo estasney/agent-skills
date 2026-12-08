@@ -4,6 +4,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from pydantic import ConfigDict, PositiveInt
+
+from agent_skills_mcp.models.base import Model
+
 
 @dataclass(frozen=True)
 class Window:
@@ -52,12 +56,40 @@ class Reader(StrEnum):
     script = "script"
 
 
+class ReaderName(StrEnum):
+    """
+    catalog_import: the script that turns a catalog rows file into claims.
+    extractor: the prompt of the agent that extracts the claims of a unit.
+    transcript_parser: the script that replaces the speaker labels of a transcript with roles.
+    """
+
+    catalog_import = "catalog-import"
+    extractor = "atlas-extractor"
+    transcript_parser = "transcript-parser"
+
+
+class ReaderVersion(Model):
+    """One reader at one version."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    reader: ReaderName
+    version: PositiveInt
+
+
 @dataclass(frozen=True)
 class DocumentText:
+    """
+    The text of one revision of a document, the key of the thing it is about, its source kind, who extracts its
+    claims, and the version of each reader of it.
+    """
+
     document: str
     text: str
     about: str
-    reader: Reader = Reader.agent
+    kind: str
+    reader: Reader
+    readers: tuple[ReaderVersion, ...]
 
     @property
     def revision(self) -> str:

@@ -1,6 +1,6 @@
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, Field, PositiveInt, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, Text
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key
-from agent_skills_mcp.atlas.units import SourceUnit, document_revision
+from agent_skills_mcp.atlas.units import ReaderVersion, SourceUnit, document_revision
 
 type Evidence = Annotated[Passage | Report, Field(discriminator="kind")]
 type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
@@ -165,6 +165,9 @@ class Reading(AtlasRecord):
             "revision still holds. They keep their state."
         ),
     )
+    readers: tuple[ReaderVersion, ...] = Field(
+        min_length=1, description="The version of each reader of the revision when it was seen."
+    )
 
 
 @dataclass(frozen=True)
@@ -220,14 +223,13 @@ def holding_unit(claim: Claim, units: Iterable[SourceUnit]) -> SourceUnit | None
     return next((unit for unit in units if claims_quoted_in(unit.text, [claim])), None)
 
 
-def changed_documents(current: Mapping[str, str], seen: Mapping[str, str]) -> dict[str, str]:
-    """Changed documents. Gone is empty."""
-    texts = {**current, **{document: "" for document in seen if document not in current}}
-    return {document: text for document, text in texts.items() if seen.get(document) != document_revision(text)}
-
-
 def reading_of(
-    document: str, text: str, document_claims: Iterable[Found], producer: Script, recorded: AwareDatetime
+    document: str,
+    text: str,
+    readers: tuple[ReaderVersion, ...],
+    document_claims: Iterable[Found],
+    producer: Script,
+    recorded: AwareDatetime,
 ) -> Reading:
     """Keep older claims whose quote still in text."""
     revision = document_revision(text)
@@ -244,7 +246,9 @@ def reading_of(
         if found.claim.id in quoted and statement not in held:
             kept.append(found.claim.id)
             held.add(statement)
-    return Reading(document=document, revision=revision, producer=producer, recorded=recorded, kept=tuple(kept))
+    return Reading(
+        document=document, revision=revision, producer=producer, recorded=recorded, kept=tuple(kept), readers=readers
+    )
 
 
 def gone_count(readings: Iterable[Reading]) -> int:

@@ -2,7 +2,15 @@ from collections.abc import Iterable
 
 from agent_skills_mcp.atlas.ledger import Unplanned
 from agent_skills_mcp.atlas.plan import Batch, Slice
-from agent_skills_mcp.atlas.units import SourceUnit, document_revision, numbered_lines
+from agent_skills_mcp.atlas.units import (
+    DocumentText,
+    Reader,
+    ReaderName,
+    ReaderVersion,
+    SourceUnit,
+    document_revision,
+    numbered_lines,
+)
 
 
 def window_end(lines: list[str], start: int, max_lines: int) -> int:
@@ -45,3 +53,13 @@ def batches_of(unplanned: Iterable[Unplanned], max_lines: int) -> list[Batch]:
         )
         for found in unplanned
     ]
+
+
+def read_by_extractor() -> tuple[ReaderVersion, ...]:
+    """The readers of a document that the first version of the extractor reads."""
+    return (ReaderVersion(reader=ReaderName.extractor, version=1),)
+
+
+def code_text(document: str, text: str, about: str) -> DocumentText:
+    """The text of a code file that the first version of the extractor reads."""
+    return DocumentText(document, text, about, "code", Reader.agent, read_by_extractor())

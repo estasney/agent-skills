@@ -583,6 +583,15 @@ def supersede_other_revisions(document: str, revision: str) -> Update:
     )
 
 
+def supersede_revision(document: str, revision: str) -> Update:
+    """End every task of the revision of the document, done and failed tasks included."""
+    return (
+        update(orm.Task)
+        .where(orm.Task.document == document, orm.Task.revision == revision, orm.Task.state != TaskState.superseded)
+        .values(state=TaskState.superseded, to_judge=None)
+    )
+
+
 def on_latest_revision() -> ColumnElement[bool]:
     """The task's revision is its document's latest."""
     latest = latest_revisions()
@@ -927,6 +936,10 @@ class LedgerTransaction:
     def supersede(self, document: str, revision: str) -> int:
         """End tasks of other revisions."""
         return self.connection.execute(supersede_other_revisions(document, revision)).rowcount
+
+    def read_again(self, document: str, revision: str) -> int:
+        """End the tasks of the revision, so that a plan names its units again for a newer reader."""
+        return self.connection.execute(supersede_revision(document, revision)).rowcount
 
     def earlier_matches(self, home: str, found: Mapping[str, Iterable[str]]) -> frozenset[str]:
         """Earlier matches. Record new."""

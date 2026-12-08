@@ -2,23 +2,25 @@
 
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import assert_never
 
 from pydantic import TypeAdapter
 from sqlalchemy import Connection, Select, func, select, union_all
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.apache.archive import archive_bytes
-from agent_skills_mcp.atlas.apache.gaps import GapReport, gap_report
+from agent_skills_mcp.atlas.apache.gaps import GapReport, UnreadPart, gap_report
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim, StoreSnapshot, build_export
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure, validate
 from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
+from agent_skills_mcp.atlas.coverage import PartFailed, PartRead, PartSkipped, SourceCoverage, read_coverage, status_of
 from agent_skills_mcp.atlas.refs import GlossaryRef, parse_key
 from agent_skills_mcp.atlas.sources import StoredDocument
-from agent_skills_mcp.atlas.units import Reader
 
 
 def parse_glossary_key(key: str) -> GlossaryRef:
@@ -57,9 +59,9 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
         )
     )
     documents = tuple(
-        StoredDocument(document=document, revision=revision, reader=Reader(reader), about=about)
-        for document, revision, reader, about in connection.execute(
-            select(orm.Document.document, orm.Document.revision, orm.Document.reader, orm.Document.about).order_by(
+        StoredDocument(document=document, revision=revision, kind=kind)
+        for document, revision, kind in connection.execute(
+            select(orm.Document.document, orm.Document.revision, orm.Document.kind).order_by(
                 orm.Document.document, orm.Document.revision
             )
         )
@@ -78,6 +80,21 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
     )
 
 
+def unread_parts(coverage: Sequence[SourceCoverage]) -> tuple[UnreadPart, ...]:
+    """Each part of a source that the latest read did not read, with its status and reason, in source order."""
+    found: list[UnreadPart] = []
+    for source in coverage:
+        for covered in source.parts:
+            match covered:
+                case PartRead():
+                    pass
+                case PartSkipped(part=part, reason=reason) | PartFailed(part=part, reason=reason):
+                    found.append(UnreadPart(source.source, part, status_of(covered)[0], reason))
+                case _:
+                    assert_never(covered)
+    return tuple(found)
+
+
 @dataclass(frozen=True)
 class Exported:
     """An export of the store, its validation failures and its gap report."""
@@ -94,8 +111,9 @@ def export_store(connection: Connection, release: AtlasRelease, limits: CustomAt
     export = build_export(snapshot, release)
     registry = TypeRegistry.of([*release.standard_types(), export.types])
     failures = validate(export.entities, export.relationships, registry, limits)
+    unread = unread_parts(read_coverage(connection, None, None))
     return Exported(
-        export=export, failures=failures, gaps=gap_report(export, failures, snapshot.claims), registry=registry
+        export=export, failures=failures, gaps=gap_report(export, failures, snapshot.claims, unread), registry=registry
     )
 
 

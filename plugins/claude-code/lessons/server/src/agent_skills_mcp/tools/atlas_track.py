@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from math import floor
@@ -8,8 +9,18 @@ from fastmcp.tools import Tool, ToolResult
 from pydantic import BaseModel, Field, PositiveInt
 from sqlalchemy import Engine
 
+from agent_skills_mcp.atlas.base import BARE_NAME_PATTERN
 from agent_skills_mcp.atlas.boundary import Refused
 from agent_skills_mcp.atlas.claims import State
+from agent_skills_mcp.atlas.coverage import (
+    CoverageStatus,
+    CoveredPart,
+    PartFailed,
+    PartRead,
+    PartSkipped,
+    SourceCoverage,
+    status_of,
+)
 from agent_skills_mcp.atlas.refs import CodebaseRef, SystemRef, key_of
 from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
@@ -17,15 +28,20 @@ from agent_skills_mcp.atlas.service import (
     CatalogImported,
     ConnectionMap,
     FileText,
+    ItemOutcome,
+    MissingDocuments,
     MissingRowsFile,
     NoPatterns,
+    NoRowsFile,
     PartText,
+    ReadAtRegistration,
     RepoEstimate,
     RepoFiles,
     RepoSummaries,
     SourcesAdded,
     SummariesRecorded,
     TrackedRead,
+    TranscriptRegistered,
     Untracked,
     WholeText,
 )
@@ -81,24 +97,40 @@ def write_estimate_lines(estimates: Sequence[RepoEstimate]) -> list[str]:
     return [*(describe_estimate(estimate) for estimate in estimates), f"total: {to_read} files to read"]
 
 
-def describe_read(read: TrackedRead) -> str:
-    match read.outcome:
-        case SourcesAdded(files=files, not_text=not_text, gone=gone):
-            return f"{read.key}: read {files} files, skipped {not_text} that are not text, {gone} gone"
+def describe_outcome(key: str, outcome: ItemOutcome) -> str:
+    match outcome:
+        case SourcesAdded(files=files, not_text=not_text, unreadable=unreadable, gone=gone):
+            failed = f", {unreadable} that could not be read" if unreadable else ""
+            return f"{key}: read {files} files, skipped {not_text} that are not text{failed}, {gone} gone"
         case CatalogImported(claims=claims, definitions=definitions, gone=gone):
-            return f"{read.key}: imported {claims} new claims and {definitions} definitions, {gone} definitions gone"
+            return f"{key}: imported {claims} new claims and {definitions} definitions, {gone} definitions gone"
         case MissingRowsFile(path=path):
-            return f"{read.key}: no rows file at {path}; export the catalog there to import it"
+            return f"{key}: no rows file at {path}; export the catalog there to import it"
+        case MissingDocuments(path=path):
+            return f"{key}: nothing at {path}; track it again with its path, or untrack it"
+        case ReadAtRegistration(parser_due=parser_due):
+            if parser_due:
+                return f"{key}: the transcript parser has a newer version; register it again with its roles to read it"
+            return f"{key}: read when it was registered; register it again to read a changed file"
         case NoPatterns():
-            return describe_no_patterns(read.key)
+            return describe_no_patterns(key)
+        case NoRowsFile():
+            return f"{key}: no rows file to import"
         case Refused(problems=problems):
-            return f"{read.key}: refused: {'; '.join(problems)}"
+            return f"{key}: refused: {'; '.join(problems)}"
         case _:
-            assert_never(read.outcome)
+            assert_never(outcome)
+
+
+def describe_read(read: TrackedRead) -> str:
+    again = f"; {read.again} documents read again by a newer reader" if read.again else ""
+    return f"{describe_outcome(read.key, read.outcome)}{again}"
 
 
 def describe_tracked(item: TrackedItem) -> str:
     match item:
+        case TrackedItem(path=Path() as path):
+            return f"{item.key} {item.kind} {path}"
         case TrackedItem(root=None, catalog_path=None):
             return item.key
         case TrackedItem(root=None, catalog_path=rows_file):
@@ -590,6 +622,154 @@ def atlas_track_source(
 
 
 @plain_tool
+def atlas_track_documents(
+    project: ProjectId,
+    path: Annotated[
+        AbsolutePath, Field(description="Absolute path of a file or a folder of written text outside every repo.")
+    ],
+    name: Annotated[str | None, Field(description="The source name. Leave out to use the file or folder name.")] = None,
+    kind: Annotated[
+        str,
+        Field(
+            pattern=f"^{BARE_NAME_PATTERN}$",
+            description="The kind of the source. Leave out for written text. Another kind, such as wiki, is kept "
+            "as given and ranks after every known kind.",
+        ),
+    ] = "document",
+    owner: Owner = None,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    Track a file or a folder of written text, such as notes or a wiki export, that no tracked repository holds,
+    as a document source. A build reads each text file of it, outside test, vendored, generated, build, dot and
+    ignored folders, as documents with line numbers. Reads no file now and starts no build. Again for a tracked
+    source: updates its path, kind and owner.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match service.track_documents(path, name, kind, owner, datetime.now(UTC)):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case str() as key:
+            return ToolResult(content=f"Tracked {key} of the kind {kind} at {path}. Nothing was read.")
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+@plain_tool
+def atlas_track_transcript(
+    project: ProjectId,
+    path: Annotated[AbsolutePath, Field(description="Absolute path of the transcript, a UTF-8 text file.")],
+    name: Annotated[
+        str | None, Field(description="The transcript name. Leave out to use the file name without its suffix.")
+    ] = None,
+    roles: Annotated[
+        dict[Annotated[str, Field(min_length=1)], Annotated[str, Field(min_length=1)]] | None,
+        Field(
+            description="The role of each speaker, by the label that starts the speaker's lines, as the user gives "
+            "them, such as a job title. A label without a role becomes Speaker 1, Speaker 2, in order of first "
+            "occurrence. The store keeps the roles only, never the labels."
+        ),
+    ] = None,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    Track a transcript and store it now, with each speaker label at the start of a line replaced with a role. A
+    label is a name of at most four words before a colon, after an optional time in square brackets. Its lines
+    wait to be extracted like any document. Again for a tracked transcript: reads the file again with the roles
+    given now.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.track_transcript(path, name, roles or {}, datetime.now(UTC))
+    follow(index, service)
+    match result:
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case TranscriptRegistered(key=key, document=document, revision=revision, speakers=speakers, numbered=numbered):
+            return ToolResult(
+                content=f"Tracked {key} and stored {document}@{revision} with {speakers} speakers, {numbered} of "
+                "them numbered. Call atlas_map, then atlas_plan, to extract it."
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def coverage_line(covered: CoveredPart) -> str:
+    match covered:
+        case PartRead(part=part):
+            return f"  read {part}"
+        case PartSkipped(part=part, reason=reason):
+            return f"  skipped {part} ({reason})"
+        case PartFailed(part=part, reason=reason):
+            return f"  failed {part} ({reason})"
+        case _:
+            assert_never(covered)
+
+
+def coverage_lines(found: Sequence[SourceCoverage]) -> list[str]:
+    """The counts by status, then each source with its parts by status: read, skipped, failed."""
+    by_status = {
+        source.source: {
+            status: [covered for covered in source.parts if status_of(covered)[0] is status]
+            for status in CoverageStatus
+        }
+        for source in found
+    }
+    counts = Counter({status: sum(len(parts[status]) for parts in by_status.values()) for status in CoverageStatus})
+    return [
+        ", ".join(f"{status} {counts[status]}" for status in CoverageStatus),
+        *(
+            line
+            for source, parts in by_status.items()
+            for line in (
+                f"{source}:",
+                *(coverage_line(covered) for status in CoverageStatus for covered in parts[status]),
+            )
+        ),
+    ]
+
+
+@plain_tool
+def atlas_coverage(
+    project: ProjectId,
+    keys: TrackedKeys = None,
+    page: Page = 1,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    What the latest read of each tracked source covered: first the counts of parts read, skipped and failed, then
+    each source with its parts, read first, then skipped and failed, each with its reason. A part is a file, or a
+    folder that the read did not enter. One page fits one tool result: read every page. Writes nothing.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    found = service.coverage(keys)
+    if not found:
+        return ToolResult(content="No source was read yet. A build reads them with atlas_read_tracked.")
+    return paged(coverage_lines(found), page, settings)
+
+
+@plain_tool
 def atlas_map_connections(
     project: ProjectId,
     connections: Annotated[
@@ -830,6 +1010,9 @@ ATLAS_TRACK_TOOLS: list[Tool] = [
     atlas_file_summaries,
     atlas_record_summaries,
     atlas_track_source,
+    atlas_track_documents,
+    atlas_track_transcript,
+    atlas_coverage,
     atlas_map_connections,
     atlas_tracked,
     atlas_untrack,

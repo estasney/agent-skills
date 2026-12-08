@@ -85,6 +85,10 @@ class Document(Readable):
     text: Mapped[str] = mapped_column(Text, comment="Empty when gone.")
     about: Mapped[str] = mapped_column(Text, comment="Thing key.")
     reader: Mapped[str] = mapped_column(Text, comment="agent, or script when a script extracts all its claims.")
+    kind: Mapped[str] = mapped_column(
+        Text,
+        comment="The kind of its source: catalog, code, document, transcript, rendering, or another kind as given.",
+    )
 
 
 class Claim(Readable):
@@ -155,6 +159,10 @@ class Reading(Readable):
     revision: Mapped[str] = mapped_column(Text)
     producer_name: Mapped[str] = mapped_column(Text)
     recorded: Mapped[str] = mapped_column(Text)
+    readers: Mapped[str] = mapped_column(
+        Text,
+        comment="JSON object: the version of each reader of the revision, by reader name, such as atlas-extractor.",
+    )
 
 
 class Kept(Readable):
@@ -648,8 +656,18 @@ class Tracked(Base):
     __table_args__ = ({"comment": "A repository or system that the owner asked the atlas to track."},)
 
     project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
-    key: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name> or system:<name>.")
+    key: Mapped[str] = mapped_column(
+        Text,
+        primary_key=True,
+        comment="codebase:<name>, system:<name>, documents:<name> or transcript:<name>.",
+    )
+    kind: Mapped[str] = mapped_column(
+        Text, comment="The kind of the source: catalog, code, document, transcript, or another kind as given."
+    )
     root: Mapped[str | None] = mapped_column(Text, comment="Absolute path of the directory of a codebase.")
+    path: Mapped[str | None] = mapped_column(
+        Text, comment="Absolute path of the file or folder of a document source, or of the file of a transcript."
+    )
     catalog_path: Mapped[str | None] = mapped_column(
         Text, comment="Absolute path of the catalog rows file of a system, imported at build time."
     )
@@ -665,6 +683,26 @@ class Tracked(Base):
     )
     added: Mapped[str] = mapped_column(Text)
     untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
+
+
+class Coverage(Readable):
+    __tablename__ = "coverage"
+    __table_args__ = (
+        {
+            "comment": "Each part of a tracked source at its latest read: read, skipped with a reason, or failed "
+            "with a reason."
+        },
+    )
+
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True, comment="The key of the tracked source.")
+    part: Mapped[str] = mapped_column(
+        Text,
+        primary_key=True,
+        comment="A document name, or the key of the source, '/' and the relative path of a folder ending in '/'.",
+    )
+    status: Mapped[str] = mapped_column(Text, comment="read, skipped or failed.")
+    reason: Mapped[str | None] = mapped_column(Text, comment="Why it was skipped or failed. Null when read.")
 
 
 class Connection(Base):

@@ -53,6 +53,7 @@ def build_document_insert(source: DocumentText) -> Insert:
             text=source.text,
             about=source.about,
             reader=source.reader,
+            kind=source.kind,
         )
         .on_conflict_do_nothing()
     )

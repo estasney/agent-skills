@@ -58,7 +58,7 @@ def add_cited_revisions(connection: Connection, claims: Iterable[Claim], reading
         (claim.evidence.document, claim.evidence.revision) for claim in claims if isinstance(claim.evidence, Passage)
     ]
     rows = [
-        {"document": document, "revision": revision, "text": "", "about": document, "reader": "agent"}
+        {"document": document, "revision": revision, "text": "", "about": document, "reader": "agent", "kind": "code"}
         for document, revision in cited
     ] + [
         {
@@ -67,6 +67,7 @@ def add_cited_revisions(connection: Connection, claims: Iterable[Claim], reading
             "text": "",
             "about": reading.document,
             "reader": "agent",
+            "kind": "code",
         }
         for reading in readings
     ]

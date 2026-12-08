@@ -1,0 +1,121 @@
+"""source kinds, coverage and reader versions
+
+Revision ID: 0014
+Revises: 0013
+Create Date: 2026-12-08 15:00:00
+
+"""
+
+import json
+from collections.abc import Sequence
+from pathlib import PurePosixPath
+
+import sqlalchemy as sa
+from alembic import op
+
+revision: str = "0014"
+down_revision: str | Sequence[str] | None = "0013"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def kind_by_earlier_rule(document: str, reader: str, about: str) -> str:
+    """The kind that the export derived from a document revision before the store recorded it."""
+    if reader == "script" or document.startswith("catalog/"):
+        return "catalog"
+    if document == about and about.startswith("dataset:"):
+        return "rendering"
+    if PurePosixPath(document).suffix.casefold() in {".md", ".markdown", ".txt", ".rst", ".adoc"}:
+        return "document"
+    return "code"
+
+
+def readers_by_earlier_rule(reader: str) -> str:
+    """The readers of a revision that a reading saw before the store recorded them: each at version 1."""
+    match reader:
+        case "script":
+            return json.dumps({"catalog-import": 1}, sort_keys=True)
+        case "agent":
+            return json.dumps({"atlas-extractor": 1}, sort_keys=True)
+        case _:
+            raise ValueError(f"a document has the reader {reader}, which is neither agent nor script")
+
+
+def upgrade() -> None:
+    """
+    Each document revision gets the kind that the export derived from it before, so no export changes. Each
+    reading gets version 1 of the reader of its revision. A tracked repository is of the kind code, a tracked
+    system of the kind catalog. The coverage table starts empty: the next build of each source fills it.
+    """
+    connection = op.get_bind()
+    # Claims, readings and kept rows refer to the document and reading tables, and the migration runs with foreign
+    # keys on, so those tables are not built again. SQLite adds a column that is not null only with a default: the
+    # empty default is never stored, as each row gets its value here and the code always writes the column.
+    op.add_column("document", sa.Column("kind", sa.Text(), nullable=False, server_default=""))
+    documents = connection.execute(sa.text("select document, revision, reader, about from document")).all()
+    for document, revision_of_document, reader, about in documents:
+        connection.execute(
+            sa.text("update document set kind = :kind where document = :document and revision = :revision"),
+            {
+                "kind": kind_by_earlier_rule(document, reader, about),
+                "document": document,
+                "revision": revision_of_document,
+            },
+        )
+    op.add_column("reading", sa.Column("readers", sa.Text(), nullable=False, server_default=""))
+    for reader in ("agent", "script"):
+        connection.execute(
+            sa.text(
+                "update reading set readers = :readers where exists (select 1 from document where "
+                "document.document = reading.document and document.revision = reading.revision and "
+                "document.reader = :reader)"
+            ),
+            {"readers": readers_by_earlier_rule(reader), "reader": reader},
+        )
+    with op.batch_alter_table("tracked", schema=None) as batch_op:
+        batch_op.add_column(sa.Column("kind", sa.Text(), nullable=True))
+        batch_op.add_column(
+            sa.Column(
+                "path",
+                sa.Text(),
+                nullable=True,
+                comment="Absolute path of the file or folder of a document source, or of the file of a transcript.",
+            )
+        )
+    connection.execute(
+        sa.text(
+            "update tracked set kind = case when substr(key, 1, 9) = 'codebase:' then 'code' "
+            "when substr(key, 1, 7) = 'system:' then 'catalog' end"
+        )
+    )
+    with op.batch_alter_table("tracked", schema=None) as batch_op:
+        batch_op.alter_column(
+            "kind",
+            existing_type=sa.Text(),
+            nullable=False,
+            comment="The kind of the source: catalog, code, document, transcript, or another kind as given.",
+        )
+        batch_op.alter_column(
+            "key",
+            existing_type=sa.Text(),
+            existing_nullable=False,
+            comment="codebase:<name>, system:<name>, documents:<name> or transcript:<name>.",
+        )
+
+    op.create_table(
+        "coverage",
+        sa.Column("project", sa.Text(), nullable=False),
+        sa.Column("source", sa.Text(), nullable=False, comment="The key of the tracked source."),
+        sa.Column(
+            "part",
+            sa.Text(),
+            nullable=False,
+            comment="A document name, or the key of the source, '/' and the relative path of a folder ending in '/'.",
+        ),
+        sa.Column("status", sa.Text(), nullable=False, comment="read, skipped or failed."),
+        sa.Column("reason", sa.Text(), nullable=True, comment="Why it was skipped or failed. Null when read."),
+        sa.ForeignKeyConstraint(["project"], ["project.id"], name=op.f("fk_coverage_project_project")),
+        sa.PrimaryKeyConstraint("project", "source", "part", name=op.f("pk_coverage")),
+        comment="Each part of a tracked source at its latest read: read, skipped with a reason, or failed with a "
+        "reason.",
+    )

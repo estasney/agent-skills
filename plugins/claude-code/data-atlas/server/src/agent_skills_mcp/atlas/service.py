@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -31,15 +32,25 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     State,
     Upheld,
-    changed_documents,
     gone_count,
     holding_unit,
     reading_of,
 )
+from agent_skills_mcp.atlas.coverage import (
+    CoveredPart,
+    FailReason,
+    PartFailed,
+    PartRead,
+    SourceCoverage,
+    Survey,
+    read_coverage,
+    surveyed_parts,
+    write_coverage,
+)
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations, declared_codebases
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
-    about_of,
+    SeenDocument,
     add_documents,
     add_records,
     assume,
@@ -62,6 +73,8 @@ from agent_skills_mcp.atlas.index import (
     remove_extracted_claims,
     required_rules,
     rules_in_scope,
+    seen_document,
+    stored_text,
     things_named_in,
     unverified_by_models,
 )
@@ -85,6 +98,7 @@ from agent_skills_mcp.atlas.ledger import (
     Unplanned,
 )
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
+from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import (
     LinkSearch,
@@ -106,6 +120,7 @@ from agent_skills_mcp.atlas.review import (
     record_verdicts,
 )
 from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
+from agent_skills_mcp.atlas.sources import SourceKind, kind_of_repo_file
 from agent_skills_mcp.atlas.statements import (
     CodebaseDeclaration,
     RuleScope,
@@ -146,13 +161,15 @@ from agent_skills_mcp.atlas.tracking import (
     read_summaries,
     read_tracked,
     read_withdrawn_keys,
+    survey_files,
     track,
     untrack,
     walk_files,
     write_connections,
     write_summaries,
 )
-from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision
+from agent_skills_mcp.atlas.transcripts import Roles, is_numbered_speaker, parse_transcript
+from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, SourceUnit, Window, document_revision
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -172,7 +189,16 @@ class SourcesAdded:
 
     files: int
     not_text: int
+    unreadable: int
     gone: int
+
+
+@dataclass(frozen=True)
+class FilesRead:
+    """What one read of the files of a source added, and each file it tried with its outcome, by document name."""
+
+    added: SourcesAdded
+    attempted: Mapping[str, PartRead | PartFailed]
 
 
 @dataclass(frozen=True)
@@ -386,9 +412,57 @@ class MissingRowsFile:
 
 
 @dataclass(frozen=True)
+class MissingDocuments:
+    """The file or folder of a document source is not there."""
+
+    path: Path
+
+
+@dataclass(frozen=True)
+class ReadAtRegistration:
+    """
+    A transcript, read when it was registered: a build cannot apply roles that the store does not hold.
+    `parser_due`: a newer transcript parser exists, so the transcript waits to be registered again.
+    """
+
+    parser_due: bool
+
+
+@dataclass(frozen=True)
+class NoRowsFile:
+    """A tracked system without a rows file: nothing of it to import."""
+
+
+type ItemOutcome = (
+    SourcesAdded
+    | CatalogImported
+    | MissingRowsFile
+    | MissingDocuments
+    | ReadAtRegistration
+    | NoPatterns
+    | NoRowsFile
+    | Refused
+)
+
+
+@dataclass(frozen=True)
 class TrackedRead:
     key: str
-    outcome: SourcesAdded | CatalogImported | MissingRowsFile | NoPatterns | Refused
+    outcome: ItemOutcome
+    again: int
+    """Documents of the item that a newer version of their reader reads again."""
+
+
+@dataclass(frozen=True)
+class TranscriptRegistered:
+    """A transcript stored with roles: its document, revision, speakers, those numbered, and gone documents."""
+
+    key: str
+    document: str
+    revision: str
+    speakers: int
+    numbered: int
+    gone: int
 
 
 @dataclass(frozen=True)
@@ -473,13 +547,42 @@ def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mappin
     return FileCount(new=len(new), changed=len(changed), unchanged=len(texts) - len(new) - len(changed))
 
 
-def readings_of(
-    connection: Connection, changed: Mapping[str, str], producer: Script, recorded: AwareDatetime
-) -> list[Reading]:
-    """Readings of changed documents."""
+def read_file_text(document: str, path: Path) -> str | PartFailed:
+    """The text of a file, or why it could not be read."""
+    try:
+        text = text_of_file(path)
+    except OSError:
+        return PartFailed(document, FailReason.unreadable)
+    return PartFailed(document, FailReason.not_text) if text is None else text
+
+
+def added_counts(attempted: Mapping[str, PartRead | PartFailed], gone: int) -> SourcesAdded:
+    failed = Counter(outcome.reason for outcome in attempted.values() if isinstance(outcome, PartFailed))
+    return SourcesAdded(
+        files=len(attempted) - failed.total(),
+        not_text=failed[FailReason.not_text],
+        unreadable=failed[FailReason.unreadable],
+        gone=gone,
+    )
+
+
+def documents_to_read(current: Sequence[DocumentText], seen: Mapping[str, SeenDocument]) -> list[DocumentText]:
+    """
+    The documents that need a reading: each new or changed text, each seen document that is gone, as its empty
+    text, and each text that one of its readers read at an older version. A document that is gone stays gone.
+    """
+    present = {source.document for source in current}
+    gone = [
+        DocumentText(found.document, "", found.about, found.kind, found.reader, found.readers)
+        for found in seen.values()
+        if found.document not in present
+    ]
     return [
-        reading_of(document, text, claims_of_document(connection, document), producer, recorded)
-        for document, text in changed.items()
+        source
+        for source in (*current, *gone)
+        if (before := seen.get(source.document)) is None
+        or before.revision != source.revision
+        or due_readers(before.readers, source.readers)
     ]
 
 
@@ -592,10 +695,11 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
 class AtlasService:
     """Build operations of one project."""
 
-    def __init__(self, writer: Engine, settings: AtlasSettings, project: str) -> None:
+    def __init__(self, writer: Engine, settings: AtlasSettings, project: str, readers: ReaderVersions) -> None:
         self.writer = writer
         self.settings = settings
         self.project = project
+        self.readers = readers
         self.ledger = Ledger(settings)
         self.before: Stamp | None = None
         self.touched: set[str] = set()
@@ -613,6 +717,10 @@ class AtlasService:
         if self.before is None:
             self.before = read_database_stamp(connection)
         self.touched |= add_records(connection, self.project, claims, verdicts, readings)
+
+    def agent_text(self, document: str, text: str, about: str, kind: str) -> DocumentText:
+        """The text of a document whose claims an agent extracts, with the current readers of its kind."""
+        return DocumentText(document, text, about, kind, Reader.agent, self.readers.readers_of(kind, Reader.agent))
 
     def assume_connections(self, connection: Connection, checked: Checked, document: str) -> None:
         """
@@ -648,22 +756,33 @@ class AtlasService:
         connection: Connection,
         tasks: LedgerTransaction,
         current: Sequence[DocumentText],
-        seen: Mapping[str, str],
+        seen: Mapping[str, SeenDocument],
         producer: Script,
         now: AwareDatetime,
     ) -> list[Reading]:
-        """Store texts, read changed documents, supersede their old tasks."""
-        texts = {source.document: source.text for source in current}
-        changed = changed_documents(texts, seen)
-        gone = [
-            DocumentText(document, text, about_of(connection, document, seen[document]))
-            for document, text in changed.items()
-            if document not in texts
+        """
+        Store texts and read the new and changed documents, the gone ones, and those that a newer version of a
+        reader reads. A document of another revision ends its old tasks. A document read again at its revision
+        ends its tasks of that revision too, so a plan names its units again.
+        """
+        to_read = documents_to_read(current, seen)
+        add_documents(connection, to_read)
+        readings = [
+            reading_of(
+                source.document,
+                source.text,
+                source.readers,
+                claims_of_document(connection, source.document),
+                producer,
+                now,
+            )
+            for source in to_read
         ]
-        add_documents(connection, [*current, *gone])
-        readings = readings_of(connection, changed, producer, now)
         for reading in readings:
             self.ended |= tasks.supersede(reading.document, reading.revision) > 0
+            before = seen.get(reading.document)
+            if before is not None and before.revision == reading.revision:
+                self.ended |= tasks.read_again(reading.document, reading.revision) > 0
         self.add(connection, readings=readings)
         return readings
 
@@ -717,7 +836,7 @@ class AtlasService:
                 case Refused() as refused:
                     return refused
                 case Accepted():
-                    track(connection, self.project, key, root, None, patterns, parse_owner(owner), now)
+                    track(connection, self.project, key, SourceKind.code, root, None, patterns, parse_owner(owner), now)
                 case _ as unreachable:
                     assert_never(unreachable)
         return codebase
@@ -753,7 +872,18 @@ class AtlasService:
                 case Accepted():
                     joined = None if scopes is None else sorted({join_names(names) for names in scopes if names})
                     before = scopes_of(connection, self.project, key)
-                    track(connection, self.project, key, None, catalog_path, None, parse_owner(owner), now, joined)
+                    track(
+                        connection,
+                        self.project,
+                        key,
+                        SourceKind.catalog,
+                        None,
+                        catalog_path,
+                        None,
+                        parse_owner(owner),
+                        now,
+                        joined,
+                    )
                     if scopes_of(connection, self.project, key) != before:
                         # The scopes of a system are part of the reach of each connection to it.
                         mapped = read_connections(connection, self.project)
@@ -775,6 +905,73 @@ class AtlasService:
                 case _ as unreachable:
                     assert_never(unreachable)
         return system
+
+    def track_documents(
+        self, path: Path, name: str | None, kind: str, owner: str | None, now: AwareDatetime
+    ) -> str | Refused:
+        """
+        Track a file or a folder of written text outside every tracked repo as a document source of the kind.
+        Reads no file. Returns its key.
+        """
+        if not path.exists():
+            return Refused((f"{path} is neither a file nor a folder",))
+        if kind in {SourceKind.catalog, SourceKind.transcript, SourceKind.rendering}:
+            return Refused((f"the kind {kind} has a reader of its own: track that source with its own tool",))
+        try:
+            parsed_kind = parse_bare_name(kind)
+        except ValueError:
+            return Refused((f"the kind {kind} is not lowercase words joined by '-'",))
+        try:
+            key = f"documents:{name_directory(path) if name is None else parse_bare_name(parse_slug(name))}"
+        except ValueError:
+            return Refused((f"{path} gives no name: pass one",))
+        with self.writer.begin() as connection:
+            inside = [
+                item.key
+                for item in read_tracked(connection, self.project)
+                if item.root is not None and path.resolve().is_relative_to(item.root.resolve())
+            ]
+            if inside:
+                return Refused((f"{path} is inside the tracked repo {inside[0]}: choose its files there",))
+            track(connection, self.project, key, parsed_kind, None, None, None, parse_owner(owner), now, None, path)
+        return key
+
+    def track_transcript(
+        self, path: Path, name: str | None, roles: Mapping[str, str], now: AwareDatetime
+    ) -> TranscriptRegistered | Refused:
+        """
+        Track a transcript and store it now, each speaker label replaced with its role: a build cannot do it later,
+        as the store never holds the labels. Registering it again reads the file again.
+        """
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return Refused((f"{path} is not a file that can be read",))
+        text = text_of_bytes(data)
+        if text is None:
+            return Refused((f"{path} is not UTF-8 text",))
+        try:
+            key = f"transcript:{parse_bare_name(parse_slug(path.stem if name is None else name))}"
+            parsed = parse_transcript(text, Roles.parse(roles))
+        except ValueError as error:
+            return Refused((str(error),))
+        document = f"{key}/{path.name}"
+        script = Script(kind="script", name="add-transcript")
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            track(connection, self.project, key, SourceKind.transcript, None, None, None, None, now, None, path)
+            seen = {found.document: found for found in documents_below(connection, key)}
+            current = [self.agent_text(document, parsed.text, key, SourceKind.transcript)]
+            readings = self.read_documents(connection, tasks, current, seen, script, now)
+            write_coverage(connection, self.project, key, [PartRead(document)])
+        return TranscriptRegistered(
+            key=key,
+            document=document,
+            revision=document_revision(parsed.text),
+            speakers=len(parsed.speakers),
+            numbered=sum(is_numbered_speaker(speaker) for speaker in parsed.speakers),
+            gone=gone_count(readings),
+        )
 
     def map_connections(
         self, codebase: str | None, mapped: Sequence[MappedConnection], forget: Sequence[str], now: AwareDatetime
@@ -998,33 +1195,167 @@ class AtlasService:
         return estimates
 
     def read_tracked(self, items: Sequence[TrackedItem], now: AwareDatetime) -> list[TrackedRead]:
-        """Add the sources of each repo that has patterns, import the rows file of each source that has one."""
+        """
+        Read each tracked item: the files of a repo that has patterns, the files of a document source, the rows
+        file of a system that has one. Record what each read covered. Then read again each document of the item
+        that a newer version of its reader reads.
+        """
         done: list[TrackedRead] = []
         for item in items:
-            match item:
-                case TrackedItem(root=Path(), patterns=None):
-                    done.append(TrackedRead(item.key, NoPatterns()))
-                case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
-                    home = CodebaseRef(kind="codebase", codebase=parse_bare_name(item.key.removeprefix("codebase:")))
-                    done.append(TrackedRead(item.key, self.add_sources(home, root, patterns, now, excluding=True)))
-                case TrackedItem(catalog_path=Path() as rows_file):
-                    try:
-                        content = rows_file.read_bytes().decode("utf-8")
-                    except (OSError, UnicodeDecodeError):
-                        done.append(TrackedRead(item.key, MissingRowsFile(rows_file)))
-                        continue
-                    outcome = self.import_catalog(content, now)
-                    match outcome:
-                        case CatalogImported():
-                            rows_file.unlink(missing_ok=True)
-                        case Refused():
-                            pass
-                        case _:
-                            assert_never(outcome)
-                    done.append(TrackedRead(item.key, outcome))
-                case TrackedItem():
+            outcome = self.read_item(item, now)
+            again = self.read_again(list_document_folders(item.key), now)
+            match outcome:
+                case NoRowsFile() if not again:
                     pass
+                case _:
+                    done.append(TrackedRead(item.key, outcome, again))
         return done
+
+    def read_item(self, item: TrackedItem, now: AwareDatetime) -> ItemOutcome:
+        """Read one tracked item and record its coverage."""
+        match item:
+            case TrackedItem(kind=SourceKind.transcript):
+                with self.writer.begin() as connection:
+                    seen = documents_below(connection, item.key)
+                due = {
+                    reader
+                    for found in seen
+                    for reader in due_readers(found.readers, self.readers.readers_of(found.kind, found.reader))
+                }
+                return ReadAtRegistration(parser_due=ReaderName.transcript_parser in due)
+            case TrackedItem(path=Path() as path):
+                return self.read_document_source(item.key, item.kind, path, now)
+            case TrackedItem(root=Path() as root, patterns=None):
+                if root.is_dir():
+                    self.cover(item.key, surveyed_parts(item.key, survey_files(root), {}))
+                return NoPatterns()
+            case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
+                home = CodebaseRef(kind="codebase", codebase=parse_bare_name(item.key.removeprefix("codebase:")))
+                match self.read_files(home, root, patterns, now, excluding=True):
+                    case FilesRead(added=added, attempted=attempted):
+                        self.cover(item.key, surveyed_parts(item.key, survey_files(root), attempted))
+                        return added
+                    case Refused() as refused:
+                        return refused
+                    case _ as unreachable:
+                        assert_never(unreachable)
+            case TrackedItem(catalog_path=Path() as rows_file):
+                return self.read_rows_file(item.key, rows_file, now)
+            case TrackedItem():
+                return NoRowsFile()
+
+    def read_rows_file(
+        self, key: str, rows_file: Path, now: AwareDatetime
+    ) -> CatalogImported | MissingRowsFile | Refused:
+        """
+        Import the rows file of a system and delete it. A missing file is a failed part only while the system has
+        no rows document: an imported rows file is deleted, and its coverage stays until the next import.
+        """
+        rows_document = f"catalog/{key.removeprefix('system:')}/rows.jsonl"
+        try:
+            content = rows_file.read_bytes().decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            with self.writer.begin() as connection:
+                imported_before = seen_document(connection, rows_document) is not None
+            if not imported_before:
+                self.cover(key, [PartFailed(rows_document, FailReason.missing)])
+            return MissingRowsFile(rows_file)
+        outcome = self.import_catalog(content, now)
+        match outcome:
+            case CatalogImported():
+                rows_file.unlink(missing_ok=True)
+                with self.writer.begin() as connection:
+                    definitions = documents_below(connection, f"catalog/{key.removeprefix('system:')}/definitions")
+                    gone = document_revision("")
+                    read = [rows_document, *(found.document for found in definitions if found.revision != gone)]
+                    write_coverage(connection, self.project, key, [PartRead(document) for document in read])
+            case Refused():
+                self.cover(key, [PartFailed(rows_document, FailReason.refused)])
+            case _:
+                assert_never(outcome)
+        return outcome
+
+    def read_document_source(
+        self, key: str, kind: str, path: Path, now: AwareDatetime
+    ) -> SourcesAdded | MissingDocuments:
+        """
+        Read a file, or each file below a folder outside excluded, dot and ignored folders, as documents of the
+        source's kind, named by the key, `/` and the path relative to the folder, or the file name.
+        """
+        if path.is_file():
+            survey = Survey((PurePosixPath(path.name),), (), (), ())
+            folder = path.parent
+        elif path.is_dir():
+            survey = survey_files(path)
+            folder = path
+        else:
+            self.cover(key, [PartFailed(key, FailReason.missing)])
+            return MissingDocuments(path)
+        attempted: dict[str, PartRead | PartFailed] = {}
+        current: list[DocumentText] = []
+        for relative in survey.files:
+            document = f"{key}/{relative.as_posix()}"
+            match read_file_text(document, folder / relative):
+                case str() as text:
+                    attempted[document] = PartRead(document)
+                    current.append(self.agent_text(document, text, key, kind))
+                case PartFailed() as failed:
+                    attempted[document] = failed
+                case _ as unreachable:
+                    assert_never(unreachable)
+        script = Script(kind="script", name="add-documents")
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            seen = {found.document: found for found in documents_below(connection, key)}
+            readings = self.read_documents(connection, tasks, current, seen, script, now)
+            write_coverage(connection, self.project, key, surveyed_parts(key, survey, attempted))
+        return added_counts(attempted, gone_count(readings))
+
+    def read_again(self, folders: Sequence[str], now: AwareDatetime) -> int:
+        """
+        Read again each document in the folders that a newer version of a reader reads, from its stored text: a
+        catalog rows file is imported again, any other document gets a reading and its units wait for a plan.
+        Returns the count of documents read again.
+        """
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            gone = document_revision("")
+            due = [
+                found
+                for folder in folders
+                for found in documents_below(connection, folder)
+                if found.revision != gone and due_readers(found.readers, self.readers.renewed(found.readers))
+            ]
+            texts = {found.document: stored_text(connection, found.document, found.revision) for found in due}
+            agent_read = [found for found in due if found.reader is Reader.agent]
+            current = [
+                DocumentText(
+                    found.document,
+                    texts[found.document],
+                    found.about,
+                    found.kind,
+                    found.reader,
+                    self.readers.renewed(found.readers),
+                )
+                for found in agent_read
+            ]
+            script = Script(kind="script", name="read-again")
+            readings = self.read_documents(
+                connection, tasks, current, {found.document: found for found in agent_read}, script, now
+            )
+        for found in due:
+            if found.reader is Reader.script:
+                self.import_catalog(texts[found.document], now)
+        return len(readings) + sum(found.reader is Reader.script for found in due)
+
+    def cover(self, source: str, parts: Sequence[CoveredPart]) -> None:
+        with self.writer.begin() as connection:
+            write_coverage(connection, self.project, source, parts)
+
+    def coverage(self, sources: Sequence[str] | None) -> list[SourceCoverage]:
+        """The coverage of the tracked sources of the project at their latest read. Writes nothing."""
+        with self.writer.begin() as connection:
+            return read_coverage(connection, self.project, sources)
 
     def unread_sources(self) -> list[str]:
         """
@@ -1097,18 +1428,28 @@ class AtlasService:
                 case _ as unreachable:
                     assert_never(unreachable)
             current = [
-                DocumentText(rows.document, content, key_of(system), Reader.script),
+                DocumentText(
+                    rows.document,
+                    content,
+                    key_of(system),
+                    SourceKind.catalog,
+                    Reader.script,
+                    self.readers.readers_of(SourceKind.catalog, Reader.script),
+                ),
                 *(
                     DocumentText(
                         definition_document(system, definition.subject),
                         f"{definition.text}\n",
                         key_of(definition.subject),
+                        SourceKind.catalog,
+                        Reader.agent,
+                        self.readers.readers_of(SourceKind.catalog, Reader.agent),
                     )
                     for definition in imported.definitions
                 ),
             ]
-            seen = {seen.document: seen.revision for seen in documents_below(connection, definitions_folder(system))}
-            rows_seen = latest_revision(connection, rows.document)
+            seen = {seen.document: seen for seen in documents_below(connection, definitions_folder(system))}
+            rows_seen = seen_document(connection, rows.document)
             if rows_seen is not None:
                 seen[rows.document] = rows_seen
             readings = self.read_documents(connection, tasks, current, seen, script, now)
@@ -1127,22 +1468,43 @@ class AtlasService:
         excluding: bool = False,
     ) -> SourcesAdded | Refused:
         """Read files matching patterns. `excluding`: skip excluded directories."""
+        match self.read_files(home, root, patterns, now, excluding=excluding):
+            case FilesRead(added=added):
+                return added
+            case Refused() as refused:
+                return refused
+            case _ as unreachable:
+                assert_never(unreachable)
+
+    def read_files(
+        self,
+        home: SystemRef | CodebaseRef,
+        root: Path,
+        patterns: Sequence[str],
+        now: AwareDatetime,
+        *,
+        excluding: bool,
+    ) -> FilesRead | Refused:
+        """Read files matching patterns, and say for each file that it read or why it failed."""
         if not root.is_dir():
             return Refused((f"{root} is not a directory",))
         home_key = key_of(home)
         texts: dict[str, str] = {}
         found: dict[str, list[str]] = {}
-        not_text: set[Path] = set()
+        attempted: dict[str, PartRead | PartFailed] = {}
         for pattern in patterns:
             found[pattern] = []
             for path in files_below(root, pattern, excluding=excluding):
                 document = f"{home_key}/{path.relative_to(root).as_posix()}"
-                text = text_of_file(path)
-                if text is None:
-                    not_text.add(path)
-                else:
-                    texts[document] = text
-                    found[pattern].append(document)
+                match read_file_text(document, path):
+                    case str() as text:
+                        attempted[document] = PartRead(document)
+                        texts[document] = text
+                        found[pattern].append(document)
+                    case PartFailed() as failed:
+                        attempted[document] = failed
+                    case _ as unreachable:
+                        assert_never(unreachable)
         script = Script(kind="script", name="add-sources")
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
@@ -1151,14 +1513,13 @@ class AtlasService:
             if home_key in codebases_of_others(connection, self.project):
                 return Refused((f"{home_key} belongs to another project",))
             covered = tasks.earlier_matches(home_key, found) | texts.keys()
-            seen = {
-                seen.document: seen.revision
-                for seen in documents_below(connection, home_key)
-                if seen.document in covered
-            }
-            current = [DocumentText(document, text, home_key) for document, text in texts.items()]
+            seen = {seen.document: seen for seen in documents_below(connection, home_key) if seen.document in covered}
+            current = [
+                self.agent_text(document, text, home_key, kind_of_repo_file(document))
+                for document, text in texts.items()
+            ]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
-        return SourcesAdded(files=len(texts), not_text=len(not_text), gone=gone_count(readings))
+        return FilesRead(added_counts(attempted, gone_count(readings)), attempted)
 
     def add_datasets(self, system: SystemRef, now: AwareDatetime) -> DatasetsAdded | Refused:
         """Render datasets."""
@@ -1172,8 +1533,11 @@ class AtlasService:
                 key: "\n".join(dataset_lines(describe_dataset(connection, key))) + "\n"
                 for key in dataset_keys(connection, system_key)
             }
-            seen = {seen.document: seen.revision for seen in documents_below(connection, f"dataset:{system.system}")}
-            current = [DocumentText(key, text, key) for key, text in texts.items()]
+            seen = {seen.document: seen for seen in documents_below(connection, f"dataset:{system.system}")}
+            readers = self.readers.readers_of(SourceKind.rendering, Reader.agent)
+            current = [
+                DocumentText(key, text, key, SourceKind.rendering, Reader.agent, readers) for key, text in texts.items()
+            ]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings))
 

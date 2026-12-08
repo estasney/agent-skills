@@ -61,7 +61,7 @@ from agent_skills_mcp.atlas.refs import (
     key_of,
     name_of,
 )
-from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, SourceKind, StoredDocument
+from agent_skills_mcp.atlas.sources import DocumentRevision, Rank, RankKind, StoredDocument
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -245,7 +245,7 @@ class Scored:
     stored: StoredClaim
     confidence: int
 
-    def order(self, kinds: Mapping[DocumentRevision, SourceKind], applies: RankKind) -> tuple[int, Rank, str, str]:
+    def order(self, kinds: Mapping[DocumentRevision, str], applies: RankKind) -> tuple[int, Rank, str, str]:
         """The highest confidence first, then the smallest rank number, then the earliest time."""
         claim = self.stored.claim
         return -self.confidence, Rank.of(claim.evidence, kinds, applies), claim.recorded.isoformat(), claim.id
@@ -980,7 +980,7 @@ class Collected:
     tags: defaultdict[Node, dict[str, bool]] = field(default_factory=lambda: defaultdict(dict))
     definitions: dict[str, dict[str, str]] = field(default_factory=dict)
 
-    def add_claim(self, scored: Scored, shape: Shape, kinds: Mapping[DocumentRevision, SourceKind]) -> None:
+    def add_claim(self, scored: Scored, shape: Shape, kinds: Mapping[DocumentRevision, str]) -> None:
         """The claim's own entities, relationships and names, and its evidence and source."""
         for spec in shape.nodes:
             self.specs.setdefault(spec.node, spec)
@@ -1002,7 +1002,7 @@ class Collected:
             case Passage(document=document, revision=revision):
                 source = Node(CustomEntity.source, f"source:{document}")
                 kind = kinds[DocumentRevision(document, revision)]
-                self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind.value))))
+                self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind))))
                 self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(scored)
             case Report():
                 pass
@@ -1101,7 +1101,7 @@ def object_id(node: Node) -> ObjectId:
     )
 
 
-def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[DocumentRevision, SourceKind]) -> Entity:
+def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[DocumentRevision, str]) -> Entity:
     """
     An entity with the state and the confidence of its best declaration, by the single-value choice with the
     rank for structure, its names and its custom values, in its custom attributes, and its classifications.
@@ -1133,7 +1133,7 @@ def entity_of(spec: NodeSpec, collected: Collected, kinds: Mapping[DocumentRevis
     )
 
 
-def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRevision, SourceKind]) -> Relationship:
+def relationship_of(link: Link, collected: Collected, kinds: Mapping[DocumentRevision, str]) -> Relationship:
     """
     A relationship. A glossary relation carries the status, the source and the quote of its best claim, by the
     single-value choice with the rank for meaning; a term assignment carries its confidence and producer instead of
@@ -1295,7 +1295,7 @@ def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]])
 def place(
     scored: Sequence[Scored],
     default_glossaries: Mapping[str, GlossaryRef],
-    kinds: Mapping[DocumentRevision, SourceKind],
+    kinds: Mapping[DocumentRevision, str],
 ) -> Placed:
     """
     The default glossary of each project is in the export without a claim. A category declaration that closes a
@@ -1395,7 +1395,7 @@ def place(
 
 
 def resolve_slots(
-    shaped: Iterable[tuple[Scored, Shape]], kinds: Mapping[DocumentRevision, SourceKind]
+    shaped: Iterable[tuple[Scored, Shape]], kinds: Mapping[DocumentRevision, str]
 ) -> dict[Target, list[tuple[Resolved, tuple[Scored, ...]]]]:
     """Each slot of each target, resolved, with the claims that agree with its values."""
     slots: defaultdict[tuple[Target, tuple[str, ...]], list[tuple[Scored, Slot]]] = defaultdict(list)
@@ -1477,7 +1477,7 @@ def term_anchors(
     declarations: Mapping[Node, Sequence[Scored]],
     resolved: Mapping[Target, Sequence[tuple[Resolved, tuple[Scored, ...]]]],
     default_glossaries: Mapping[str, GlossaryRef],
-    kinds: Mapping[DocumentRevision, SourceKind],
+    kinds: Mapping[DocumentRevision, str],
     placement: Placement,
 ) -> dict[Node, Link]:
     """
