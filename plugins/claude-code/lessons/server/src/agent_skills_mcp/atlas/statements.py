@@ -10,6 +10,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text
 from agent_skills_mcp.atlas.refs import (
+    AnyRef,
     CategoryRef,
     ClassificationRef,
     ClassifiedRef,
@@ -695,6 +696,33 @@ def named_concepts(statements: Iterable[AnyStatement]) -> set[str]:
         refs = (*mentioned_by(statement), *(() if declared is None else (declared,)))
         named.update(key_of(ref) for ref in refs if isinstance(ref, ConceptRef))
     return named
+
+
+def declaration_kind(ref: AnyRef) -> str:
+    """
+    The kind of the statement that declares the thing: the kind of its declaring claims and of its thing row. An open
+    element of any kind name has the one kind `open_element`.
+    """
+    match ref:
+        case OpenRef():
+            return "open_element"
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+        ):
+            return ref.kind
+        case _:
+            assert_never(ref)
 
 
 def declared_by(statement: AnyStatement) -> Ref | None:

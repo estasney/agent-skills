@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import OtherName
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
-from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, kind_name, name_of
+from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -41,6 +41,7 @@ from agent_skills_mcp.atlas.statements import (
     SystemDeclaration,
     Transformation,
     Usage,
+    declaration_kind,
 )
 from agent_skills_mcp.atlas.units import DocumentText
 
@@ -106,7 +107,7 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
         sqlite_insert(orm.Thing)
         .values(
             key=key_of(statement.ref),
-            kind=kind_name(statement.ref),
+            kind=declaration_kind(statement.ref),
             container=None if container is None else key_of(container),
             name=name_of(statement.ref),
             claim=claim_id,

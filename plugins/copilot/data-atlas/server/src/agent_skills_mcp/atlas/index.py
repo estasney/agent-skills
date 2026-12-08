@@ -65,7 +65,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     statement_inserts,
     utc_text,
 )
-from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
+from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, kind_name, parse_key
 from agent_skills_mcp.atlas.sources import DocumentRevision, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -97,6 +97,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleStatus,
     Transformation,
     Usage,
+    declaration_kind,
     declared_by,
     mentioned_by,
 )
@@ -232,12 +233,15 @@ def open_names_held(connection: Connection) -> OpenNamesHeld:
     """Each kind name of an open element, each kind name of an open relation and each open field name, in order."""
     return OpenNamesHeld(
         element_kinds=tuple(
-            connection.scalars(
-                select(orm.Thing.kind)
-                .distinct()
-                .join(orm.Claim, orm.Claim.id == orm.Thing.claim)
-                .where(orm.Claim.kind == "open_element")
-                .order_by(orm.Thing.kind)
+            sorted(
+                {
+                    kind_name(parse_key(key))
+                    for key in connection.scalars(
+                        select(orm.Mention.key)
+                        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+                        .where(orm.Claim.kind == "open_element", orm.Claim.state.in_(State.in_force_values))
+                    )
+                }
             )
         ),
         relations=tuple(
@@ -402,7 +406,7 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
         .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
         .where(
             orm.Mention.key == key_of(declared),
-            orm.Claim.kind == declared.kind,
+            orm.Claim.kind == declaration_kind(declared),
             orm.Claim.id != leaving,
             orm.Claim.state.in_(State.in_force_values),
         )
@@ -860,9 +864,7 @@ def find_things(connection: Connection, text: str) -> list[str]:
         select(orm.Abbreviation.concept).where(holds_text(orm.Abbreviation.text)),
         select(orm.Glossary.glossary).where(holds_text(orm.Glossary.name)),
         select(orm.Category.category).where(holds_text(orm.Category.name)),
-        select(orm.Thing.key)
-        .join(orm.Claim, orm.Claim.id == orm.Thing.claim)
-        .where(orm.Claim.kind == "open_element", holds_text(orm.Thing.kind)),
+        select(orm.Thing.key).where(orm.Thing.kind == "open_element", holds_text(orm.Thing.key)),
     ).subquery()
     return list(connection.scalars(select(found.c.key).order_by(found.c.key)))
 

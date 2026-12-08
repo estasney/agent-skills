@@ -178,9 +178,9 @@ def test_an_open_key_with_a_known_kind_or_a_blank_name_is_refused(key: str, prob
 @pytest.mark.parametrize(
     ("table", "column", "value"),
     [
-        pytest.param("thing", "kind", "data_product", id="first kind name"),
-        pytest.param("thing", "kind", "report", id="second kind name"),
-        pytest.param("thing", "kind", "filter_rule", id="kind name of a finding"),
+        pytest.param("thing", "key", PRODUCT, id="first kind name"),
+        pytest.param("thing", "key", REPORT, id="second kind name"),
+        pytest.param("thing", "key", "filter_rule:not_deleted", id="kind name of a finding"),
         pytest.param("open_field", "field", "refresh_schedule", id="field of a known element"),
         pytest.param("open_field", "field", "owner_team", id="field of an open element"),
         pytest.param("open_field", "field", "row_filter", id="field of a finding"),
@@ -387,7 +387,7 @@ def test_a_submission_with_one_refused_open_form_writes_the_other_statements(
 
     refused = refusal(call_tool, "atlas_submit_findings", {**base, "task_id": task_id, "findings": findings})
     things = call_tool(
-        "atlas_query", {"sql": "select key from thing where kind = :kind", "parameters": {"kind": "filter_rule"}}
+        "atlas_query", {"sql": "select key from thing where kind = :kind", "parameters": {"kind": "open_element"}}
     )
     values = call_tool("atlas_query", {"sql": "select field from open_field"})
 
