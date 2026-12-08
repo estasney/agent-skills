@@ -1233,7 +1233,7 @@ def build_churn_atlas(data_dir: Path) -> Path:
         producer=Script(kind="script", name="add-sources"),
         recorded=recorded() + timedelta(hours=1),
     )
-    with Atlases() as atlases, atlases.open(data_dir).writer.begin() as connection:
+    with Atlases() as atlases, atlases.open_with_project(data_dir).writer.begin() as connection:
         add_cited_revisions(connection, claims, [later])
         add_records(connection, build_test_project().id, claims, [rejection], [later])
     return data_dir

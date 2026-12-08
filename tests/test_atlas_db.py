@@ -62,7 +62,7 @@ def test_view_applies_scope_on_system_to_datasets_with_field(tmp_path: Path) -> 
         ("field:crm/region/name", "field", "dataset:crm/region", "name"),
     ]
 
-    with Atlases() as databases, databases.open(atlas_dir(tmp_path)).writer.begin() as connection:
+    with Atlases() as databases, databases.open_with_project(atlas_dir(tmp_path)).writer.begin() as connection:
         connection.execute(
             insert(orm.Claim),
             [

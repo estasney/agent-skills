@@ -225,7 +225,7 @@ def indexed(
     readings: Iterable[Reading] = (),
 ) -> Engines:
     """Cited revisions stored without text."""
-    database = databases.open(root)
+    database = databases.open_with_project(root)
     claims, readings = list(claims), list(readings)
     with database.writer.begin() as connection:
         add_cited_revisions(connection, claims, readings)

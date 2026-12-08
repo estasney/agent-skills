@@ -25,7 +25,7 @@ class Engines(NamedTuple):
 
 
 class Atlases:
-    """One atlas per directory, each with the test project."""
+    """One atlas per directory."""
 
     def __init__(self) -> None:
         self.stack = ExitStack()
@@ -39,10 +39,15 @@ class Atlases:
         self.opened.clear()
 
     def open(self, directory: Path) -> Engines:
+        """The atlas of the directory, as it is: opening writes nothing."""
         key = directory.resolve()
         if key not in self.opened:
             self.opened[key] = Engines(*self.stack.enter_context(open_engines(key / "atlas.sqlite")))
-        database = self.opened[key]
+        return self.opened[key]
+
+    def open_with_project(self, directory: Path) -> Engines:
+        """The atlas of the directory, with the test project and its default glossary added if they are missing."""
+        database = self.open(directory)
         with database.writer.begin() as connection:
             add_project(connection, build_test_project(), datetime(2026, 12, 1, tzinfo=UTC))
         return database
@@ -71,7 +76,7 @@ def add_cited_revisions(connection: Connection, claims: Iterable[Claim], reading
 
 def fill(directory: Path, claims: Iterable[Claim] = (), verdicts: Iterable[Upheld | Rejected] = ()) -> Path:
     claims = list(claims)
-    with Atlases() as atlases, atlases.open(directory).writer.begin() as connection:
+    with Atlases() as atlases, atlases.open_with_project(directory).writer.begin() as connection:
         add_cited_revisions(connection, claims, [])
         add_records(connection, build_test_project().id, claims, verdicts)
     return directory

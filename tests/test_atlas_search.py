@@ -9,7 +9,6 @@ from mcp.types import TextContent
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, Passage, Reading, Reason, Rejected, Report, Script
-from agent_skills_mcp.atlas.db import open_engines
 from agent_skills_mcp.atlas.evaluate import (
     Outcome,
     Question,
@@ -36,7 +35,7 @@ from agent_skills_mcp.atlas.search import (
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.vexicon_search import parse_metadata_lines
-from tests.atlas_db import Atlases, Engines, add_cited_revisions, build_test_project, fill, records_by
+from tests.atlas_db import Atlases, add_cited_revisions, build_test_project, fill, records_by
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, system
 from tests.atlas_search import FakeThingSearch
 
@@ -138,7 +137,7 @@ def build_billing_atlas(data_dir: Path) -> Path:
         producer=Script(kind="script", name="add-sources"),
         recorded=build_recorded_time() + timedelta(hours=1),
     )
-    with Atlases() as atlases, atlases.open(data_dir).writer.begin() as connection:
+    with Atlases() as atlases, atlases.open_with_project(data_dir).writer.begin() as connection:
         add_cited_revisions(connection, claims, [later])
         add_records(connection, build_test_project().id, claims, [rejection], [later])
     return data_dir
@@ -258,7 +257,7 @@ def test_new_claim_adds_an_entry(data_dir: Path, tmp_path: Path) -> None:
     )
 
     assert sorted(search.entries) == ["concept:churn", key_of(default_glossary(Project(id=project, origin="")).ref)]
-    with open_engines(data_dir / "atlas.sqlite") as engines, Engines(*engines).reader.begin() as connection:
+    with Atlases() as atlases, atlases.open(data_dir).reader.begin() as connection:
         assert search.stamp == read_database_stamp(connection).text
 
 
@@ -277,7 +276,7 @@ def test_rejecting_the_only_claim_of_a_thing_removes_its_entry(data_dir: Path, t
     """
     Arrange: a declared concept in the index.
     Act: a person rejects its declaration.
-    Assert: the index holds no entry for it.
+    Assert: the index holds no entry for it: only the default glossary of the project is left.
     """
     search = FakeThingSearch()
     project = call_with(data_dir, search, "atlas_locate", {"working_dir": str(tmp_path)})
@@ -302,7 +301,7 @@ def test_rejecting_the_only_claim_of_a_thing_removes_its_entry(data_dir: Path, t
         },
     )
 
-    assert "concept:churn" not in search.entries
+    assert sorted(search.entries) == [key_of(default_glossary(Project(id=project, origin="")).ref)]
 
 
 def test_full_rebuild_equals_incremental_updates(build_billing_atlas: Path) -> None:

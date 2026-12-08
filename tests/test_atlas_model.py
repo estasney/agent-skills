@@ -429,7 +429,7 @@ def test_records_are_read_back(tmp_path: Path) -> None:
         method=Method.stated,
     )
 
-    with Atlases() as databases, databases.open(tmp_path).writer.begin() as connection:
+    with Atlases() as databases, databases.open_with_project(tmp_path).writer.begin() as connection:
         add_cited_revisions(connection, [by_script], [])
         add_records(connection, build_test_project().id, [by_script, by_person], [verdict])
         about_dataset = claims_about(connection, "dataset:crm/public/customer")

@@ -115,7 +115,7 @@ def test_track_repo_reads_no_file(tmp_path: Path, call_tool: ToolCaller) -> None
     assert listed.splitlines()[0] == f"codebase:billing-api {root} tracked, no files chosen"
     assert "unverified 2" in listed
     assert read_documents(tmp_path) == []
-    assert sorted(set(read_producers(tmp_path))) == [("script", "locate"), ("script", "track")]
+    assert sorted(read_producers(tmp_path)) == [("script", "locate"), ("script", "track")]
 
 
 def test_tracking_claim_is_unverified_by_script_track(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -364,8 +364,8 @@ def test_untrack_keeps_claims_and_documents(tmp_path: Path, call_tool: ToolCalle
     base = {"project": locate_project(call_tool, tmp_path)}
     call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["a.sql"]})
     call_tool("atlas_read_tracked", base)
-    documents = read_documents(tmp_path)
     claims = call_tool("atlas_tracked", base).splitlines()[-1]
+    documents = read_documents(tmp_path)
 
     untracked = call_tool("atlas_untrack", {**base, "key": "codebase:etl"})
     listed = call_tool("atlas_tracked", base).splitlines()

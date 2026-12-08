@@ -75,7 +75,7 @@ def service_settings() -> AtlasSettings:
 
 
 def open_service(atlas: Path, databases: Atlases) -> AtlasService:
-    return AtlasService(databases.open(atlas).writer, service_settings(), build_test_project().id)
+    return AtlasService(databases.open_with_project(atlas).writer, service_settings(), build_test_project().id)
 
 
 def person() -> Agent:
@@ -750,7 +750,7 @@ def test_the_list_of_declared_things_is_bounded(tmp_path: Path, atlas_databases:
     """
     imported_atlas(tmp_path, atlas_databases)
     service = AtlasService(
-        atlas_databases.open(tmp_path).writer,
+        atlas_databases.open_with_project(tmp_path).writer,
         service_settings().model_copy(update={"listed_keys": 2}),
         build_test_project().id,
     )
