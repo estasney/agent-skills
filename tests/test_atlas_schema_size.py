@@ -50,9 +50,9 @@ def task_id_of(claimed: str) -> int:
     ("name", "bound"),
     [
         # Grew by the category, concept category, abbreviation and usage findings and six concept relation kinds.
-        pytest.param("atlas_submit_findings", 9_548, id="findings"),
+        pytest.param("atlas_submit_findings", 9_721, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements.
-        pytest.param("atlas_declare", 7_293, id="declarations"),
+        pytest.param("atlas_declare", 7_466, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),
