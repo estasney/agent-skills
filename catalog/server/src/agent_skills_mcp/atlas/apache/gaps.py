@@ -7,7 +7,7 @@ from typing import assert_never
 
 from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, StandardEntity, StandardRelation, TypeName
 from agent_skills_mcp.atlas.apache.instances import Entity
-from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
+from agent_skills_mcp.atlas.apache.mapping import AtlasExport, NotExportedReason, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
@@ -259,6 +259,8 @@ def gap_report(
     unrecognized: Iterable[UnrecognizedClaim],
 ) -> GapReport:
     listed = sorted(failures)
+    # The export lists each same-as statement in force that joined with the reason merged.
+    joined = {entry.claim for entry in export.not_exported if entry.reason is NotExportedReason.merged}
     assigned = [
         relationship
         for relationship in export.relationships
@@ -307,7 +309,7 @@ def gap_report(
             cycles_of(
                 (key_of(ends[0]), key_of(ends[1]))
                 for stored in claims
-                if stored.state.in_force and (ends := merge_ends(stored.claim.statement)) is not None
+                if stored.claim.id in joined and (ends := merge_ends(stored.claim.statement)) is not None
             )
         ),
     )

@@ -106,8 +106,7 @@ def gap_lines(report: GapReport) -> list[str]:
             [f"  {', '.join(cycle)}" for cycle in report.home_cycles],
         ),
         (
-            "cycles of merges, each with the keys of its elements; the usual order of statements selects one "
-            "direction:",
+            "cycles of merges, each with the keys of its elements; the later merge of a person selects one direction:",
             [f"  {', '.join(cycle)}" for cycle in report.merge_cycles],
         ),
     ]

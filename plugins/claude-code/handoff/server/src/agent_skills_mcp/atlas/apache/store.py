@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.apache.mapping import (
     Chosen,
     ConflictCause,
     InConflict,
+    MergeWithoutEffect,
     NotExported,
     NotRecognized,
     OtherGlossary,
@@ -149,7 +150,7 @@ def export_store(connection: Connection, release: AtlasRelease, limits: CustomAt
 def cause_fields(cause: ConflictCause) -> dict[str, str]:
     """
     What decided a conflict: the selected claim and the step of the single-value choice, the selected claim of the
-    standing of a person, a parent cycle, or the glossary of the term.
+    standing of a person, a parent cycle, the glossary of the term, or why a merge joined nothing.
     """
     match cause:
         case Chosen(selected=selected, step=step):
@@ -160,6 +161,8 @@ def cause_fields(cause: ConflictCause) -> dict[str, str]:
             return {"cause": "parent cycle"}
         case OtherGlossary(glossary=glossary):
             return {"cause": "other glossary", "glossary": glossary}
+        case MergeWithoutEffect(why=why):
+            return {"cause": "merge without effect", "why": why.value}
         case _:
             assert_never(cause)
 

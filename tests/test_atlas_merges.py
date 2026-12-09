@@ -8,7 +8,13 @@ from pydantic import ValidationError
 
 from agent_skills_mcp.atlas.apache.custom import CustomEntity, CustomRelation
 from agent_skills_mcp.atlas.apache.gaps import gap_report
-from agent_skills_mcp.atlas.apache.mapping import AtlasExport, NotExportedReason, StoredClaim
+from agent_skills_mcp.atlas.apache.mapping import (
+    AtlasExport,
+    MergeWithoutEffect,
+    NotExported,
+    NotExportedReason,
+    StoredClaim,
+)
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, validate
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Reason, Rejected, Report, Script, State
@@ -29,7 +35,7 @@ from agent_skills_mcp.atlas.statements import AuthorityLevel
 from tests.atlas_db import fill
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
 from tests.conftest import ToolCaller
-from tests.test_atlas_export import ends, entity, exported, held, reasons, registry, relationships
+from tests.test_atlas_export import causes, ends, entity, exported, held, reasons, registry, relationships
 
 
 def at(minutes: int) -> datetime:
@@ -649,3 +655,197 @@ def test_a_verifier_rejection_keeps_a_pair_apart_in_the_lookups(call_tool: ToolC
 
     assert "merged into" not in alone.splitlines()[0]
     assert grouped.splitlines()[0] == "person:ann is merged into person:a-nn: the lines below are about person:a-nn"
+
+
+def merged_facts_base() -> list[Claim]:
+    """Orders and orders_old, merged, with their id fields merged too; the concepts c and c_old, merged."""
+    return [
+        stated({"kind": "system", "ref": system("dw")}),
+        stated({"kind": "dataset", "ref": dataset("dw", "orders")}),
+        stated({"kind": "dataset", "ref": dataset("dw", "orders_old")}, minutes=1),
+        stated({"kind": "dataset", "ref": dataset("dw", "raw")}),
+        stated({"kind": "field", "ref": field("dw", "orders", "id")}),
+        stated({"kind": "field", "ref": field("dw", "orders_old", "id")}, minutes=1),
+        stated({"kind": "field", "ref": field("dw", "raw", "id")}),
+        stated({"kind": "concept", "ref": concept("c"), "definition": "C."}),
+        stated({"kind": "concept", "ref": concept("c_old"), "definition": "C."}, minutes=1),
+        stated({"kind": "rule", "ref": rule("live"), "description": "Live rows only."}),
+        stated(same_as(dataset("dw", "orders_old"), dataset("dw", "orders")), minutes=2),
+        stated(same_as(field("dw", "orders_old", "id"), field("dw", "orders", "id")), minutes=2),
+        stated(same_as(concept("c_old"), concept("c")), minutes=2),
+    ]
+
+
+def fact_about(kind: str, ref: Payload) -> Payload:
+    """One fact of the kind about the element."""
+    match kind:
+        case "open_field":
+            return {"kind": kind, "element": ref, "field_name": "engine", "value": "x"}
+        case "rule_scope":
+            return rule_scope("live", ref, "required")
+        case "gap":
+            return {"kind": kind, "subject": ref, "missing": "meaning", "cause": "not_parsed"}
+        case "open_relation":
+            return {"kind": kind, "subject": ref, "relation": "feeds", "other": dataset("dw", "raw")}
+        case _:
+            raise ValueError(kind)
+
+
+def fact_pair(kind: str, kept: Payload, merged: Payload) -> tuple[Payload, ...]:
+    """One fact, stated once on the kept element and once on the merged element."""
+    return fact_about(kind, kept), fact_about(kind, merged)
+
+
+@pytest.mark.parametrize(
+    ("facts", "prefix"),
+    [
+        pytest.param(
+            fact_pair("open_field", dataset("dw", "orders"), dataset("dw", "orders_old")),
+            "open_field:",
+            id="open field value",
+        ),
+        pytest.param(
+            fact_pair("rule_scope", dataset("dw", "orders"), dataset("dw", "orders_old")),
+            "rule_scope:",
+            id="rule scope",
+        ),
+        pytest.param(fact_pair("gap", dataset("dw", "orders"), dataset("dw", "orders_old")), "gap:", id="gap"),
+        pytest.param(
+            fact_pair("open_relation", dataset("dw", "orders"), dataset("dw", "orders_old")),
+            "open_relation:",
+            id="open relation",
+        ),
+        pytest.param(
+            tuple({"kind": "primary_key", "fields": [field("dw", name, "id")]} for name in ("orders", "orders_old")),
+            "primary_key:",
+            id="primary key",
+        ),
+        pytest.param(
+            tuple(
+                {
+                    "kind": "formula",
+                    "concept": concept(name),
+                    "expression": "count(id)",
+                    "inputs": [field("dw", "orders", "id")],
+                }
+                for name in ("c", "c_old")
+            ),
+            "formula:",
+            id="formula",
+        ),
+        pytest.param(
+            tuple(
+                {
+                    "kind": "relationship",
+                    "left": [field("dw", name, "id")],
+                    "right": [field("dw", "raw", "id")],
+                    "cardinality": "many_to_one",
+                }
+                for name in ("orders", "orders_old")
+            ),
+            "join:",
+            id="join side",
+        ),
+        pytest.param(
+            tuple(
+                {"kind": "foreign_key", "fields": [field("dw", name, "id")], "references": [field("dw", "raw", "id")]}
+                for name in ("orders", "orders_old")
+            ),
+            "foreign_key:",
+            id="foreign key",
+        ),
+        pytest.param(
+            tuple(
+                {"kind": "index", "fields": [field("dw", name, "id")], "name": "ix", "unique": False}
+                for name in ("orders", "orders_old")
+            ),
+            "index:",
+            id="index",
+        ),
+    ],
+)
+def test_a_fact_on_the_merged_and_on_the_kept_element_gives_one_entity(facts: tuple[Payload, ...], prefix: str) -> None:
+    """
+    Arrange: one fact stated on the kept element and on the merged element.
+    Act: export.
+    Assert: one entity of that fact, and both claims are exported as its support.
+    """
+    stated_facts = [stated(fact, minutes=3) for fact in facts]
+    export = exported(*(held(claim) for claim in [*merged_facts_base(), *stated_facts]))
+
+    names = [str(item.attributes["qualifiedName"]) for item in export.entities]
+    assert len([name for name in names if name.startswith(prefix)]) == 1
+    assert not {claim.id for claim in stated_facts} & set(reasons(export))
+
+
+def test_a_primary_key_of_a_merged_table_marks_its_column() -> None:
+    """
+    Arrange: a relational system; a primary key on the id of orders_old, which is merged into orders.
+    Act: export.
+    Assert: the column orders_old/id is a primary key column, under the table orders.
+    """
+    claims = [
+        *merged_facts_base()[:7],
+        merged_facts_base()[10],
+        stated({"kind": "system_kind", "subject": system("dw"), "system_kind": "relational_database"}),
+        stated({"kind": "primary_key", "fields": [field("dw", "orders_old", "id")]}, minutes=3),
+    ]
+    export = exported(*(held(claim) for claim in claims))
+
+    assert entity(export, "field:dw/orders_old/id").attributes["isPrimaryKey"] is True
+    assert entity(export, "field:dw/orders/id").attributes["isPrimaryKey"] is False
+
+
+def test_a_same_as_that_joins_nothing_is_listed_with_why() -> None:
+    """
+    Arrange: a same-as to a concept that is not declared; a same-as of two classifications; a same-as of a pair
+    that a rejected merge keeps apart, through a third concept.
+    Act: export, and build the gap report.
+    Assert: the first is a container not in force with the missing concept; the second and third are conflicts with
+    the cause merge without effect and why; the gap report names no cycle.
+    """
+    rejected = stated(same_as(concept("b"), concept("a")))
+    ghost = stated(same_as(concept("a"), concept("ghost")), minutes=1)
+    tags = stated(same_as("classification:pii", "classification:personal"), minutes=1)
+    joins = stated(same_as(concept("a"), concept("c")), minutes=1)
+    apart = stated(same_as(concept("b"), concept("c")), minutes=2)
+    claims = [
+        held(claim)
+        for claim in [
+            stated({"kind": "concept", "ref": concept("a")}),
+            stated({"kind": "concept", "ref": concept("b")}),
+            stated({"kind": "concept", "ref": concept("c")}),
+            stated(
+                {"kind": "classification", "ref": "classification:pii", "name": "PII", "description": "Personal data."}
+            ),
+            stated(
+                {
+                    "kind": "classification",
+                    "ref": "classification:personal",
+                    "name": "Personal",
+                    "description": "Personal data.",
+                }
+            ),
+            ghost,
+            tags,
+            joins,
+            apart,
+        ]
+    ]
+    rejection = Rejected(
+        outcome="rejected",
+        claim=rejected.id,
+        producer=Person(kind="person", name="jane"),
+        recorded=at(0),
+        reason=Reason.wrong_thing,
+    )
+    export = exported(*claims, held(rejected, State.rejected, [rejection]))
+
+    entries = {entry.claim: entry for entry in export.not_exported}
+    assert entries[ghost.id] == NotExported(
+        ghost.id, "same_as", NotExportedReason.container_not_in_force, ("concept:ghost",)
+    )
+    assert causes(export)[tags.id] == MergeWithoutEffect(MergeBlock.classifications)
+    assert causes(export)[apart.id] == MergeWithoutEffect(MergeBlock.rejected_merge)
+    assert reasons(export)[joins.id] is NotExportedReason.merged
+    assert gap_report(export, (), claims, (), ()).merge_cycles == ()
