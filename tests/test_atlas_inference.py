@@ -33,6 +33,7 @@ from agent_skills_mcp.atlas.index import (
     add_records,
     describe_dataset,
     mark_inferences,
+    read_merges,
     remove_extracted_claims,
     subjects_of,
     upstream_trace_stops,
@@ -49,6 +50,7 @@ from agent_skills_mcp.atlas.inference import (
     trace_stops,
 )
 from agent_skills_mcp.atlas.ledger import TaskKind
+from agent_skills_mcp.atlas.merges import no_merges
 from agent_skills_mcp.atlas.precedence import Precedence, Step
 from agent_skills_mcp.atlas.projects import Project, add_project
 from agent_skills_mcp.atlas.readers import ReaderVersions
@@ -880,10 +882,10 @@ def test_a_dataset_is_fed_by_a_dataset_level_derivation_or_one_for_each_declared
     amount = derivation(field("dw", "sales_stage", "amount"), field("dw", "orders", "amount"))
     whole = derivation(dataset("dw", "sales_stage"), dataset("dw", "orders"))
 
-    assert trace_stops(datasets, []) == [TraceStop(stage, ())]
-    assert trace_stops(datasets, [date_key]) == [TraceStop(stage, ("field:dw/sales_stage/amount",))]
-    assert trace_stops(datasets, [date_key, amount]) == []
-    assert trace_stops(datasets, [whole]) == []
+    assert trace_stops(datasets, [], no_merges()) == [TraceStop(stage, ())]
+    assert trace_stops(datasets, [date_key], no_merges()) == [TraceStop(stage, ("field:dw/sales_stage/amount",))]
+    assert trace_stops(datasets, [date_key, amount], no_merges()) == []
+    assert trace_stops(datasets, [whole], no_merges()) == []
 
 
 def test_the_upstream_trace_stops_at_each_dataset_that_it_reaches_and_no_derivation_feeds(
@@ -1946,7 +1948,7 @@ def test_the_trace_reaches_the_fields_of_a_dataset_it_reaches_and_a_closed_cycle
     call_tool("atlas_plan_inference", base)
     tasks = [claim_infer_task(call_tool, "system:dw", f"reasoner {number}") for number in range(5)]
     with atlas_databases.open(data_dir).reader.connect() as connection:
-        far = upstream_trace_stops(connection, "dataset:dw/a", frozenset())
+        far = upstream_trace_stops(connection, "dataset:dw/a", frozenset(), read_merges(connection))
 
     (task_of_d,) = [text for text in tasks if text.splitlines()[0].endswith(": dataset:dw/d")]
     assert far == [TraceStop("dataset:dw/c", ())]

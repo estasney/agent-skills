@@ -28,6 +28,7 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     State,
 )
+from agent_skills_mcp.atlas.merges import Merges
 from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, NamespaceRef, SystemRef, key_of, path_containers
 from agent_skills_mcp.atlas.statements import (
     Access,
@@ -837,11 +838,16 @@ class InferenceContext:
     """The datasets where the trace stops, other than the dataset of the task, that have an infer task of their own."""
 
 
-def trace_stops(datasets: Mapping[str, Sequence[str]], derivations: Iterable[Derivation]) -> list[TraceStop]:
+def trace_stops(
+    datasets: Mapping[str, Sequence[str]], derivations: Iterable[Derivation], merges: Merges
+) -> list[TraceStop]:
     """
-    The datasets of `datasets`, each with its declared fields, that the derivations in force do not feed. A dataset
-    is fed when a derivation gives its data, or when derivations give the data of some of its fields and of each of
-    its declared fields. `derivations`: those whose target is one of the datasets or one of their fields.
+    The groups of merges of `datasets`, each with its declared fields, that the derivations in force do not feed.
+    `datasets`: by the kept key of each group, the kept keys of the fields of its members. A group is fed when a
+    derivation gives the data of a member, or when derivations give the data of fields of its members and of each of
+    its declared fields. A derivation counts for the group of its target, and a field target, by its kept key, for
+    the group of its dataset, also when no merge holds the field. `derivations`: those whose target is a member of
+    one of the groups or one of their fields.
     """
     whole: set[str] = set()
     derived: set[str] = set()
@@ -849,10 +855,10 @@ def trace_stops(datasets: Mapping[str, Sequence[str]], derivations: Iterable[Der
     for derivation in derivations:
         match derivation.target:
             case DatasetRef() as target:
-                whole.add(key_of(target))
+                whole.add(merges.kept(key_of(target)))
             case FieldRef() as target:
-                derived.add(key_of(target))
-                partly.add(key_of(target.container))
+                derived.add(merges.kept(key_of(target)))
+                partly.add(merges.kept(key_of(target.container)))
             case _:
                 assert_never(derivation.target)
     stops: list[TraceStop] = []
@@ -883,21 +889,22 @@ def stop_dataset(gap: Claim) -> str | None:
             raise TypeError(f"{gap.id} is a {gap.statement.kind}, not a gap")
 
 
-def gaps_off_the_trace(gaps: Iterable[Claim], stops: Mapping[str, TraceStop]) -> list[str]:
+def gaps_off_the_trace(gaps: Iterable[Claim], stops: Mapping[str, TraceStop], merges: Merges) -> list[str]:
     """
-    The ids of the gaps of a missing derivation whose subject is no longer where a trace stops. `stops`: by dataset,
-    the stop of each dataset of the gaps that the derivations in force do not feed. A dataset is such a subject
-    while it is a stop. A field is such a subject while its dataset is a stop that lists no field, or that lists the
-    field. A gap of any other kind is left out.
+    The ids of the gaps of a missing derivation whose subject is no longer where a trace stops. `stops`: by the kept
+    key of each group of merges, the stop of each group of the datasets of the gaps that the derivations in force do
+    not feed. A dataset is such a subject while its group is a stop. A field is such a subject while the group of its
+    dataset is a stop that lists no field, or that lists the kept key of the field. A gap of any other kind is left
+    out.
     """
     off: list[str] = []
     for gap in gaps:
         match gap.statement:
             case Gap(subject=DatasetRef() as subject, missing=Missing.derivation):
-                stopped = key_of(subject) in stops
+                stopped = merges.kept(key_of(subject)) in stops
             case Gap(subject=FieldRef() as subject, missing=Missing.derivation):
-                stop = stops.get(key_of(subject.container))
-                stopped = stop is not None and (not stop.underived or key_of(subject) in stop.underived)
+                stop = stops.get(merges.kept(key_of(subject.container)))
+                stopped = stop is not None and (not stop.underived or merges.kept(key_of(subject)) in stop.underived)
             case Gap():
                 stopped = True
             case _:

@@ -46,13 +46,13 @@ def upstream_select(keys: Sequence[str]) -> Select[str, str, str, str | None]:
     return derivation_claims(reached, orm.Derivation.target)
 
 
-def trace_reach_select(dataset: str, left_out: AbstractSet[str]) -> Select[str]:
+def trace_reach_select(datasets: Sequence[str], left_out: AbstractSet[str]) -> Select[str]:
     """
-    The keys that the upstream trace of a dataset reaches: the dataset, the fields of each dataset reached, the
-    dataset of each field reached, and the source of each derivation whose target is reached, but for the
+    The keys that the upstream trace from the datasets reaches: the datasets, the fields of each dataset reached,
+    the dataset of each field reached, and the source of each derivation whose target is reached, but for the
     derivations of the claims of `left_out`.
     """
-    start = walk_from([dataset])
+    start = walk_from(datasets)
     reached = start.union(
         select(orm.Thing.container)
         .select_from(start)
