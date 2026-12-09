@@ -281,11 +281,10 @@ def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) 
     (`key_target`): a many-to-one join from the field to the key, of another dataset, or of its own dataset by the
     ending. Only the keys with the longest matching name are joined: a field named for a whole key name does not
     also join a key whose name is its last words. When some of those keys are of a home dataset, only those are
-    joined. When both data types are
-    known, they must be of one family. A field that is itself the single field of its dataset's primary key joins
-    only one-to-one the key of the same name of the home dataset, when its own dataset is not that home. A join
-    that a source states on the same pair is not stated again. Each claim rests on the field's declaration, the
-    primary key and the key field's declaration.
+    joined. When both data types are known, they must be of one family. A field that is itself the single field of
+    its dataset's primary key joins only one-to-one the key of the same name of the home dataset, when its own
+    dataset is not that home. A join that a source states on the same pair is not stated again. Each claim rests on
+    the field's declaration, the primary key and the key field's declaration.
     """
     declarations = earliest_declarations(facts.declarations)
     targets = key_targets(facts.primary_keys)
