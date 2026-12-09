@@ -507,6 +507,7 @@ def facts_of(claims: Sequence[Claim]) -> ExactFacts:
         primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
         indexes=[held for held in found if held.claim.statement.kind == "index"],
+        rejected_joins=[],
     )
 
 
@@ -847,7 +848,7 @@ def test_an_inferred_finding_is_refused_only_for_a_claim_that_is_missing_or_out_
     reasoner = Agent(kind="agent", name="atlas-reasoner", model="mid")
 
     checked = accept_inferences(
-        findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, [], reasoner, recorded()
+        findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, [], [], reasoner, recorded()
     )
 
     assert [basis_of(claim.evidence) for claim in checked.claims] == [(shop[3].id,)]
@@ -893,7 +894,8 @@ def test_the_upstream_trace_stops_at_each_dataset_that_it_reaches_and_no_derivat
     rendered, with its infer tasks planned.
     Act: claim the infer task of the staging table; trace it upstream.
     Assert: the task names the staging table as a stop with amount, the field that no derivation gives, and the
-    dimension as a stop; the upstream lookup of the staging table names the same stops.
+    dimension as a stop with its own task; the upstream lookup of the staging table names the same stops, without
+    the mark.
     """
     stage, dates = dataset("dw", "sales_stage"), dataset("dw", "dates")
     fill(
@@ -923,10 +925,10 @@ def test_the_upstream_trace_stops_at_each_dataset_that_it_reaches_and_no_derivat
     claimed = [claim_infer_task(call_tool, "system:dw", model) for model in ("mid", "top")]
     upstream = call_tool("atlas_upstream", {"key": "dataset:dw/sales_stage"})
 
-    stops = "dataset:dw/dates, dataset:dw/sales_stage (no derivation gives field:dw/sales_stage/amount)"
+    stops = "dataset:dw/sales_stage (no derivation gives field:dw/sales_stage/amount)"
     (task,) = [text for text in claimed if text.splitlines()[0].endswith(": dataset:dw/sales_stage")]
-    assert task.splitlines()[-1] == f"upstream trace stops at: {stops}"
-    assert upstream.splitlines()[-1] == f"upstream trace stops at: {stops}"
+    assert task.splitlines()[-1] == f"upstream trace stops at: dataset:dw/dates (has its own task), {stops}"
+    assert upstream.splitlines()[-1] == f"upstream trace stops at: dataset:dw/dates, {stops}"
 
 
 def test_a_reasoner_infers_from_the_claims_of_a_rendered_dataset_and_a_plan_names_each_rendering_once(

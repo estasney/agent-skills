@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from typing import assert_never
 
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlValue, TableDescription
@@ -189,15 +190,20 @@ def labelled(key: str, data_types: tuple[str, ...], names: tuple[str, ...], desc
     return f"{key}{typed}{named}{described}"
 
 
-def stops_text(stops: Sequence[TraceStop]) -> str:
+def stops_text(stops: Sequence[TraceStop], own_tasks: AbstractSet[str]) -> str:
     """
     The datasets where a trace stops, comma separated, each with the declared fields that no derivation gives when
-    a derivation gives some of its fields.
+    a derivation gives some of its fields, and the mark `has its own task` when it is among `own_tasks`.
     """
-    return ", ".join(
-        f"{stop.dataset} (no derivation gives {', '.join(stop.underived)})" if stop.underived else stop.dataset
-        for stop in stops
-    )
+
+    def stop_text(stop: TraceStop) -> str:
+        notes = [
+            *([f"no derivation gives {', '.join(stop.underived)}"] if stop.underived else []),
+            *(["has its own task"] if stop.dataset in own_tasks else []),
+        ]
+        return f"{stop.dataset} ({'; '.join(notes)})" if notes else stop.dataset
+
+    return ", ".join(map(stop_text, stops))
 
 
 def bracketed(expression: str | None) -> str:

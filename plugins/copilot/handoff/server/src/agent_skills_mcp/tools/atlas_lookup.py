@@ -37,6 +37,7 @@ from agent_skills_mcp.atlas.index import (
     upstream_of,
     upstream_trace_stops,
 )
+from agent_skills_mcp.atlas.inference import derivation_cycles
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
@@ -664,10 +665,15 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
             found = downstream_of(index, [key])
         case _:
             assert_never(direction)
-    steps = trace(start, as_derivations(found), direction)
+    derivations = as_derivations(found)
+    steps = trace(start, derivations, direction)
     reached = [start, *(step.reaches for step in steps)]
     step_lines = facts((f"step {step.hop}: ", step.found) for step in steps)
     gap_lines = facts(("gap: ", gap) for gap in trace_gaps(index, steps, reached, direction))
+    cycle_lines = plain(
+        f"derivations form a cycle through: {', '.join(group)}"
+        for group in derivation_cycles(derivation for _, derivation in derivations)
+    )
     stop_lines = plain(stop_texts(index, start, direction))
     if not step_lines and not gap_lines and not stop_lines:
         return ToolResult(content=f"The atlas holds no {direction} derivation and no gap for {key}.")
@@ -680,6 +686,7 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
                 f"Call atlas_{direction} with a thing from the last step shown to follow the trace further.",
             ),
             *bounded(gap_lines, settings.listed_gaps, "Call atlas_about with a thing of the trace to see its gaps."),
+            *cycle_lines,
             *stop_lines,
         ],
     )
@@ -700,7 +707,7 @@ def stop_texts(index: Connection, start: Ref, direction: Direction) -> list[str]
     match start:
         case DatasetRef():
             stops = upstream_trace_stops(index, key_of(start), frozenset())
-            return [f"upstream trace stops at: {stops_text(stops)}"] if stops else []
+            return [f"upstream trace stops at: {stops_text(stops, frozenset())}"] if stops else []
         case (
             SystemRef()
             | CodebaseRef()
@@ -1280,8 +1287,9 @@ def atlas_upstream(
     Trace where the data of a dataset or field key comes from; a field also follows the derivations of its dataset.
     Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
     [expression], citation`, nearest step first, with the claims that state it separated by semicolons, then each gap
-    where the trace stops, on a thing it reached or on a process that does a step or writes what it reached. For a
-    dataset, a last line names the datasets where its upstream trace stops, as an infer task lists them: each
+    where the trace stops, on a thing it reached or on a process that does a step or writes what it reached, then
+    one line for each cycle that the derivations of the trace form, with the keys of its things. For a dataset, a
+    last line names the datasets where its upstream trace stops, as an infer task lists them: each
     dataset that the trace reaches and that is not fed. A dataset is fed when a dataset-level derivation in force
     gives its data, or when derivations in force give the data of some of its fields and of each of its declared
     fields. A stop lists the declared fields that no derivation gives when derivations give some of them. The trace
@@ -1307,10 +1315,11 @@ def atlas_downstream(
     Trace what is derived from a dataset or field key; a dataset includes its fields.
     Returns one line per derivation, `step N: target <- source (transformation) | claim state, by process
     [expression], citation`, nearest step first, with the claims that state it separated by semicolons, then each gap
-    on a thing it reaches or on a process that does a step or reads what it reaches. A state that a person decided
-    names the person. A document's revision is given at its first citation only. identity is an unchanged copy or a
-    rename, transformation and aggregation compute the value, and the other transformations only decide which rows
-    or values pass.
+    on a thing it reaches or on a process that does a step or reads what it reaches, then one line for each cycle
+    that the derivations of the trace form, with the keys of its things. A state that a person decided names the
+    person. A document's revision is given at its first citation only. identity is an unchanged copy or a rename,
+    transformation and aggregation compute the value, and the other transformations only decide which rows or values
+    pass.
     """
     if (refusal := unknown_project(project, reader)) is not None:
         return refusal
