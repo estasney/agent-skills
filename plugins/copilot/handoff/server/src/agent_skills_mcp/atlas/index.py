@@ -2,6 +2,7 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from itertools import batched
 from typing import assert_never
@@ -41,7 +42,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
-from agent_skills_mcp.atlas.inference import InferenceContext, KeyNameFacts, trace_stops
+from agent_skills_mcp.atlas.inference import ExactFacts, InferenceContext, TraceStop, Writer, trace_stops, writers
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -58,6 +59,7 @@ from agent_skills_mcp.atlas.queries.lineage import (
     inside_select,
     rule_scopes_select,
     rule_walk,
+    trace_reach_select,
     under_path_select,
     upstream_select,
 )
@@ -937,11 +939,12 @@ def replaceable_by_infer_run(dataset_key: str) -> Select[str]:
 
 def inference_context(connection: Connection, dataset_key: str) -> InferenceContext:
     """
-    The claims in force about the dataset or one of its fields, oldest first, and where its upstream trace stops.
-    A run of an infer task states the dataset anew: both are computed as if the claims that its completion can
-    withdraw (`replaceable_by_infer_run`) were not in force.
+    The claims in force about the dataset or one of its fields, oldest first; the processes that write the dataset
+    or one of its fields, each with its access claims; and where its upstream trace stops. A run of an infer task
+    states the dataset anew: each part is computed as if the claims that its completion can withdraw
+    (`replaceable_by_infer_run`) were not in force.
     """
-    replaceable = set(connection.scalars(replaceable_by_infer_run(dataset_key)))
+    replaceable = frozenset(connection.scalars(replaceable_by_infer_run(dataset_key)))
     fields = list(
         connection.scalars(
             select(orm.Thing.key)
@@ -957,13 +960,75 @@ def inference_context(connection: Connection, dataset_key: str) -> InferenceCont
         )
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
-    derivations = [
-        found.claim.statement
-        for found in upstream_of(connection, [dataset_key, *fields])
-        if isinstance(found.claim.statement, Derivation) and found.claim.id not in replaceable
+    return InferenceContext(
+        facts=tuple(found for found in read_found(rows) if found.claim.id not in replaceable),
+        trace_stops=tuple(upstream_trace_stops(connection, dataset_key, replaceable)),
+        writers=tuple(writers_of(connection, [dataset_key, *fields], replaceable)),
+    )
+
+
+def upstream_trace_stops(connection: Connection, dataset_key: str, left_out: AbstractSet[str]) -> list[TraceStop]:
+    """
+    The datasets where the upstream trace of the dataset stops: the dataset and each declared dataset that the
+    trace reaches (`trace_reach_select`), that the derivations in force do not feed. The derivation claims of
+    `left_out` count as not in force: an infer task leaves out what its completion can withdraw, a lookup nothing.
+    """
+    reached = trace_reach_select(dataset_key, left_out)
+    datasets = [
+        dataset_key,
+        *connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "dataset", orm.Thing.key.in_(reached))),
     ]
-    facts = tuple(found for found in read_found(rows) if found.claim.id not in replaceable)
-    return InferenceContext(facts=facts, trace_stops=tuple(trace_stops(dataset_key, derivations)))
+    declared = connection.execute(
+        select(orm.Thing.container, orm.Thing.key)
+        .where(orm.Thing.container.in_(datasets), orm.Thing.kind == "field")
+        .order_by(orm.Thing.key)
+    ).all()
+    feeding = read_found(
+        connection.execute(
+            select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+            .join(orm.Derivation, orm.Derivation.claim == orm.Claim.id)
+            .join(orm.Thing, orm.Thing.key == orm.Derivation.target, isouter=True)
+            .where(
+                orm.Derivation.target.in_(datasets) | orm.Thing.container.in_(datasets),
+                orm.Claim.id.not_in(sorted(left_out)),
+            )
+            .order_by(orm.Claim.recorded, orm.Claim.id)
+        )
+    )
+    derivations: list[Derivation] = []
+    for found in feeding:
+        match found.claim.statement:
+            case Derivation() as derivation:
+                derivations.append(derivation)
+            case other:
+                raise TypeError(f"{found.claim.id} is a {other.kind}, not a derivation")
+    return trace_stops(
+        {dataset: [key for container, key in declared if container == dataset] for dataset in datasets}, derivations
+    )
+
+
+def writers_of(connection: Connection, assets: Sequence[str], left_out: AbstractSet[str]) -> list[Writer]:
+    """
+    The processes that write one of the assets, each with its access claims in force, oldest first, and whether
+    it reads an asset other than these. The access claims of `left_out` count as not in force.
+    """
+    writing = select(orm.Access.process).where(
+        orm.Access.asset.in_(assets), orm.Access.mode == "write", orm.Access.claim.not_in(sorted(left_out))
+    )
+    rows = connection.execute(
+        select(orm.Access.process, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .join(orm.Claim, orm.Claim.id == orm.Access.claim)
+        .where(orm.Access.process.in_(writing), orm.Access.claim.not_in(sorted(left_out)))
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    ).all()
+    return writers(
+        (
+            (process, found)
+            for process, claim_id, kind, record, state in rows
+            for found in read_found([(claim_id, kind, record, state)])
+        ),
+        frozenset(assets),
+    )
 
 
 def seen_document(connection: Connection, document: str) -> SeenDocument | None:
@@ -1239,22 +1304,23 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
     return RemovedClaims(claims=len(rows), verdicts=verdicts)
 
 
-def key_name_facts(connection: Connection, project: str) -> KeyNameFacts:
-    """The project's field declarations, primary keys, joins and foreign keys in force."""
+def exact_facts(connection: Connection, project: str) -> ExactFacts:
+    """The project's field declarations, primary keys, joins, foreign keys and indexes in force."""
     rows = connection.execute(
         select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(
             orm.Claim.project == project,
-            orm.Claim.kind.in_(("field", "primary_key", "relationship", "foreign_key")),
+            orm.Claim.kind.in_(("field", "primary_key", "relationship", "foreign_key", "index")),
             orm.Claim.state.in_(State.in_force_values),
         )
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
     found = read_found(rows)
-    return KeyNameFacts(
+    return ExactFacts(
         declarations=[held for held in found if held.claim.statement.kind == "field"],
         primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
+        indexes=[held for held in found if held.claim.statement.kind == "index"],
     )
 
 

@@ -7,6 +7,7 @@ statement rests on claims in force.
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, assert_never
@@ -26,10 +27,12 @@ from agent_skills_mcp.atlas.claims import (
     Report,
     State,
 )
-from agent_skills_mcp.atlas.refs import FieldRef, key_of
+from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, key_of
 from agent_skills_mcp.atlas.statements import (
     Access,
+    AccessMode,
     Cardinality,
+    DatasetIndex,
     Derivation,
     Description,
     FieldDeclaration,
@@ -154,7 +157,7 @@ def holds_word(words: Sequence[str], word: str) -> bool:
 
 
 @dataclass(frozen=True)
-class KeyNameFacts:
+class ExactFacts:
     """The claims in force that the exact inference reads."""
 
     declarations: Sequence[Found]
@@ -162,6 +165,8 @@ class KeyNameFacts:
     primary_keys: Sequence[Found]
     joins: Sequence[Found]
     """Relationships and foreign keys."""
+    indexes: Sequence[Found]
+    """Indexes of datasets, of one field or of several."""
 
 
 @dataclass(frozen=True)
@@ -218,18 +223,31 @@ def key_targets(primary_keys: Iterable[Found]) -> list[KeyTarget]:
     return [targets[key] for key in sorted(targets)]
 
 
+def source_joins(joins: Iterable[Found]) -> list[Relationship | ForeignKey]:
+    """The relationships and foreign keys among `joins` that a source states, not an inference."""
+    stated: list[Relationship | ForeignKey] = []
+    for found in joins:
+        match found.claim.statement, found.claim.evidence:
+            case Relationship() | ForeignKey() as join, Passage() | Report():
+                stated.append(join)
+            case Relationship() | ForeignKey(), Inference():
+                pass
+            case statement, _:
+                raise TypeError(f"{found.claim.id} is a {statement.kind}, not a join or a foreign key")
+    return stated
+
+
 def stated_pairs(joins: Iterable[Found]) -> frozenset[frozenset[str]]:
     """The field pairs of the single-pair joins and foreign keys that a source states, not an inference."""
     pairs: set[frozenset[str]] = set()
-    for found in joins:
-        match found.claim.statement, found.claim.evidence:
-            case (
-                Relationship(left=(left,), right=(right,)) | ForeignKey(fields=(left,), references=(right,)),
-                Passage() | Report(),
-            ):
+    for join in source_joins(joins):
+        match join:
+            case Relationship(left=(left,), right=(right,)) | ForeignKey(fields=(left,), references=(right,)):
                 pairs.add(frozenset({key_of(left), key_of(right)}))
-            case _:
+            case Relationship() | ForeignKey():
                 pass
+            case _:
+                assert_never(join)
     return frozenset(pairs)
 
 
@@ -276,7 +294,24 @@ def types_agree(first: Claim | None, second: Claim | None) -> bool:
     return None in families or len(families) < 2
 
 
-def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
+def inferred_join(
+    field: FieldRef,
+    candidate: Candidate,
+    cardinality: Cardinality,
+    basis: Iterable[Claim | None],
+    producer: Producer,
+    now: AwareDatetime,
+) -> Claim:
+    """A join from the field to the key of the candidate, resting on each claim of `basis`; None: no such claim."""
+    rests_on = tuple(sorted({claim.id for claim in basis if claim is not None}))
+    evidence = Inference(kind="inference", rests_on=rests_on, method=candidate.method, reason=candidate.reason)
+    statement = Relationship(
+        kind="relationship", left=(field,), right=(candidate.target.field,), cardinality=cardinality
+    )
+    return Claim.record(statement, evidence, producer, now)
+
+
+def key_name_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
     """
     For each declared field whose words match the key name of the single field of a primary key of its system
     (`key_target`): a many-to-one join from the field to the key, of another dataset, or of its own dataset by the
@@ -297,17 +332,8 @@ def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) 
         target_key = key_of(candidate.target.field)
         if frozenset({key_of(field), target_key}) in stated:
             return
-        rests_on = {declarations[key_of(field)].id, candidate.target.key.id}
-        target_declaration = declarations.get(target_key)
-        if target_declaration is not None:
-            rests_on.add(target_declaration.id)
-        evidence = Inference(
-            kind="inference", rests_on=tuple(sorted(rests_on)), method=candidate.method, reason=candidate.reason
-        )
-        statement = Relationship(
-            kind="relationship", left=(field,), right=(candidate.target.field,), cardinality=cardinality
-        )
-        claims.append(Claim.record(statement, evidence, producer, now))
+        basis = (declarations[key_of(field)], candidate.target.key, declarations.get(target_key))
+        claims.append(inferred_join(field, candidate, cardinality, basis, producer, now))
 
     for field_key in sorted(declarations):
         declaration = declarations[field_key]
@@ -360,6 +386,100 @@ def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) 
         for candidate in chosen:
             state(field, candidate, Cardinality.many_to_one)
     return claims
+
+
+def left_fields(join: Relationship | ForeignKey) -> tuple[FieldRef, ...]:
+    """The fields of the side of a join or a foreign key that refers to the other side."""
+    match join:
+        case Relationship(left=left):
+            return left
+        case ForeignKey(fields=fields):
+            return fields
+        case _:
+            assert_never(join)
+
+
+def fk_indexes(indexes: Iterable[Found]) -> dict[str, tuple[Claim, str]]:
+    """
+    By field key, the earliest index claim on that field alone whose name starts with the word `fk`, with the
+    index name.
+    """
+    chosen: dict[str, tuple[Claim, str]] = {}
+    for found in sorted(indexes, key=lambda found: (found.claim.recorded, found.claim.id)):
+        match found.claim.statement:
+            case DatasetIndex(fields=(single,), name=name) if name_words(name)[:1] == ("fk",):
+                chosen.setdefault(key_of(single), (found.claim, name))
+            case DatasetIndex():
+                pass
+            case other:
+                raise TypeError(f"{found.claim.id} is a {other.kind}, not an index")
+    return chosen
+
+
+def index_name_joins(
+    facts: ExactFacts, joined: AbstractSet[str], producer: Producer, now: AwareDatetime
+) -> list[Claim]:
+    """
+    For each field that is the single field of an index whose name starts with the word `fk`, that is not among
+    `joined`, and that no join or foreign key that a source states holds on its left side: a many-to-one join to
+    the single-field primary key of the one other dataset of its system whose name words the field's name holds,
+    when both data types, if known, are of one family. Of several such datasets, the one with the most name words
+    wins; a tie states no join. A field takes its earliest index of that name. Each claim rests on the index, the
+    field's declaration, the primary key and the key field's declaration.
+    """
+    declarations = earliest_declarations(facts.declarations)
+    targets = key_targets(facts.primary_keys)
+    blocked = {*joined, *(key_of(field) for join in source_joins(facts.joins) for field in left_fields(join))}
+    claims: list[Claim] = []
+    for field_key, (index, index_name) in sorted(fk_indexes(facts.indexes).items()):
+        if field_key in blocked:
+            continue
+        match declarations.get(field_key):
+            case None:
+                continue
+            case Claim(statement=FieldDeclaration(ref=field)) as declaration:
+                pass
+            case Claim() as other:
+                raise TypeError(f"{other.id} is a {other.statement.kind}, not a field declaration")
+        words = name_words(field.field)
+        matches = [
+            (len(dataset_words), target)
+            for target in targets
+            if target.field.system == field.system
+            and target.field.path != field.path
+            and (dataset_words := name_words(target.field.path[-1]))
+            and all(holds_word(words, word) for word in dataset_words)
+            and types_agree(declaration, declarations.get(key_of(target.field)))
+        ]
+        most = max((count for count, _ in matches), default=0)
+        best = [target for count, target in matches if count == most]
+        if len(best) != 1:
+            continue
+        (target,) = best
+        reason = (
+            f"the name of the index {index_name} on {field.field} marks a foreign key, and {field.field} holds the "
+            f"name of the dataset {key_of(dataset_of(target.field))}"
+        )
+        basis = (index, declaration, target.key, declarations.get(key_of(target.field)))
+        candidate = Candidate(target, InferenceMethod.index_name, reason)
+        claims.append(inferred_join(field, candidate, Cardinality.many_to_one, basis, producer, now))
+    return claims
+
+
+def exact_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
+    """
+    The joins of the key names, then the joins of the indexes named as foreign keys for the fields that no join of
+    a key name holds on its left side.
+    """
+    by_key_name = key_name_joins(facts, producer, now)
+    joined: set[str] = set()
+    for claim in by_key_name:
+        match claim.statement:
+            case Relationship(left=left):
+                joined.update(key_of(field) for field in left)
+            case other:
+                raise TypeError(f"the key name inference stated a {other.kind}, not a join")
+    return [*by_key_name, *index_name_joins(facts, joined, producer, now)]
 
 
 # What a reasoner can state: names, descriptions, sources, read and write processes, meanings, joins, gaps and
@@ -451,21 +571,82 @@ def accept_inferences(
 
 
 @dataclass(frozen=True)
+class TraceStop:
+    """A dataset that no derivation in force feeds."""
+
+    dataset: str
+    underived: tuple[str, ...]
+    """When a derivation gives some of its declared fields: the declared fields that none gives. Else empty."""
+
+
+@dataclass(frozen=True)
+class Writer:
+    """A process that writes a dataset, with each access claim in force of the process, oldest first."""
+
+    process: str
+    accesses: tuple[Found, ...]
+    reads_other: bool
+    """An access claim shows the process reading a dataset or field other than the written dataset and its fields."""
+
+
+def writers(accesses: Iterable[tuple[str, Found]], written: AbstractSet[str]) -> list[Writer]:
+    """
+    Each process of `accesses`, in key order, with its access claims in their order. `written`: the keys of the
+    written dataset and of its fields, whose reads do not count as reading another dataset.
+    """
+
+    def reads_other(found: Found) -> bool:
+        match found.claim.statement:
+            case Access(mode=AccessMode.read, asset=asset):
+                return key_of(asset) not in written
+            case Access():
+                return False
+            case other:
+                raise TypeError(f"{found.claim.id} is a {other.kind}, not an access")
+
+    by_process: dict[str, list[Found]] = {}
+    for process, found in accesses:
+        by_process.setdefault(process, []).append(found)
+    return [Writer(process, tuple(held), any(map(reads_other, held))) for process, held in sorted(by_process.items())]
+
+
+@dataclass(frozen=True)
 class InferenceContext:
     """What an infer task gives besides its rendering."""
 
     facts: tuple[Found, ...]
     """The claims in force about the dataset or one of its fields, oldest first."""
-    trace_stops: tuple[str, ...]
-    """The keys where the upstream trace of the dataset stops."""
+    trace_stops: tuple[TraceStop, ...]
+    """The datasets where the upstream trace of the dataset stops."""
+    writers: tuple[Writer, ...]
+    """The processes that write the dataset or one of its fields."""
 
 
-def trace_stops(dataset: str, derivations: Iterable[Derivation]) -> list[str]:
+def trace_stops(datasets: Mapping[str, Sequence[str]], derivations: Iterable[Derivation]) -> list[TraceStop]:
     """
-    The keys where the upstream trace of the dataset stops: the dataset and each dataset upstream of it, by
-    `derivations`, whose own data and the data of whose fields no derivation in `derivations` gives.
+    The datasets of `datasets`, each with its declared fields, that the derivations in force do not feed. A dataset
+    is fed when a derivation gives its data, or when derivations give the data of some of its fields and of each of
+    its declared fields. `derivations`: those whose target is one of the datasets or one of their fields.
     """
-    found = list(derivations)
-    fed = {key_of(dataset_of(derivation.target)) for derivation in found}
-    upstream = {key_of(dataset_of(derivation.source)) for derivation in found}
-    return sorted(key for key in {dataset, *upstream} if key not in fed)
+    whole: set[str] = set()
+    derived: set[str] = set()
+    partly: set[str] = set()
+    for derivation in derivations:
+        match derivation.target:
+            case DatasetRef() as target:
+                whole.add(key_of(target))
+            case FieldRef() as target:
+                derived.add(key_of(target))
+                partly.add(key_of(target.container))
+            case _:
+                assert_never(derivation.target)
+    stops: list[TraceStop] = []
+    for dataset, fields in sorted(datasets.items()):
+        if dataset in whole:
+            continue
+        underived = tuple(sorted(field for field in fields if field not in derived))
+        if dataset not in partly:
+            stops.append(TraceStop(dataset, ()))
+        elif underived:
+            stops.append(TraceStop(dataset, underived))
+    return stops

@@ -4,6 +4,7 @@ from typing import assert_never
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlValue, TableDescription
 from agent_skills_mcp.atlas.claims import Claim, Inference, Passage, Report
 from agent_skills_mcp.atlas.datasets import DescribedDataset
+from agent_skills_mcp.atlas.inference import TraceStop
 from agent_skills_mcp.atlas.refs import FieldRef, key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -175,6 +176,17 @@ def labelled(key: str, data_types: tuple[str, ...], names: tuple[str, ...], desc
     named = f" named {', '.join(repr(one_line(name)) for name in names)}" if names else ""
     described = "".join(f" | {one_line(text)}" for text in descriptions)
     return f"{key}{typed}{named}{described}"
+
+
+def stops_text(stops: Sequence[TraceStop]) -> str:
+    """
+    The datasets where a trace stops, comma separated, each with the declared fields that no derivation gives when
+    a derivation gives some of its fields.
+    """
+    return ", ".join(
+        f"{stop.dataset} (no derivation gives {', '.join(stop.underived)})" if stop.underived else stop.dataset
+        for stop in stops
+    )
 
 
 def bracketed(expression: str | None) -> str:

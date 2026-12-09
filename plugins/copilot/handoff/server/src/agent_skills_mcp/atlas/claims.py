@@ -99,12 +99,15 @@ class InferenceMethod(StrEnum):
     key_name: a field is named as the single field of the primary key of another dataset of its system.
     key_name_ending: a field name ends with the words of the name of the single field of the primary key of another
     dataset of its system.
+    index_name: a field is the single field of an index whose name marks a foreign key, and its name holds the name
+    of another dataset of its system.
     names_and_use: the names, the data types, the joins and the use of a thing show the statement.
     source_trace: processes and documents show where the data of a dataset whose trace stops comes from.
     """
 
     key_name = "key_name"
     key_name_ending = "key_name_ending"
+    index_name = "index_name"
     names_and_use = "names_and_use"
     source_trace = "source_trace"
 

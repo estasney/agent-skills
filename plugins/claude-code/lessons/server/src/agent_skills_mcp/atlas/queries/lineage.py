@@ -1,5 +1,6 @@
 import json
 from collections.abc import Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from sqlalchemy import CTE, ColumnElement, Select, SQLColumnExpression, func, literal, select, true
@@ -43,6 +44,30 @@ def upstream_select(keys: Sequence[str]) -> Select[str, str, str, str | None]:
         select(orm.Derivation.source).select_from(start).join(orm.Derivation, orm.Derivation.target == start.c.key),
     )
     return derivation_claims(reached, orm.Derivation.target)
+
+
+def trace_reach_select(dataset: str, left_out: AbstractSet[str]) -> Select[str]:
+    """
+    The keys that the upstream trace of a dataset reaches: the dataset, the fields of each dataset reached, the
+    dataset of each field reached, and the source of each derivation whose target is reached, but for the
+    derivations of the claims of `left_out`.
+    """
+    start = walk_from([dataset])
+    reached = start.union(
+        select(orm.Thing.container)
+        .select_from(start)
+        .join(orm.Thing, orm.Thing.key == start.c.key)
+        .where(orm.Thing.kind == "field"),
+        select(orm.Thing.key)
+        .select_from(start)
+        .join(orm.Thing, orm.Thing.container == start.c.key)
+        .where(orm.Thing.kind == "field"),
+        select(orm.Derivation.source)
+        .select_from(start)
+        .join(orm.Derivation, orm.Derivation.target == start.c.key)
+        .where(orm.Derivation.claim.not_in(sorted(left_out))),
+    )
+    return select(reached.c.key)
 
 
 def downstream_select(keys: Sequence[str]) -> Select[str, str, str, str | None]:

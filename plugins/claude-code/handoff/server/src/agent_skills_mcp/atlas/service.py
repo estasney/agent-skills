@@ -68,11 +68,11 @@ from agent_skills_mcp.atlas.index import (
     declared_keys,
     describe_dataset,
     documents_below,
+    exact_facts,
     held_claim_ids,
     inference_context,
     inferred_on_basis_in_force,
     kept_claims,
-    key_name_facts,
     latest_revision,
     mentions_system,
     open_names_held,
@@ -93,7 +93,7 @@ from agent_skills_mcp.atlas.index import (
     unverified_by_models,
     write_turns,
 )
-from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding, accept_inferences, key_name_joins
+from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding, accept_inferences, exact_joins
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -1888,12 +1888,13 @@ class AtlasService:
 
     def infer(self, now: AwareDatetime) -> Inferred:
         """
-        State the joins that the names of fields and the primary keys show. A claim that an earlier run stated and
-        that follows again is restated; one that no longer follows, while its basis is in force, is withdrawn.
+        State the joins that the names of fields, the indexes named as foreign keys and the primary keys show. A
+        claim that an earlier run stated and that follows again is restated; one that no longer follows, while its
+        basis is in force, is withdrawn.
         """
         script = Script(kind="script", name="infer")
         with self.writer.begin() as connection:
-            derived = key_name_joins(key_name_facts(connection, self.project), script, now)
+            derived = exact_joins(exact_facts(connection, self.project), script, now)
             held = inferred_on_basis_in_force(connection, self.project, script.name)
             derived_ids = {claim.id for claim in derived}
             restated, withdrawn = sorted(held & derived_ids), sorted(held - derived_ids)
