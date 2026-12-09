@@ -616,12 +616,20 @@ def container_link(ref: NamedRef, placement: Placement) -> Link | None:
 def declaration_slots(statement: Declaration, node: Node, placement: Placement) -> tuple[Slot, ...]:
     """
     One slot for each single-valued field that the declaration gives a value. A declaration that gives none has
-    no slot. The name and the definition of a concept are two slots.
+    no slot. The name and the definition of a concept are two slots. The name as written of a system, a codebase
+    or a rule is a slot of its own, apart from the other fields.
     """
     match statement:
-        case SystemDeclaration(part_of=SystemRef() as part_of) if key_of(part_of) in placement.present:
-            part = Link(CustomRelation.system_parts, placement.node(part_of), node)
-            return (Slot(node, (("partOf", part),)),)
+        case SystemDeclaration(part_of=part_of, name=name):
+            part = (
+                Link(CustomRelation.system_parts, placement.node(part_of), node)
+                if part_of is not None and key_of(part_of) in placement.present
+                else None
+            )
+            given = (("partOf", part), ("name", name))
+            return tuple(Slot(node, ((attribute, value),)) for attribute, value in given if value is not None)
+        case CodebaseDeclaration(name=str() as name):
+            return (Slot(node, (("name", name),)),)
         case NamespaceDeclaration(level=str() as level) if node.type_name is RdbmsEntity.database:
             return (Slot(node, (("level", Custom(level)),)),)
         case NamespaceDeclaration(level=str() as level):
@@ -636,8 +644,9 @@ def declaration_slots(statement: Declaration, node: Node, placement: Placement) 
         case ConceptDeclaration(definition=definition, name=name):
             given = (("longDescription", definition), ("name", name))
             return tuple(Slot(node, ((attribute, value),)) for attribute, value in given if value is not None)
-        case RuleDeclaration(description=description, expression=expression):
-            return (Slot(node, (("description", description), ("expression", expression))),)
+        case RuleDeclaration(description=description, expression=expression, name=name):
+            written = () if name is None else (Slot(node, (("name", name),)),)
+            return (Slot(node, (("description", description), ("expression", expression))), *written)
         case GlossaryDeclaration(name=name):
             return (Slot(node, (("name", name),)),)
         case CategoryDeclaration(name=name, parent=parent):
@@ -647,7 +656,7 @@ def declaration_slots(statement: Declaration, node: Node, placement: Placement) 
                 else None
             )
             return (Slot(node, (("name", name), ("parentCategory", held_by))),)
-        case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
+        case NamespaceDeclaration() | FieldDeclaration():
             return ()
         case PersonDeclaration(name=name) | OpenDeclaration(name=name):
             return (Slot(node, (("name", name),)),)

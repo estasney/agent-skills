@@ -61,7 +61,7 @@ from agent_skills_mcp.settings import AtlasSettings
 from tests.atlas_db import Atlases, build_test_project, fill
 from tests.atlas_payloads import Payload, dataset, field, parse, process, system
 from tests.conftest import ToolCaller
-from tests.test_atlas_build_tools import refusal, task_id_of
+from tests.test_atlas_build_tools import refusal, task_id_of, task_record
 from tests.test_atlas_export import entity, exported, held, reasons, registry
 from tests.test_atlas_lookup_tools import claims_of, lines_with, recorded
 
@@ -1407,6 +1407,48 @@ def test_a_second_run_of_an_infer_task_does_not_see_what_the_first_run_stated_an
 
     assert "dataset:shop/orders" in first and "dataset:shop/orders" in second
     assert "One row per order." not in second
+    assert inferred_descriptions_of_orders(data_dir, atlas_databases) == ["Each order of a customer."]
+
+
+def test_an_ignored_argument_with_content_keeps_an_infer_task_open_and_withdraws_nothing(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered; an earlier infer task of orders described it; a new field renders orders again and
+    its infer task is claimed.
+    Act: submit an empty findings list with the findings under the misnamed argument `finding`; then submit the
+    findings in `findings`.
+    Assert: the first call records nothing, says so on its first line, and leaves the earlier description in force
+    and the task claimed with the same attempts and lease time; the second call ends the task, and the new
+    description replaces the earlier one.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    submit_inferences(call_tool, claim_infer_task(call_tool, "system:shop"), [])
+    submit_inferences(
+        call_tool, claim_infer_task(call_tool, "system:shop"), [description_finding("One row per order.", [shop[3].id])]
+    )
+    claimed = render_orders_again(data_dir, call_tool)
+    task = task_id_of(claimed)
+    claimed_task = task_record(data_dir, task)
+    findings = [description_finding("Each order of a customer.", [shop[3].id])]
+
+    misnamed = call_tool(
+        "atlas_submit_inferences",
+        {"project": build_test_project().id, "task_id": task, "findings": [], "finding": findings},
+    )
+    held = task_record(data_dir, task)
+    held_descriptions = inferred_descriptions_of_orders(data_dir, atlas_databases)
+    done = submit_inferences(call_tool, claimed, findings)
+
+    assert misnamed.splitlines() == [
+        "The task is still open, and this call used no attempt. No finding was recorded: the findings of an infer "
+        "task are recorded as one complete set.",
+        "note: finding is not an argument of atlas_submit_inferences, so it was ignored: use findings.",
+        "Submit all findings in findings, or submit an empty findings list to end the task.",
+    ]
+    assert held_descriptions == ["One row per order."]
+    assert (held.state, held.attempts, held.leased_at) == ("claimed", claimed_task.attempts, claimed_task.leased_at)
+    assert done.endswith("Task done.")
     assert inferred_descriptions_of_orders(data_dir, atlas_databases) == ["Each order of a customer."]
 
 

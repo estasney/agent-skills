@@ -19,6 +19,10 @@
     {
       "digest": "ece3191268ab8c1da5b371bedcaf93f9bb646c9e0c8182a611084c629a171757",
       "version": 5
+    },
+    {
+      "digest": "5090715d9fed9d29abd38afe88385c8a963f8796f55a55cd3b51c475f41da8c4",
+      "version": 6
     }
   ],
   "atlas-reasoner": [
@@ -29,6 +33,10 @@
     {
       "digest": "a1982dd9aa1e8cf291b2d461aeecda89689f26de19209b5a1ed70cad428b9f40",
       "version": 2
+    },
+    {
+      "digest": "0b5f33874efc9769538fa1a065e188577265d01698bb07252d49331bb2e09c2e",
+      "version": 3
     }
   ],
   "catalog-import": [
@@ -43,6 +51,10 @@
     {
       "digest": "0dcc16ee67f62c2c86ce1be8720ef69ba566d167ba1f6d3eb0e42da1b49f0b10",
       "version": 3
+    },
+    {
+      "digest": "a3b14b6811acb414e68f1959e1661411be7b699ea550cb6dd68a9a0abba1176e",
+      "version": 4
     }
   ],
   "transcript-parser": [

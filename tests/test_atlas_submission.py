@@ -7,7 +7,8 @@ from pydantic import TypeAdapter, ValidationError
 from agent_skills_mcp.atlas.boundary import validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Passage
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
-from agent_skills_mcp.atlas.statements import RuleScope
+from agent_skills_mcp.atlas.refs import SystemRef, key_of
+from agent_skills_mcp.atlas.statements import ProcessDeclaration, RuleScope
 from agent_skills_mcp.atlas.submission import (
     Checked,
     Extraction,
@@ -65,6 +66,7 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
         rules_in_scope={},
         held_scopes=held_scopes,
         glossaries=no_glossaries(),
+        repo_system=None,
     )
 
 
@@ -92,7 +94,14 @@ def submit(findings: list[Payload], grounding: Grounding | None = None) -> Check
     return accept_extraction(
         by_position(findings),
         load_script(),
-        Grounding(declared=declared(), required_rules={}, rules_in_scope={}, held_scopes=(), glossaries=no_glossaries())
+        Grounding(
+            declared=declared(),
+            required_rules={},
+            rules_in_scope={},
+            held_scopes=(),
+            glossaries=no_glossaries(),
+            repo_system=None,
+        )
         if grounding is None
         else grounding,
         Agent(kind="agent", name="extractor", model="small"),
@@ -472,12 +481,78 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
             rules_in_scope={},
             held_scopes=(),
             glossaries=no_glossaries(),
+            repo_system=None,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
     )
 
     assert problems_of(result) == problems
+
+
+@pytest.mark.parametrize(
+    ("repo_system", "stored", "notes"),
+    [
+        pytest.param(
+            SystemRef.model_validate({"kind": "system", "system": "dw"}),
+            "process:system:dw/Integration/GenerateDateDimensionColumns",
+            (
+                "note: process:codebase:dw/Functions/GenerateDateDimensionColumns.sql/Integration."
+                "GenerateDateDimensionColumns is a routine that the SQL file creates in a database, so it was stored "
+                "as process:system:dw/Integration/GenerateDateDimensionColumns.",
+            ),
+            id="a repo with a system",
+        ),
+        pytest.param(
+            None,
+            "process:codebase:dw/Functions/GenerateDateDimensionColumns.sql/Integration.GenerateDateDimensionColumns",
+            (),
+            id="a repo without a system",
+        ),
+    ],
+)
+def test_a_routine_that_a_sql_file_creates_is_stored_in_the_system_of_its_repo(
+    repo_system: SystemRef | None, stored: str, notes: tuple[str, ...]
+) -> None:
+    """
+    Arrange: a unit of a SQL file of the codebase dw that creates a function, and the system of the repo or none.
+    Act: submit the declaration of the function below the file's path, with the codebase as home.
+    Assert: nothing is refused; with a system, the claim has the system as home and the qualified name split at the
+    dots as path, and a note gives the key; without one, the claim is as written.
+    """
+    unit = SourceUnit(
+        document="codebase:dw/Functions/GenerateDateDimensionColumns.sql",
+        revision="9a1b2c3",
+        first_line=1,
+        lines=("def load_customers():",),
+    )
+    declared = process_declared(
+        {"kind": "codebase", "codebase": "dw"},
+        "Functions",
+        "GenerateDateDimensionColumns.sql",
+        "Integration.GenerateDateDimensionColumns",
+    )
+
+    result = accept_extraction(
+        by_position([declared]),
+        unit,
+        Grounding(
+            declared={"codebase:dw", "system:dw"},
+            required_rules={},
+            rules_in_scope={},
+            held_scopes=(),
+            glossaries=no_glossaries(),
+            repo_system=repo_system,
+        ),
+        Agent(kind="agent", name="extractor", model="small"),
+        datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+    assert problems_of(result) == ()
+    assert [
+        key_of(claim.statement.ref) for claim in result.claims if isinstance(claim.statement, ProcessDeclaration)
+    ] == [stored]
+    assert result.notes == notes
 
 
 def rule_declared(name: str, expression: str) -> Payload:
@@ -531,6 +606,7 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
         rules_in_scope={"dataset:dw/sales/customers": (RuleExpression("rule:exclude-deleted", "deleted_at is null"),)},
         held_scopes=(),
         glossaries=no_glossaries(),
+        repo_system=None,
     )
 
     result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
@@ -551,6 +627,7 @@ def glossary_grounding() -> Grounding:
             home_glossaries={"concept:customer": frozenset({"glossary:shop-0000"})},
             default_glossary="glossary:shop-0000",
         ),
+        repo_system=None,
     )
 
 

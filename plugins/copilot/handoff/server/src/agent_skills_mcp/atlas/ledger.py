@@ -333,6 +333,26 @@ def microseconds(moment: datetime) -> int:
     return (moment - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
 
 
+def accepted_entries(
+    earlier: Sequence[Claim | UnrecognizedFinding], accepted: Sequence[Claim]
+) -> list[dict[str, JsonValue]]:
+    """The entries of the claims accepted so far, each claim once, by its id, in the order of its first acceptance."""
+    seen: set[str] = set()
+    entries: list[dict[str, JsonValue]] = []
+    for claim in (*earlier, *accepted):
+        match claim:
+            case Claim(id=claim_id) if claim_id in seen:
+                continue
+            case Claim(id=claim_id):
+                seen.add(claim_id)
+            case UnrecognizedFinding():
+                pass
+            case _:
+                assert_never(claim)
+        entries.append(accepted_entry(claim))
+    return entries
+
+
 def held_state(task: ClaimedTask | JudgingTask) -> TaskState:
     match task:
         case ClaimedTask():
@@ -964,7 +984,7 @@ class LedgerTransaction:
         state = TaskState.failed if attempts >= self.settings.max_attempts else held_state(task)
         match task:
             case ClaimedTask():
-                kept = {"accepted": [accepted_entry(claim) for claim in (*task.accepted, *accepted)]}
+                kept = {"accepted": accepted_entries(task.accepted, accepted)}
             case JudgingTask():
                 kept = {}
             case _:
@@ -987,6 +1007,10 @@ class LedgerTransaction:
                 raise ValueError(f"task {other.id} was refused but reads as {type(other).__name__}")
             case _ as unreachable:
                 assert_never(unreachable)
+
+    def keep(self, task: ClaimedTask, accepted: Sequence[Claim]) -> None:
+        """Record the claims accepted while the task stays open, without an attempt."""
+        self.change(task, unchanged(task).values(accepted=accepted_entries(task.accepted, accepted)))
 
     def start_judging(
         self, task: ClaimedTask, to_judge: tuple[ClaimId, ...], now: datetime, dropped: Sequence[str] = ()

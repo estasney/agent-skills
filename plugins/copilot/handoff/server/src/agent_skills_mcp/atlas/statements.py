@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
@@ -8,7 +8,16 @@ from typing import Annotated, Literal, Self, assert_never
 from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, StoredRecord, Text, terse_schema
+from agent_skills_mcp.atlas.base import (
+    AtlasRecord,
+    OpenList,
+    OpenName,
+    OtherName,
+    StoredRecord,
+    Text,
+    bare_name_form,
+    terse_schema,
+)
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -229,7 +238,38 @@ class Declaration(AtlasRecord):
     """Declares the thing of `ref`."""
 
 
-class SystemDeclaration(Declaration):
+class NameKeptDeclaration(Declaration):
+    """
+    Declares a thing whose key holds its name whole: a system, a codebase, a concept or a rule. The key holds the
+    name in its key form. The declaration keeps the name as the input writes it, when that differs from the key
+    form. The key as written gives the name, so the schema shows the name only where a person may give another.
+    """
+
+    name: SkipJsonSchema[Text | None] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_as_written(cls, data: object, info: ValidationInfo) -> object:
+        """The name of the key as the input writes it, unless the input gives one. A stored record is as written."""
+        try:
+            fields = TypeAdapter(dict[str, object]).validate_python(data)
+            ref = TypeAdapter(dict[str, object] | str | None).validate_python(fields.get("ref"))
+        except ValidationError:
+            return data
+        match fields.get("kind"), ref:
+            case _ if isinstance(info.context, StoredRecord) or "name" in fields:
+                return fields
+            case str() as kind, str() as key if key.startswith(f"{kind}:"):
+                written = unescaped_name(key.removeprefix(f"{kind}:")).strip()
+            case str() as kind, dict() if isinstance(named := ref.get(kind), str):
+                written = named.strip()
+            case _:
+                return fields
+        form = bare_name_form(written)
+        return fields if not form or written == form else fields | {"name": written}
+
+
+class SystemDeclaration(NameKeptDeclaration):
     kind: Literal["system"]
     ref: SystemRef
     part_of: SystemRef | SkipJsonSchema[None] = Field(
@@ -243,7 +283,7 @@ class SystemDeclaration(Declaration):
         return self
 
 
-class CodebaseDeclaration(Declaration):
+class CodebaseDeclaration(NameKeptDeclaration):
     kind: Literal["codebase"]
     ref: CodebaseRef
 
@@ -276,47 +316,14 @@ class ProcessDeclaration(Declaration):
     )
 
 
-class ConceptDeclaration(Declaration):
+class ConceptDeclaration(NameKeptDeclaration):
     kind: Literal["concept"]
     ref: ConceptRef
     definition: OptionalText = Field(default=None, description="Left out when none is given.")
     name: OptionalText = Field(default=None, description="As written. Without it, the name of the key as written.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def name_as_written(cls, data: object, info: ValidationInfo) -> object:
-        """
-        The key holds the name in its key form. The concept keeps the name as the input writes it. A stored record
-        is read as written.
-        """
-        try:
-            fields = TypeAdapter(dict[str, object]).validate_python(data)
-        except ValidationError:
-            return data
-        match fields:
-            case _ if isinstance(info.context, StoredRecord):
-                return fields
-            case {"name": _}:
-                return fields
-            case {"ref": str() as key} if key.startswith("concept:"):
-                written = unescaped_name(key.split(":", 1)[1]).strip()
-            case {"ref": {"concept": str() as written}}:
-                written = written.strip()
-            case _:
-                return fields
-        try:
-            form = ConceptRef.model_validate({"kind": "concept", "concept": written}).concept
-        except ValidationError:
-            return fields
-        return fields if written == form else fields | {"name": written}
 
-    @property
-    def written_name(self) -> str:
-        """The name as the declaration writes it: its name, else the name of its key."""
-        return self.ref.concept if self.name is None else self.name
-
-
-class RuleDeclaration(Declaration):
+class RuleDeclaration(NameKeptDeclaration):
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="The rule and why, copied from the source.")
@@ -805,16 +812,26 @@ def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
 
 def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
     """
-    A note for each concept declaration whose key already holds another written name: two names with one key
-    form are one concept.
+    A note for each declaration that writes a name when its key already holds another name that somebody wrote,
+    in the atlas or in a declaration before it in the same call: two names with one key form are one element. A
+    declaration that writes no name gets none, and one pair of names gets one note.
     """
-    return tuple(
-        f"note: {key} already holds the written name {', '.join(repr(name) for name in others)}; this declaration "
-        f"writes {statement.written_name!r}. Both are one concept under the one key."
-        for statement in statements
-        if isinstance(statement, ConceptDeclaration)
-        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {statement.written_name}))
-    )
+    written = {key: set(names) for key, names in held.items()}
+    notes: list[str] = []
+    for statement in statements:
+        match statement:
+            case NameKeptDeclaration(name=str() as name):
+                key = key_of(statement.ref)
+                others = sorted(written.setdefault(key, set()) - {name})
+                written[key].add(name)
+                if others:
+                    notes.append(
+                        f"note: {key} already holds the written name {', '.join(repr(other) for other in others)}; "
+                        f"this declaration writes {name!r}. Both are one {statement.kind} under the one key."
+                    )
+            case _:
+                continue
+    return tuple(dict.fromkeys(notes))
 
 
 def declared_by(statement: AnyStatement) -> Ref | None:
@@ -850,6 +867,28 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             return None
         case _:
             assert_never(statement)
+
+
+def with_refs_renamed[S: AtlasRecord](
+    statement: S, renamed: Callable[[dict[str, JsonValue]], dict[str, JsonValue]]
+) -> S:
+    """
+    The statement with each reference in it, innermost first, as `renamed` gives it from its object form. A
+    statement whose references all stay is the statement itself.
+    """
+
+    def walked(value: JsonValue) -> JsonValue:
+        match value:
+            case dict():
+                return renamed({name: walked(item) for name, item in value.items()})
+            case list():
+                return [walked(item) for item in value]
+            case _:
+                return value
+
+    dumped: JsonValue = statement.model_dump(mode="json")
+    changed = walked(dumped)
+    return statement if changed == dumped else type(statement).model_validate(changed, context=StoredRecord())
 
 
 def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -> list[str]:

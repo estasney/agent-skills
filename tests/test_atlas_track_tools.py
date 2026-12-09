@@ -156,12 +156,12 @@ def test_owner_is_stored_kept_and_replaced(tmp_path: Path, call_tool: ToolCaller
 
     assert stored == [
         f"codebase:billing {root} tracked, no files chosen, owner payments team",
-        "system:shop tracked",
+        "system:shop no rows file: the sources that name it state its facts",
     ]
     assert kept == stored
     assert replaced == [
         f"codebase:billing {root} tracked, no files chosen, owner jane@example.com",
-        "system:shop tracked",
+        "system:shop no rows file: the sources that name it state its facts",
     ]
 
 
@@ -175,7 +175,35 @@ def test_empty_owner_is_none(tmp_path: Path, call_tool: ToolCaller) -> None:
 
     call_tool("atlas_track_source", {**base, "name": "shop", "owner": "  "})
 
-    assert call_tool("atlas_tracked", base).splitlines()[0] == "system:shop tracked"
+    assert (
+        call_tool("atlas_tracked", base).splitlines()[0]
+        == "system:shop no rows file: the sources that name it state its facts"
+    )
+
+
+def test_a_system_without_a_rows_file_says_so_before_and_after_the_read(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a system tracked without a rows file, and a system tracked with a rows path that holds no file.
+    Act: list what is tracked, read it, then list it again.
+    Assert: before and after the read, the system without a rows file says that it has none and that the sources
+    that name it state its facts, and is never built; the other is still tracked.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+    call_tool("atlas_track_source", {**base, "name": "erp", "catalog_path": str(tmp_path / "erp.jsonl")})
+
+    before = call_tool("atlas_tracked", base).splitlines()[:2]
+    call_tool("atlas_read_tracked", base)
+    after = call_tool("atlas_tracked", base).splitlines()[:2]
+
+    assert (
+        before
+        == after
+        == [
+            f"system:erp rows file {tmp_path / 'erp.jsonl'} tracked",
+            "system:shop no rows file: the sources that name it state its facts",
+        ]
+    )
 
 
 def test_track_repo_refuses_a_path_that_is_not_a_directory(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -700,7 +728,7 @@ def test_repo_files_lists_the_files_and_the_chosen_ones(tmp_path: Path, call_too
         "jobs/a.sql",
         "jobs/b.sql",
     ]
-    assert "system:shop is not a tracked repo" in source
+    assert "must be codebase:<codebase>" in source and "not the key of a system" in source
     assert "codebase:billing is not tracked" in unknown
 
 
@@ -1015,9 +1043,9 @@ def test_source_scopes_are_stored_kept_and_cleared(tmp_path: Path, call_tool: To
     cleared = source_line()
 
     assert tracked == "Tracked system:erp, scopes FIN/AP, HR. Nothing was read."
-    assert stored == "system:erp tracked, scopes FIN/AP, HR"
+    assert stored == "system:erp no rows file: the sources that name it state its facts, scopes FIN/AP, HR"
     assert kept == stored
-    assert cleared == "system:erp tracked"
+    assert cleared == "system:erp no rows file: the sources that name it state its facts"
 
 
 def test_connections_are_mapped_replaced_and_forgotten(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -1455,3 +1483,37 @@ def test_the_estimate_counts_document_sources_and_transcripts(tmp_path: Path, ca
     assert "documents:notes: 2 new, 0 changed, 0 unchanged files" in estimate
     assert any(line.startswith("transcript:meeting: stored at registration, 1 documents") for line in estimate)
     assert estimate[-1] == "total: 3 files to read"
+
+
+def test_each_track_tool_reads_a_key_written_with_the_repo_name_as_written(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a repo tracked with the name 'My Repo', holding one SQL file.
+    Act: call each tool that takes the key of a tracked thing with codebase:My Repo, and untrack it last.
+    Assert: each tool means codebase:my-repo.
+    """
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "a.sql").write_text("select 1\n", encoding="utf-8")
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "name": "My Repo"})
+    written = {**base, "key": "codebase:My Repo"}
+
+    listed = call_tool("atlas_repo_files", written)
+    summaries = call_tool("atlas_file_summaries", {**written, "batch_tokens": 1000})
+    texts = call_tool("atlas_file_texts", {**written, "first": "a.sql", "last": "a.sql", "batch_tokens": 1000})
+    recorded = call_tool("atlas_record_summaries", {**written, "summaries": {"a.sql": "Selects one."}})
+    estimated = call_tool("atlas_estimate", {**base, "keys": ["codebase:My Repo"]})
+    read = call_tool("atlas_read_tracked", {**base, "keys": ["codebase:My Repo"]})
+    coverage = call_tool("atlas_coverage", {**base, "keys": ["codebase:My Repo"]})
+    untracked = call_tool("atlas_untrack", written)
+
+    assert listed.startswith("codebase:my-repo ")
+    assert "a.sql" in summaries
+    assert "== a.sql" in texts
+    assert recorded == "Stored 1 summaries."
+    assert "codebase:my-repo" in estimated
+    assert "codebase:my-repo" in coverage
+    assert "codebase:my-repo" in read
+    assert untracked.startswith("Untracked codebase:my-repo.")

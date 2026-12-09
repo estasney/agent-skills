@@ -46,16 +46,18 @@ from agent_skills_mcp.atlas.service import (
     CatalogImported,
     DatasetsAdded,
     Extracted,
+    FindingsHeld,
     FindingsRefused,
     JudgmentsRecorded,
     Planned,
     Refusal,
     Relinked,
     Reviewed,
+    SetHeld,
     SourcesAdded,
     WrongTask,
 )
-from agent_skills_mcp.atlas.statements import ConceptDeclaration, kind_notes, written_name_notes
+from agent_skills_mcp.atlas.statements import NameKeptDeclaration, kind_notes, written_name_notes
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
@@ -77,7 +79,7 @@ from agent_skills_mcp.models.atlas import (
 from agent_skills_mcp.models.base import Model, parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from agent_skills_mcp.text_tools import plain_tool
+from agent_skills_mcp.text_tools import LenientTool, noted, plain_tool
 
 
 def follow(index: ThingIndex | None, service: AtlasService) -> None:
@@ -163,8 +165,10 @@ def refusal_result(
             head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
         case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left):
             head = (
-                f"Accepted {accepted} findings and refused the findings below. Submit again only the refused "
-                f"findings, corrected. Attempts left: {left}."
+                f"Accepted {accepted} findings and refused the findings below. The task is still open: it is done "
+                "when you submit again, with the corrected findings, or with an empty list when none is left. Submit "
+                "a finding that you cannot correct as a gap or in an open form. Attempts left: "
+                f"{left}."
             )
         case WrongTask():
             return ToolResult(content=wrong_task_text(outcome), is_error=True)
@@ -350,16 +354,16 @@ def findings_result(
 ) -> ToolResult:
     """`notes`: lines after the result, such as a known kind close to the kind of an open element."""
     match outcome:
-        case Extracted(claims=claims, dropped=dropped):
+        case Extracted(claims=claims, dropped=dropped, notes=stored):
             return ToolResult(
-                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *notes))
+                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *stored, *notes))
             )
-        case Reviewed(comparison=comparison, dropped=dropped):
+        case Reviewed(comparison=comparison, dropped=dropped, notes=stored):
             head = (
                 f"{dropped_text(dropped)}Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
             )
             if not comparison.to_judge:
-                return ToolResult(content="\n".join((f"{head} Task done.", *notes)))
+                return ToolResult(content="\n".join((f"{head} Task done.", *stored, *notes)))
             new = (
                 ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
                 if comparison.new_claims
@@ -371,12 +375,13 @@ def findings_result(
                         f"{head} Judge each claim below:",
                         *(judging_line(claim) for claim in comparison.to_judge),
                         *new,
+                        *stored,
                         *notes,
                     )
                 )
             )
-        case FindingsRefused():
-            return refusal_result(outcome, limit, notes)
+        case FindingsRefused(notes=stored):
+            return refusal_result(outcome, limit, (*stored, *notes))
         case Refusal() | WrongTask() | EndedLease():
             return refusal_result(outcome, limit)
         case _:
@@ -419,25 +424,179 @@ def refuse_arguments(
     return findings_result(outcome, limit, ())
 
 
+def argument_problems(error: ValidationError) -> tuple[str, ...]:
+    """One short line per problem of arguments that do not parse."""
+    match error.__cause__:
+        case PydanticValidationError() as cause:
+            return validation_problems(cause)
+        case _:
+            raise error
+
+
 class SubmissionTool(FunctionTool):
     """
-    A submission whose arguments do not parse never reaches the function. This tool still answers with one short
-    line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
+    A person's submission whose arguments do not parse never reaches the function. This tool still answers with one
+    short line per problem and records nothing. A person's submission belongs to no task, so its refusal costs no
+    attempt.
+    """
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        try:
+            return await super().run(arguments)
+        except ValidationError as error:
+            problems = argument_problems(error)
+        with borrow_server_settings() as settings:
+            return refused(problems, settings.atlas.listed_problems)
+
+
+def hold_arguments(
+    arguments: Mapping[str, object],
+    notes: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
+) -> ToolResult:
+    """
+    The answer to a submission that gave an argument that the tool does not take, with content: the findings that
+    parse are stored, and the task stays open unless a finding is refused (`AtlasService.hold`).
+    """
+    limit = settings.atlas.listed_problems
+    try:
+        call = HeldCall.model_validate({name: arguments[name] for name in ("project", "task_id") if name in arguments})
+    except PydanticValidationError as error:
+        return noted(refused(validation_problems(error), limit), notes)
+    try:
+        findings = TypeAdapter(list[object]).validate_python(arguments.get("findings", []))
+    except PydanticValidationError as error:
+        return noted(refused(validation_problems(error, ("findings",)), limit), notes)
+    match opened_service(call.project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    parsed, unparsable = items_that_parse(findings, TypeAdapter(Finding))
+    try:
+        TypeAdapter(list[Finding]).validate_python(findings)
+        unparsed: tuple[str, ...] = ()
+    except PydanticValidationError as error:
+        unparsed = validation_problems(error, ("findings",))
+    outcome = service.hold(call.task_id, parsed, unparsed, unparsable, datetime.now(UTC))
+    follow(index, service)
+    match outcome:
+        case FindingsHeld(accepted=accepted, notes=stored):
+            return ToolResult(
+                content="\n".join(
+                    (
+                        f"The task is still open, and this call used no attempt. Accepted {accepted} findings.",
+                        *notes,
+                        "Submit the statements of the ignored argument in findings, or submit an empty findings "
+                        "list to end the task.",
+                        *stored,
+                    )
+                )
+            )
+        case SetHeld() as held:
+            return set_held_result(held, notes)
+        case Extracted() | Reviewed() | FindingsRefused() | WrongTask() | EndedLease():
+            return noted(findings_result(outcome, limit, ()), notes)
+        case _:
+            assert_never(outcome)
+
+
+def hold_inferences(
+    arguments: Mapping[str, object],
+    notes: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
+) -> ToolResult:
+    """
+    The answer to an inference submission that gave an argument that the tool does not take, with content: the call
+    records nothing and the task stays open (`AtlasService.hold_inferences`).
+    """
+    limit = settings.atlas.listed_problems
+    try:
+        call = HeldCall.model_validate({name: arguments[name] for name in ("project", "task_id") if name in arguments})
+    except PydanticValidationError as error:
+        return noted(refused(validation_problems(error), limit), notes)
+    match opened_service(call.project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    outcome = service.hold_inferences(call.task_id)
+    follow(index, service)
+    match outcome:
+        case SetHeld() as held:
+            return set_held_result(held, notes)
+        case WrongTask() | EndedLease():
+            return noted(findings_result(outcome, limit, ()), notes)
+        case _:
+            assert_never(outcome)
+
+
+def set_held_result(held: SetHeld, notes: tuple[str, ...]) -> ToolResult:
+    """The answer to a call that recorded nothing because its task takes one complete set."""
+    match held.task:
+        case JudgingTask():
+            recorded = "No judgment was recorded: the judgments of a task are recorded as one complete set."
+            submit = "Submit one judgment for each listed claim in judgments."
+        case ClaimedTask():
+            recorded = "No finding was recorded: the findings of an infer task are recorded as one complete set."
+            submit = "Submit all findings in findings, or submit an empty findings list to end the task."
+        case _ as unreachable:
+            assert_never(unreachable)
+    return ToolResult(
+        content="\n".join((f"The task is still open, and this call used no attempt. {recorded}", *notes, submit))
+    )
+
+
+class HeldCall(Model):
+    """The task of a submission whose answer `hold_arguments` gives."""
+
+    project: ProjectId
+    task_id: SubmittedTaskId
+
+
+class WorkerSubmissionTool(LenientTool):
+    """
+    A worker's submission. An argument that the tool does not take and that holds a list or an object with content
+    keeps the task open: the call costs no attempt, and the answer says what to submit. An extract or review task
+    stores the findings that parse (`hold_arguments`). A judging or infer task takes one complete set, so the call
+    records nothing (`hold_inferences`, `set_held_result`). A submission whose arguments do not parse never reaches the function; this tool still
+    answers with one short line per problem. A call whose list is missing or is not a list fails before a finding is
+    read, and costs no attempt. Any other refusal costs an attempt on the task when the call names a task id that
+    parses.
     """
 
     takes_inferences: ClassVar[bool] = False
     """The findings are the inferred findings of an infer task."""
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
-        try:
+        ignored = self.ignored(arguments)
+        if not ignored.hold_content:
             return await super().run(arguments)
-        except ValidationError as error:
-            match error.__cause__:
-                case PydanticValidationError() as cause:
-                    problems = validation_problems(cause)
-                case _:
-                    raise
+        hold = hold_inferences if self.takes_inferences else hold_arguments
         with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            return await asyncio.to_thread(hold, self.taken(arguments), ignored.notes, settings, writer, index)
+
+    async def run_taken(self, arguments: dict[str, object]) -> ToolResult:
+        try:
+            return await super().run_taken(arguments)
+        except ValidationError as error:
+            problems = argument_problems(error)
+        lists = [name for name, kind in self.parameter_types().items() if kind == "array"]
+        with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            for name in lists:
+                match arguments.get(name):
+                    case list():
+                        continue
+                    case _:
+                        return refused(problems, settings.atlas.listed_problems)
             return await asyncio.to_thread(
                 refuse_arguments,
                 arguments,
@@ -449,7 +608,7 @@ class SubmissionTool(FunctionTool):
             )
 
 
-class InferenceSubmissionTool(SubmissionTool):
+class InferenceSubmissionTool(WorkerSubmissionTool):
     """A submission of inferred findings, refused per finding as the other submissions are."""
 
     takes_inferences: ClassVar[bool] = True
@@ -466,7 +625,7 @@ class Declarer(Model):
 
 
 def declared_notes(claims: Sequence[Claim], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
-    """The notes on open kinds close to a known kind and on concept keys that hold another written name."""
+    """The notes on open kinds close to a known kind and on keys that hold another written name."""
     statements = [claim.statement for claim in claims]
     return (*kind_notes(statements), *written_name_notes(statements, held))
 
@@ -487,9 +646,9 @@ def declared_result(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    held = service.concept_written_names(
+    held = service.written_names(
         sorted(
-            {key_of(statement.ref) for statement in statements.values() if isinstance(statement, ConceptDeclaration)}
+            {key_of(statement.ref) for statement in statements.values() if isinstance(statement, NameKeptDeclaration)}
         )
     )
     result = service.declare(
@@ -1053,7 +1212,7 @@ def atlas_claim_task(
     return ToolResult(content=assignment_text(assignment, settings.atlas.listed_open_names))
 
 
-@SubmissionTool.from_function
+@WorkerSubmissionTool.from_function
 def atlas_submit_findings(
     project: ProjectId,
     task_id: SubmittedTaskId,
@@ -1080,7 +1239,7 @@ def atlas_submit_findings(
     )
 
 
-@SubmissionTool.from_function
+@WorkerSubmissionTool.from_function
 def atlas_submit_judgments(
     project: ProjectId,
     task_id: SubmittedTaskId,

@@ -14,7 +14,7 @@ The message that starts you gives the project id, your model name and a batch. P
 1. Call `atlas_claim_task` with task kind `infer`, the batch, `agent` set to `atlas-reasoner` and `model` set to your model name. If the batch has no task left, stop.
 2. Read the rendering, the claims in force that the task lists with their ids, the processes that write the dataset with their access claims, and where the upstream trace stops. A stop that lists fields names the fields that no derivation gives. To see more, call `atlas_find`, `atlas_about`, `atlas_upstream`, `atlas_downstream` and `atlas_concept`. Their lines give the id of each claim.
 3. Call `atlas_submit_inferences` once with the task id and all your findings. Submit for every task that you claim: a dataset that shows nothing to infer gets one call with an empty findings list, and only a submission ends the task.
-4. If the result refuses findings, it keeps the accepted ones. Submit again only the refused findings, corrected. Each refusal uses one attempt.
+4. If the result refuses findings, it keeps the accepted ones. Submit again only the refused findings, corrected. A refusal of findings uses one attempt. A refusal of the arguments, before a finding is read, uses none.
 5. If a tool says that the task is done, failed or in another state, go to step 1.
 
 ## A finding

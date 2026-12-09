@@ -1,12 +1,19 @@
 from collections.abc import AsyncGenerator, Generator
 from contextlib import contextmanager
+from typing import assert_never
 
+import mcp.types as mt
 from fastmcp.dependencies import Depends
+from fastmcp.server.context import Context
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.lifespan import Lifespan, lifespan
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.db import open_engines
+from agent_skills_mcp.atlas.index import read_earlier_keys
+from agent_skills_mcp.atlas.refs import earlier_keys
 from agent_skills_mcp.atlas.search import ThingIndex, ThingSearch
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
@@ -29,6 +36,32 @@ def build_server_lifespan(settings: ServerSettings, store: HandoffStore, thing_s
                     await index.aclose()
 
     return run
+
+
+class EarlierKeys(Middleware):
+    """
+    Each atlas tool call reads the keys that an earlier version stored once, so that a name of an earlier form that
+    its arguments write means that element (`bare_name`).
+    """
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        match context.fastmcp_context:
+            case Context() as fastmcp_context:
+                reader: Engine = fastmcp_context.lifespan_context["reader"]
+                with reader.connect() as connection:
+                    token = earlier_keys.set(read_earlier_keys(connection))
+                try:
+                    return await call_next(context)
+                finally:
+                    earlier_keys.reset(token)
+            case None:
+                return await call_next(context)
+            case _ as unknown:
+                assert_never(unknown)
 
 
 @contextmanager

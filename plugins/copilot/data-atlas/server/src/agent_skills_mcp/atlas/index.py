@@ -72,7 +72,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     statement_inserts,
     utc_text,
 )
-from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
+from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, stored_ref
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -673,7 +673,7 @@ def with_key_paths(containers: Mapping[str, str]) -> dict[str, str]:
     while pending:
         inner = pending.pop()
         try:
-            ref = parse_key(inner)
+            ref = stored_ref(inner)
         except ValueError:
             continue
         match ref:
@@ -1083,7 +1083,7 @@ def datasets_in_namespace(connection: Connection, key: str) -> list[str]:
     return [
         dataset
         for dataset in connection.scalars(under_path_select(key))
-        if (outer := enclosing_of(parse_key(dataset))) is not None and key_of(outer) == key
+        if (outer := enclosing_of(stored_ref(dataset))) is not None and key_of(outer) == key
     ]
 
 
@@ -1230,6 +1230,11 @@ def codebases_of_others(connection: Connection, project: str) -> frozenset[str]:
 def declared_keys(connection: Connection) -> frozenset[str]:
     """Keys declared by claims neither rejected nor stale."""
     return frozenset(connection.scalars(select(orm.Thing.key)))
+
+
+def read_earlier_keys(connection: Connection) -> frozenset[str]:
+    """The keys that an earlier version stored, of each kind whose key holds a bare name."""
+    return frozenset(connection.scalars(select(orm.EarlierKey.key)))
 
 
 @dataclass(frozen=True)

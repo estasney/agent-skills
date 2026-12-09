@@ -185,7 +185,7 @@ def test_same_file_content_gives_the_same_claim_ids_and_a_new_revision_new_ones(
         ),
         pytest.param(
             {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "city", "description": ""},
-            "line 3: field.description: String should have at least 1 character",
+            "line 3: field.description: must be a text that is not empty",
             id="an empty comment",
         ),
         pytest.param(
@@ -197,7 +197,7 @@ def test_same_file_content_gives_the_same_claim_ids_and_a_new_revision_new_ones(
                 "target_path": ["crm", "store"],
                 "target_fields": ["region", "store_no"],
             },
-            "line 3: foreign_key: Value error, fields and target_fields must hold the same number of names",
+            "line 3: foreign_key: fields and target_fields must hold the same number of names",
             id="a foreign key whose sides differ in length",
         ),
         pytest.param(

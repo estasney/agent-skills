@@ -11,7 +11,7 @@ from typing import Self, assert_never
 
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Agent, Person, Rejected, Script, State, Upheld, stated_by_a_person
-from agent_skills_mcp.atlas.refs import SystemRef, key_of
+from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.sources import SourceOrder, SourcePlace
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -180,15 +180,26 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
     """
     structure, meaning = SourceOrder.structure, SourceOrder.meaning
     match statement:
+        case SystemDeclaration(ref=ref, part_of=part_of, name=name):
+            given = ((), part_of), (("name",), name)
+            return tuple(
+                SingleValuedField((statement.kind, key_of(ref), *facet), structure)
+                for facet, value in given
+                if value is not None
+            )
+        case CodebaseDeclaration(ref=ref, name=str()):
+            return (SingleValuedField((statement.kind, key_of(ref), "name"), structure),)
+        case RuleDeclaration(ref=ref, name=name):
+            written = () if name is None else (SingleValuedField((statement.kind, key_of(ref), "name"), meaning),)
+            return (SingleValuedField((statement.kind, key_of(ref)), meaning), *written)
         case (
-            SystemDeclaration(ref=ref, part_of=SystemRef())
-            | NamespaceDeclaration(ref=ref, level=str())
+            NamespaceDeclaration(ref=ref, level=str())
             | FieldDeclaration(ref=ref, data_type=str())
             | FieldDeclaration(ref=ref, nullable=bool())
             | FieldDeclaration(ref=ref, default_value=str())
         ):
             return (SingleValuedField((statement.kind, key_of(ref)), structure),)
-        case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
+        case NamespaceDeclaration() | FieldDeclaration():
             return ()
         case ConceptDeclaration(ref=ref, name=name, definition=definition):
             given = (("name", name), ("definition", definition))
@@ -198,8 +209,7 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
                 if value is not None
             )
         case (
-            RuleDeclaration(ref=ref)
-            | GlossaryDeclaration(ref=ref)
+            GlossaryDeclaration(ref=ref)
             | CategoryDeclaration(ref=ref)
             | PersonDeclaration(ref=ref)
             | ClassificationDeclaration(ref=ref)

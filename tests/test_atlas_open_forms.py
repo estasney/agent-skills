@@ -159,8 +159,12 @@ def test_an_open_field_name_and_relation_kind_are_put_in_one_form(payload: Paylo
 @pytest.mark.parametrize(
     ("key", "problem"),
     [
-        pytest.param("Dataset:x", "dataset is a known kind: use its key dataset:", id="a known kind"),
-        pytest.param("System:shop", "system is a known kind: use its key system:<system>", id="another known kind"),
+        pytest.param(
+            "Dataset:x", "must be dataset:<system>/<name>/...: the kind is written in lower case", id="a known kind"
+        ),
+        pytest.param(
+            "System:shop", "must be system:<system>: the kind is written in lower case", id="another known kind"
+        ),
         pytest.param("data product: ", "name must hold a character that is not blank", id="a blank name"),
         pytest.param(" - :x", "element_kind must hold a character that is not blank", id="a blank kind name"),
     ],
@@ -391,7 +395,7 @@ def test_a_submission_with_one_refused_open_form_writes_the_other_statements(
     values = call_tool("atlas_query", {"sql": "select field from open_field"})
 
     assert refused.startswith("Accepted 2 findings and refused the findings below.")
-    assert "field is a known kind: use its key field:" in refused
+    assert "must be field:<system>/<dataset names>/<field>: the kind is written in lower case" in refused
     assert "filter_rule:not_deleted" in things.splitlines()
     assert "row_filter" in values.splitlines()
 

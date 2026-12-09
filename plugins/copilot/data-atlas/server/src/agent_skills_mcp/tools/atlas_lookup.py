@@ -109,6 +109,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     RuleStatus,
+    SystemDeclaration,
     Usage,
     declared_by,
 )
@@ -243,6 +244,16 @@ def facts(found: Iterable[tuple[str, Found]]) -> list[Line]:
                     (f"{prefix}{fact}", Stated(found=item, detail="", field=next(fields)))
                     for fact, given in facets
                     if given
+                ]
+            case (
+                SystemDeclaration(ref=ref, name=str() as name, part_of=SystemRef())
+                | RuleDeclaration(ref=ref, name=str() as name)
+            ):
+                # The name as written is a field of its own, selected apart from the others, as in the export.
+                other, written = single_valued_fields(statement)
+                return [
+                    (f"{prefix}{describe(statement.model_copy(update={'name': None}))}", Stated(item, "", other)),
+                    (f"{prefix}declared {key_of(ref)} named {name!r}", Stated(item, "", written)),
                 ]
             case _:
                 fact, detail = fact_and_detail(statement)

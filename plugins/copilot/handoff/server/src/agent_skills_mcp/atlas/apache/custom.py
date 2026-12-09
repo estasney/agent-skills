@@ -167,10 +167,15 @@ type RelationName = StandardRelation | CustomRelation | RdbmsRelation
 def classification_type_name(classification: ClassificationRef) -> str:
     """
     The Atlas type name of a classification: a type name of Atlas starts with a letter and holds letters, digits,
-    '_', ' ' and '.', so the '-' of the bare name becomes '_'. A bare name has no '_', so two classifications never
-    share a type name. The prefix keeps it apart from every other custom type.
+    '_', ' ' and '.'. In the name of the key, each '-' becomes '_', and each character other than an ASCII letter or
+    digit becomes '.', its code point in hexadecimal and '.'. The name of a key holds no '_', so two
+    classifications never share a type name. The prefix keeps it apart from every other custom type.
     """
-    return f"dataatlas_classification_{classification.classification.replace('-', '_')}"
+    spelled = (
+        "_" if char == "-" else char if char.isascii() and char.isalnum() else f".{ord(char):x}."
+        for char in classification.classification
+    )
+    return f"dataatlas_classification_{''.join(spelled)}"
 
 
 def classification_def(type_name: str, name: str, description: str) -> ClassificationDef:

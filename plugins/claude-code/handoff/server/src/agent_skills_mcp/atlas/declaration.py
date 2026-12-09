@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script, stated_by_a_person
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
-from agent_skills_mcp.atlas.refs import key_of, known_kind_hint, parse_key
+from agent_skills_mcp.atlas.refs import key_of, known_kind_hint, stored_ref
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Authority,
@@ -81,7 +81,7 @@ type ControlledStatement = Annotated[
 
 def hint_of(key: str) -> str:
     """The clause that names a known kind close to the kind of an undeclared open element, after `; `."""
-    hint = known_kind_hint(parse_key(key))
+    hint = known_kind_hint(stored_ref(key))
     return "" if hint is None else f"; {hint}"
 
 
@@ -95,8 +95,8 @@ def accept_declarations(
 ) -> Accepted | Refused:
     """
     Accept each direct statement, by its position, that has no problem. Refuse a statement that names a thing that
-    is not declared, and then each statement that names a thing that only a refused statement declares. Only the user
-    states an authority: an agent's own is refused. Refused when no statement is accepted.
+    is not declared, and then each statement that names a thing that only a refused statement declares. Only the
+    user states an authority: an agent's own is refused. Refused when no statement is accepted.
     """
     claims = {
         position: Claim.record(statement, report, producer, recorded) for position, statement in statements.items()

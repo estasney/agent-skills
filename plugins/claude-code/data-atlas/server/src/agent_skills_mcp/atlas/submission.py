@@ -1,10 +1,12 @@
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Annotated, Self, assert_never
 
-from pydantic import AwareDatetime, Field, PositiveInt, model_validator
+from pydantic import AwareDatetime, Field, JsonValue, PositiveInt, TypeAdapter, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
@@ -26,7 +28,7 @@ from agent_skills_mcp.atlas.refs import (
     SystemRef,
     key_of,
     known_kind_hint,
-    parse_key,
+    stored_ref,
 )
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -62,6 +64,7 @@ from agent_skills_mcp.atlas.statements import (
     declared_by,
     mentioned_by,
     undeclared,
+    with_refs_renamed,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
@@ -108,6 +111,18 @@ class Finding(AtlasRecord):
     quote: Text
     connections: tuple[Text, ...] = ()
 
+    @model_validator(mode="before")
+    @classmethod
+    def is_an_object(cls, value: object) -> object:
+        match value:
+            case str() | int() | float() | list() | None:
+                raise ValueError(
+                    "must be a finding: an object with a statement, the first_line and last_line of the passage that "
+                    "states it, and the quote of those lines"
+                )
+            case _:
+                return value
+
     @model_validator(mode="after")
     def check_line_order(self) -> Self:
         if self.last_line < self.first_line:
@@ -150,6 +165,8 @@ class Checked:
     problems: tuple[str, ...]
     connections: tuple[tuple[str, ...], ...] = ()
     """For each claim, the connection identifiers that its finding named."""
+    notes: tuple[str, ...] = ()
+    """What the boundary changed in the findings, such as the key that it stored."""
 
 
 @dataclass(frozen=True)
@@ -173,6 +190,8 @@ class Grounding:
     """Held scopes on the targets of `dataset_flows`."""
     glossaries: GlossaryGrounding
     """Category parents, and the glossaries of the concepts that the findings name."""
+    repo_system: SystemRef | None
+    """The system that the statements of the unit's repo run on when they name no connection. None: not mapped."""
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
@@ -206,7 +225,7 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
         return f"; declared with that name: {', '.join(similar[:3])}" if similar else ""
 
     def hint(key: str) -> str:
-        known_kind = known_kind_hint(parse_key(key))
+        known_kind = known_kind_hint(stored_ref(key))
         return "" if known_kind is None else f"; {known_kind}"
 
     return [
@@ -365,6 +384,53 @@ def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding
     return problems
 
 
+def routine_homes(
+    findings: Mapping[int, Finding], document: str, repo_system: SystemRef | None
+) -> tuple[Mapping[int, Finding], tuple[str, ...]]:
+    """
+    A SQL file defines no function or class in code: a process below its path, with the codebase as home, is a
+    routine that the file creates in a database. When the repo has a system, each such process and each mention of
+    it gets the system as home and its qualified name, split at the dots, as path, with a note that gives the key
+    that was stored. Without a system, the findings stay as written.
+    """
+    if repo_system is None or PurePosixPath(document).suffix.casefold() != ".sql":
+        return findings, ()
+    moved: dict[str, tuple[ProcessRef, ProcessRef]] = {}
+    for finding in findings.values():
+        match finding.statement:
+            case ProcessDeclaration(ref=ProcessRef(home=CodebaseRef() as home) as ref) if document.startswith(
+                f"{key_of(home)}/"
+            ):
+                expected = tuple(document.removeprefix(f"{key_of(home)}/").split("/"))
+                routine = ref.path[len(expected) :]
+                if ref.path[: len(expected)] == expected and routine:
+                    path = tuple(part for name in routine for part in name.split(".") if part.strip())
+                    moved[key_of(ref)] = (ref, ProcessRef(kind="process", home=repo_system, path=path))
+            case _:
+                pass
+    if not moved:
+        return findings, ()
+    stored = {
+        json.dumps(old.model_dump(mode="json"), sort_keys=True): new.model_dump(mode="json")
+        for old, new in moved.values()
+    }
+
+    def renamed(fields: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        new = stored.get(json.dumps(fields, sort_keys=True))
+        return fields if new is None else TypeAdapter(dict[str, JsonValue]).validate_python(new)
+
+    return (
+        {
+            position: finding.model_copy(update={"statement": with_refs_renamed(finding.statement, renamed)})
+            for position, finding in findings.items()
+        },
+        tuple(
+            f"note: {key} is a routine that the SQL file creates in a database, so it was stored as {key_of(new)}."
+            for key, (_, new) in moved.items()
+        ),
+    )
+
+
 def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[Problem]:
     """Process names start with file path."""
     problems: list[Problem] = []
@@ -418,7 +484,10 @@ def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, groundi
 def accept_extraction(
     findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Checked:
-    """Refuse findings with problems and those that need them. Accept the rest."""
+    """
+    Refuse findings with problems and those that need them. Accept the rest.
+    """
+    findings, notes = routine_homes(findings, unit.document, grounding.repo_system)
     problems = boundary_problems(findings, unit, grounding)
     refused = {position for problem in problems for position in problem.positions}
     while True:
@@ -451,4 +520,5 @@ def accept_extraction(
         refused=tuple(sorted(refused)),
         problems=tuple(problem.line for problem in problems),
         connections=tuple(finding.connections for finding in kept.values()),
+        notes=notes,
     )

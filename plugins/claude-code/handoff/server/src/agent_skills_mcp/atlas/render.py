@@ -60,13 +60,10 @@ def key_list(fields: Sequence[FieldRef]) -> str:
 def describe(statement: AnyStatement) -> str:
     """Collapse whitespace."""
     match statement:
-        case (
-            SystemDeclaration()
-            | CodebaseDeclaration()
-            | NamespaceDeclaration()
-            | DatasetDeclaration()
-            | ProcessDeclaration()
-        ):
+        case SystemDeclaration() | CodebaseDeclaration():
+            named = "" if statement.name is None else f" named {statement.name!r}"
+            text = f"declared {key_of(statement.ref)}{named}"
+        case NamespaceDeclaration() | DatasetDeclaration() | ProcessDeclaration():
             text = f"declared {key_of(statement.ref)}"
         case FieldDeclaration():
             facts = [
@@ -80,8 +77,9 @@ def describe(statement: AnyStatement) -> str:
             definition = "definition not known" if statement.definition is None else statement.definition
             text = f"declared {key_of(statement.ref)}{named}: {definition}"
         case RuleDeclaration():
+            named = "" if statement.name is None else f" named {statement.name!r}"
             expression = "" if statement.expression is None else f" [{statement.expression}]"
-            text = f"declared {key_of(statement.ref)}: {statement.description}{expression}"
+            text = f"declared {key_of(statement.ref)}{named}: {statement.description}{expression}"
         case GlossaryDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}"
         case CategoryDeclaration():

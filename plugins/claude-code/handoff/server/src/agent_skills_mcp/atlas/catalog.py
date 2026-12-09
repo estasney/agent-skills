@@ -7,10 +7,10 @@ from urllib.parse import quote
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from agent_skills_mcp.atlas.base import AtlasRecord, BareName, Names, ParsedBareName, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, BareName, Names, Text
 from agent_skills_mcp.atlas.boundary import Refused, validation_problems
 from agent_skills_mcp.atlas.claims import Claim, Passage, Script
-from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, NamedRef, ProcessRef, SystemRef, key_of
+from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, KeyName, NamedRef, ProcessRef, SystemRef, key_of
 from agent_skills_mcp.atlas.statements import (
     AnyStatement,
     DatasetDeclaration,
@@ -44,7 +44,7 @@ class SystemRow(AtlasRecord):
     """What the catalog says of its system. The export query of a relational catalog gives relational_database."""
 
     kind: Literal["system"]
-    system: ParsedBareName
+    system: KeyName
     system_kind: SystemKindName | None = None
     product: Text | None = Field(default=None, description="The database product, such as PostgreSQL.")
     owner: Text | None = None
@@ -64,7 +64,7 @@ class SystemRow(AtlasRecord):
 
 class DatasetRow(AtlasRecord):
     kind: Literal["dataset"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     description: Text | None = None
     definition: Text | None = Field(default=None, description="The SQL that defines a view.")
@@ -77,7 +77,7 @@ class DatasetRow(AtlasRecord):
 
 class FieldRow(AtlasRecord):
     kind: Literal["field"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     field: Text
     data_type: Text | None = None
@@ -96,7 +96,7 @@ def fields_of(system: BareName, path: tuple[str, ...], names: Sequence[str]) -> 
 
 class PrimaryKeyRow(AtlasRecord):
     kind: Literal["primary_key"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     fields: Names
 
@@ -108,7 +108,7 @@ class PrimaryKeyRow(AtlasRecord):
 
 class ForeignKeyRow(AtlasRecord):
     kind: Literal["foreign_key"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     fields: Names
     target_path: Names
@@ -126,7 +126,7 @@ class ForeignKeyRow(AtlasRecord):
 
 class IndexRow(AtlasRecord):
     kind: Literal["index"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     name: Text
     fields: Names
@@ -140,7 +140,7 @@ class IndexRow(AtlasRecord):
 
 class RoutineRow(AtlasRecord):
     kind: Literal["routine"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     description: Text | None = None
     definition: Text | None = None
@@ -153,7 +153,7 @@ class RoutineRow(AtlasRecord):
 class RowSystem(BaseModel):
     """Row system."""
 
-    system: ParsedBareName
+    system: KeyName
 
 
 @dataclass(frozen=True)
