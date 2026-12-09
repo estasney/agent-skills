@@ -6,20 +6,38 @@ the lookups and the export resolve each key through the merges when they read th
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum, StrEnum
 from typing import assert_never
 
-from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, OtherName
 from agent_skills_mcp.atlas.claims import Claim
 from agent_skills_mcp.atlas.merge_kinds import kind_conflict, merge_kind
 from agent_skills_mcp.atlas.precedence import Precedence
-from agent_skills_mcp.atlas.refs import Ref, key_of
+from agent_skills_mcp.atlas.refs import (
+    CategoryRef,
+    ClassificationRef,
+    CodebaseRef,
+    ConceptRef,
+    DatasetRef,
+    FieldRef,
+    GlossaryRef,
+    NamespaceRef,
+    OpenRef,
+    PersonRef,
+    ProcessRef,
+    Ref,
+    RuleRef,
+    SystemRef,
+    key_of,
+    stored_ref,
+)
 from agent_skills_mcp.atlas.statements import (
     AnyStatement,
     ConceptRelation,
     ConceptRelationKind,
     Declaration,
     SameAs,
+    declared_by,
 )
 
 
@@ -215,6 +233,53 @@ def merge_ends(statement: AnyStatement) -> tuple[Ref, Ref] | None:
             return None
         case _ as unreachable:
             assert_never(unreachable)
+
+
+type StatementValue = AtlasRecord | OtherName | Enum | tuple[StatementValue, ...] | str | int | float | bool | None
+"""A value that a field of a statement holds."""
+
+
+def kept_value(value: StatementValue, merges: Merges) -> StatementValue:
+    """The value with each reference to a merged element replaced by its kept element, at any depth."""
+    match value:
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+            | OpenRef()
+        ):
+            key = key_of(value)
+            return value if merges.kept(key) == key else stored_ref(merges.kept(key))
+        case AtlasRecord():
+            fields = type(value).model_fields
+            return value.model_copy(update={name: kept_value(getattr(value, name), merges) for name in fields})
+        case tuple():
+            return tuple(kept_value(item, merges) for item in value)
+        case OtherName() | Enum() | str() | int() | float() | None:
+            return value
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def kept_statement(statement: AnyStatement, merges: Merges) -> AnyStatement:
+    """
+    The statement as it reads for the kept elements: each element that it names in its kept element. A declaration
+    keeps the key that it declares, and a same-as statement keeps both of its ends: each says which key it is about.
+    """
+    if merge_ends(statement) is not None or declared_by(statement) is not None:
+        return statement
+    return statement.model_copy(
+        update={name: kept_value(getattr(statement, name), merges) for name in type(statement).model_fields}
+    )
 
 
 def merges_among(claims: Iterable[tuple[Claim, Precedence]], rejected: Iterable[RejectedMerge]) -> Merges:

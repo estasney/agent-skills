@@ -22,6 +22,7 @@ from agent_skills_mcp.atlas.index import (
     RuleInForce,
     claim_counts,
     claims_about,
+    claims_with_ids,
     contents_of,
     count_assets,
     downstream_of,
@@ -40,7 +41,7 @@ from agent_skills_mcp.atlas.index import (
     upstream_of,
     upstream_trace_stops,
 )
-from agent_skills_mcp.atlas.merges import Merges
+from agent_skills_mcp.atlas.merges import Merges, kept_statement
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
@@ -462,18 +463,37 @@ def claims_about_group(index: Connection, group: Sequence[str]) -> list[Found]:
     return sorted(held.values(), key=lambda found: (found.claim.recorded, found.claim.id))
 
 
-def merge_lines(key: str, group: Sequence[str]) -> list[Line]:
+def merge_support_lines(index: Connection, key: str, merges: Merges) -> list[Line]:
+    """The same-as claims that join the group of the key, each with its support."""
+    joining = claims_with_ids(index, merges.joined_by.get(merges.kept(key), ()))
+    return facts(("  ", found) for _, found in sorted(joining.items()))
+
+
+def merge_lines(index: Connection, key: str, merges: Merges) -> list[Line]:
     """
     A key of a merged element answers for its kept element and says so. A kept element names the elements merged
-    into it. The same-as claims show with their support among the facts.
+    into it. The same-as claims that join the group follow, with their support.
     """
+    group = merges.group(key)
     kept, merged = group[0], group[1:]
-    return plain(
-        [
-            *([f"{key} is merged into {kept}: the lines below are about {kept}"] if key != kept else []),
-            *([f"merged into {kept}: {', '.join(merged)}"] if merged else []),
-        ]
-    )
+    return [
+        *plain([f"{key} is merged into {kept}: the lines below are about {kept}"] if key != kept else []),
+        *plain([f"merged into {kept}: {', '.join(merged)}"] if merged else []),
+        *merge_support_lines(index, key, merges),
+    ]
+
+
+def as_kept(found: Iterable[Found], merges: Merges) -> list[Found]:
+    """
+    The claims as they read for the kept elements, without the same-as claims that join a group: `merge_lines` shows
+    those. Equal facts of one group then give one line.
+    """
+    joined = {claim for claims in merges.joined_by.values() for claim in claims}
+    return [
+        replace(item, claim=item.claim.model_copy(update={"statement": kept_statement(item.claim.statement, merges)}))
+        for item in found
+        if item.claim.id not in joined
+    ]
 
 
 def live_claims_about(index: Connection, key: str) -> list[Found]:
@@ -747,7 +767,7 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
     return answer(
         index,
         [
-            *merge_lines(key, group),
+            *merge_lines(index, key, merges),
             *bounded(
                 step_lines,
                 settings.listed_steps,
@@ -1093,11 +1113,15 @@ def build_join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
     return join_lines("  ", (found for found in read_joins_between(index, datasets) if found.state.in_force))
 
 
-def build_concept_lines(index: Connection, group: Sequence[str], settings: AtlasSettings) -> list[Line]:
-    """The parts of a concept, from the claims about the concept and about each concept merged into it."""
+def build_concept_lines(index: Connection, merges: Merges, asked: str, settings: AtlasSettings) -> list[Line]:
+    """
+    The parts of a concept, from the claims about the concept and about each concept merged into it, as they read
+    for the kept elements: a dataset and a dataset merged into it are stored in once.
+    """
+    group = merges.group(asked)
     key = group[0]
     about = claims_about_group(index, group)
-    claims = group_concept_claims(found for found in about if found.state is not State.rejected)
+    claims = group_concept_claims(as_kept((found for found in about if found.state is not State.rejected), merges))
     rejected = sum(found.state is State.rejected for found in about)
     narrow = (
         "Select from the meaning table with atlas_query where concept = :concept, "
@@ -1189,7 +1213,10 @@ def atlas_locate(
 
 
 def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
-    """A key of a merged element shows as its kept element, once, with the key that matched."""
+    """
+    A key of a merged element shows as its kept element, once, with the key that matched and the same-as claims that
+    join its group, each with its support.
+    """
     merges = read_merges(index)
     ordered: dict[str, tuple[str, bool]] = {}
     for key, by_meaning in find_order(found):
@@ -1202,7 +1229,14 @@ def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int)
         return explained if key == kept else f"{key} is merged into it: {explained}"
 
     return [
-        *plain(f"{kept} | {reason(kept, key, by_meaning=by_meaning)}" for kept, (key, by_meaning) in shown),
+        *(
+            line
+            for kept, (key, by_meaning) in shown
+            for line in [
+                *plain([f"{kept} | {reason(kept, key, by_meaning=by_meaning)}"]),
+                *(merge_support_lines(index, key, merges) if key != kept else []),
+            ]
+        ),
         *plain(
             [f"({len(ordered) - limit} more keys cut. Give more words, or a kind.)"] if len(ordered) > limit else []
         ),
@@ -1261,11 +1295,12 @@ async def atlas_find(
     if within is not None:
         found = await asyncio.to_thread(keep_inside, reader, found, within)
 
-    def read() -> list[Line]:
+    def read() -> tuple[list[Line], dict[ClaimId, Support]]:
         with reader.begin() as connection:
-            return build_find_lines(connection, found, text, settings.atlas.listed_matches)
+            lines = build_find_lines(connection, found, text, settings.atlas.listed_matches)
+            return lines, read_supports(connection, (stated.found for line in lines for stated in line.stated))
 
-    lines = await asyncio.to_thread(read)
+    lines, supports = await asyncio.to_thread(read)
     match found:
         case FoundKeys(behind=True):
             note = ["The search index is behind while a build runs: meaning matches can miss what the build added."]
@@ -1285,7 +1320,7 @@ async def atlas_find(
                 ]
             )
         )
-    return ToolResult(content=rendered([*lines, *unavailable], {}))
+    return ToolResult(content=rendered([*lines, *unavailable], supports))
 
 
 @plain_tool
@@ -1312,7 +1347,8 @@ def atlas_about(
         return refusal
 
     def read(index: Connection) -> ToolResult:
-        group = read_merges(index).group(key)
+        merges = read_merges(index)
+        group = merges.group(key)
         own = claims_about_group(index, group)
         unrecognized = list(
             {claim.id: claim for member in group for claim in unrecognized_about(index, member)}.values()
@@ -1329,10 +1365,14 @@ def atlas_about(
         about = [*own, *of_fields.values()]
         found = [item for item in about if item.state is not State.rejected]
         rejected = len(about) - len(found)
-        shown, joins = facts_and_joins(found)
-        contained = [
-            labelled(thing.key, thing.data_types, (), ()) for member in group for thing in contents_of(index, member)
-        ]
+        shown, joins = facts_and_joins(as_kept(found, merges))
+        contained = list(
+            {
+                merges.kept(thing.key): labelled(merges.kept(thing.key), thing.data_types, (), ())
+                for member in group
+                for thing in contents_of(index, member)
+            }.values()
+        )
         contained_lines = [
             *plain(["contains:"] if contained else []),
             *bounded(
@@ -1346,7 +1386,7 @@ def atlas_about(
         return answer(
             index,
             [
-                *merge_lines(key, group),
+                *merge_lines(index, key, merges),
                 *bounded_in_order(
                     fact_lines,
                     read_supports(index, (stated.found for line in fact_lines for stated in line.stated)),
@@ -1436,7 +1476,8 @@ def atlas_rules(
         return refusal
 
     def read(index: Connection) -> ToolResult:
-        group = read_merges(index).group(key)
+        merges = read_merges(index)
+        group = merges.group(key)
         if declared_ref(index, group[0]) is None:
             return unknown_key(key)
         reaching: dict[str, RuleInForce] = {}
@@ -1445,7 +1486,7 @@ def atlas_rules(
                 held = reaching.setdefault(found.rule, found)
                 if held.status is RuleStatus.holds and found.status is RuleStatus.required:
                     reaching[found.rule] = found
-        lines: list[Line] = [*merge_lines(key, group)]
+        lines: list[Line] = [*merge_lines(index, key, merges)]
         for in_force in reaching.values():
             declarations = facts(
                 ("  ", found)
@@ -1480,13 +1521,16 @@ def atlas_concept(
         return refusal
 
     def read(index: Connection) -> ToolResult:
-        group = read_merges(index).group(key)
+        merges = read_merges(index)
+        group = merges.group(key)
         declared = declared_ref(index, group[0])
         match declared:
             case None:
                 return unknown_key(key)
             case ConceptRef():
-                return answer(index, [*merge_lines(key, group), *build_concept_lines(index, group, settings.atlas)])
+                return answer(
+                    index, [*merge_lines(index, key, merges), *build_concept_lines(index, merges, key, settings.atlas)]
+                )
             case (
                 SystemRef()
                 | CodebaseRef()

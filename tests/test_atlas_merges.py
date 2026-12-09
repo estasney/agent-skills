@@ -404,12 +404,13 @@ def test_a_lookup_by_the_kept_key_names_the_elements_merged_into_it(call_tool: T
     """
     Arrange: orders_old is merged into orders.
     Act: look up orders.
-    Assert: a line names orders_old as merged into it, and the derivation of orders_old counts for orders.
+    Assert: a line names orders_old as merged into it, and the derivation of orders_old counts for orders, under the
+    key of orders.
     """
     text = call_tool("atlas_about", {"key": "dataset:dw/orders"})
 
     assert text.splitlines()[0] == "merged into dataset:dw/orders: dataset:dw/orders_old"
-    assert "dataset:dw/orders_old <- dataset:dw/raw_orders (identity)" in text
+    assert "dataset:dw/orders <- dataset:dw/raw_orders (identity)" in text
 
 
 @pytest.mark.usefixtures("merged_atlas")
@@ -455,12 +456,12 @@ def test_a_user_merge_of_concepts_shows_the_meaning_of_the_merged_concept_on_the
     """
     Arrange: the user merges buyer into customer; only buyer is stored in orders_old.
     Act: look up the concept buyer.
-    Assert: the answer is about customer and lists orders_old under stored in.
+    Assert: the answer is about customer and lists orders, which orders_old is merged into, under stored in.
     """
     text = call_tool("atlas_concept", {"key": "concept:buyer"})
 
     assert text.splitlines()[0].startswith("concept:buyer is merged into concept:customer")
-    assert "dataset:dw/orders_old" in text.split("stored in:")[1]
+    assert "related dataset:dw/orders | " in text.split("stored in:")[1]
 
 
 def test_a_rejected_merge_has_no_effect(call_tool: ToolCaller, data_dir: Path) -> None:
@@ -849,3 +850,119 @@ def test_a_same_as_that_joins_nothing_is_listed_with_why() -> None:
     assert causes(export)[apart.id] == MergeWithoutEffect(MergeBlock.rejected_merge)
     assert reasons(export)[joins.id] is NotExportedReason.merged
     assert gap_report(export, (), claims, (), ()).merge_cycles == ()
+
+
+def lookup_fixture() -> list[Claim]:
+    """Orders_old merged into orders: one description and one meaning on each, a rule and a source on orders_old."""
+    return [
+        stated({"kind": "system", "ref": system("dw")}),
+        stated({"kind": "dataset", "ref": dataset("dw", "orders")}),
+        stated({"kind": "dataset", "ref": dataset("dw", "orders_old")}, minutes=1),
+        stated({"kind": "dataset", "ref": dataset("dw", "raw")}),
+        stated({"kind": "description", "subject": dataset("dw", "orders"), "text": "Same text."}),
+        stated({"kind": "description", "subject": dataset("dw", "orders_old"), "text": "Same text."}),
+        stated({"kind": "concept", "ref": concept("customer"), "definition": "A party that buys."}),
+        *(
+            stated(
+                {"kind": "meaning", "asset": dataset("dw", name), "concept": concept("customer"), "match": "related"}
+            )
+            for name in ("orders", "orders_old")
+        ),
+        stated({"kind": "rule", "ref": rule("live"), "description": "Live rows only."}),
+        stated(rule_scope("live", dataset("dw", "orders_old"), "required")),
+        stated(
+            {
+                "kind": "derivation",
+                "target": dataset("dw", "orders_old"),
+                "source": dataset("dw", "raw"),
+                "transformation": "identity",
+            }
+        ),
+        stated(same_as(dataset("dw", "orders_old"), dataset("dw", "orders")), minutes=2),
+    ]
+
+
+def test_atlas_about_renders_the_kept_key_and_gives_equal_facts_one_line(call_tool: ToolCaller, data_dir: Path) -> None:
+    """
+    Arrange: orders and orders_old, merged, each with the description 'Same text.'.
+    Act: look up orders.
+    Assert: one description line, about orders, with both claims.
+    """
+    claims = lookup_fixture()
+    fill(data_dir, claims=claims)
+
+    text = call_tool("atlas_about", {"key": "dataset:dw/orders"})
+
+    (line,) = [line for line in text.splitlines() if "Same text." in line]
+    assert line.startswith("dataset:dw/orders: Same text. | ")
+    assert claims[4].id in line
+    assert claims[5].id in line
+
+
+def test_a_list_of_contents_names_the_kept_element_once(call_tool: ToolCaller, data_dir: Path) -> None:
+    """
+    Arrange: orders_old merged into orders, both in the system dw.
+    Act: look up dw.
+    Assert: the contents list orders and raw, and not orders_old.
+    """
+    fill(data_dir, claims=lookup_fixture())
+
+    text = call_tool("atlas_about", {"key": "system:dw"})
+
+    assert text.split("contains:\n")[1].splitlines()[:2] == ["  dataset:dw/orders", "  dataset:dw/raw"]
+    assert "dataset:dw/orders_old" not in text
+
+
+def test_stored_in_of_a_concept_names_the_kept_element_once(call_tool: ToolCaller, data_dir: Path) -> None:
+    """
+    Arrange: customer stored in orders and in orders_old, which is merged into orders.
+    Act: look up the concept.
+    Assert: stored in holds one line, for orders, with both claims.
+    """
+    claims = lookup_fixture()
+    fill(data_dir, claims=claims)
+
+    text = call_tool("atlas_concept", {"key": "concept:customer"})
+
+    stored = text.split("stored in:\n")[1].split("\nnot known:")[0].splitlines()
+    assert len(stored) == 1
+    assert stored[0].startswith("  related dataset:dw/orders | ")
+    assert claims[7].id in stored[0]
+    assert claims[8].id in stored[0]
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        pytest.param("atlas_rules", {"key": "dataset:dw/orders_old"}, id="rules"),
+        pytest.param("atlas_upstream", {"key": "dataset:dw/orders_old"}, id="upstream"),
+        pytest.param("atlas_downstream", {"key": "dataset:dw/orders_old"}, id="downstream"),
+        pytest.param("atlas_find", {"text": "orders_old", "kind": "dataset"}, id="find"),
+        pytest.param("atlas_about", {"key": "dataset:dw/orders_old"}, id="about"),
+    ],
+)
+def test_each_lookup_by_a_merged_key_shows_the_merge_with_its_support(
+    tool: str, arguments: dict[str, object], call_tool: ToolCaller, data_dir: Path
+) -> None:
+    """
+    Arrange: orders_old merged into orders, and a derivation from raw into orders_old so that each trace answers.
+    Act: call the lookup with the merged key.
+    Assert: the answer holds the same-as claim with its support.
+    """
+    claims = [
+        *lookup_fixture(),
+        stated(
+            {
+                "kind": "derivation",
+                "target": dataset("dw", "raw"),
+                "source": dataset("dw", "orders_old"),
+                "transformation": "identity",
+            }
+        ),
+    ]
+    fill(data_dir, claims=claims)
+
+    text = call_tool(tool, arguments)
+
+    merge_claim = claims[12].id
+    assert f"  dataset:dw/orders_old is the same as dataset:dw/orders | {merge_claim} " in text
