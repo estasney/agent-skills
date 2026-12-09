@@ -7,6 +7,14 @@
     {
       "digest": "b05a4a93b01ed9acc17fb2acddf4e0d6dc0c0aa99b6ae2818ea7fd4946526757",
       "version": 2
+    },
+    {
+      "digest": "a5b5b6016578e53c9dc807f60738e1fe8514dced09956321c489a01e8dd62db9",
+      "version": 3
+    },
+    {
+      "digest": "6f0ff0ab9e8ddd7463c1cbcfa82e596e8d1217986a0e59bbcaeb4030a07feb92",
+      "version": 4
     }
   ],
   "catalog-import": [

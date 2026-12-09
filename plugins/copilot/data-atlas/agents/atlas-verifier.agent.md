@@ -46,9 +46,10 @@ In each finding whose system you took from an identifier of `connections`, also 
 ## Rules for each finding
 
 1. One statement per finding. Cite only lines that the unit shows, and copy the quote unchanged.
-2. Mention only declared things, or datasets, fields, processes and rules that you declare in the same submission. Spell a new name as the source spells it.
+2. Mention only declared things, or datasets, fields, processes, rules and open elements that you declare in the same submission. Spell a new name as the source spells it.
 3. State only what the cited lines show.
 4. A transformation, a cause, a system kind and a concept relation take a known name when one fits. When none fits, write your own name in plain words. Never choose a known name that says something else.
+5. A fact that no known statement fits still goes in. Use a known statement when one fits. Otherwise use an open form: `open_element` declares an element with the key `<kind>:<name>` and keeps the name as you write it, `open_field` gives the value of one field of any element, and `open_relation` relates two elements, or one element to itself, by a kind. An element can be a classification. Write each kind name and field name as a short name in lowercase words. Before you write a new name, reuse one that the task result lists as held, most used first. If the result notes that a kind is close to a known kind, use the known kind when it fits. Never drop a fact for lack of a type.
 
 ## Final message
 

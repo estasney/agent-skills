@@ -166,13 +166,13 @@ def cause_fields(cause: ConflictCause) -> dict[str, str]:
 
 def not_exported_line(entry: NotExported | InConflict | NotRecognized) -> str:
     """
-    One JSON line: the claim, its statement kind and the reason, for a conflict what decided it, and for a claim
-    that this code does not recognize its stored record as written.
+    One JSON line: the claim, its statement kind and the reason, for a container not in force each missing thing, for
+    a conflict what decided it, and for a claim that this code does not recognize its stored record as written.
     """
     fields = {"claim": entry.claim, "kind": entry.kind, "reason": entry.reason.value}
     match entry:
-        case NotExported():
-            pass
+        case NotExported(missing=missing):
+            fields |= {"missing": list(missing)} if missing else {}
         case InConflict(cause=cause):
             fields |= cause_fields(cause)
         case NotRecognized(record=record):

@@ -621,6 +621,39 @@ class Gap(Readable):
     )
 
 
+class OpenField(Readable):
+    __tablename__ = "open_field"
+    __table_args__ = (
+        Index("open_field_element", "element"),
+        {
+            "sqlite_strict": True,
+            "comment": "A value of a field that no known statement holds, one per field of an element.",
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    element: Mapped[str] = mapped_column(Text, comment="The key of the element, of a known or an open kind.")
+    field: Mapped[str] = mapped_column(Text, comment="The field name as written.")
+    value: Mapped[str] = mapped_column(Text)
+
+
+class OpenRelation(Readable):
+    __tablename__ = "open_relation"
+    __table_args__ = (
+        Index("open_relation_subject", "subject"),
+        Index("open_relation_other", "other"),
+        {"sqlite_strict": True, "comment": "The subject relates to the other by a kind that no known statement fits."},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    claim: Mapped[str] = claim_key()
+    subject: Mapped[str] = mapped_column(Text)
+    relation: Mapped[str] = mapped_column(Text, comment="The kind name of the relation as written.")
+    other: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text, comment="What the source says of the relation.")
+
+
 class Task(Base):
     __tablename__ = "task"
     __table_args__ = (

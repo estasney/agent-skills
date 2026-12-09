@@ -1,7 +1,7 @@
 """The gap report of an export: what the store lacks for Atlas."""
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import assert_never
 
@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
+from agent_skills_mcp.atlas.open_names import OpenNameCount, open_name_counts
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -36,6 +37,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -86,13 +90,20 @@ def recommended_attributes(type_name: TypeName) -> tuple[str, ...]:
             | CustomEntity.primary_key
             | CustomEntity.foreign_key
             | CustomEntity.dataset_index
+            | CustomEntity.open_element
+            | CustomEntity.open_field_value
+            | CustomEntity.open_relation
             | RdbmsEntity.database
             | RdbmsEntity.table_index
             | RdbmsEntity.foreign_key
         ):
             return ()
         case (
-            StandardEntity.referenceable | StandardEntity.asset | StandardEntity.dataset | StandardEntity.infrastructure
+            StandardEntity.referenceable
+            | StandardEntity.asset
+            | StandardEntity.dataset
+            | StandardEntity.infrastructure
+            | StandardEntity.internal
         ):
             raise ValueError(f"the export writes no entity of type {type_name}")
         case _:
@@ -139,6 +150,8 @@ class GapReport:
     """Each part of a tracked source that its latest read did not read."""
     unrecognized: tuple[UnrecognizedClaim, ...]
     """Each claim that this code does not recognize, in claim id order."""
+    open_names: tuple[OpenNameCount, ...]
+    """Each name of an open form, with the count of its claims in force."""
 
 
 def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
@@ -183,6 +196,9 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | Join()
                 | RuleScope()
                 | Formula()
+                | OpenDeclaration()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
@@ -215,7 +231,7 @@ def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
 def gap_report(
     export: AtlasExport,
     failures: Iterable[Failure],
-    claims: Iterable[StoredClaim],
+    claims: Sequence[StoredClaim],
     unread: Iterable[UnreadPart],
     unrecognized: Iterable[UnrecognizedClaim],
 ) -> GapReport:
@@ -256,4 +272,7 @@ def gap_report(
         gaps=tuple(gaps_in_force(claims)),
         unread=tuple(sorted(set(unread))),
         unrecognized=tuple(sorted(unrecognized, key=lambda claim: claim.id)),
+        open_names=tuple(
+            sorted(open_name_counts(stored.claim.statement for stored in claims if stored.state.in_force))
+        ),
     )

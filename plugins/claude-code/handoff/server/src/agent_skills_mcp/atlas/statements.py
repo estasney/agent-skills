@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OtherName, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text, terse_schema
 from agent_skills_mcp.atlas.refs import (
+    AnyRef,
     CategoryRef,
     ClassificationRef,
     ClassifiedRef,
@@ -21,6 +22,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamedRef,
     NamespaceRef,
+    OpenRef,
     OwnedRef,
     PersonRef,
     ProcessRef,
@@ -31,6 +33,8 @@ from agent_skills_mcp.atlas.refs import (
     SystemRef,
     container_of,
     key_of,
+    known_kind_hint,
+    unescaped_name,
 )
 
 
@@ -55,6 +59,7 @@ type AnyDeclaration = (
     | CategoryDeclaration
     | ClassificationDeclaration
     | PersonDeclaration
+    | OpenDeclaration
 )
 type AnyStatement = (
     AnyDeclaration
@@ -80,6 +85,8 @@ type AnyStatement = (
     | RuleScope
     | Formula
     | Gap
+    | OpenFieldValue
+    | OpenRelation
 )
 type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 
@@ -322,6 +329,44 @@ class PersonDeclaration(Declaration):
     kind: Literal["person"]
     ref: PersonRef
     name: Text
+
+
+def name_from_key_schema(schema: dict[str, JsonValue]) -> None:
+    """The terse schema, in which the name is optional: the name of the key as written is its value."""
+    terse_schema(schema)
+    match schema.get("required"):
+        case list() as required:
+            schema["required"] = [name for name in required if name != "name"]
+        case _:
+            pass
+
+
+class OpenDeclaration(Declaration):
+    """An element of a kind that no known kind fits. Use a known kind when one fits."""
+
+    model_config = ConfigDict(json_schema_extra=name_from_key_schema)
+
+    kind: Literal["open_element"]
+    ref: OpenRef
+    name: Text = Field(description="The name as the source writes it. Without it, the name of the key as written.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_as_written(cls, data: object) -> object:
+        """The key keeps the name in its one form. The element keeps the name as the input writes it."""
+        try:
+            fields = TypeAdapter(dict[str, object]).validate_python(data)
+        except ValidationError:
+            return data
+        match fields:
+            case {"name": _}:
+                return fields
+            case {"ref": str() as key} if ":" in key:
+                return fields | {"name": unescaped_name(key.split(":", 1)[1]).strip()}
+            case {"ref": {"name": str() as name}} | {"ref": OpenRef(name=name)}:
+                return fields | {"name": name}
+            case _:
+                return fields
 
 
 class AuthorityLevel(StrEnum):
@@ -598,6 +643,25 @@ class Gap(AtlasRecord):
     cause: CauseName
 
 
+class OpenFieldValue(AtlasRecord):
+    """A value of a field that no known statement holds. One value per field of an element of any kind."""
+
+    kind: Literal["open_field"]
+    element: Ref
+    field_name: OpenName = Field(description="The field name, in short lowercase words.")
+    value: Text = Field(description="Copied from the source.")
+
+
+class OpenRelation(AtlasRecord):
+    """Subject relates to other by a kind that no known statement fits. The two can be one element."""
+
+    kind: Literal["open_relation"]
+    subject: Ref
+    relation: OpenName = Field(description="The kind name of the relation, in short lowercase words.")
+    other: Ref
+    description: OptionalCopy = Field(default=None, description="What the source says of the relation.")
+
+
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
     """Must be declared first."""
     match statement:
@@ -643,6 +707,10 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.concept, *statement.inputs)
         case Gap():
             return (statement.subject,)
+        case OpenFieldValue():
+            return (statement.element,)
+        case OpenRelation():
+            return (statement.subject, statement.other)
         case _:
             assert_never(statement)
 
@@ -655,6 +723,47 @@ def named_concepts(statements: Iterable[AnyStatement]) -> set[str]:
         refs = (*mentioned_by(statement), *(() if declared is None else (declared,)))
         named.update(key_of(ref) for ref in refs if isinstance(ref, ConceptRef))
     return named
+
+
+def declaration_kind(ref: AnyRef) -> str:
+    """
+    The kind of the statement that declares the thing: the kind of its declaring claims and of its thing row. An open
+    element of any kind name has the one kind `open_element`.
+    """
+    match ref:
+        case OpenRef():
+            return "open_element"
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+        ):
+            return ref.kind
+        case _:
+            assert_never(ref)
+
+
+def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
+    """A note for each open element that the statements name whose kind name is close to a known kind."""
+    named = {
+        key_of(ref): ref
+        for statement in statements
+        for ref in (*mentioned_by(statement), *filter(None, (declared_by(statement),)))
+    }
+    return tuple(
+        f"note: {key} is an open element: {hint}"
+        for key, ref in sorted(named.items())
+        if (hint := known_kind_hint(ref)) is not None
+    )
 
 
 def declared_by(statement: AnyStatement) -> Ref | None:
@@ -684,6 +793,8 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             | RuleScope()
             | Formula()
             | Gap()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
             return None
         case _:

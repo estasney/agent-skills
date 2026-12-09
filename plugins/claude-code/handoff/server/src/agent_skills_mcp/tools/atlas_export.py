@@ -72,6 +72,10 @@ def gap_lines(report: GapReport) -> list[str]:
             "claims that this version does not recognize:",
             [f"  {claim.id} {claim.kind}: {one_line(claim.record)}" for claim in report.unrecognized],
         ),
+        (
+            "open names, where the known model has no type:",
+            [f"  {item.form} {item.name}: {item.claims} claims in force" for item in report.open_names],
+        ),
     ]
     lines = [line for header, shown in parts if shown for line in (header, *shown)]
     return lines or [
@@ -120,8 +124,9 @@ def atlas_export_gaps(
     each as `element attribute: problem`; recommended fields with how many elements of a type lack each; datasets
     and fields without a term; terms without a dataset or field; datasets of a relational database without a
     primary key; the gap statements in force, where a trace stops; the parts of tracked sources that their latest
-    read skipped or failed, each with its reason; and the claims that this version does not recognize, each with
-    its kind and stored record. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
+    read skipped or failed, each with its reason; the claims that this version does not recognize, each with its
+    kind and stored record; and each kind name of an open element or relation and each open field name, with its
+    count of claims in force, where the known model has no type. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
     """
     if refusal := empty_atlas_refusal(reader):
         return refusal

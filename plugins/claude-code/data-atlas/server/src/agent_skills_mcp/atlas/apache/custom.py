@@ -32,6 +32,8 @@ class StandardEntity(StrEnum):
     glossary = "AtlasGlossary"
     category = "AtlasGlossaryCategory"
     term = "AtlasGlossaryTerm"
+    internal = "__internal"
+    """The supertype of the glossary types, which are not referenceable."""
 
 
 class StandardRelation(StrEnum):
@@ -99,6 +101,9 @@ class CustomEntity(StrEnum):
     foreign_key = "dataatlas_foreign_key"
     dataset_index = "dataatlas_index"
     person = "dataatlas_person"
+    open_element = "dataatlas_open_element"
+    open_field_value = "dataatlas_open_field_value"
+    open_relation = "dataatlas_open_relation"
 
 
 class CustomRelation(StrEnum):
@@ -137,6 +142,12 @@ class CustomRelation(StrEnum):
     dataset_indexes = "dataatlas_dataset_indexes"
     index_fields = "dataatlas_index_fields"
     evidence_speakers = "dataatlas_evidence_speakers"
+    open_field_value_element = "dataatlas_open_field_value_element"
+    open_field_value_glossary_element = "dataatlas_open_field_value_glossary_element"
+    open_relation_subject = "dataatlas_open_relation_subject"
+    open_relation_glossary_subject = "dataatlas_open_relation_glossary_subject"
+    open_relation_other = "dataatlas_open_relation_other"
+    open_relation_glossary_other = "dataatlas_open_relation_glossary_other"
 
 
 class CustomEnum(StrEnum):
@@ -370,6 +381,40 @@ def custom_types() -> TypesDef:
                 StandardEntity.asset,
                 "An index on fields of a dataset.",
                 AttributeDef(name="is_unique", type_name="boolean"),
+            ),
+            entity(
+                CustomEntity.open_element,
+                StandardEntity.asset,
+                "An element of a kind that no known type fits.",
+                AttributeDef(name="kind", type_name="string", description="The kind name, as written."),
+            ),
+            entity(
+                CustomEntity.open_field_value,
+                StandardEntity.referenceable,
+                "The value of a field of an element that no known type holds.",
+                AttributeDef(name="element_key", type_name="string", description="The key of the element."),
+                AttributeDef(name="field_name", type_name="string", description="The field name, as written."),
+                AttributeDef(
+                    name="value",
+                    type_name="string",
+                    description="The value, as written. Not indexed.",
+                    is_indexable=False,
+                ),
+            ),
+            entity(
+                CustomEntity.open_relation,
+                StandardEntity.referenceable,
+                "An element relates to another, or to itself, by a kind that no known type fits.",
+                AttributeDef(name="kind", type_name="string", description="The kind name, as written."),
+                AttributeDef(name="subject_key", type_name="string", description="The key of the subject."),
+                AttributeDef(name="other_key", type_name="string", description="The key of the other element."),
+                AttributeDef(
+                    name="description",
+                    type_name="string",
+                    is_optional=True,
+                    description="What the source says of the relation. Not indexed.",
+                    is_indexable=False,
+                ),
             ),
         ),
         relationship_defs=(
@@ -646,6 +691,65 @@ def custom_types() -> TypesDef:
                 RelationshipEndDef(type_name=CustomEntity.dataset_index, name="fields", cardinality=many),
                 RelationshipEndDef(type_name=StandardEntity.dataset, name="inIndexes", cardinality=many),
                 key_positions,
+            ),
+            *(
+                relation(
+                    name,
+                    RelationshipCategory.association,
+                    description,
+                    RelationshipEndDef(type_name=statement, name=end, cardinality=one),
+                    RelationshipEndDef(type_name=element, name=back, cardinality=many),
+                )
+                for name, statement, end, element, back, description in (
+                    (
+                        CustomRelation.open_field_value_element,
+                        CustomEntity.open_field_value,
+                        "element",
+                        StandardEntity.referenceable,
+                        "openFieldValues",
+                        "An open field value of an entity that is not a glossary type.",
+                    ),
+                    (
+                        CustomRelation.open_field_value_glossary_element,
+                        CustomEntity.open_field_value,
+                        "glossaryElement",
+                        StandardEntity.internal,
+                        "openFieldValues",
+                        "An open field value of a glossary, a category or a term.",
+                    ),
+                    (
+                        CustomRelation.open_relation_subject,
+                        CustomEntity.open_relation,
+                        "subject",
+                        StandardEntity.referenceable,
+                        "openRelations",
+                        "The subject of an open relation, an entity that is not a glossary type.",
+                    ),
+                    (
+                        CustomRelation.open_relation_glossary_subject,
+                        CustomEntity.open_relation,
+                        "glossarySubject",
+                        StandardEntity.internal,
+                        "openRelations",
+                        "The subject of an open relation, a glossary, a category or a term.",
+                    ),
+                    (
+                        CustomRelation.open_relation_other,
+                        CustomEntity.open_relation,
+                        "other",
+                        StandardEntity.referenceable,
+                        "openRelatedFrom",
+                        "The other element of an open relation, an entity that is not a glossary type.",
+                    ),
+                    (
+                        CustomRelation.open_relation_glossary_other,
+                        CustomEntity.open_relation,
+                        "glossaryOther",
+                        StandardEntity.internal,
+                        "openRelatedFrom",
+                        "The other element of an open relation, a glossary, a category or a term.",
+                    ),
+                )
             ),
         ),
     )

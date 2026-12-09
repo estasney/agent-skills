@@ -28,6 +28,8 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -192,6 +194,8 @@ def standings(claims: Iterable[Claim]) -> dict[str, Standing]:
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:

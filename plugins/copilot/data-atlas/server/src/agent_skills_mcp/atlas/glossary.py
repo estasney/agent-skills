@@ -35,6 +35,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -141,6 +144,9 @@ def submitted_glossary_facts(statements: Mapping[int, AnyStatement]) -> Submitte
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenDeclaration()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:

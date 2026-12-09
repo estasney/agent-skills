@@ -298,6 +298,9 @@ def test_domain_model_is_one_json_schema_that_lists_each_kind() -> None:
         "concept_category",
         "abbreviation",
         "usage",
+        "open_element",
+        "open_field",
+        "open_relation",
         "classification",
         "system_kind",
         "owner",
@@ -719,9 +722,15 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         ),
         pytest.param(
             TypeAdapter[AnyRef](Ref).validate_python,
-            "table:crm/customer",
-            "must be a key that starts with system:",
-            id="an unknown kind",
+            "Dataset:crm/customer",
+            "dataset is a known kind: use its key dataset:",
+            id="an open kind that is a known kind",
+        ),
+        pytest.param(
+            TypeAdapter[AnyRef](Ref).validate_python,
+            "table: ",
+            "name must hold a character that is not blank",
+            id="an open element with a blank name",
         ),
         pytest.param(
             TypeAdapter[DatasetRef | FieldRef](DataRef).validate_python,
@@ -732,7 +741,7 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         pytest.param(
             DatasetRef.model_validate,
             "crm.public.customer",
-            "must be a key that starts with",
+            "must be a key: a kind, ':' and a name",
             id="a qualified table name",
         ),
     ],

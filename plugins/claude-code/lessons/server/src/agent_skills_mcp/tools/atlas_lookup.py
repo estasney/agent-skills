@@ -47,6 +47,7 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    OpenRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -58,11 +59,11 @@ from agent_skills_mcp.atlas.render import bracketed, cite, describe, labelled, o
 from agent_skills_mcp.atlas.search import (
     FoundKeys,
     ThingIndex,
-    ThingKind,
     explain_match,
     find_keys,
     find_order,
     read_statements_about,
+    search_kind,
 )
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -88,6 +89,8 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Missing,
     Name,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonRole,
     PrimaryKey,
@@ -172,6 +175,8 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             | RuleScope()
             | Formula()
             | Gap()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
             return describe(statement), ""
         case _:
@@ -389,6 +394,7 @@ def with_container(ref: Ref) -> set[str]:
             | CategoryRef()
             | ClassificationRef()
             | PersonRef()
+            | OpenRef()
         ):
             return {key_of(ref)}
         case _:
@@ -485,6 +491,8 @@ def stops_trace(statement: AnyStatement) -> bool:
             | Relationship()
             | RuleScope()
             | Formula()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
             return False
         case _:
@@ -522,6 +530,8 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
@@ -606,7 +616,15 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
         match item.claim.statement:
             case Declaration():
                 declarations.append(item)
-            case Name() | Description() | Abbreviation() | Usage() | ClassificationAssignment():
+            case (
+                Name()
+                | Description()
+                | Abbreviation()
+                | Usage()
+                | ClassificationAssignment()
+                | OpenFieldValue()
+                | OpenRelation()
+            ):
                 details.append(item)
             case ConceptGlossary():
                 glossaries.append(item)
@@ -734,6 +752,8 @@ def find_rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | No
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
@@ -846,6 +866,8 @@ def facts_and_joins(found: Iterable[Found]) -> tuple[list[Found], list[Found]]:
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 shown.append(item)
             case _:
@@ -968,7 +990,14 @@ async def atlas_find(
             "other.",
         ),
     ],
-    kind: Annotated[ThingKind | None, Field(description="Only things of this kind.")] = None,
+    kind: Annotated[
+        str | None,
+        Field(
+            min_length=1,
+            description="Only things of this kind: system, codebase, namespace, dataset, field, process, concept, "
+            "rule, glossary, category or classification, or the kind name of an open element.",
+        ),
+    ] = None,
     within: Annotated[
         ThingKey | None,
         Field(
@@ -983,7 +1012,7 @@ async def atlas_find(
     """Find keys for words of a question. Name and description matches first, then meaning matches, concepts first. Returns `key | reason` per line. Check a meaning match with atlas_concept or atlas_about."""
     if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
         return refusal
-    kinds = [] if kind is None else [kind]
+    kinds = [] if kind is None else [search_kind(kind)]
     found = await find_keys(reader, index, text, kinds, settings.atlas.listed_matches)
     if within is not None:
         found = await asyncio.to_thread(keep_inside, reader, found, within)
@@ -1183,6 +1212,7 @@ def atlas_concept(
                 | CategoryRef()
                 | ClassificationRef()
                 | PersonRef()
+                | OpenRef()
             ):
                 return ToolResult(content=f"{key} is not a concept. Call atlas_about with it.", is_error=True)
             case _:

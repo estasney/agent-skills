@@ -27,6 +27,7 @@ from agent_skills_mcp.atlas.ledger import (
     SupersededTask,
     TaskKind,
 )
+from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
@@ -52,6 +53,7 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
+from agent_skills_mcp.atlas.statements import kind_notes
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
@@ -136,7 +138,10 @@ def wrong_task_text(wrong: WrongTask) -> str:
             assert_never(wrong.task)
 
 
-def refusal_result(outcome: Refusal | FindingsRefused | WrongTask | EndedLease, limit: int) -> ToolResult:
+def refusal_result(
+    outcome: Refusal | FindingsRefused | WrongTask | EndedLease, limit: int, notes: tuple[str, ...] = ()
+) -> ToolResult:
+    """`notes`: lines after the problems, such as a known kind close to the kind of an open element."""
     match outcome:
         case Refusal(problems=problems, attempts_left=0) | FindingsRefused(problems=problems, attempts_left=0):
             head = "Refused, and the task failed. Go to the next task."
@@ -157,7 +162,7 @@ def refusal_result(outcome: Refusal | FindingsRefused | WrongTask | EndedLease, 
             )
         case _:
             assert_never(outcome)
-    return ToolResult(content="\n".join((head, *problem_lines(problems, limit))), is_error=True)
+    return ToolResult(content="\n".join((head, *problem_lines(problems, limit), *notes)), is_error=True)
 
 
 def dataset_line(dataset: NamedDataset) -> str:
@@ -189,7 +194,20 @@ def connection_lines(assignment: Assignment) -> list[str]:
     ]
 
 
-def assignment_text(assignment: Assignment) -> str:
+def open_names_text(counts: Sequence[OpenNameCount], limit: int) -> tuple[str, ...]:
+    """The most used names of open forms, at most `limit`, and the count of the others."""
+    if not counts:
+        return ()
+    left_out = len(counts) - limit
+    return (
+        "open names held, most used first:",
+        *(f"  {count.form} {count.name}: {count.claims} claims in force" for count in counts[:limit]),
+        *((f"  {left_out} more open names: atlas_export_gaps lists them all",) if left_out > 0 else ()),
+    )
+
+
+def assignment_text(assignment: Assignment, limit: int) -> str:
+    """`limit`: the most names of open forms that the text lists."""
     task = assignment.task
     unit = task.unit
     about = "" if task.about == unit.document else f" about {task.about}"
@@ -208,6 +226,7 @@ def assignment_text(assignment: Assignment) -> str:
             ),
             *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
             *connection_lines(assignment),
+            *open_names_text(assignment.open_names, limit),
         )
     )
 
@@ -272,17 +291,22 @@ def dropped_text(dropped: int) -> str:
 
 
 def findings_result(
-    outcome: Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease, limit: int
+    outcome: Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease,
+    limit: int,
+    notes: tuple[str, ...],
 ) -> ToolResult:
+    """`notes`: lines after the result, such as a known kind close to the kind of an open element."""
     match outcome:
         case Extracted(claims=claims, dropped=dropped):
-            return ToolResult(content=f"Accepted {claims} claims. {dropped_text(dropped)}Task done.")
+            return ToolResult(
+                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *notes))
+            )
         case Reviewed(comparison=comparison, dropped=dropped):
             head = (
                 f"{dropped_text(dropped)}Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
             )
             if not comparison.to_judge:
-                return ToolResult(content=f"{head} Task done.")
+                return ToolResult(content="\n".join((f"{head} Task done.", *notes)))
             new = (
                 ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
                 if comparison.new_claims
@@ -290,10 +314,17 @@ def findings_result(
             )
             return ToolResult(
                 content="\n".join(
-                    (f"{head} Judge each claim below:", *(judging_line(claim) for claim in comparison.to_judge), *new)
+                    (
+                        f"{head} Judge each claim below:",
+                        *(judging_line(claim) for claim in comparison.to_judge),
+                        *new,
+                        *notes,
+                    )
                 )
             )
-        case FindingsRefused() | Refusal() | WrongTask() | EndedLease():
+        case FindingsRefused():
+            return refusal_result(outcome, limit, notes)
+        case Refusal() | WrongTask() | EndedLease():
             return refusal_result(outcome, limit)
         case _:
             assert_never(outcome)
@@ -319,7 +350,7 @@ def refuse_arguments(
             parsed, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(Finding))
             outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
             follow(index, service)
-            return findings_result(outcome, limit)
+            return findings_result(outcome, limit, ())
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -355,7 +386,7 @@ class Declarer(Model):
 
 def declared_result(
     declarer: Declarer,
-    statements: Sequence[ControlledStatement],
+    statements: Mapping[int, ControlledStatement],
     unparsed: tuple[str, ...],
     settings: ServerSettings,
     writer: Engine,
@@ -378,14 +409,18 @@ def declared_result(
     follow(index, service)
     limit = settings.atlas.listed_problems
     match result:
-        case Accepted(claims=claims) if unparsed:
+        case Accepted(claims=claims, problems=problems) if unparsed or problems:
             head = (
                 f"Recorded {len(claims)} claims and refused the statements below. Declare again only the refused "
                 "statements, corrected."
             )
-            return ToolResult(content="\n".join((head, *problem_lines(unparsed, limit))), is_error=True)
+            notes = kind_notes(claim.statement for claim in claims)
+            return ToolResult(
+                content="\n".join((head, *problem_lines((*unparsed, *problems), limit), *notes)), is_error=True
+            )
         case Accepted(claims=claims):
-            return ToolResult(content=f"Recorded {len(claims)} claims.")
+            notes = kind_notes(claim.statement for claim in claims)
+            return ToolResult(content="\n".join((f"Recorded {len(claims)} claims.", *notes)))
         case Refused(problems=problems):
             return refused((*unparsed, *problems), limit)
         case _:
@@ -407,7 +442,7 @@ def declare_what_parses(
     parsed, _ = items_that_parse(arguments.get("statements"), TypeAdapter[ControlledStatement](ControlledStatement))
     if not parsed:
         return refused(problems, settings.atlas.listed_problems)
-    return declared_result(declarer, list(parsed.values()), problems, settings, writer, index)
+    return declared_result(declarer, parsed, problems, settings, writer, index)
 
 
 class DeclarationTool(FunctionTool):
@@ -452,7 +487,7 @@ def atlas_declare(
     Records each statement that parses. Returns the count of recorded claims and the problems of the others.
     """
     declarer = Declarer(project=project, origin=origin, content=content, agent=agent, model=model)
-    return declared_result(declarer, statements, (), settings, writer, index)
+    return declared_result(declarer, dict(enumerate(statements)), (), settings, writer, index)
 
 
 @plain_tool
@@ -830,7 +865,7 @@ def atlas_claim_task(
     assignment = service.claim_task(kind, batch, Agent(kind="agent", name=agent, model=model), datetime.now(UTC))
     if assignment is None:
         return ToolResult(content=f"Batch {batch} has no {kind} task left. Stop.")
-    return ToolResult(content=assignment_text(assignment))
+    return ToolResult(content=assignment_text(assignment, settings.atlas.listed_open_names))
 
 
 @SubmissionTool.from_function
@@ -855,7 +890,9 @@ def atlas_submit_findings(
             assert_never(unreachable)
     outcome = service.submit_findings(task_id, findings, datetime.now(UTC))
     follow(index, service)
-    return findings_result(outcome, settings.atlas.listed_problems)
+    return findings_result(
+        outcome, settings.atlas.listed_problems, kind_notes(finding.statement for finding in findings)
+    )
 
 
 @SubmissionTool.from_function

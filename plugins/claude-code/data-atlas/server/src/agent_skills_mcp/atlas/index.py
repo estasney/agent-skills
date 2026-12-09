@@ -38,6 +38,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
+from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
@@ -87,6 +88,8 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonRole,
     PrimaryKey,
@@ -95,6 +98,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleStatus,
     Transformation,
     Usage,
+    declaration_kind,
     declared_by,
     mentioned_by,
 )
@@ -215,6 +219,20 @@ class NamedInText:
     things: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
+
+
+def open_names_held(connection: Connection) -> list[OpenNameCount]:
+    """
+    Each name of an open form with the count of its claims in force, most used first. The claims give the names, so
+    a thing row that a state change removed takes no name away.
+    """
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(
+            orm.Claim.kind.in_(("open_element", "open_field", "open_relation")),
+            orm.Claim.state.in_(State.in_force_values),
+        )
+    )
+    return most_used_first(open_name_counts(found.claim.statement for found in read_found(rows)))
 
 
 def latest_reading(document: str) -> Select[int, str]:
@@ -372,7 +390,7 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
         .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
         .where(
             orm.Mention.key == key_of(declared),
-            orm.Claim.kind == declared.kind,
+            orm.Claim.kind == declaration_kind(declared),
             orm.Claim.id != leaving,
             orm.Claim.state.in_(State.in_force_values),
         )
@@ -815,7 +833,7 @@ def write_turns(connection: Connection, document: str, revision: str, turns: Seq
 
 
 def find_things(connection: Connection, text: str) -> list[str]:
-    """Fuzzy name search."""
+    """Fuzzy name search. An open element is also found by its kind name."""
 
     def joined_with_spaces(value: SQLColumnExpression[str] | str) -> ColumnElement[str]:
         return func.replace(func.replace(func.lower(value), "_", " "), "-", " ")
@@ -830,6 +848,7 @@ def find_things(connection: Connection, text: str) -> list[str]:
         select(orm.Abbreviation.concept).where(holds_text(orm.Abbreviation.text)),
         select(orm.Glossary.glossary).where(holds_text(orm.Glossary.name)),
         select(orm.Category.category).where(holds_text(orm.Category.name)),
+        select(orm.Thing.key).where(orm.Thing.kind == "open_element", holds_text(orm.Thing.key)),
     ).subquery()
     return list(connection.scalars(select(found.c.key).order_by(found.c.key)))
 
@@ -918,6 +937,8 @@ def data_types_in_order(
                     | RuleScope()
                     | Formula()
                     | Gap()
+                    | OpenFieldValue()
+                    | OpenRelation()
                 ):
                     pass
                 case _:

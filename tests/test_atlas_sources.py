@@ -622,9 +622,14 @@ def test_a_new_reader_version_reads_its_parts_again_and_an_unchanged_version_doe
     read_all(first)
     plan_all(first)
     states = counts(first)[0]
-    newer_extractor = AtlasService(first.writer, service_settings(), first.project, ReaderVersions(extractor=3))
+    current = ReaderVersions()
+    newer = ReaderVersions(extractor=current.extractor + 1)
+    newer_extractor = AtlasService(first.writer, service_settings(), first.project, newer)
     newer_import = AtlasService(
-        first.writer, service_settings(), first.project, ReaderVersions(extractor=3, catalog_import=3)
+        first.writer,
+        service_settings(),
+        first.project,
+        ReaderVersions(extractor=newer.extractor, catalog_import=current.catalog_import + 1),
     )
 
     by_extractor = read_all(newer_extractor)

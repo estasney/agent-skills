@@ -61,7 +61,9 @@ from agent_skills_mcp.atlas.precedence import (
     single_valued_field,
 )
 from agent_skills_mcp.atlas.refs import (
+    AnyRef,
     CategoryRef,
+    ClassificationRef,
     CodebaseRef,
     ConceptRef,
     DatasetRef,
@@ -69,6 +71,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamedRef,
     NamespaceRef,
+    OpenRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -116,6 +119,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -176,6 +182,8 @@ class NotExported:
     claim: ClaimId
     kind: str
     reason: Literal[NotExportedReason.rejected, NotExportedReason.container_not_in_force]
+    missing: tuple[str, ...] = ()
+    """For a container not in force, the key of each thing that the statement needs and the export lacks."""
 
 
 @dataclass(frozen=True)
@@ -402,6 +410,8 @@ class Placement:
                 return StandardEntity.category
             case PersonRef():
                 return CustomEntity.person
+            case OpenRef():
+                return CustomEntity.open_element
             case _:
                 assert_never(ref)
 
@@ -416,7 +426,16 @@ def described_attribute(ref: NamedRef) -> str:
             return "shortDescription"
         case RuleRef():
             return "userDescription"
-        case SystemRef() | CodebaseRef() | NamespaceRef() | DatasetRef() | FieldRef() | ProcessRef() | PersonRef():
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | PersonRef()
+            | OpenRef()
+        ):
             return "description"
         case _:
             assert_never(ref)
@@ -439,7 +458,7 @@ def creation_tier(type_name: TypeName) -> int:
             return 5
         case CustomEntity.field | RdbmsEntity.column:
             return 6
-        case CustomEntity.rule:
+        case CustomEntity.rule | CustomEntity.open_element:
             return 7
         case StandardEntity.process:
             return 8
@@ -453,6 +472,8 @@ def creation_tier(type_name: TypeName) -> int:
             | CustomEntity.primary_key
             | CustomEntity.foreign_key
             | CustomEntity.dataset_index
+            | CustomEntity.open_field_value
+            | CustomEntity.open_relation
             | RdbmsEntity.table_index
             | RdbmsEntity.foreign_key
         ):
@@ -462,7 +483,11 @@ def creation_tier(type_name: TypeName) -> int:
         case CustomEntity.evidence:
             return 12
         case (
-            StandardEntity.referenceable | StandardEntity.asset | StandardEntity.dataset | StandardEntity.infrastructure
+            StandardEntity.referenceable
+            | StandardEntity.asset
+            | StandardEntity.dataset
+            | StandardEntity.infrastructure
+            | StandardEntity.internal
         ):
             raise ValueError(f"the export writes no entity of type {type_name}")
         case _:
@@ -546,7 +571,7 @@ def container_link(ref: NamedRef, placement: Placement) -> Link | None:
     database, or in its system without one. Any other dataset sits in its deepest declared namespace.
     """
     match ref:
-        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | PersonRef():
+        case SystemRef() | CodebaseRef() | ConceptRef() | RuleRef() | GlossaryRef() | PersonRef() | OpenRef():
             return None
         case CategoryRef():
             return Link(StandardRelation.category_anchor, placement.node(ref.container), placement.node(ref))
@@ -607,7 +632,7 @@ def declaration_slot(statement: Declaration, node: Node, placement: Placement) -
             return Slot(node, (("name", name), ("parentCategory", held_by)))
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
             return None
-        case PersonDeclaration(name=name):
+        case PersonDeclaration(name=name) | OpenDeclaration(name=name):
             return Slot(node, (("name", name),))
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration() | ClassificationDeclaration():
             return None
@@ -708,6 +733,38 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
     return Shape(links=(link,), supports=(subject, other))
 
 
+def element_links(
+    statement: Node, element: AnyRef, placement: Placement, plain: CustomRelation, glossary: CustomRelation
+) -> tuple[Link, ...]:
+    """
+    The link from the entity of an open statement to one element, or none when the element is a classification,
+    which has no entity. Atlas has two roots of entity types: the glossary types descend from `__internal`, every
+    other type from `Referenceable`. So an element that is a glossary, a category or a term takes the glossary link.
+    """
+    match element:
+        case ClassificationRef():
+            return ()
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | PersonRef()
+            | OpenRef()
+        ):
+            held = placement.node(element)
+            glossary_types = {StandardEntity.glossary, StandardEntity.category, StandardEntity.term}
+            return (Link(glossary if held.type_name in glossary_types else plain, statement, held),)
+        case _:
+            assert_never(element)
+
+
 def positioned_links(
     relation: CustomRelation, holder: Node, fields: Sequence[FieldRef], placement: Placement
 ) -> list[Link]:
@@ -731,6 +788,8 @@ def declaration_spec(ref: NamedRef, placement: Placement) -> NodeSpec:
             below = ref.path[1:] if database_of(ref, placement) is not None else ref.path
             name_path = "/".join(escaped_name(name) for name in below)
             return NodeSpec(node, attributes=(("name", name_of(ref)), ("name_path", name_path)))
+        case OpenRef(element_kind=kind, name=name):
+            return NodeSpec(node, attributes=(("name", name), ("kind", kind)))
         case (
             SystemRef()
             | CodebaseRef()
@@ -854,11 +913,11 @@ def index_shape(statement: DatasetIndex, placement: Placement) -> Shape:
     )
 
 
-def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
-    """What the statement adds to the export, or None when a thing it needs is not in the export."""
+def needed_by(statement: AnyStatement) -> tuple[Ref, ...]:
+    """The things that the export must hold for the statement to be exported."""
     match statement:
         case Declaration():
-            needed: tuple[Ref, ...] = (statement.ref,)
+            return (statement.ref,)
         case (
             Name()
             | Description()
@@ -882,11 +941,17 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             | RuleScope()
             | Formula()
             | Gap()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
-            needed = mentioned_by(statement)
+            return mentioned_by(statement)
         case _:
             assert_never(statement)
-    if any(key_of(ref) not in placement.present for ref in needed):
+
+
+def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
+    """What the statement adds to the export, or None when a thing it needs is not in the export."""
+    if any(key_of(ref) not in placement.present for ref in needed_by(statement)):
         return None
     match statement:
         case ClassificationDeclaration(ref=ref, name=name, description=description):
@@ -1007,6 +1072,44 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 nodes=(spec,),
                 links=(Link(CustomRelation.gap_subject, placement.node(subject), gap),),
                 supports=(gap,),
+            )
+        case OpenFieldValue(element=element, field_name=field, value=value):
+            held = Node(CustomEntity.open_field_value, f"open_field:{key_of(element)}#{field}")
+            return Shape(
+                nodes=(NodeSpec(held, attributes=(("element_key", key_of(element)), ("field_name", field))),),
+                links=element_links(
+                    held,
+                    element,
+                    placement,
+                    CustomRelation.open_field_value_element,
+                    CustomRelation.open_field_value_glossary_element,
+                ),
+                slot=Slot(held, (("value", value),)),
+                supports=(held,),
+            )
+        case OpenRelation(subject=subject, relation=relation, other=other, description=description):
+            related = Node(CustomEntity.open_relation, f"open_relation:{key_of(subject)}#{relation}@{key_of(other)}")
+            attributes = (("kind", relation), ("subject_key", key_of(subject)), ("other_key", key_of(other)))
+            return Shape(
+                nodes=(NodeSpec(related, attributes=attributes),),
+                links=(
+                    *element_links(
+                        related,
+                        subject,
+                        placement,
+                        CustomRelation.open_relation_subject,
+                        CustomRelation.open_relation_glossary_subject,
+                    ),
+                    *element_links(
+                        related,
+                        other,
+                        placement,
+                        CustomRelation.open_relation_other,
+                        CustomRelation.open_relation_glossary_other,
+                    ),
+                ),
+                slot=Slot(related, (("description", description),)),
+                supports=(related,),
             )
         case _:
             assert_never(statement)
@@ -1210,7 +1313,11 @@ def support_relation(type_name: TypeName) -> CustomRelation:
             | StandardEntity.asset
             | StandardEntity.dataset
             | StandardEntity.infrastructure
+            | StandardEntity.internal
             | StandardEntity.process
+            | CustomEntity.open_element
+            | CustomEntity.open_field_value
+            | CustomEntity.open_relation
             | CustomEntity.system
             | CustomEntity.namespace
             | CustomEntity.dataset
@@ -1346,6 +1453,12 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
             | CustomRelation.derivation_process
             | CustomRelation.process_field_inputs
             | CustomRelation.process_field_outputs
+            | CustomRelation.open_field_value_element
+            | CustomRelation.open_field_value_glossary_element
+            | CustomRelation.open_relation_subject
+            | CustomRelation.open_relation_glossary_subject
+            | CustomRelation.open_relation_other
+            | CustomRelation.open_relation_glossary_other
             | CustomRelation.formula_term
             | CustomRelation.formula_inputs
             | CustomRelation.rule_scopes
@@ -1442,6 +1555,8 @@ def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]])
             | RuleScope()
             | Formula()
             | Gap()
+            | OpenFieldValue()
+            | OpenRelation()
         ):
             return False
         case _:
@@ -1490,6 +1605,8 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
@@ -1512,6 +1629,7 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
                 | GlossaryRef()
                 | CategoryRef()
                 | PersonRef()
+                | OpenRef()
             ):
                 pass
             case _:
@@ -1609,6 +1727,8 @@ def term_claims(
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
@@ -1734,7 +1854,18 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.rejected) for stored in rejected),
         *(
             NotExported(
-                item.stored.claim.id, item.stored.claim.statement.kind, NotExportedReason.container_not_in_force
+                item.stored.claim.id,
+                item.stored.claim.statement.kind,
+                NotExportedReason.container_not_in_force,
+                tuple(
+                    sorted(
+                        {
+                            key
+                            for ref in needed_by(item.stored.claim.statement)
+                            if (key := key_of(ref)) not in placement.present
+                        }
+                    )
+                ),
             )
             for item in placed.unplaced
         ),

@@ -67,6 +67,7 @@ from agent_skills_mcp.atlas.index import (
     held_claim_ids,
     kept_claims,
     latest_revision,
+    open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
     refresh_assuming,
@@ -99,6 +100,7 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     Unplanned,
 )
+from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, PersonRef, SystemRef, key_of, person_name
@@ -245,6 +247,8 @@ class Assignment:
     declared: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
+    open_names: tuple[OpenNameCount, ...]
+    """The names of the open forms that the atlas holds, most used first."""
     connections: tuple[MappedConnection, ...] = ()
     scopes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """Each tracked system that has scopes, with them."""
@@ -827,24 +831,29 @@ class AtlasService:
         return readings
 
     def declare(
-        self, statements: Sequence[ControlledStatement], report: Report, producer: Agent | Person, now: AwareDatetime
+        self,
+        statements: Mapping[int, ControlledStatement],
+        report: Report,
+        producer: Agent | Person,
+        now: AwareDatetime,
     ) -> Accepted | Refused:
+        """Record each statement, by its position, that has no problem. See `accept_declarations`."""
         with self.writer.begin() as connection:
             return self.declare_in(connection, statements, report, producer, now)
 
     def declare_in(
         self,
         connection: Connection,
-        statements: Sequence[ControlledStatement],
+        statements: Mapping[int, ControlledStatement],
         report: Report,
         producer: Script | Agent | Person,
         now: AwareDatetime,
     ) -> Accepted | Refused:
         taken = codebases_of_others(connection, self.project)
-        claimed = [key for key in declared_codebases(statements) if key in taken]
+        claimed = [key for key in declared_codebases(statements.values()) if key in taken]
         if claimed:
             return Refused(tuple(f"{key} belongs to another project" for key in claimed))
-        glossaries = read_glossary_grounding(connection, self.project, named_concepts(statements))
+        glossaries = read_glossary_grounding(connection, self.project, named_concepts(statements.values()))
         result = accept_declarations(statements, report, declared_keys(connection), glossaries, producer, now)
         match result:
             case Accepted(claims=claims):
@@ -871,7 +880,7 @@ class AtlasService:
         script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
             match self.declare_in(
-                connection, [CodebaseDeclaration(kind="codebase", ref=codebase)], report, script, now
+                connection, {0: CodebaseDeclaration(kind="codebase", ref=codebase)}, report, script, now
             ):
                 case Refused() as refused:
                     return refused
@@ -906,7 +915,7 @@ class AtlasService:
         script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
             declaration = SystemDeclaration(kind="system", ref=system, part_of=parent)
-            match self.declare_in(connection, [declaration], report, script, now):
+            match self.declare_in(connection, {0: declaration}, report, script, now):
                 case Refused() as refused:
                     return refused
                 case Accepted():
@@ -1035,10 +1044,10 @@ class AtlasService:
             reason = "its person is not declared: a person rejected the declaration"
             if declarations:
                 report = Report(kind="report", origin="transcript", content=f"The speakers of {document}.")
-                match self.declare_in(connection, declarations, report, script, now):
-                    case Refused(problems=problems):
+                match self.declare_in(connection, dict(enumerate(declarations)), report, script, now):
+                    case Refused(problems=problems) | Accepted(problems=problems) if problems:
                         reason = "; ".join(problems)
-                    case Accepted():
+                    case Refused() | Accepted():
                         pass
                     case _ as unreachable:
                         assert_never(unreachable)
@@ -1064,11 +1073,9 @@ class AtlasService:
             unrecorded: tuple[str, ...] = ()
             if stated:
                 report = Report(kind="report", origin="user", content=f"The speakers of {document}, as the user said.")
-                match self.declare_in(connection, stated, report, script, now):
-                    case Refused(problems=problems):
+                match self.declare_in(connection, dict(enumerate(stated)), report, script, now):
+                    case Refused(problems=problems) | Accepted(problems=problems):
                         unrecorded = problems
-                    case Accepted():
-                        pass
                     case _ as unreachable:
                         assert_never(unreachable)
             write_turns(
@@ -1856,6 +1863,7 @@ class AtlasService:
             repo = next((item.key for item in tracked if claimed.unit.document.startswith(f"{item.key}/")), None)
             connections = tuple(connections_in(read_connections(connection, self.project), repo).values())
             scopes = tuple((item.key, item.scopes) for item in tracked if item.scopes)
+            open_names = tuple(open_names_held(connection))
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),
@@ -1863,6 +1871,7 @@ class AtlasService:
             left_out=len(in_unit) - len(first) + named.left_out + len(general[room:]),
             connections=connections,
             scopes=scopes,
+            open_names=open_names,
         )
 
     def submit_findings(

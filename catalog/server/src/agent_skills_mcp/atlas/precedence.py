@@ -40,6 +40,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -188,6 +191,7 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             | CategoryDeclaration(ref=ref)
             | PersonDeclaration(ref=ref)
             | ClassificationDeclaration(ref=ref)
+            | OpenDeclaration(ref=ref)
         ):
             return SingleValuedField((statement.kind, key_of(ref)), meaning)
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
@@ -222,6 +226,10 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
         case RuleScope(rule=rule, scope=scope, having_field=having_field):
             having = "" if having_field is None else having_field
             return SingleValuedField((statement.kind, key_of(rule), key_of(scope), having), meaning)
+        case OpenFieldValue(element=element, field_name=field):
+            return SingleValuedField((statement.kind, key_of(element), field), meaning)
+        case OpenRelation(subject=subject, relation=relation, other=other):
+            return SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning)
         case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap():
             return None
         case _:

@@ -18,12 +18,15 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    OpenRef,
     PersonRef,
     ProcessRef,
     Ref,
     RuleRef,
     SystemRef,
     key_of,
+    known_kind_hint,
+    parse_key,
 )
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -45,6 +48,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonRole,
     PrimaryKey,
@@ -87,7 +93,10 @@ type ExtractedStatement = Annotated[
     | Relationship
     | RuleScope
     | Formula
-    | Gap,
+    | Gap
+    | OpenDeclaration
+    | OpenFieldValue
+    | OpenRelation,
     Field(discriminator="kind"),
 ]
 
@@ -196,7 +205,14 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
         )
         return f"; declared with that name: {', '.join(similar[:3])}" if similar else ""
 
-    return [Problem(tuple(found), f"{key} is not declared{suggestion(key)}") for key, found in mentioned_in.items()]
+    def hint(key: str) -> str:
+        known_kind = known_kind_hint(parse_key(key))
+        return "" if known_kind is None else f"; {known_kind}"
+
+    return [
+        Problem(tuple(found), f"{key} is not declared{suggestion(key)}{hint(key)}")
+        for key, found in mentioned_in.items()
+    ]
 
 
 def dependency_problems(
@@ -293,6 +309,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
             | CategoryRef()
             | ClassificationRef()
             | PersonRef()
+            | OpenRef()
         ):
             return None
         case _:

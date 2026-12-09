@@ -8,7 +8,7 @@ from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 
-from agent_skills_mcp.atlas.search import SearchEntry, ThingKind, hash_entry_id
+from agent_skills_mcp.atlas.search import SearchEntry, SearchKind, hash_entry_id
 from agent_skills_mcp.models.settings import UserSettings, VexiconPaths
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.vexicon import VexiconCommand, build_vexicon_command
@@ -83,7 +83,7 @@ class VexiconThingSearch:
             },
         )
 
-    async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
+    async def search(self, queries: Sequence[str], kinds: Sequence[SearchKind], limit: int) -> list[str]:
         where = {"where": {"kind": {"$in": [kind.value for kind in kinds]}}} if kinds else {}
         found = await self.call("search", {"space": self.space, "queries": list(queries), "limit": limit, **where})
         return [str(metadata["key"]) for metadata in parse_metadata_lines(found) if "key" in metadata]

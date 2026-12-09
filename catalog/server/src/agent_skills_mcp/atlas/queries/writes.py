@@ -30,6 +30,9 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -39,6 +42,7 @@ from agent_skills_mcp.atlas.statements import (
     SystemDeclaration,
     Transformation,
     Usage,
+    declaration_kind,
 )
 from agent_skills_mcp.atlas.units import DocumentText
 
@@ -100,13 +104,18 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
             container = part_of
         case _:
             container = container_of(statement.ref)
+    match statement:
+        case OpenDeclaration(name=written):
+            name = written
+        case _:
+            name = name_of(statement.ref)
     return (
         sqlite_insert(orm.Thing)
         .values(
             key=key_of(statement.ref),
-            kind=statement.ref.kind,
+            kind=declaration_kind(statement.ref),
             container=None if container is None else key_of(container),
-            name=name_of(statement.ref),
+            name=name,
             claim=claim_id,
         )
         .on_conflict_do_nothing()
@@ -348,6 +357,22 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     cause=statement.cause.value,
                 )
             ]
+        case OpenFieldValue():
+            return [
+                insert(orm.OpenField).values(
+                    claim=claim.id, element=key_of(statement.element), field=statement.field_name, value=statement.value
+                )
+            ]
+        case OpenRelation():
+            return [
+                insert(orm.OpenRelation).values(
+                    claim=claim.id,
+                    subject=key_of(statement.subject),
+                    relation=statement.relation,
+                    other=key_of(statement.other),
+                    description=statement.description,
+                )
+            ]
         case _:
             assert_never(statement)
 
@@ -381,4 +406,6 @@ def statement_deletes(claim_id: str) -> list[Delete]:
         delete(orm.Formula).where(orm.Formula.claim == claim_id),
         delete(orm.FormulaInput).where(orm.FormulaInput.claim == claim_id),
         delete(orm.Gap).where(orm.Gap.claim == claim_id),
+        delete(orm.OpenField).where(orm.OpenField.claim == claim_id),
+        delete(orm.OpenRelation).where(orm.OpenRelation.claim == claim_id),
     ]

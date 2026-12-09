@@ -11,6 +11,7 @@ from typing import Protocol, assert_never
 
 from sqlalchemy import Connection, Engine
 
+from agent_skills_mcp.atlas.base import OtherName, name_form
 from agent_skills_mcp.atlas.claims import Claim, Found, UnrecognizedClaim, stored_claim
 from agent_skills_mcp.atlas.index import find_things
 from agent_skills_mcp.atlas.queries.search import (
@@ -29,11 +30,14 @@ from agent_skills_mcp.atlas.refs import (
     FieldRef,
     GlossaryRef,
     NamespaceRef,
+    OpenRef,
     PersonRef,
     ProcessRef,
     RuleRef,
     SystemRef,
+    escaped_kind,
     key_of,
+    kind_name,
     name_of,
     parse_key,
 )
@@ -65,6 +69,9 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Name,
     NamespaceDeclaration,
+    OpenDeclaration,
+    OpenFieldValue,
+    OpenRelation,
     Owner,
     PersonDeclaration,
     PersonRole,
@@ -92,6 +99,16 @@ class ThingKind(StrEnum):
     classification = "classification"
 
 
+type SearchKind = ThingKind | OtherName
+"""A known kind of thing that the search holds, or the kind name of an open element."""
+
+
+def search_kind(written: str) -> SearchKind:
+    """The kind that a filter names: a known kind of thing, else the kind name of an open element, in its form."""
+    form = name_form(written)
+    return next((kind for kind in ThingKind if kind.value == form), OtherName(form))
+
+
 def hash_entry_id(key: str) -> str:
     """Hash id the search index accepts."""
     return f"t-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
@@ -102,7 +119,7 @@ class SearchEntry:
     """What the search index holds of one thing."""
 
     key: str
-    kind: ThingKind
+    kind: SearchKind
     system: str | None
     text: str
 
@@ -144,7 +161,7 @@ class ThingSearch(Protocol):
         """Remove every entry and the stamp."""
         ...
 
-    async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> list[str]:
+    async def search(self, queries: Sequence[str], kinds: Sequence[SearchKind], limit: int) -> list[str]:
         """No kinds: every kind."""
         ...
 
@@ -177,6 +194,7 @@ def list_own_names(ref: AnyRef) -> tuple[str, ...]:
             | CategoryRef()
             | ClassificationRef()
             | PersonRef()
+            | OpenRef()
         ):
             return (name_of(ref),)
         case _:
@@ -198,6 +216,7 @@ def find_system(ref: AnyRef) -> str | None:
             | CategoryRef()
             | ClassificationRef()
             | PersonRef()
+            | OpenRef()
         ):
             return None
         case _:
@@ -237,7 +256,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
             case ClassificationDeclaration(ref=ref, name=name, description=description) if key_of(ref) == key:
                 names.append(name)
                 descriptions.append(description)
-            case PersonDeclaration(ref=ref, name=name) if key_of(ref) == key:
+            case PersonDeclaration(ref=ref, name=name) | OpenDeclaration(ref=ref, name=name) if key_of(ref) == key:
                 names.append(name)
             case PersonRole(subject=subject, role=role) if key_of(subject) == key:
                 details.append(role)
@@ -253,6 +272,8 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 details.append(expression)
             case Meaning(asset=asset, concept=concept, match=match) if key_of(asset) == key:
                 stored.append((key_of(concept), match))
+            case OpenFieldValue(element=element, field_name=field, value=value) if key_of(element) == key:
+                details.append(f"{field.replace('_', ' ')} {value}")
             case (
                 SystemDeclaration()
                 | CodebaseDeclaration()
@@ -288,6 +309,9 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | OpenDeclaration()
+                | OpenFieldValue()
+                | OpenRelation()
             ):
                 pass
             case _:
@@ -322,13 +346,14 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
                 | CategoryRef()
                 | ClassificationRef()
                 | PersonRef()
+                | OpenRef()
             ):
                 return []
             case _:
                 assert_never(ref)
 
     parts = [
-        ref.kind,
+        kind_name(ref).replace("_", " "),
         " ".join(word for name in list_own_names(ref) for word in split_name_words(name)),
         *own.names,
         *own.descriptions,
@@ -385,8 +410,8 @@ class Snapshot:
 
 def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapshot:
     """
-    No keys, every thing. A thing row of a kind or a key that this code does not know, such as one that a newer
-    version wrote, gets no entry.
+    No keys, every thing. An open element gets an entry by the kind name of its key. A thing row of a key that
+    this code does not parse, or of a kind that the search does not hold, such as a person, gets no entry.
     """
     wanted = None if keys is None else find_affected_keys(connection, keys)
     things = dict(connection.execute(build_things_select(wanted)).all())
@@ -400,11 +425,16 @@ def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapsho
             ref = parse_key(key)
         except ValueError:
             continue
-        if kind in kinds:
+        match ref:
+            case OpenRef():
+                searched: SearchKind | None = OtherName(ref.element_kind)
+            case _:
+                searched = kinds.get(kind)
+        if searched is not None:
             entries.append(
                 SearchEntry(
                     key=key,
-                    kind=kinds[kind],
+                    kind=searched,
                     system=find_system(ref),
                     text=write_entry_text(ref, about.get(key, ()), definitions),
                 )
@@ -491,7 +521,7 @@ class ThingIndex:
     def start_rebuild_from_thread(self) -> None:
         asyncio.run_coroutine_threadsafe(self.start_rebuild(), self.loop).result()
 
-    async def search(self, queries: Sequence[str], kinds: Sequence[ThingKind], limit: int) -> Matches:
+    async def search(self, queries: Sequence[str], kinds: Sequence[SearchKind], limit: int) -> Matches:
         """Rebuild first if stale, unless paused."""
 
         async def search_current() -> Matches:
@@ -538,8 +568,9 @@ def space_text(text: str) -> str:
     return text.lower().replace("_", " ").replace("-", " ")
 
 
-def filter_kinds(keys: Iterable[str], kinds: Sequence[ThingKind]) -> list[str]:
-    return [key for key in keys if not kinds or key.split(":", 1)[0] in kinds]
+def filter_kinds(keys: Iterable[str], kinds: Sequence[SearchKind]) -> list[str]:
+    starts = {escaped_kind(kind.value) for kind in kinds}
+    return [key for key in keys if not kinds or key.split(":", 1)[0] in starts]
 
 
 @dataclass(frozen=True)
@@ -561,7 +592,8 @@ def find_order(found: FoundKeys) -> list[tuple[str, bool]]:
 
 def explain_match(key: str, statements: Iterable[AnyStatement], text: str, *, by_meaning: bool) -> str:
     own = collect_own_texts(key, statements)
-    name = name_of(parse_key(key))
+    ref = parse_key(key)
+    name = name_of(ref)
 
     def shorten(description: str) -> str:
         return one_line(description)[:80]
@@ -572,7 +604,8 @@ def explain_match(key: str, statements: Iterable[AnyStatement], text: str, *, by
             return "name"
         given = [given for given in own.names if wanted in space_text(given)]
         described = [shorten(description) for description in own.descriptions if wanted in space_text(description)]
-        return next(iter([*(f"also named {given}" for given in given), *described]), "name")
+        kind = [f"kind {kind_name(ref)}"] if wanted in space_text(kind_name(ref)) else []
+        return next(iter([*(f"also named {given}" for given in given), *described, *kind]), "name")
     words = set(build_query_texts(text)[1:]) or {text.casefold()}
 
     def shares_word(name: str) -> bool:
@@ -588,13 +621,13 @@ def explain_match(key: str, statements: Iterable[AnyStatement], text: str, *, by
     return next(iter(candidates), "name")
 
 
-def find_substring_keys(reader: Engine, text: str, kinds: Sequence[ThingKind]) -> list[str]:
+def find_substring_keys(reader: Engine, text: str, kinds: Sequence[SearchKind]) -> list[str]:
     with reader.begin() as connection:
         return filter_kinds(find_things(connection, text), kinds)
 
 
 async def find_keys(
-    reader: Engine, index: ThingIndex | None, text: str, kinds: Sequence[ThingKind], limit: int
+    reader: Engine, index: ThingIndex | None, text: str, kinds: Sequence[SearchKind], limit: int
 ) -> FoundKeys:
     """Index missing, failed or slow: no meaning matches."""
     substring = tuple(await asyncio.to_thread(find_substring_keys, reader, text, kinds))
