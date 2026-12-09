@@ -39,6 +39,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
+from agent_skills_mcp.atlas.inference import KeyNameFacts
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -641,12 +642,15 @@ def add_records(
     claims: Iterable[Claim] = (),
     verdicts: Iterable[Upheld | Rejected] = (),
     readings: Iterable[Reading] = (),
+    restated: Iterable[str] = (),
+    withdrawn: Iterable[str] = (),
 ) -> frozenset[str]:
-    """Keys mentioned by changed claims."""
+    """Keys mentioned by changed claims. `restated` and `withdrawn`: what an inference run found of its claims."""
     touched = [
         *add_claims(connection, project, claims),
         *add_verdicts(connection, verdicts),
         *add_readings(connection, project, readings),
+        *mark_inferences(connection, restated, withdrawn),
     ]
     return frozenset(connection.scalars(build_mentioned_keys_select(touched)))
 
@@ -1165,6 +1169,38 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
     for claim_id in judged:
         refresh_state(connection, claim_id)
     return RemovedClaims(claims=len(rows), verdicts=verdicts)
+
+
+def key_name_facts(connection: Connection) -> KeyNameFacts:
+    """The field declarations, primary keys, joins and foreign keys in force."""
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .where(
+            orm.Claim.kind.in_(("field", "primary_key", "relationship", "foreign_key")),
+            orm.Claim.state.in_(State.in_force_values),
+        )
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    )
+    found = read_found(rows)
+    return KeyNameFacts(
+        declarations=[held for held in found if held.claim.statement.kind == "field"],
+        primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
+        joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
+    )
+
+
+def inferred_by(connection: Connection, project: str, script: str) -> frozenset[str]:
+    """The ids of the project's inferred claims that a script stated, in any state."""
+    return frozenset(
+        connection.scalars(
+            select(orm.Claim.id).where(
+                orm.Claim.project == project,
+                orm.Claim.evidence_kind == "inference",
+                orm.Claim.producer_kind == "script",
+                orm.Claim.producer_name == script,
+            )
+        )
+    )
 
 
 def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:

@@ -12,6 +12,7 @@ from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
+    Found,
     Inference,
     InferenceMethod,
     Method,
@@ -23,10 +24,14 @@ from agent_skills_mcp.atlas.claims import (
     Script,
     State,
     Upheld,
+    basis_of,
 )
 from agent_skills_mcp.atlas.index import add_records, describe_dataset, mark_inferences, remove_extracted_claims
+from agent_skills_mcp.atlas.inference import KeyNameFacts, key_name_joins
 from agent_skills_mcp.atlas.precedence import Precedence, Step
+from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder
+from agent_skills_mcp.atlas.statements import Cardinality, Relationship
 from agent_skills_mcp.atlas.support import CitedInference, HeldClaim, Support, UnreadBasis, supports_of
 from tests.atlas_db import Atlases, build_test_project, fill
 from tests.atlas_payloads import Payload, dataset, field, parse, system
@@ -443,3 +448,208 @@ def test_a_reset_removes_the_inferred_claims_of_agents_and_each_claim_that_rests
     assert {claim.id for claim in [*shop, joined]} <= left
     assert not {read.id, described.id} & left
     assert sorted(resting) == sorted((joined.id, basis) for basis in (shop[3].id, shop[5].id))
+
+
+def facts_of(claims: Sequence[Claim]) -> KeyNameFacts:
+    """The claims as the exact inference reads them, each in force."""
+    found = [Found(claim, State.unverified) for claim in claims]
+    return KeyNameFacts(
+        declarations=[held for held in found if held.claim.statement.kind == "field"],
+        primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
+        joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
+    )
+
+
+def infer_script() -> Script:
+    return Script(kind="script", name="infer")
+
+
+def joins_of(claims: Sequence[Claim]) -> list[tuple[str, str, str]]:
+    """Each inferred join as its left field, its right field and its method."""
+    found: list[tuple[str, str, str]] = []
+    for claim in claims:
+        match claim.statement, claim.evidence:
+            case Relationship(left=(left,), right=(right,)), Inference(method=method):
+                found.append((key_of(left), key_of(right), str(method)))
+            case _:
+                raise ValueError(f"{claim.id} is not an inferred join of one pair")
+    return found
+
+
+def join_payload(left: Payload, right: Payload) -> Payload:
+    return {"kind": "relationship", "left": [left], "right": [right], "cardinality": "many_to_one"}
+
+
+def test_a_field_named_as_the_primary_key_of_another_dataset_joins_it_many_to_one() -> None:
+    """
+    Arrange: the shop, whose orders table has a field named as the single field of the primary key of customers.
+    Act: run the exact inference.
+    Assert: one many-to-one join from the field to the key, by the method of equal names, resting on both field
+    declarations and the primary key; the key field itself joins nothing.
+    """
+    shop = shop_claims()
+
+    joins = key_name_joins(facts_of(shop), infer_script(), recorded())
+
+    assert joins_of(joins) == [("field:shop/orders/customer_id", "field:shop/customers/customer_id", "key_name")]
+    assert basis_of(joins[0].evidence) == tuple(sorted(claim.id for claim in (shop[3], shop[4], shop[5])))
+    match joins[0].statement:
+        case Relationship(cardinality=cardinality):
+            assert cardinality is Cardinality.many_to_one
+        case _:
+            pytest.fail("not a join")
+
+
+def test_a_field_whose_name_ends_with_the_words_of_a_key_name_joins_it_by_its_own_method() -> None:
+    """
+    Arrange: the shop and a field of orders whose name ends with the words of the name of the customers key.
+    Act: run the exact inference.
+    Assert: the field joins the key by the method of a name that ends with the key's name.
+    """
+    billing = catalog_claim(
+        {"kind": "field", "ref": field("shop", "orders", "Billing Customer-ID"), "data_type": "bigint"}, 6
+    )
+
+    joins = key_name_joins(facts_of([*shop_claims(), billing]), infer_script(), recorded())
+
+    assert joins_of(joins) == [
+        ("field:shop/orders/Billing Customer-ID", "field:shop/customers/customer_id", "key_name_ending"),
+        ("field:shop/orders/customer_id", "field:shop/customers/customer_id", "key_name"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data_type", "count"),
+    [("varchar(20)", 0), ("uuid", 0), ("numeric(10, 0)", 1), ("geography", 1)],
+)
+def test_two_known_data_types_must_be_of_one_family(data_type: str, count: int) -> None:
+    """
+    Arrange: the shop with the orders field of a data type against the integer key of customers.
+    Act: run the exact inference.
+    Assert: a join only when the types are of one family or one of them is unknown to the inference.
+    """
+    shop = shop_claims()
+    shop[3] = catalog_claim({"kind": "field", "ref": field("shop", "orders", "customer_id"), "data_type": data_type}, 3)
+
+    joins = key_name_joins(facts_of(shop), infer_script(), recorded())
+
+    assert len(joins) == count
+
+
+def test_each_candidate_key_is_stated_and_only_inside_the_system_of_the_field() -> None:
+    """
+    Arrange: orders with a field customer_id, two tables whose primary key is a field named id, and a table of
+    another system whose key is named customer_id.
+    Act: run the exact inference.
+    Assert: the field joins each id key, by the ending method, and nothing of the other system.
+    """
+    claims = [
+        catalog_claim({"kind": "field", "ref": field("shop", "orders", "customer_id"), "data_type": "int"}, 1),
+        catalog_claim({"kind": "field", "ref": field("shop", "clients", "id"), "data_type": "int"}, 2),
+        catalog_claim({"kind": "primary_key", "fields": [field("shop", "clients", "id")]}, 3),
+        catalog_claim({"kind": "field", "ref": field("shop", "products", "id"), "data_type": "int"}, 4),
+        catalog_claim({"kind": "primary_key", "fields": [field("shop", "products", "id")]}, 5),
+        catalog_claim({"kind": "field", "ref": field("crm", "customers", "customer_id"), "data_type": "int"}, 6),
+        catalog_claim({"kind": "primary_key", "fields": [field("crm", "customers", "customer_id")]}, 7),
+    ]
+
+    joins = key_name_joins(facts_of(claims), infer_script(), recorded())
+
+    assert joins_of(joins) == [
+        ("field:shop/orders/customer_id", "field:shop/clients/id", "key_name_ending"),
+        ("field:shop/orders/customer_id", "field:shop/products/id", "key_name_ending"),
+    ]
+
+
+def test_a_source_join_or_foreign_key_on_the_pair_stops_the_inference_and_an_inferred_join_does_not() -> None:
+    """
+    Arrange: the shop with a join that a source states on the pair, then with a foreign key a source states on it,
+    then with only an inferred join on it.
+    Act: run the exact inference on each.
+    Assert: no join with a source join or a foreign key; the join with only an inferred one.
+    """
+    shop = shop_claims()
+    orders_customer, customer_key = field("shop", "orders", "customer_id"), field("shop", "customers", "customer_id")
+    source_join = reported_claim(join_payload(customer_key, orders_customer))
+    foreign_key = reported_claim({"kind": "foreign_key", "fields": [orders_customer], "references": [customer_key]})
+    guess = inferred(join_payload(orders_customer, customer_key), [shop[3]])
+
+    found = [
+        key_name_joins(facts_of([*shop, extra]), infer_script(), recorded())
+        for extra in (source_join, foreign_key, guess)
+    ]
+
+    assert [len(joins) for joins in found] == [0, 0, 1]
+
+
+def test_only_a_stated_primary_key_is_a_target() -> None:
+    """
+    Arrange: the shop without its primary key claim, with a unique index on the customers field instead.
+    Act: run the exact inference.
+    Assert: no join.
+    """
+    shop = shop_claims()[:5]
+    index = catalog_claim(
+        {
+            "kind": "index",
+            "fields": [field("shop", "customers", "customer_id")],
+            "name": "customers_customer_id",
+            "unique": True,
+        },
+        6,
+    )
+
+    assert key_name_joins(facts_of([*shop, index]), infer_script(), recorded()) == []
+
+
+def test_the_exact_inference_gives_one_result_for_one_set_of_claims_in_any_order() -> None:
+    """
+    Arrange: the shop with two candidate fields, in two orders.
+    Act: run the exact inference on each order.
+    Assert: equal claims in equal order.
+    """
+    claims = [
+        *shop_claims(),
+        catalog_claim({"kind": "field", "ref": field("shop", "invoices", "customer_id"), "data_type": "int"}, 7),
+    ]
+
+    first = key_name_joins(facts_of(claims), infer_script(), recorded())
+    second = key_name_joins(facts_of(list(reversed(claims))), infer_script(), recorded())
+
+    assert first == second
+    assert len(first) == 2
+
+
+def test_a_second_run_adds_nothing_and_a_run_withdraws_a_join_that_no_longer_follows(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop in the atlas.
+    Act: run atlas_infer twice, then add a foreign key that a source states on the pair and run it again.
+    Assert: the first run states the join, the second adds nothing, and the third withdraws the join, which goes
+    stale; the lookup shows the join with its method while it is in force.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    (join,) = key_name_joins(facts_of(shop), infer_script(), recorded())
+
+    first = call_tool("atlas_infer", {"project": build_test_project().id})
+    about = call_tool("atlas_about", {"key": "dataset:shop/orders"})
+    second = call_tool("atlas_infer", {"project": build_test_project().id})
+    foreign_key = reported_claim(
+        {
+            "kind": "foreign_key",
+            "fields": [field("shop", "orders", "customer_id")],
+            "references": [field("shop", "customers", "customer_id")],
+        }
+    )
+    fill(data_dir, claims=[foreign_key])
+    third = call_tool("atlas_infer", {"project": build_test_project().id})
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        state = states_of(connection, join)
+
+    assert first.startswith("Stated 1 new inferred joins. 0 earlier ones still follow and 0 no longer follow.")
+    assert f"{join.id} unverified by script infer, inferred by key_name" in about
+    assert second.startswith("Stated 0 new inferred joins. 1 earlier ones still follow and 0 no longer follow.")
+    assert third.startswith("Stated 0 new inferred joins. 0 earlier ones still follow and 1 no longer follow.")
+    assert state == ["stale"]

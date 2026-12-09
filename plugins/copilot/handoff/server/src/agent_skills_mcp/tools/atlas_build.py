@@ -643,6 +643,34 @@ def atlas_add_datasets(
             assert_never(result)
 
 
+@plain_tool
+def atlas_infer(
+    project: ProjectId,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    State each join that the names of fields and the primary keys in force show, without a model: a field whose
+    name equals, or ends with the words of, the name of the single field of the primary key of another dataset of
+    its system joins that key many to one. Each such join cites the declarations and the key that it rests on. A
+    join that an earlier call stated and that no longer follows leaves force. Returns the counts.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.infer(datetime.now(UTC))
+    follow(index, service)
+    return ToolResult(
+        content=f"Stated {result.added} new inferred joins. {result.restated} earlier ones still follow and "
+        f"{result.withdrawn} no longer follow. Call atlas_add_datasets for each system, then atlas_plan_inference."
+    )
+
+
 def link_candidate_lines(candidate: LinkCandidate) -> list[str]:
     return [
         f"{candidate.document} | about {candidate.about} | {candidate.units} units | {'; '.join(candidate.reasons)}",
@@ -1060,6 +1088,7 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_import_catalog,
     atlas_add_sources,
     atlas_add_datasets,
+    atlas_infer,
     atlas_concept_links,
     atlas_relink,
     atlas_map,

@@ -68,7 +68,9 @@ from agent_skills_mcp.atlas.index import (
     describe_dataset,
     documents_below,
     held_claim_ids,
+    inferred_by,
     kept_claims,
+    key_name_facts,
     latest_revision,
     mentions_system,
     open_names_held,
@@ -85,6 +87,7 @@ from agent_skills_mcp.atlas.index import (
     unverified_by_models,
     write_turns,
 )
+from agent_skills_mcp.atlas.inference import key_name_joins
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -231,6 +234,18 @@ class DatasetsAdded:
 
     datasets: int
     gone: int
+
+
+@dataclass(frozen=True)
+class Inferred:
+    """What one run of the exact inference changed."""
+
+    added: int
+    """New inferred claims."""
+    restated: int
+    """Inferred claims that it states again."""
+    withdrawn: int
+    """Inferred claims that no longer follow."""
 
 
 @dataclass(frozen=True)
@@ -844,11 +859,13 @@ class AtlasService:
         claims: Iterable[Claim] = (),
         verdicts: Iterable[Upheld | Rejected] = (),
         readings: Iterable[Reading] = (),
+        restated: Iterable[str] = (),
+        withdrawn: Iterable[str] = (),
     ) -> None:
         """Keep stamp and touched keys for the search index."""
         if self.before is None:
             self.before = read_database_stamp(connection)
-        self.touched |= add_records(connection, self.project, claims, verdicts, readings)
+        self.touched |= add_records(connection, self.project, claims, verdicts, readings, restated, withdrawn)
 
     def agent_text(self, document: str, text: str, about: str, kind: str) -> DocumentText:
         """The text of a document whose claims an agent extracts, with the current readers of its kind."""
@@ -1851,6 +1868,25 @@ class AtlasService:
             ]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings))
+
+    def infer(self, now: AwareDatetime) -> Inferred:
+        """
+        State the joins that the names of fields and the primary keys show. A claim that an earlier run stated and
+        that follows again is restated; one that no longer follows is withdrawn.
+        """
+        script = Script(kind="script", name="infer")
+        with self.writer.begin() as connection:
+            derived = key_name_joins(key_name_facts(connection), script, now)
+            held = inferred_by(connection, self.project, script.name)
+            derived_ids = {claim.id for claim in derived}
+            restated, withdrawn = sorted(held & derived_ids), sorted(held - derived_ids)
+            self.add(
+                connection,
+                claims=[claim for claim in derived if claim.id not in held],
+                restated=restated,
+                withdrawn=withdrawn,
+            )
+        return Inferred(added=len(derived_ids - held), restated=len(restated), withdrawn=len(withdrawn))
 
     def concept_texts(self, concept: ConceptRef) -> tuple[str, ...] | Refused:
         """The concept's names, then its definition: the texts to search for it."""
