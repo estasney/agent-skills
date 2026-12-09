@@ -775,6 +775,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path outside every tracked source, and the statements not exported beside it (section 15). Returns counts. Runs a truncating checkpoint first (section 9.2) and changes no record. |
 | `atlas_copy` | atlas skill | Write the whole store as one SQLite file at an absolute path outside every tracked source where no file is. Returns the file, its size and its count of claims (section 9.2). Changes no record. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7), with the claims that this version does not recognize. Writes nothing. |
+| `atlas_report` | atlas skill | Each conflict of the atlas, paged, the questions first (section 15.9). Each value shows its support. Writes nothing. |
 
 1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, or the method, the reason and the support of each claim that an inference rests on, the speakers of a transcript passage with their role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
@@ -1151,6 +1152,20 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 2. A source often does not give the product of a relational system. The catalog import takes it only from the system row. The export of a relational system without a product lacks `rdbms_type`.
 3. The qualified name of a term is its key in the atlas. The Atlas glossary service gives a term the form `name@glossary` when it creates one, so an import can rename the term. This is not tested.
 
+### 15.9 Report of conflicts
+1. `atlas_report` lists each conflict of the atlas, paged. It writes nothing.
+2. A conflict is a single-valued field with two or more different values among the claims that are not rejected. The report reads these claims as the lookups and the export read them: each statement as it reads for the kept elements of its merges (section 4.9). Values are different when the lines that show them differ.
+3. The selected value of a conflict is the value that the order of its field selects (section 15.4). The export writes it, and the lookups show it first. Each other value names the step of the single-value choice that decided against it, or `latest` for the role and the authority of a person.
+4. A conflict is a question when no person stated or upheld the claim of the selected value, by the person step of section 15.4.
+5. The first line counts the questions, the conflicts that a person decided, and the other entries. A report without any of them is one line that says so.
+6. The report has three parts, in this order. A part with nothing to show is left out.
+    1. The questions. The line of a question says how to decide it: uphold the claim of a value with `atlas_record_verdicts`, or state the value with `atlas_declare`.
+    2. The conflicts that a person decided, with the values that sources state against the decision.
+    3. The other entries: each conflict entry of the list of statements not exported (section 15.5) whose claim no value of a conflict of the report holds, in the order of that list, with the words of its cause. So each conflict entry of the export is part of the report.
+7. In the first two parts, the conflict of the element that more claims mention comes first. A claim mentions an element when its statement names the element as a thing that must be declared first, and counts once for each element. With equal counts, the conflict with the smaller field comes first.
+8. Each value shows the support of each of its claims (section 14, item 1). Each conflict cites its documents on its own lines, so each conflict gives the revision of a document at its first citation.
+9. A run does not wait for an answer to a question.
+
 ## 16. How each question is answered
 
 | Question | Statements | Tools |
@@ -1265,7 +1280,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Groups of keys that pairs lead from each one to each other one: cycles of derivations and of homes | `atlas/cycles.py` |
 | The kept element of each group of merges | `atlas/merges.py` |
 | The merges that exact rules show | `atlas/merge_rules.py` |
-| Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py` |
+| Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py`, `tools/atlas_report.py` |
 
 ## 19. Inference
 An inferred claim states what other claims show. It never cites a source of its own.
