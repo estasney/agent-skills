@@ -56,7 +56,15 @@ from agent_skills_mcp.atlas.inference import (
 )
 from agent_skills_mcp.atlas.ledger import TaskKind, TaskState
 from agent_skills_mcp.atlas.merge_rules import MergeFacts
-from agent_skills_mcp.atlas.merges import MergedElement, Merges, MergeStatement, resolve_merges
+from agent_skills_mcp.atlas.merges import (
+    MergedElement,
+    Merges,
+    MergeStatement,
+    RejectedMerge,
+    merge_ends,
+    no_merges,
+    resolve_merges,
+)
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import Precedence, SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -1893,7 +1901,7 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
 def read_merges(connection: Connection) -> Merges:
     """
     The merges of the store: each same-as statement in force, and each concept relation of the kind `same_as` in
-    force, which merges its subject into its other.
+    force, which merges its subject into its other, with the rejected merges that keep pairs apart.
     """
     same_as = union_all(
         select(orm.SameAs.claim, orm.SameAs.merged, orm.SameAs.kept),
@@ -1903,20 +1911,11 @@ def read_merges(connection: Connection) -> Merges:
     ).subquery()
     ends = {claim_id: (merged, kept) for claim_id, merged, kept in connection.execute(select(same_as))}
     if not ends:
-        return Merges(kept_of={}, joined_by={})
+        return no_merges()
     found = claims_with_ids(connection, ends)
     supports = read_supports(connection, found.values())
     keys = sorted({key for pair in ends.values() for key in pair})
-    kinds = dict(connection.execute(select(orm.Thing.key, orm.Thing.kind).where(orm.Thing.key.in_(keys))).all())
     in_force = orm.Claim.state.in_(State.in_force_values)
-    mentions = dict(
-        connection.execute(
-            select(orm.Mention.key, func.count(orm.Mention.claim.distinct()))
-            .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
-            .where(orm.Mention.key.in_(keys), in_force, orm.Claim.id.not_in(list(ends)))
-            .group_by(orm.Mention.key)
-        ).all()
-    )
     declared = dict(
         connection.execute(
             select(orm.Thing.key, func.min(orm.Claim.recorded))
@@ -1927,13 +1926,8 @@ def read_merges(connection: Connection) -> Merges:
         ).all()
     )
     elements = {
-        key: MergedElement(
-            key=key,
-            known_kind=None if kind == "open_element" else kind,
-            mentions=mentions.get(key, 0),
-            declared=datetime.fromisoformat(declared[key]),
-        )
-        for key, kind in kinds.items()
+        key: MergedElement(ref=stored_ref(key), declared=datetime.fromisoformat(recorded))
+        for key, recorded in declared.items()
     }
     statements = [
         MergeStatement(
@@ -1945,7 +1939,30 @@ def read_merges(connection: Connection) -> Merges:
         for claim_id, (merged, kept) in sorted(ends.items())
         if ClaimId(claim_id) in supports
     ]
-    return resolve_merges(statements, elements)
+    return resolve_merges(statements, elements, read_rejected_merges(connection))
+
+
+def read_rejected_merges(connection: Connection) -> list[RejectedMerge]:
+    """Each rejected same-as statement and concept relation of the kind `same_as`, with its latest verdict."""
+    latest = (
+        select(orm.Verdict.claim, func.max(orm.Verdict.recorded).label("recorded"))
+        .group_by(orm.Verdict.claim)
+        .subquery()
+    )
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state, latest.c.recorded)
+        .join(latest, latest.c.claim == orm.Claim.id)
+        .where(orm.Claim.kind.in_(("same_as", "concept_relation")), orm.Claim.state == State.rejected.value)
+    ).all()
+    rejected_at = {claim_id: recorded for claim_id, _, _, _, recorded in rows}
+    return [
+        RejectedMerge(
+            pair=frozenset(key_of(ref) for ref in ends),
+            rejected=datetime.fromisoformat(rejected_at[found.claim.id]),
+        )
+        for found in read_found((claim_id, kind, record, state) for claim_id, kind, record, state, _ in rows)
+        if (ends := merge_ends(found.claim.statement)) is not None
+    ]
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:

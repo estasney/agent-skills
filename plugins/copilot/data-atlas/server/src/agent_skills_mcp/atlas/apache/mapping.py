@@ -46,15 +46,18 @@ from agent_skills_mcp.atlas.claims import (
     Inference,
     Passage,
     Person,
+    Rejected,
     Report,
     Script,
     State,
     StoredVerdict,
     UnrecognizedClaim,
+    UnrecognizedVerdict,
+    Upheld,
 )
 from agent_skills_mcp.atlas.cycles import cycles_of
 from agent_skills_mcp.atlas.glossary import returns_to
-from agent_skills_mcp.atlas.merges import merge_ends, merges_among
+from agent_skills_mcp.atlas.merges import RejectedMerge, merge_ends, merges_among
 from agent_skills_mcp.atlas.precedence import (
     FieldChoice,
     Precedence,
@@ -1945,15 +1948,37 @@ def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef], placem
     return specs
 
 
-def kept_elements(candidates: Sequence[Candidate]) -> dict[str, NamedRef]:
+def rejected_merges(rejected: Iterable[StoredClaim]) -> list[RejectedMerge]:
+    """Each rejected same-as statement, with the time of its latest verdict that rejects it."""
+    merges: list[RejectedMerge] = []
+    for stored in rejected:
+        ends = merge_ends(stored.claim.statement)
+        times: list[datetime] = []
+        for verdict in stored.verdicts:
+            match verdict:
+                case Rejected(recorded=recorded):
+                    times.append(recorded)
+                case Upheld() | UnrecognizedVerdict():
+                    pass
+                case _ as unreachable:
+                    assert_never(unreachable)
+        if ends is not None and times:
+            merges.append(RejectedMerge(pair=frozenset(key_of(ref) for ref in ends), rejected=max(times)))
+    return merges
+
+
+def kept_elements(candidates: Sequence[Candidate], rejected: Iterable[StoredClaim]) -> dict[str, NamedRef]:
     """
     By the key of each merged element, its kept element, by the rule that the lookups use. A classification has no
-    entity, so the export merges no classification.
+    entity, and the rule merges no classification.
     """
     merges = merges_among(
-        (item.stored.claim, Precedence.of(item.support, SourceOrder.meaning))
-        for item in candidates
-        if item.stored.state.in_force
+        (
+            (item.stored.claim, Precedence.of(item.support, SourceOrder.meaning))
+            for item in candidates
+            if item.stored.state.in_force
+        ),
+        rejected_merges(rejected),
     )
     refs: dict[str, NamedRef] = {}
     for item in candidates:
@@ -1995,7 +2020,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     candidates = [
         Candidate(stored, supports[stored.claim.id]) for stored in ordered if stored.state is not State.rejected
     ]
-    kept = kept_elements(candidates)
+    kept = kept_elements(candidates, rejected)
     merging = [
         item
         for item in candidates

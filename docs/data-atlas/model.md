@@ -251,27 +251,31 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 
 ### 4.9 Merges
 1. A same-as statement merges two elements into one. It goes from the merged element to the kept element. No record is edited: the lookups and the export resolve each key through the merges when they read the store.
-2. The two elements are of one kind, or one is an open element and the other is the known element that it stands for. A same-as statement of two known kinds, or of one element with itself, does not parse.
-3. Each kind of element with a key merges by the same rule: a concept, a person, a system, a dataset, a field and each other kind.
-4. Only a same-as statement in force has an effect. A same-as statement that is rejected or stale has none. A same-as statement that names an element that no declaration in force holds has none.
-5. The same-as statements in force join their elements into groups, in the usual order of statements: the single-value choice with the source order for meaning (section 15.4). A statement that would put two elements of two known kinds into one group, through open elements, joins nothing.
-6. Each group has one kept element. Every other element of the group is merged into it. So a chain of merges leads to one kept element.
-7. The kept element of a group is chosen in this order. The rule is exact: one store gives one result.
-    1. A user decision. A same-as statement that a person stated keeps its direction: its merged element is never the kept element, and its kept element comes first.
+2. One rule of kinds decides which elements can be one element. Two elements of two known kinds can never be one. An open element whose kind name is a known word (section 19.7, item 8) can be one with an element of the kind that the word stands for, and with an open element. An open element of another kind name can be one with an element of any kind: a person can say that a `table_type` is a dataset.
+3. A same-as statement whose two elements break the rule of kinds, or that names one element twice, does not parse. The groups of merges follow the same rule, from the same function.
+4. Each kind of element with a key merges by the same rule: a concept, a person, a system, a dataset, a field and each other kind. A classification is the exception: no merge joins a classification, because the export gives a classification no entity of its own to merge.
+5. Only a same-as statement in force can join. A same-as statement that is rejected or stale joins nothing.
+6. The same-as statements in force join their elements into groups, in the usual order of statements: the single-value choice with the source order for meaning (section 15.4).
+7. A statement joins nothing when it names an element that no declaration in force holds. It joins nothing when it names a classification. It joins nothing when the elements of the two groups that it would join break the rule of kinds. It joins nothing when a rejected merge names one element of each of the two groups.
+8. A rejected merge is a same-as statement whose state is rejected, by a person or by a verifier. It names a pair of elements, in either direction. The pair stays in two groups, also through a third element.
+9. A merge that a person states on the same pair after the rejection joins the pair: the latest statement of a person wins. The time of the rejection is the time of its latest rejecting verdict.
+10. Each group has one kept element. Every other element of the group is merged into it. So a chain of merges leads to one kept element.
+11. The kept element of a group is chosen in this order. The rule is exact: one store gives one result.
+    1. The direction of a merge that a person stated: its merged element is never the kept element, and its kept element comes first.
     2. A known element before an open element.
-    3. The element that more statements in force mention. The same-as statements do not count.
-    4. The element with the earliest declaration in force.
-    5. The smallest key.
-8. The direction of a same-as statement that no person stated does not decide the kept element. Step 3 and step 4 decide it.
-9. Two same-as statements of a person can close a cycle. The cycle does not fail. The usual order of statements selects one direction: the later statement of the cycle in that order gives no direction. Its elements stay in one group.
-10. The merged element keeps its key in the store. Each element keeps its key after a second run, a change of name and a merge.
-11. Each statement that mentions a merged element counts for the kept element. A lookup by the key of a merged element answers for the kept element. Its first line says that the key is merged and names the kept element. The same-as claims show among the facts, with their support.
-12. A lookup by the key of a kept element names the elements merged into it on its first line.
-13. `atlas_about` and `atlas_concept` list the claims about each element of the group. `atlas_rules` lists the rules of each element of the group, and a rule that one element requires is required. `atlas_upstream` and `atlas_downstream` walk from each element of the group, and go on from each element of the group of a thing that they reach. `atlas_find` shows a merged element as its kept element, once, and names the key that matched.
-14. A merge of a container does not merge the things inside it. A field of a merged dataset keeps its key and its dataset. A merge of two such fields is a same-as statement of its own.
-15. One pure function chooses the kept element of each group from the same-as statements in force and what it reads of their elements. The lookups and the export use it. The export reads the same facts from the claims in force (section 15.1, item 6).
-16. The gap report names each cycle of merges (section 15.7).
-17. `atlas_infer` states the merges that exact rules show (section 19.7).
+    3. The element with the earliest declaration in force.
+    4. The smallest key.
+12. No count of statements takes part in the choice. A later claim about an element does not move the kept element to another key.
+13. The direction of a same-as statement that no person stated does not decide the kept element.
+14. Two same-as statements of a person can close a cycle. The cycle does not fail. The later statement of the two, by its recorded time, decides the direction. Its elements stay in one group.
+15. The merged element keeps its key in the store. Each element keeps its key after a second run, a change of name and a merge.
+16. Each statement that mentions a merged element counts for the kept element. A lookup by the key of a merged element answers for the kept element. Its first line says that the key is merged and names the kept element. The same-as claims show among the facts, with their support.
+17. A lookup by the key of a kept element names the elements merged into it on its first line.
+18. `atlas_about` and `atlas_concept` list the claims about each element of the group. `atlas_rules` lists the rules of each element of the group, and a rule that one element requires is required. `atlas_upstream` and `atlas_downstream` walk from each element of the group, and go on from each element of the group of a thing that they reach. `atlas_find` shows a merged element as its kept element, once, and names the key that matched.
+19. A merge of a container does not merge the things inside it. A field of a merged dataset keeps its key and its dataset. A merge of two such fields is a same-as statement of its own.
+20. One pure function computes the groups, their members, the kept element of each and the statements that join nothing, with why. The lookups and the export use it. The export reads the same facts from the claims (section 15.1, item 6).
+21. The gap report names each cycle of the same-as statements that joined (section 15.7).
+22. `atlas_infer` states the merges that exact rules show (section 19.7).
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -1200,7 +1204,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 49. The plural rule of the exact inference removes only the endings `s`, `es` and `ies`. An irregular plural, such as `people` of `person`, does not match its singular, so such a dataset is no home of its key name.
 50. A claim that rests on an inferred claim of another dataset goes stale when a later run of that dataset no longer states that claim on the same basis. It stays stale until an infer task of its own dataset runs again.
 51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches.
-52. Step 3 of the choice of the kept element counts statements. A new statement about an element can make another element of its group the kept element. Each key still answers, as a key of a merged element answers for the kept element.
+52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
 
 ## 18. Concepts and modules
 
@@ -1381,7 +1385,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 8. The known words are `table` and `view` for a dataset, `column` for a field and `schema` for a namespace. The list is open to addition.
 9. The name of an open element gives its key path: its parts between `/`. The key path of a namespace or a dataset is its system and each name of its path. The key path of a field adds its own name. The two paths are compared part by part in key form.
 10. Only one known element may have the key path. When two have it, the open element merges into neither.
-11. A merge of a concept or a person goes from the larger key to the smaller key. A merge by key path goes from the open element to the known element. The direction does not decide the kept element (section 4.9, item 8).
+11. A merge of a concept or a person goes from the larger key to the smaller key. A merge by key path goes from the open element to the known element. The direction does not decide the kept element (section 4.9, item 13).
 12. A merge by a name rests on the earliest declaration in force of each element and on the earliest claim that gives each element the shared name. A merge by key path rests on the earliest declaration in force of each element.
 13. The reason names the two keys and the shared name or the key path.
 14. A pair of elements that a rejected same-as statement names, in either direction, gets no merge. A rejected merge is never stated again.

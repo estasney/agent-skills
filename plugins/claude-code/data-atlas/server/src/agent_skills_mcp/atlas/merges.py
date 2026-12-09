@@ -3,14 +3,15 @@ The merges of elements: which element each same-as statement in force keeps, by 
 the lookups and the export resolve each key through the merges when they read the store.
 """
 
-from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import assert_never
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId
 from agent_skills_mcp.atlas.claims import Claim
+from agent_skills_mcp.atlas.merge_kinds import kind_conflict, merge_kind
 from agent_skills_mcp.atlas.precedence import Precedence
 from agent_skills_mcp.atlas.refs import Ref, key_of
 from agent_skills_mcp.atlas.statements import (
@@ -19,9 +20,6 @@ from agent_skills_mcp.atlas.statements import (
     ConceptRelationKind,
     Declaration,
     SameAs,
-    declaration_kind,
-    declared_by,
-    mentioned_by,
 )
 
 
@@ -40,21 +38,61 @@ class MergeStatement:
 class MergedElement:
     """What the choice of the kept element reads of one declared element that a same-as statement names."""
 
-    key: str
-    known_kind: str | None
-    """None for an open element."""
-    mentions: int
-    """The statements in force that mention the element, apart from the same-as statements."""
+    ref: Ref
     declared: datetime
     """The recorded time of its earliest declaration in force."""
 
 
 @dataclass(frozen=True)
+class RejectedMerge:
+    """The two elements of a rejected same-as statement, in either direction, and when it was rejected."""
+
+    pair: frozenset[str]
+    rejected: datetime
+    """The recorded time of the verdict that rejects it."""
+
+
+class MergeBlock(StrEnum):
+    """
+    Why a same-as statement in force joins nothing.
+    two_known_kinds: the merge would make one element of two known kinds.
+    known_word_of_another_kind: the kind name of an open element stands for another kind than another element.
+    rejected_merge: a rejected same-as statement keeps two elements of the two groups apart.
+    classifications: a classification is never merged.
+    """
+
+    two_known_kinds = "two_known_kinds"
+    known_word_of_another_kind = "known_word_of_another_kind"
+    rejected_merge = "rejected_merge"
+    classifications = "classifications"
+
+
+@dataclass(frozen=True)
+class Undeclared:
+    """A same-as statement that names an element that no declaration in force holds."""
+
+    missing: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Blocked:
+    """A same-as statement whose two elements the rule keeps apart."""
+
+    why: MergeBlock
+
+
+@dataclass(frozen=True)
 class Merges:
-    """By merged key, the kept key of its group, and by kept key, the same-as claims that join the group."""
+    """
+    By merged key, the kept key of its group. By kept key, the members of its group and the same-as claims that join
+    it. By claim, each same-as statement in force that joins nothing, with why.
+    """
 
     kept_of: Mapping[str, str]
+    members: Mapping[str, tuple[str, ...]]
+    """By kept key: the kept key, then each element merged into it, in key order."""
     joined_by: Mapping[str, tuple[ClaimId, ...]]
+    not_joined: Mapping[ClaimId, Undeclared | Blocked]
 
     def kept(self, key: str) -> str:
         """The kept element of the group of the key: the key itself when no merge holds it."""
@@ -63,46 +101,78 @@ class Merges:
     def group(self, key: str) -> tuple[str, ...]:
         """The kept element of the group of the key, then each element merged into it, in key order."""
         kept = self.kept(key)
-        return (kept, *sorted(merged for merged, into in self.kept_of.items() if into == kept))
+        return self.members.get(kept, (kept,))
 
 
-def resolve_merges(statements: Iterable[MergeStatement], elements: Mapping[str, MergedElement]) -> Merges:
+def no_merges() -> Merges:
+    return Merges(kept_of={}, members={}, joined_by={}, not_joined={})
+
+
+def resolve_merges(
+    statements: Iterable[MergeStatement], elements: Mapping[str, MergedElement], rejected: Iterable[RejectedMerge]
+) -> Merges:
     """
-    Groups: the same-as statements in force join their elements, in the usual order of statements. A statement that
-    names an element that is not declared joins nothing. A statement that would join two elements of two known kinds
-    in one group joins nothing: one is an open element only when the other is the kind that it stands for.
+    Groups: the same-as statements in force join their elements, in the usual order of statements. A statement joins
+    nothing when it names an element that is not declared, when it names a classification, when the elements of the
+    two groups could not be one element by the rule of kinds, or when a rejected merge names one element of each
+    group. A rejected merge keeps its pair apart until a person states a merge of that same pair after the rejection.
 
-    The kept element of a group: a user decision first, then a known element before an open one, then the element
-    that more statements in force mention, then the earliest declaration, then the smallest key. A merge that a person
-    stated keeps its direction. Of two such merges that close a cycle, the later one in the usual order has no
-    direction.
+    The kept element of a group: the direction of a merge that a person stated first, then a known element before an
+    open one, then the earliest declaration, then the smallest key. Of two merges that a person stated and that close
+    a cycle, the later one decides the direction.
     """
     ordered = sorted(statements, key=lambda statement: statement.precedence.steps)
+    apart = [
+        merge.pair
+        for merge in rejected
+        if not any(
+            statement.precedence.by_person
+            and frozenset((statement.merged, statement.kept)) == merge.pair
+            and statement.precedence.recorded > merge.rejected
+            for statement in ordered
+        )
+    ]
     leader: dict[str, str] = {}
+    held: dict[str, set[str]] = {}
 
     def leader_of(key: str) -> str:
         while leader.get(key, key) != key:
             key = leader[key]
         return key
 
-    kinds: dict[str, str | None] = {}
     joined: list[MergeStatement] = []
+    not_joined: dict[ClaimId, Undeclared | Blocked] = {}
     for statement in ordered:
-        if statement.merged not in elements or statement.kept not in elements:
+        missing = tuple(key for key in (statement.merged, statement.kept) if key not in elements)
+        if missing:
+            not_joined[statement.claim] = Undeclared(missing)
+            continue
+        ends = (elements[statement.merged].ref, elements[statement.kept].ref)
+        if any(merge_kind(ref).kind == "classification" for ref in ends):
+            not_joined[statement.claim] = Blocked(MergeBlock.classifications)
             continue
         one, other = leader_of(statement.merged), leader_of(statement.kept)
         if one != other:
-            one_kind = kinds.get(one, elements[one].known_kind)
-            other_kind = kinds.get(other, elements[other].known_kind)
-            if one_kind is not None and other_kind is not None and one_kind != other_kind:
+            first = held.get(one, {one})
+            second = held.get(other, {other})
+            conflict = kind_conflict(elements[key].ref for key in first | second)
+            if conflict is not None:
+                not_joined[statement.claim] = Blocked(MergeBlock(conflict.value))
+                continue
+            if any(len(pair & first) == 1 and len(pair & second) == 1 for pair in apart):
+                not_joined[statement.claim] = Blocked(MergeBlock.rejected_merge)
                 continue
             leader[one] = other
-            kinds[other] = one_kind if other_kind is None else other_kind
+            held[other] = first | second
+            held.pop(one, None)
         joined.append(statement)
 
     directed: dict[str, str] = {}
-    for statement in joined:
-        if not statement.precedence.by_person or statement.merged in directed:
+    by_person = [statement for statement in joined if statement.precedence.by_person]
+    for statement in sorted(
+        by_person, key=lambda statement: (statement.precedence.recorded, statement.claim), reverse=True
+    ):
+        if statement.merged in directed:
             continue
         reached = statement.kept
         while reached in directed:
@@ -110,26 +180,25 @@ def resolve_merges(statements: Iterable[MergeStatement], elements: Mapping[str, 
         if reached != statement.merged:
             directed[statement.merged] = statement.kept
 
-    members: dict[str, list[str]] = {}
-    for key in {key for statement in joined for key in (statement.merged, statement.kept)}:
-        members.setdefault(leader_of(key), []).append(key)
     chosen_by_person = set(directed.values())
     kept_of: dict[str, str] = {}
+    members: dict[str, tuple[str, ...]] = {}
     joined_by: dict[str, tuple[ClaimId, ...]] = {}
-    for root, keys in members.items():
+    for root, keys in held.items():
         kept = min(
             (key for key in keys if key not in directed),
             key=lambda key: (
                 key not in chosen_by_person,
-                elements[key].known_kind is None,
-                -elements[key].mentions,
+                merge_kind(elements[key].ref).open,
                 elements[key].declared,
                 key,
             ),
         )
-        kept_of.update({key: kept for key in keys if key != kept})
+        merged = sorted(key for key in keys if key != kept)
+        kept_of.update(dict.fromkeys(merged, kept))
+        members[kept] = (kept, *merged)
         joined_by[kept] = tuple(sorted(statement.claim for statement in joined if leader_of(statement.merged) == root))
-    return Merges(kept_of=kept_of, joined_by=joined_by)
+    return Merges(kept_of=kept_of, members=members, joined_by=joined_by, not_joined=not_joined)
 
 
 def merge_ends(statement: AnyStatement) -> tuple[Ref, Ref] | None:
@@ -148,11 +217,10 @@ def merge_ends(statement: AnyStatement) -> tuple[Ref, Ref] | None:
             assert_never(unreachable)
 
 
-def merges_among(claims: Iterable[tuple[Claim, Precedence]]) -> Merges:
+def merges_among(claims: Iterable[tuple[Claim, Precedence]], rejected: Iterable[RejectedMerge]) -> Merges:
     """
-    The merges of the claims in force, each with its place in the usual order: what the index reads from its tables,
-    read from the claims themselves. A declaration is about its element. Every other statement is about the
-    elements that it mentions.
+    The merges of the claims in force, each with its place in the usual order, and of the rejected merges: what the
+    index reads from its tables, read from the claims themselves.
     """
     held = list(claims)
     statements = [
@@ -160,27 +228,15 @@ def merges_among(claims: Iterable[tuple[Claim, Precedence]]) -> Merges:
         for claim, precedence in held
         if (ends := merge_ends(claim.statement)) is not None
     ]
-    merging = {statement.claim for statement in statements}
-    mentions: Counter[str] = Counter()
-    declared: dict[str, tuple[str | None, datetime]] = {}
+    elements: dict[str, MergedElement] = {}
     for claim, _ in held:
-        if claim.id in merging:
-            continue
         match claim.statement:
             case Declaration(ref=ref):
-                kind = declaration_kind(ref)
-                known_kind = None if kind == "open_element" else kind
-                earliest = declared.get(key_of(ref), (known_kind, claim.recorded))[1]
-                declared[key_of(ref)] = (known_kind, min(earliest, claim.recorded))
+                earlier = elements.get(key_of(ref))
+                if earlier is None or claim.recorded < earlier.declared:
+                    elements[key_of(ref)] = MergedElement(ref=ref, declared=claim.recorded)
             case AtlasRecord():
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
-        declared_ref = declared_by(claim.statement)
-        about = mentioned_by(claim.statement) if declared_ref is None else (declared_ref,)
-        mentions.update({key_of(ref) for ref in about})
-    elements = {
-        key: MergedElement(key=key, known_kind=known_kind, mentions=mentions[key], declared=recorded)
-        for key, (known_kind, recorded) in declared.items()
-    }
-    return resolve_merges(statements, elements)
+    return resolve_merges(statements, elements, rejected)

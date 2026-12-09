@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -10,9 +11,19 @@ from agent_skills_mcp.atlas.apache.gaps import gap_report
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, NotExportedReason, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, validate
 from agent_skills_mcp.atlas.base import ClaimId
-from agent_skills_mcp.atlas.claims import Claim, Person, Reason, Rejected, Report, Script, State
-from agent_skills_mcp.atlas.merges import MergedElement, MergeStatement, resolve_merges
+from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Reason, Rejected, Report, Script, State
+from agent_skills_mcp.atlas.merges import (
+    Blocked,
+    MergeBlock,
+    MergedElement,
+    MergeStatement,
+    RejectedMerge,
+    Undeclared,
+    merges_among,
+    resolve_merges,
+)
 from agent_skills_mcp.atlas.precedence import Precedence
+from agent_skills_mcp.atlas.refs import key_of, stored_ref
 from agent_skills_mcp.atlas.sources import SourceOrder, SourcePlace
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 from tests.atlas_db import fill
@@ -35,7 +46,7 @@ def stated(payload: Payload, minutes: int = 0, origin: str = "the data team") ->
     )
 
 
-def same_as(merged: Payload, kept: Payload) -> Payload:
+def same_as(merged: Payload | str, kept: Payload | str) -> Payload:
     return {"kind": "same_as", "merged": merged, "kept": kept}
 
 
@@ -55,77 +66,105 @@ def merge(claim: str, merged: str, kept: str, *, by_person: bool = False, minute
     )
 
 
-def element(key: str, mentions: int = 1, minutes: int = 0) -> MergedElement:
-    known_kind = None if key.startswith("table:") else key.split(":", 1)[0]
-    return MergedElement(key=key, known_kind=known_kind, mentions=mentions, declared=at(minutes))
+def precedence_of(claim: Claim) -> Precedence:
+    """The place of a claim of no person, from no source, in the usual order."""
+    return Precedence(
+        by_person=False,
+        state=State.unverified,
+        source=SourcePlace.of(None, SourceOrder.meaning),
+        authority=AuthorityLevel.unknown,
+        recorded=claim.recorded,
+        claim=claim.id,
+    )
+
+
+def element(key: str, minutes: int = 0) -> MergedElement:
+    return MergedElement(ref=stored_ref(key), declared=at(minutes))
 
 
 def elements(*held: MergedElement) -> dict[str, MergedElement]:
-    return {item.key: item for item in held}
+    return {key_of(item.ref): item for item in held}
+
+
+def rejected_pair(one: str, other: str, minutes: int = 0) -> RejectedMerge:
+    return RejectedMerge(pair=frozenset((one, other)), rejected=at(minutes))
 
 
 def test_a_chain_of_merges_leads_to_one_kept_element() -> None:
     """
-    Arrange: a is the same as b, and b is the same as c; c is mentioned most.
+    Arrange: a is the same as b, and b is the same as c; c was declared first.
     Act: resolve the merges.
-    Assert: a and b are both merged into c.
+    Assert: a and b are both merged into c, and the group lists c first.
     """
     merges = resolve_merges(
         [merge("c-1", "concept:a", "concept:b"), merge("c-2", "concept:b", "concept:c")],
-        elements(element("concept:a"), element("concept:b"), element("concept:c", mentions=3)),
+        elements(element("concept:a", 2), element("concept:b", 1), element("concept:c")),
+        [],
     )
 
     assert merges.kept_of == {"concept:a": "concept:c", "concept:b": "concept:c"}
     assert merges.group("concept:a") == ("concept:c", "concept:a", "concept:b")
 
 
-def test_the_element_that_more_statements_mention_is_kept_whatever_the_direction_an_agent_wrote() -> None:
+def test_the_earliest_declaration_is_kept_whatever_the_direction_an_agent_wrote() -> None:
     """
-    Arrange: a statement that no person stated merges buyer into customer; buyer is mentioned more often.
-    Act: resolve the merges.
-    Assert: buyer is kept.
-    """
-    merges = resolve_merges(
-        [merge("c-1", "concept:buyer", "concept:customer")],
-        elements(element("concept:buyer", mentions=4), element("concept:customer", mentions=1)),
-    )
-
-    assert merges.kept("concept:customer") == "concept:buyer"
-
-
-def test_the_earliest_declaration_is_kept_when_the_counts_are_equal() -> None:
-    """
-    Arrange: two persons with equal counts; ann-lee was declared first.
+    Arrange: a statement that no person stated merges ann-lee into ann; ann-lee was declared first.
     Act: resolve the merges.
     Assert: ann-lee is kept.
     """
     merges = resolve_merges(
         [merge("c-1", "person:ann-lee", "person:ann")],
         elements(element("person:ann", minutes=5), element("person:ann-lee", minutes=1)),
+        [],
     )
 
     assert merges.kept("person:ann") == "person:ann-lee"
 
 
+def test_more_statements_about_the_other_element_do_not_move_the_kept_element() -> None:
+    """
+    Arrange: orders declared first, orders_old later, merged by an agent; then many statements about orders_old.
+    Act: read the merges from the claims, before and after those statements.
+    Assert: orders is kept both times.
+    """
+    base = [
+        stated({"kind": "system", "ref": system("dw")}),
+        stated({"kind": "dataset", "ref": dataset("dw", "orders")}),
+        stated({"kind": "dataset", "ref": dataset("dw", "orders_old")}, minutes=1),
+        stated(same_as(dataset("dw", "orders"), dataset("dw", "orders_old")), minutes=2),
+    ]
+    more = [
+        stated({"kind": "description", "subject": dataset("dw", "orders_old"), "text": text}, minutes=3)
+        for text in ("One.", "Two.", "Three.")
+    ]
+
+    before = merges_among([(claim, precedence_of(claim)) for claim in base], [])
+    after = merges_among([(claim, precedence_of(claim)) for claim in [*base, *more]], [])
+
+    assert before.kept("dataset:dw/orders_old") == "dataset:dw/orders"
+    assert after.kept("dataset:dw/orders_old") == "dataset:dw/orders"
+
+
 def test_a_user_decision_decides_the_kept_element_first() -> None:
     """
-    Arrange: the user merges buyer into customer; buyer is mentioned more often and was declared first.
+    Arrange: the user merges buyer into customer; buyer was declared first.
     Act: resolve the merges.
     Assert: customer is kept.
     """
     merges = resolve_merges(
         [merge("c-1", "concept:buyer", "concept:customer", by_person=True)],
-        elements(element("concept:buyer", mentions=9), element("concept:customer", minutes=3)),
+        elements(element("concept:buyer"), element("concept:customer", minutes=3)),
+        [],
     )
 
     assert merges.kept("concept:buyer") == "concept:customer"
 
 
-def test_a_cycle_of_user_merges_does_not_fail_and_the_earlier_merge_holds() -> None:
+def test_of_two_user_merges_in_opposite_directions_the_later_decides() -> None:
     """
     Arrange: the user merges a into b, and later b into a.
     Act: resolve the merges.
-    Assert: one group, and the earlier direction holds: b is kept.
+    Assert: one group, and the later direction holds: a is kept.
     """
     merges = resolve_merges(
         [
@@ -133,53 +172,138 @@ def test_a_cycle_of_user_merges_does_not_fail_and_the_earlier_merge_holds() -> N
             merge("c-1", "concept:a", "concept:b", by_person=True),
         ],
         elements(element("concept:a"), element("concept:b")),
+        [],
     )
 
-    assert merges.kept_of == {"concept:a": "concept:b"}
-    assert merges.joined_by == {"concept:b": ("c-1", "c-2")}
+    assert merges.kept_of == {"concept:b": "concept:a"}
+    assert merges.joined_by == {"concept:a": ("c-1", "c-2")}
 
 
 def test_an_open_element_merges_into_the_known_element_it_stands_for() -> None:
     """
-    Arrange: an open element table:crm/customer is the same as the dataset; the open element is mentioned more.
+    Arrange: an open element table:crm/customer is the same as the dataset; the open element was declared first.
     Act: resolve the merges.
     Assert: the dataset is kept, as a known element comes before an open one.
     """
     merges = resolve_merges(
-        [merge("c-1", "dataset:crm/customer", "table:crm/customer")],
-        elements(element("dataset:crm/customer"), element("table:crm/customer", mentions=5)),
+        [merge("c-1", "dataset:crm/customer", "table:crm%2Fcustomer")],
+        elements(element("dataset:crm/customer", 1), element("table:crm%2Fcustomer")),
+        [],
     )
 
-    assert merges.kept("table:crm/customer") == "dataset:crm/customer"
+    assert merges.kept("table:crm%2Fcustomer") == "dataset:crm/customer"
 
 
 def test_a_group_never_joins_two_known_kinds_through_an_open_element() -> None:
     """
-    Arrange: an open element is the same as a dataset, and later the same as a field.
+    Arrange: an open element of another kind name is the same as a dataset, and later the same as a field.
     Act: resolve the merges.
-    Assert: the dataset holds the open element; the field stays apart.
+    Assert: the dataset holds the open element; the field stays apart, and the second statement says why.
     """
     merges = resolve_merges(
         [
-            merge("c-1", "table:crm/customer", "dataset:crm/customer"),
-            merge("c-2", "table:crm/customer", "field:crm/customer/id", minutes=1),
+            merge("c-1", "table_type:customer", "dataset:crm/customer"),
+            merge("c-2", "table_type:customer", "field:crm/customer/id", minutes=1),
         ],
-        elements(element("table:crm/customer"), element("dataset:crm/customer"), element("field:crm/customer/id")),
+        elements(element("table_type:customer"), element("dataset:crm/customer"), element("field:crm/customer/id")),
+        [],
     )
 
-    assert merges.kept_of == {"table:crm/customer": "dataset:crm/customer"}
-    assert merges.kept("field:crm/customer/id") == "field:crm/customer/id"
+    assert merges.kept_of == {"table_type:customer": "dataset:crm/customer"}
+    assert merges.not_joined == {"c-2": Blocked(MergeBlock.two_known_kinds)}
+
+
+@pytest.mark.parametrize(
+    ("merged", "kept", "outcome"),
+    [
+        pytest.param("table:customer", "person:ann", "apart", id="a known word and another kind"),
+        pytest.param("table:customer", "dataset:crm/customer", "one", id="a known word and its kind"),
+        pytest.param("table:customer", "widget:customer", "one", id="a known word and an open element"),
+        pytest.param("table_type:customer", "person:ann", "one", id="another kind name and any kind"),
+    ],
+)
+def test_an_open_element_merges_by_the_kind_that_its_kind_name_stands_for(merged: str, kept: str, outcome: str) -> None:
+    """
+    Arrange: a same-as statement of an open element and another element.
+    Act: resolve the merges.
+    Assert: it joins when the kind name stands for no kind, or for the kind of the other element.
+    """
+    merges = resolve_merges([merge("c-1", merged, kept)], elements(element(merged), element(kept)), [])
+
+    joins = outcome == "one"
+    assert (merges.kept(merged) == merges.kept(kept)) is joins
+    assert merges.not_joined == ({} if joins else {"c-1": Blocked(MergeBlock.known_word_of_another_kind)})
 
 
 def test_a_merge_of_an_element_that_is_not_declared_has_no_effect() -> None:
     """
     Arrange: a statement names a concept that no declaration in force holds.
     Act: resolve the merges.
-    Assert: no merge.
+    Assert: no merge, and the statement names the missing element.
     """
-    merges = resolve_merges([merge("c-1", "concept:gone", "concept:customer")], elements(element("concept:customer")))
+    merges = resolve_merges(
+        [merge("c-1", "concept:gone", "concept:customer")], elements(element("concept:customer")), []
+    )
 
     assert merges.kept_of == {}
+    assert merges.not_joined == {"c-1": Undeclared(("concept:gone",))}
+
+
+def test_two_classifications_are_never_merged() -> None:
+    """
+    Arrange: a same-as statement of two classifications.
+    Act: resolve the merges.
+    Assert: no merge, with the cause classifications.
+    """
+    merges = resolve_merges(
+        [merge("c-1", "classification:pii", "classification:personal")],
+        elements(element("classification:pii"), element("classification:personal")),
+        [],
+    )
+
+    assert merges.kept_of == {}
+    assert merges.not_joined == {"c-1": Blocked(MergeBlock.classifications)}
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)], ids=["ann-a-nn first", "ann.-a-nn first"])
+def test_a_rejected_pair_never_ends_in_one_group_through_a_third_element(order: tuple[int, int]) -> None:
+    """
+    Arrange: ann. and ann are a rejected pair; ann and a-nn, and ann. and a-nn, are each the same.
+    Act: resolve the merges, in each order of the two statements.
+    Assert: ann and ann. are in two groups; the later statement joins nothing, by the rejected merge.
+    """
+    statements = [merge("c-1", "person:ann", "person:a-nn"), merge("c-2", "person:ann.", "person:a-nn")]
+    first, second = (statements[index] for index in order)
+    merges = resolve_merges(
+        [
+            replace(first, precedence=replace(first.precedence, recorded=at(0))),
+            replace(second, precedence=replace(second.precedence, recorded=at(1))),
+        ],
+        elements(element("person:ann"), element("person:ann."), element("person:a-nn")),
+        [rejected_pair("person:ann.", "person:ann")],
+    )
+
+    assert merges.kept("person:ann") != merges.kept("person:ann.")
+    assert merges.not_joined == {second.claim: Blocked(MergeBlock.rejected_merge)}
+
+
+def test_a_merge_that_a_person_states_after_the_rejection_joins_the_pair() -> None:
+    """
+    Arrange: ann. and ann were rejected at minute 1; a person merges them at minute 2, and an agent at minute 3.
+    Act: resolve the merges, and again with the rejection at minute 4.
+    Assert: the person's later merge joins them; after the later rejection nothing joins them.
+    """
+    statements = [
+        merge("c-1", "person:ann.", "person:ann", by_person=True, minutes=2),
+        merge("c-2", "person:ann.", "person:ann", minutes=3),
+    ]
+    held = elements(element("person:ann"), element("person:ann."))
+
+    joined = resolve_merges(statements, held, [rejected_pair("person:ann.", "person:ann", 1)])
+    apart = resolve_merges(statements, held, [rejected_pair("person:ann.", "person:ann", 4)])
+
+    assert joined.kept("person:ann.") == "person:ann"
+    assert apart.kept("person:ann.") == "person:ann."
 
 
 @pytest.mark.parametrize(
@@ -187,9 +311,12 @@ def test_a_merge_of_an_element_that_is_not_declared_has_no_effect() -> None:
     [
         pytest.param(dataset("crm", "customer"), field("crm", "customer", "id"), id="a dataset and a field"),
         pytest.param(concept("buyer"), concept("buyer"), id="an element and itself"),
+        pytest.param("table:customer", "person:ann", id="a known word and another kind"),
     ],
 )
-def test_a_same_as_of_two_known_kinds_or_of_one_element_does_not_parse(merged: Payload, kept: Payload) -> None:
+def test_a_same_as_of_two_known_kinds_or_of_one_element_does_not_parse(
+    merged: Payload | str, kept: Payload | str
+) -> None:
     """
     Arrange: a same-as statement whose ends are of two known kinds, or one element.
     Act: parse it.
@@ -452,7 +579,7 @@ def test_a_cycle_of_merges_is_named_in_the_gap_report() -> None:
     """
     Arrange: the user merges a into b, and later b into a.
     Act: export and build the gap report.
-    Assert: the report names the cycle once; the export still holds one term.
+    Assert: the report names the cycle once; the export holds one term, a, by the later merge.
     """
     claims = [
         held(claim)
@@ -470,7 +597,7 @@ def test_a_cycle_of_merges_is_named_in_the_gap_report() -> None:
     assert report.merge_cycles == (("concept:a", "concept:b"),)
     assert [
         entity.attributes["qualifiedName"] for entity in export.entities if entity.type_name == "AtlasGlossaryTerm"
-    ] == ["concept:b"]
+    ] == ["concept:a"]
 
 
 def test_a_stale_merge_is_exported_as_a_relation_of_the_kind_same_as() -> None:
@@ -490,3 +617,35 @@ def test_a_stale_merge_is_exported_as_a_relation_of_the_kind_same_as() -> None:
     relation = entity(export, "open_relation:concept:a#same_as@concept:b")
     assert relation.attributes["kind"] == "same_as"
     assert {"concept:a", "concept:b"} <= {str(entity.attributes["qualifiedName"]) for entity in export.entities}
+
+
+def test_a_verifier_rejection_keeps_a_pair_apart_in_the_lookups(call_tool: ToolCaller, data_dir: Path) -> None:
+    """
+    Arrange: the persons ann, ann. and a-nn; ann. merged into ann, rejected by a verifier; then ann and ann. each
+    merged into a-nn.
+    Act: look up ann.
+    Assert: ann. is not in the group of ann.
+    """
+    rejected = stated(same_as("person:ann.", "person:ann"))
+    claims = [
+        stated({"kind": "person", "ref": "person:ann", "name": "Ann"}),
+        stated({"kind": "person", "ref": "person:ann.", "name": "Ann."}),
+        stated({"kind": "person", "ref": "person:a-nn", "name": "A nn"}),
+        rejected,
+        stated(same_as("person:ann", "person:a-nn"), minutes=1),
+        stated(same_as("person:ann.", "person:a-nn"), minutes=2),
+    ]
+    verdict = Rejected(
+        outcome="rejected",
+        claim=rejected.id,
+        producer=Agent(kind="agent", name="atlas-verifier", model="test"),
+        recorded=at(0),
+        reason=Reason.wrong_thing,
+    )
+    fill(data_dir, claims=claims, verdicts=[verdict])
+
+    alone = call_tool("atlas_about", {"key": "person:ann."})
+    grouped = call_tool("atlas_about", {"key": "person:ann"})
+
+    assert "merged into" not in alone.splitlines()[0]
+    assert grouped.splitlines()[0] == "person:ann is merged into person:a-nn: the lines below are about person:a-nn"

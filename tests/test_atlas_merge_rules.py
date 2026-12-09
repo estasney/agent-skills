@@ -187,7 +187,7 @@ def test_atlas_infer_states_a_merge_once_and_never_again_after_a_rejection(
     first = call_tool("atlas_infer", {"project": project})
     (record,) = records_by(data_dir, orm.Claim, "same-as")
     merge = Claim.model_validate_json(record)
-    about = call_tool("atlas_about", {"key": "concept:order-value"})
+    about = call_tool("atlas_about", {"key": "concept:order-total"})
     second = call_tool("atlas_infer", {"project": project})
     rejection = Rejected(
         outcome="rejected",
@@ -198,10 +198,10 @@ def test_atlas_infer_states_a_merge_once_and_never_again_after_a_rejection(
     )
     fill(data_dir, verdicts=[rejection])
     third = call_tool("atlas_infer", {"project": project})
-    after = call_tool("atlas_about", {"key": "concept:order-value"})
+    after = call_tool("atlas_about", {"key": "concept:order-total"})
 
     assert "Stated 1 new merges by exact rules. 0 earlier ones still follow and 0 no longer follow." in first
-    assert about.splitlines()[0].startswith("concept:order-value is merged into concept:order-total")
+    assert about.splitlines()[0].startswith("concept:order-total is merged into concept:order-value")
     assert f"{merge.id} unverified by script same-as, inferred by same_concept_name" in about
     assert "Stated 0 new merges by exact rules. 1 earlier ones still follow and 0 no longer follow." in second
     assert "Stated 0 new merges by exact rules. 0 earlier ones still follow and 0 no longer follow." in third

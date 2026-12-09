@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.base import (
     bare_name_form,
     terse_schema,
 )
+from agent_skills_mcp.atlas.merge_kinds import KindConflict, kind_conflict
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -746,16 +747,21 @@ class SameAs(AtlasRecord):
     def check_ends(self) -> Self:
         if self.merged == self.kept:
             raise ValueError("merged and kept must differ")
-        match self.merged, self.kept:
-            case (OpenRef(), _) | (_, OpenRef()):
+        match kind_conflict((self.merged, self.kept)):
+            case None:
                 return self
-            case _ if self.merged.kind == self.kept.kind:
-                return self
-            case _:
+            case KindConflict.two_known_kinds:
                 raise ValueError(
                     f"a {self.merged.kind} and a {self.kept.kind} are not one element: merge two elements of one "
-                    "kind, or an open element and the known element that it stands for"
+                    "kind, or an open element and an element that it stands for"
                 )
+            case KindConflict.known_word_of_another_kind:
+                raise ValueError(
+                    "the kind name of the open element stands for another kind than the other element: use an open "
+                    "element of another kind name, or an element of the kind that it stands for"
+                )
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:

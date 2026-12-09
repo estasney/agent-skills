@@ -6,13 +6,13 @@ declarations and the name statements that show it.
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import assert_never
 
 from pydantic import AwareDatetime
 
-from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, OtherName, bare_name_form, known_or_other
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, bare_name_form
 from agent_skills_mcp.atlas.claims import Claim, Inference, InferenceMethod, Producer
+from agent_skills_mcp.atlas.merge_kinds import merge_kind
 from agent_skills_mcp.atlas.merges import merge_ends
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
@@ -41,18 +41,6 @@ from agent_skills_mcp.atlas.statements import (
     SameAs,
     declared_name,
 )
-
-
-class KnownWord(StrEnum):
-    """
-    A kind name of an open element that names a known kind: the open element stands for the element of that kind
-    whose key path its name writes. table and view: a dataset. column: a field. schema: a namespace.
-    """
-
-    table = "table"
-    view = "view"
-    column = "column"
-    schema = "schema"
 
 
 @dataclass(frozen=True)
@@ -231,29 +219,27 @@ def name_matches(
             )
 
 
-def key_path(ref: Ref) -> tuple[str, tuple[str, ...]] | None:
+@dataclass(frozen=True)
+class KeyPath:
+    """The kind that an element is or stands for, and its key path in key form: its system, then each name of its path."""
+
+    kind: str
+    path: tuple[str, ...]
+
+
+def key_path(ref: Ref) -> KeyPath | None:
     """
-    The known kind that an element is, or that an open element stands for by its kind name, and its key path in key
-    form: its system, then each name of its path. None: the rule of key paths does not read the element.
+    The key path of a namespace, a dataset, a field, or an open element whose kind name is a known word: the parts of
+    its name between '/'. None: the rule of key paths does not read the element.
     """
     match ref:
         case NamespaceRef(system=system, path=path) | DatasetRef(system=system, path=path):
             names: tuple[str, ...] = (system, *path)
         case FieldRef(system=system, path=path, field=field):
             names = (system, *path, field)
-        case OpenRef(element_kind=element_kind, name=name):
-            match known_or_other(KnownWord, element_kind):
-                case KnownWord.table | KnownWord.view:
-                    kind = "dataset"
-                case KnownWord.column:
-                    kind = "field"
-                case KnownWord.schema:
-                    kind = "namespace"
-                case OtherName():
-                    return None
-                case _ as unreachable:
-                    assert_never(unreachable)
-            return kind, tuple(bare_name_form(part) for part in name.split("/"))
+        case OpenRef(name=name):
+            kind = merge_kind(ref).kind
+            return None if kind is None else KeyPath(kind, tuple(bare_name_form(part) for part in name.split("/")))
         case (
             SystemRef()
             | CodebaseRef()
@@ -268,35 +254,36 @@ def key_path(ref: Ref) -> tuple[str, tuple[str, ...]] | None:
             return None
         case _ as unreachable:
             assert_never(unreachable)
-    return ref.kind, tuple(bare_name_form(part) for part in names)
+    return KeyPath(ref.kind, tuple(bare_name_form(part) for part in names))
 
 
 def key_path_matches(declared: Mapping[str, Declared]) -> Iterator[MergeCandidate]:
     """Each open element whose kind name and key path name exactly one declared known element, merged into it."""
-    known: dict[tuple[str, tuple[str, ...]], list[str]] = {}
-    open_elements: list[tuple[str, tuple[str, tuple[str, ...]]]] = []
+    known: dict[KeyPath, list[str]] = {}
+    open_elements: list[tuple[str, KeyPath]] = []
     for key in sorted(declared):
         ref = declared[key].first.ref
-        path = key_path(ref)
-        if path is None:
-            continue
-        if isinstance(ref, OpenRef):
-            open_elements.append((key, path))
-        else:
-            known.setdefault(path, []).append(key)
-    for key, path in open_elements:
-        match known.get(path, []):
-            case [kept]:
-                open_ref = declared[key].first.ref
-                yield MergeCandidate(
-                    merged=open_ref,
-                    kept=declared[kept].first.ref,
-                    rests_on=(declared[key].basis, declared[kept].basis),
-                    method=InferenceMethod.same_key_path,
-                    reason=f"the kind name of {key} stands for a {path[0]} and its name is the key path of {kept}",
-                )
-            case _:
+        match ref, key_path(ref):
+            case _, None:
                 pass
+            case OpenRef(), KeyPath() as path:
+                open_elements.append((key, path))
+            case _, KeyPath() as path:
+                known.setdefault(path, []).append(key)
+            case _ as unreachable:
+                assert_never(unreachable)
+    for key, path in open_elements:
+        holders = known.get(path, [])
+        if len(holders) != 1:
+            continue
+        kept = holders[0]
+        yield MergeCandidate(
+            merged=declared[key].first.ref,
+            kept=declared[kept].first.ref,
+            rests_on=(declared[key].basis, declared[kept].basis),
+            method=InferenceMethod.same_key_path,
+            reason=f"the kind name of {key} stands for a {path.kind} and its name is the key path of {kept}",
+        )
 
 
 def same_as_by_rules(facts: MergeFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
