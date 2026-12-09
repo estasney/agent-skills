@@ -51,6 +51,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
 )
@@ -254,7 +255,7 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
             return (SingleValuedField((statement.kind, key_of(element), field), meaning),)
         case OpenRelation(subject=subject, relation=relation, other=other):
             return (SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning),)
-        case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap():
+        case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap() | SameAs():
             return ()
         case _:
             assert_never(statement)

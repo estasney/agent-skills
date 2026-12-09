@@ -19,6 +19,7 @@ from agent_skills_mcp.atlas.concept_matches import ConceptMatches, Proposal, fin
 from agent_skills_mcp.atlas.cycles import cycles_of
 from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
+    RuleInForce,
     claim_counts,
     claims_about,
     contents_of,
@@ -31,6 +32,7 @@ from agent_skills_mcp.atlas.index import (
     read_home_glossaries,
     read_joins_between,
     read_meaning_gaps,
+    read_merges,
     read_supports,
     rules_in_force,
     things_inside,
@@ -38,6 +40,7 @@ from agent_skills_mcp.atlas.index import (
     upstream_of,
     upstream_trace_stops,
 )
+from agent_skills_mcp.atlas.merges import Merges
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
@@ -111,6 +114,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     RuleStatus,
+    SameAs,
     SystemDeclaration,
     Usage,
     declared_by,
@@ -206,6 +210,7 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return describe(statement), ""
         case _:
@@ -451,6 +456,26 @@ def answer(index: Connection, lines: Sequence[Line]) -> ToolResult:
     return ToolResult(content=rendered(by_precedence(lines, supports), supports))
 
 
+def claims_about_group(index: Connection, group: Sequence[str]) -> list[Found]:
+    """Every claim about the elements of one group of merges, each once, in the order the atlas recorded them."""
+    held = {found.claim.id: found for key in group for found in claims_about(index, key)}
+    return sorted(held.values(), key=lambda found: (found.claim.recorded, found.claim.id))
+
+
+def merge_lines(key: str, group: Sequence[str]) -> list[Line]:
+    """
+    A key of a merged element answers for its kept element and says so. A kept element names the elements merged
+    into it. The same-as claims show with their support among the facts.
+    """
+    kept, merged = group[0], group[1:]
+    return plain(
+        [
+            *([f"{key} is merged into {kept}: the lines below are about {kept}"] if key != kept else []),
+            *([f"merged into {kept}: {', '.join(merged)}"] if merged else []),
+        ]
+    )
+
+
 def live_claims_about(index: Connection, key: str) -> list[Found]:
     """The claims about a thing that are neither rejected nor stale."""
     return [found for found in claims_about(index, key) if found.state.in_force]
@@ -507,18 +532,20 @@ def as_derivations(found: list[Found]) -> list[tuple[Found, Derivation]]:
     return parsed
 
 
-def trace(start: Ref, derivations: list[tuple[Found, Derivation]], direction: Direction) -> list[Step]:
+def trace(start: Ref, derivations: list[tuple[Found, Derivation]], direction: Direction, merges: Merges) -> list[Step]:
     """
     Order the derivations of a trace by their distance from the start, nearest first, so that each step
-    starts where an earlier step ended.
+    starts where an earlier step ended. An element and the elements merged into it are one end of a step.
     """
 
     def continues(derivation: Derivation, reached: Ref) -> bool:
         match direction:
             case Direction.upstream:
-                return key_of(derivation.target) in with_container(reached)
+                ends = {merges.kept(key) for key in with_container(reached)}
+                return merges.kept(key_of(derivation.target)) in ends
             case Direction.downstream:
-                return key_of(reached) in with_container(derivation.source)
+                ends = {merges.kept(key) for key in with_container(derivation.source)}
+                return merges.kept(key_of(reached)) in ends
             case _:
                 assert_never(direction)
 
@@ -588,6 +615,7 @@ def stops_trace(statement: AnyStatement) -> bool:
             | Formula()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return False
         case _:
@@ -627,6 +655,7 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
@@ -634,10 +663,13 @@ def processes_with_access(found: Iterable[Found], assets: AbstractSet[str], mode
     return processes
 
 
-def trace_gaps(index: Connection, steps: list[Step], reached: list[Ref], direction: Direction) -> list[Found]:
+def trace_gaps(
+    index: Connection, steps: list[Step], reached: list[Ref], direction: Direction, merges: Merges
+) -> list[Found]:
     """
     The gaps in force where the trace stops: on each thing it reached or the dataset of such a field, on each
-    process of its steps, and on each process that writes what it reached (upstream) or reads it (downstream).
+    process of its steps, and on each process that writes what it reached (upstream) or reads it (downstream). A
+    thing stands for each element of its group of merges.
     """
     match direction:
         case Direction.upstream:
@@ -646,31 +678,65 @@ def trace_gaps(index: Connection, steps: list[Step], reached: list[Ref], directi
             mode = AccessMode.read
         case _:
             assert_never(direction)
-    assets = {key for ref in reached for key in with_container(ref)}
+    assets = {member for ref in reached for key in with_container(ref) for member in merges.group(key)}
     accessing = processes_with_access(
         (found for key in sorted(assets) for found in live_claims_about(index, key)), assets, mode
     )
     processes = [*(step.by for step in steps if step.by is not None), *accessing]
-    keys = dict.fromkeys([*(key for ref in reached for key in sorted(with_container(ref))), *map(key_of, processes)])
-    return [found for key in keys for found in live_claims_about(index, key) if stops_trace(found.claim.statement)]
+    keys = dict.fromkeys(
+        [
+            *(member for ref in reached for key in sorted(with_container(ref)) for member in merges.group(key)),
+            *(member for process in processes for member in merges.group(key_of(process))),
+        ]
+    )
+    held = {
+        found.claim.id: found
+        for key in keys
+        for found in live_claims_about(index, key)
+        if stops_trace(found.claim.statement)
+    }
+    return list(held.values())
+
+
+def derivations_reached(index: Connection, group: Sequence[str], direction: Direction, merges: Merges) -> list[Found]:
+    """
+    The derivations in force that a walk from the group reaches. The walk goes on from each element merged into a
+    thing that it reaches, and from the kept element of each merged element that it reaches.
+    """
+    match direction:
+        case Direction.upstream:
+            walk = upstream_of
+        case Direction.downstream:
+            walk = downstream_of
+        case _:
+            assert_never(direction)
+    keys = set(group)
+    while True:
+        found = walk(index, sorted(keys))
+        more = {
+            member
+            for _, derivation in as_derivations(found)
+            for ref in (derivation.target, derivation.source)
+            for key in with_container(ref)
+            if merges.kept(key) in merges.joined_by
+            for member in merges.group(key)
+        } - keys
+        if not more:
+            return found
+        keys |= more
 
 
 def trace_lines(index: Connection, key: str, direction: Direction, settings: AtlasSettings) -> ToolResult:
-    start = declared_ref(index, key)
+    merges = read_merges(index)
+    group = merges.group(key)
+    start = declared_ref(index, group[0])
     if start is None:
         return unknown_key(key)
-    match direction:
-        case Direction.upstream:
-            found = upstream_of(index, [key])
-        case Direction.downstream:
-            found = downstream_of(index, [key])
-        case _:
-            assert_never(direction)
-    derivations = as_derivations(found)
-    steps = trace(start, derivations, direction)
+    derivations = as_derivations(derivations_reached(index, group, direction, merges))
+    steps = trace(start, derivations, direction, merges)
     reached = [start, *(step.reaches for step in steps)]
     step_lines = facts((f"step {step.hop}: ", step.found) for step in steps)
-    gap_lines = facts(("gap: ", gap) for gap in trace_gaps(index, steps, reached, direction))
+    gap_lines = facts(("gap: ", gap) for gap in trace_gaps(index, steps, reached, direction, merges))
     cycle_lines = plain(
         f"derivations form a cycle through: {', '.join(group)}"
         for group in cycles_of((key_of(derivation.source), key_of(derivation.target)) for _, derivation in derivations)
@@ -681,6 +747,7 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
     return answer(
         index,
         [
+            *merge_lines(key, group),
             *bounded(
                 step_lines,
                 settings.listed_steps,
@@ -762,6 +829,7 @@ def group_concept_claims(found: Iterable[Found]) -> ConceptClaims:
                 | ClassificationAssignment()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 details.append(item)
             case ConceptGlossary():
@@ -895,6 +963,7 @@ def find_rule_declarations(found: Iterable[Found]) -> list[tuple[Found, str | No
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
@@ -1012,6 +1081,7 @@ def facts_and_joins(found: Iterable[Found]) -> tuple[list[Found], list[Found]]:
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 shown.append(item)
             case _:
@@ -1023,8 +1093,10 @@ def build_join_lines(index: Connection, datasets: Sequence[str]) -> list[Line]:
     return join_lines("  ", (found for found in read_joins_between(index, datasets) if found.state.in_force))
 
 
-def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) -> list[Line]:
-    about = claims_about(index, key)
+def build_concept_lines(index: Connection, group: Sequence[str], settings: AtlasSettings) -> list[Line]:
+    """The parts of a concept, from the claims about the concept and about each concept merged into it."""
+    key = group[0]
+    about = claims_about_group(index, group)
     claims = group_concept_claims(found for found in about if found.state is not State.rejected)
     rejected = sum(found.state is State.rejected for found in about)
     narrow = (
@@ -1117,14 +1189,20 @@ def atlas_locate(
 
 
 def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
-    ordered = find_order(found)
-    shown = ordered[:limit]
-    about = read_statements_about(index, [key for key, _ in shown])
+    """A key of a merged element shows as its kept element, once, with the key that matched."""
+    merges = read_merges(index)
+    ordered: dict[str, tuple[str, bool]] = {}
+    for key, by_meaning in find_order(found):
+        ordered.setdefault(merges.kept(key), (key, by_meaning))
+    shown = list(ordered.items())[:limit]
+    about = read_statements_about(index, [key for _, (key, _) in shown])
+
+    def reason(kept: str, key: str, *, by_meaning: bool) -> str:
+        explained = explain_match(key, about.get(key, ()), text, by_meaning=by_meaning)
+        return explained if key == kept else f"{key} is merged into it: {explained}"
+
     return [
-        *plain(
-            f"{key} | {explain_match(key, about.get(key, ()), text, by_meaning=by_meaning)}"
-            for key, by_meaning in shown
-        ),
+        *plain(f"{kept} | {reason(kept, key, by_meaning=by_meaning)}" for kept, (key, by_meaning) in shown),
         *plain(
             [f"({len(ordered) - limit} more keys cut. Give more words, or a kind.)"] if len(ordered) > limit else []
         ),
@@ -1234,16 +1312,27 @@ def atlas_about(
         return refusal
 
     def read(index: Connection) -> ToolResult:
-        own = claims_about(index, key)
-        unrecognized = unrecognized_about(index, key)
+        group = read_merges(index).group(key)
+        own = claims_about_group(index, group)
+        unrecognized = list(
+            {claim.id: claim for member in group for claim in unrecognized_about(index, member)}.values()
+        )
         if not own and not unrecognized:
             return unknown_key(key)
         own_ids = {item.claim.id for item in own}
-        about = [*own, *(item for item in joins_and_keys_of_fields(index, key) if item.claim.id not in own_ids)]
+        of_fields = {
+            item.claim.id: item
+            for member in group
+            for item in joins_and_keys_of_fields(index, member)
+            if item.claim.id not in own_ids
+        }
+        about = [*own, *of_fields.values()]
         found = [item for item in about if item.state is not State.rejected]
         rejected = len(about) - len(found)
         shown, joins = facts_and_joins(found)
-        contained = [labelled(thing.key, thing.data_types, (), ()) for thing in contents_of(index, key)]
+        contained = [
+            labelled(thing.key, thing.data_types, (), ()) for member in group for thing in contents_of(index, member)
+        ]
         contained_lines = [
             *plain(["contains:"] if contained else []),
             *bounded(
@@ -1257,6 +1346,7 @@ def atlas_about(
         return answer(
             index,
             [
+                *merge_lines(key, group),
                 *bounded_in_order(
                     fact_lines,
                     read_supports(index, (stated.found for line in fact_lines for stated in line.stated)),
@@ -1264,7 +1354,7 @@ def atlas_about(
                     "Select from the claim and mention tables with atlas_query to filter by kind, "
                     "with the key and the kind in parameters.",
                 ),
-                *default_glossary_lines(index, key, group_concept_claims(found).glossaries, ""),
+                *default_glossary_lines(index, group[0], group_concept_claims(found).glossaries, ""),
                 *contained_lines,
                 *plain([f"({rejected} rejected claims left out)"] if rejected else []),
                 *plain(["not recognized by this version:"] if unrecognized else []),
@@ -1346,10 +1436,17 @@ def atlas_rules(
         return refusal
 
     def read(index: Connection) -> ToolResult:
-        if declared_ref(index, key) is None:
+        group = read_merges(index).group(key)
+        if declared_ref(index, group[0]) is None:
             return unknown_key(key)
-        lines: list[Line] = []
-        for in_force in rules_in_force(index, key):
+        reaching: dict[str, RuleInForce] = {}
+        for member in group:
+            for found in rules_in_force(index, member):
+                held = reaching.setdefault(found.rule, found)
+                if held.status is RuleStatus.holds and found.status is RuleStatus.required:
+                    reaching[found.rule] = found
+        lines: list[Line] = [*merge_lines(key, group)]
+        for in_force in reaching.values():
             declarations = facts(
                 ("  ", found)
                 for found in live_claims_about(index, in_force.rule)
@@ -1362,7 +1459,7 @@ def atlas_rules(
                     *facts(("  decided by ", found) for found in in_force.decided_by),
                 ]
             )
-        if not lines:
+        if not reaching:
             return ToolResult(content=f"No rule reaches {key}.")
         return answer(
             index, bounded(lines, settings.atlas.listed_facts, "Ask for a field or a dataset instead of a system.")
@@ -1383,12 +1480,13 @@ def atlas_concept(
         return refusal
 
     def read(index: Connection) -> ToolResult:
-        declared = declared_ref(index, key)
+        group = read_merges(index).group(key)
+        declared = declared_ref(index, group[0])
         match declared:
             case None:
                 return unknown_key(key)
             case ConceptRef():
-                return answer(index, build_concept_lines(index, key, settings.atlas))
+                return answer(index, [*merge_lines(key, group), *build_concept_lines(index, group, settings.atlas)])
             case (
                 SystemRef()
                 | CodebaseRef()

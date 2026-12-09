@@ -42,6 +42,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Transformation,
     Usage,
@@ -384,6 +385,10 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     description=statement.description,
                 )
             ]
+        case SameAs():
+            return [
+                insert(orm.SameAs).values(claim=claim.id, merged=key_of(statement.merged), kept=key_of(statement.kept))
+            ]
         case _:
             assert_never(statement)
 
@@ -419,4 +424,5 @@ def statement_deletes(claim_id: str) -> list[Delete]:
         delete(orm.Gap).where(orm.Gap.claim == claim_id),
         delete(orm.OpenField).where(orm.OpenField.claim == claim_id),
         delete(orm.OpenRelation).where(orm.OpenRelation.claim == claim_id),
+        delete(orm.SameAs).where(orm.SameAs.claim == claim_id),
     ]

@@ -49,6 +49,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
 )
@@ -217,6 +218,7 @@ def trace_claims_in_force(claims: Iterable[StoredClaim]) -> TraceClaims:
                 | OpenDeclaration()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:

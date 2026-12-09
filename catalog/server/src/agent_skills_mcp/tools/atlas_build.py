@@ -751,7 +751,7 @@ def atlas_declare(
     """
     Record statements that a person made: systems, codebases, concepts, glossaries, categories, classifications
     and other declarations, names, descriptions, concept relations, concept glossaries and categories,
-    abbreviations, usages, rule scopes, system kinds, owners, keys, indexes and classification assignments. A concept is in its project's default glossary unless stated; its categories must be in its
+    abbreviations, usages, rule scopes, system kinds, owners, keys, indexes, classification assignments and merges: a `same_as` merges one element into another of its kind, and a lookup by either key answers for the kept one. A concept is in its project's default glossary unless stated; its categories must be in its
     glossary. Write each thing as its key, as the tools print it; in a name, write '%' as %25 and '/' as %2F.
     Records each statement that parses. Returns the count of recorded claims and the problems of the others.
     """

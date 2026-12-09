@@ -43,6 +43,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
 )
@@ -114,6 +115,7 @@ def open_name_counts(statements: Iterable[AnyStatement]) -> list[OpenNameCount]:
                 | RuleScope()
                 | Formula()
                 | Gap()
+                | SameAs()
             ):
                 pass
             case _:

@@ -308,6 +308,7 @@ def test_domain_model_is_one_json_schema_that_lists_each_kind() -> None:
         "foreign_key",
         "index",
         "classification_assignment",
+        "same_as",
     }
 
 

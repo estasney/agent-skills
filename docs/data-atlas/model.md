@@ -91,6 +91,7 @@ A statement can mention only declared things. A declaration needs its container 
 | Open element declaration | A thing of a kind that no known kind fits exists (section 4.7), with an optional home. | none | What exists that the model has no type for. |
 | Open field value | The value of a field of a thing of any kind, by a field name that no statement holds. | none | A fact of a thing that the model has no field for. |
 | Open relation | One thing relates to another thing or to itself by a kind that no statement fits, with an optional description. | none | How two things relate when the model has no relation for it. |
+| Same as | Two elements are one element: the merged element and the kept element (section 4.9). | none | Which keys and names are one thing. |
 
 Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value. Another transformation is not known to supply the value: the column `direct` of its row is 0.
 
@@ -108,10 +109,10 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 | parent concept | `narrower_than` | The subject is a kind of the other. | The other is the parent concept. |
 | valid value | `valid_value` | The subject is one of the values that the other can take. | The subject is the valid value. |
 | attribute | `attribute_of` | The subject is a property of the other. | The subject is the attribute. |
-| same as | `same_as` | The two keys name one concept. | none |
+| same as | `same_as` | The subject is merged into the other: a merge (section 4.9). | The other is kept. |
 
 1. The values `related_to`, `narrower_than` and `attribute_of` are the values of the earlier kinds. A stored claim keeps its value and its meaning.
-2. A same-as relation is a relation like the others. It does not merge the two concepts.
+2. A concept relation `same_as` is a same-as statement from the subject to the other (section 4.9). A stored claim keeps its kind.
 3. Another kind reads the same way: the subject relates to the other by the kind as written.
 
 ### 4.2 Glossaries, categories and terms
@@ -247,6 +248,28 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 5. The lookup shows them after the data type: `null` or `not null`, then `default` and the value.
 6. The export writes them as `isNullable` and `default_value` of an `rdbms_column`, and as `is_nullable` and `default_value` of a `dataatlas_field`.
 7. A catalog rows file gives them in a field row (section 11.2.1). The catalog import has version 3 since the rows file can give them.
+
+### 4.9 Merges
+1. A same-as statement merges two elements into one. It goes from the merged element to the kept element. No record is edited: the lookups and the export resolve each key through the merges when they read the store.
+2. The two elements are of one kind, or one is an open element and the other is the known element that it stands for. A same-as statement of two known kinds, or of one element with itself, does not parse.
+3. Each kind of element with a key merges by the same rule: a concept, a person, a system, a dataset, a field and each other kind.
+4. Only a same-as statement in force has an effect. A same-as statement that is rejected or stale has none. A same-as statement that names an element that no declaration in force holds has none.
+5. The same-as statements in force join their elements into groups, in the usual order of statements: the single-value choice with the source order for meaning (section 15.4). A statement that would put two elements of two known kinds into one group, through open elements, joins nothing.
+6. Each group has one kept element. Every other element of the group is merged into it. So a chain of merges leads to one kept element.
+7. The kept element of a group is chosen in this order. The rule is exact: one store gives one result.
+    1. A user decision. A same-as statement that a person stated keeps its direction: its merged element is never the kept element, and its kept element comes first.
+    2. A known element before an open element.
+    3. The element that more statements in force mention. The same-as statements do not count.
+    4. The element with the earliest declaration in force.
+    5. The smallest key.
+8. The direction of a same-as statement that no person stated does not decide the kept element. Step 3 and step 4 decide it.
+9. Two same-as statements of a person can close a cycle. The cycle does not fail. The usual order of statements selects one direction: the later statement of the cycle in that order gives no direction. Its elements stay in one group.
+10. The merged element keeps its key in the store. Each element keeps its key after a second run, a change of name and a merge.
+11. Each statement that mentions a merged element counts for the kept element. A lookup by the key of a merged element answers for the kept element. Its first line says that the key is merged and names the kept element. The same-as claims show among the facts, with their support.
+12. A lookup by the key of a kept element names the elements merged into it on its first line.
+13. `atlas_about` and `atlas_concept` list the claims about each element of the group. `atlas_rules` lists the rules of each element of the group, and a rule that one element requires is required. `atlas_upstream` and `atlas_downstream` walk from each element of the group, and go on from each element of the group of a thing that they reach. `atlas_find` shows a merged element as its kept element, once, and names the key that matched.
+14. A merge of a container does not merge the things inside it. A field of a merged dataset keeps its key and its dataset. A merge of two such fields is a same-as statement of its own.
+15. One pure function chooses the kept element of each group from the same-as statements in force and what it reads of their elements. The lookups and the export use it.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -585,7 +608,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 | Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. A declaration whose key path holds a container that no claim declares: the atlas states the container (section 19.5). | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing that no declaration of the submission holds on its key path. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept, glossary or classification. A concept glossary statement. A category check of section 11.5. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
-| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes and classification assignments, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
+| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes, classification assignments and same-as statements, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
 | Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a second system row, a second primary key of one dataset, a second index of one name on one dataset, a column named twice in one list, a mention of an undeclared thing. Each problem names its line. |
 
@@ -1115,7 +1138,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Which filters must a query apply? | Rule scope, propagated as section 13 describes. | `atlas_rules` |
 
 ## 17. Concerns
-1. Names that agents choose can still differ between units. Two units can declare one dataset under two keys. The claim-task result lists declared things whose names occur in the unit. A problem line suggests keys with the same last name. The boundary checks the path of a process in code (section 11.3). No check merges two keys for one thing.
+1. Names that agents choose can still differ between units. Two units can declare one dataset under two keys. The claim-task result lists declared things whose names occur in the unit. A problem line suggests keys with the same last name. The boundary checks the path of a process in code (section 11.3). A same-as statement merges two keys for one thing (section 4.9).
 2. Two agents can still declare two rules for one condition if they spell the expression differently. The boundary compares expressions only after it removes differences of whitespace and letter case.
 3. Claims by a script are never reviewed. The atlas treats them as exact, but they stay unverified.
 4. Claims that a verifier adds stay unverified. A unit gets one review only.
@@ -1165,6 +1188,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 48. The server refuses an inferred finding only for a claim that it names and that is missing or out of force. It does not check that the claims show the statement, or that the things that it mentions are declared.
 49. The plural rule of the exact inference removes only the endings `s`, `es` and `ies`. An irregular plural, such as `people` of `person`, does not match its singular, so such a dataset is no home of its key name.
 50. A claim that rests on an inferred claim of another dataset goes stale when a later run of that dataset no longer states that claim on the same basis. It stays stale until an infer task of its own dataset runs again.
+51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches.
+52. Step 3 of the choice of the kept element counts statements. A new statement about an element can make another element of its group the kept element. Each key still answers, as a key of a merged element answers for the kept element.
 
 ## 18. Concepts and modules
 
@@ -1212,6 +1237,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | The names of open forms with their counts | `atlas/open_names.py` |
 | Read the store for the export, write the archive | `atlas/apache/store.py` |
 | Groups of keys that pairs lead from each one to each other one: cycles of derivations and of homes | `atlas/cycles.py` |
+| The kept element of each group of merges | `atlas/merges.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py` |
 
 ## 19. Inference

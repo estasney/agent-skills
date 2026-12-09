@@ -43,7 +43,7 @@ alembic_version = Table(
     Column(
         "version_num",
         String(32),
-        comment="The revision of the newest migration that the store has: the schema version, such as 0021.",
+        comment="The revision of the newest migration that the store has: the schema version, such as 0022.",
     ),
     comment="The schema version of the store. Alembic writes it; one row.",
 )
@@ -424,7 +424,7 @@ class ConceptRelation(Readable):
             "Reads subject <relation> other: related_to, synonym, antonym, preferred_term (use subject, not other), "
             "replacement (subject replaces other), translation (subject is other in another language), "
             "narrower_than (subject is a kind of other, the parent concept), valid_value (subject is a value of "
-            "other), attribute_of (subject is a property of other), same_as (one concept, two keys), or another "
+            "other), attribute_of (subject is a property of other), same_as (subject is merged into other, a merge), or another "
             "kind as written."
         ),
     )
@@ -783,6 +783,26 @@ class OpenRelation(Readable):
     relation: Mapped[str] = mapped_column(Text, comment="The kind name of the relation as written.")
     other: Mapped[str] = mapped_column(Text, comment="The key of the other element.")
     description: Mapped[str | None] = mapped_column(Text, comment="What the source says of the relation.")
+
+
+class SameAs(Readable):
+    __tablename__ = "same_as"
+    __table_args__ = (
+        Index("same_as_merged", "merged"),
+        Index("same_as_kept", "kept"),
+        {
+            "sqlite_strict": True,
+            "comment": (
+                "Two elements are one element: a merge. Each statement about the merged element counts for the kept "
+                "element. The lookups and the export choose the kept element of each group of merges."
+            ),
+        },
+    )
+
+    id: Mapped[int] = row_id()
+    claim: Mapped[str] = claim_key()
+    merged: Mapped[str] = mapped_column(Text, comment="The key of the element that the statement merges.")
+    kept: Mapped[str] = mapped_column(Text, comment="The key of the element that the statement keeps.")
 
 
 class Task(Base):

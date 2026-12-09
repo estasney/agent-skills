@@ -131,6 +131,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     SystemKind,
     Transformation,
@@ -1023,6 +1024,7 @@ def needed_by(statement: AnyStatement) -> tuple[Ref, ...]:
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return mentioned_by(statement)
         case _:
@@ -1187,6 +1189,8 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 slots=(Slot(related, (("description", description),)),),
                 supports=(related,),
             )
+        case SameAs():
+            return Shape()
         case _:
             assert_never(statement)
 
@@ -1643,6 +1647,7 @@ def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]])
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return False
         case _:
@@ -1693,6 +1698,7 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
@@ -1845,6 +1851,7 @@ def term_claims(
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
