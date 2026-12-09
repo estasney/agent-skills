@@ -47,6 +47,10 @@
     {
       "digest": "f3735694f7557886d086821d6460cbac0a81b0af2e1ed332ec86205f8ee477f5",
       "version": 3
+    },
+    {
+      "digest": "cd27c24704c13501a707f801c69610e547ba0b7429424f42ef54faf4205b0cee",
+      "version": 4
     }
   ]
 }

@@ -7,7 +7,7 @@ from tests.conftest import ToolCaller
 
 def meeting() -> str:
     return (
-        "Attendees: Lena Ortiz (Sales lead), Pavel Kim (Finance controller) and Rosa Imai\n"
+        "Attendees: Lena Ortiz (Sales lead), Pavel Kim (Finance controller), Rosa Imai\n"
         "Lena: An order counts when it ships.\n"
         "Pavel Kim: Revenue is booked at the invoice.\n"
         "Rosa Imai: Agreed.\n"
@@ -94,3 +94,59 @@ def test_a_role_that_the_user_gives_wins_over_the_role_of_a_header(tmp_path: Pat
 
     assert "person:lena has the role 'Head of sales'" in lena
     assert "Sales lead'" not in lena
+
+
+def test_speech_that_names_a_speaker_stays_a_turn() -> None:
+    """
+    Arrange: a transcript whose first speaker thanks another speaker by name, and speaks once.
+    Act: parse it.
+    Assert: the line stays a turn of its speaker, and no item becomes an attendee.
+    """
+    parsed = parse_transcript("Ann: Thanks, Bob\nBob: Glad to help.\n", frozenset())
+
+    assert parsed.turns == (Turn(1, 1, "ann"), Turn(2, 2, "bob"))
+    assert list(parsed.labels) == ["ann", "bob"]
+    assert parsed.attendees == ()
+
+
+def test_a_header_lists_its_items_on_lines_with_roles_after_a_dash_and_titles() -> None:
+    """
+    Arrange: a header label with no text, then one bulleted item on each line: one with a title, one with a role
+    after an en dash, one named by initials in the labels.
+    Act: parse it.
+    Assert: the header and its lines are no turn; each item is an attendee on its own line, the role apart from
+    the name, the title kept in the name, and each tied to its speaker.
+    """
+    text = (
+        "Present:\n"
+        "- Dr. Mara Lind\n"
+        "- Tomas Berg – Data owner\n"
+        "- Ana Ruiz\n"
+        "\n"
+        "Mara: Shall we start?\n"
+        "Berg: Yes.\n"
+        "AR: Ready.\n"
+    )
+
+    parsed = parse_transcript(text, frozenset())
+
+    assert [turn.label for turn in parsed.turns] == ["mara", "berg", "ar"]
+    assert parsed.attendees == (
+        Attendee(2, "Dr. Mara Lind", "Dr. Mara Lind", None, "mara"),
+        Attendee(3, "Tomas Berg – Data owner", "Tomas Berg", "Data owner", "berg"),
+        Attendee(4, "Ana Ruiz", "Ana Ruiz", None, "ar"),
+    )
+
+
+def test_a_list_line_after_a_turn_of_another_label_or_with_one_item_stays_a_turn() -> None:
+    """
+    Arrange: a list line that comes after another speaker's first turn, and a label whose list has one item.
+    Act: parse both transcripts.
+    Assert: each list line stays a turn of its label.
+    """
+    late = parse_transcript("Mara: Hello.\nPresent: Mara Lind, Tomas Berg\nTomas: Hi.\n", frozenset())
+    single = parse_transcript("Present: Mara Lind\nMara: Hello.\n", frozenset())
+
+    assert [turn.label for turn in late.turns] == ["mara", "present", "tomas"]
+    assert [turn.label for turn in single.turns] == ["present", "mara"]
+    assert (late.attendees, single.attendees) == ((), ())

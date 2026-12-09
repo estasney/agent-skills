@@ -6,7 +6,7 @@ the same stored text and the same turns.
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
@@ -77,9 +77,8 @@ class Turn:
 @dataclass(frozen=True)
 class Attendee:
     """
-    One name of a header line, as the line spells it, with the note in parentheses after it as its role. `entry`
-    is the name and its note as the line writes them. `speaker` is the label key of the speaker that it names, when
-    a labelled line of the transcript names that speaker by the whole name or by its first word.
+    One item of a header, as the transcript spells it, with its role in parentheses or after a dash. `entry` is the
+    item as written, `line` the line that holds it. `speaker` is the label key of the speaker that it names.
     """
 
     line: int
@@ -93,7 +92,7 @@ class Attendee:
 class ParsedTranscript:
     """
     The text to store, its turns, each label key with the label as its first line spells it, in that order, and
-    the names of its header lines.
+    the items of its header.
     """
 
     text: str
@@ -104,28 +103,54 @@ class ParsedTranscript:
 
 @dataclass(frozen=True)
 class Entry:
-    """One name of a list, with its optional note in parentheses."""
+    """One item of a list: the line that holds it, the item as written, its name and its optional role."""
 
+    line: int
     entry: str
     name: str
-    note: str | None
+    role: str | None
 
 
-def listed_names(text: str) -> tuple[Entry, ...] | None:
+def list_entry(line: int, item: str) -> Entry | None:
     """
-    The names of a list: at least two entries apart by `,`, `;` or a last `and`, each a name of the label grammar
-    and at most six words, with an optional note in parentheses. None when the text is not such a list.
+    An item that is a name of the label grammar, at most six words, with an optional role in parentheses or after
+    ` - `, an en dash or an em dash. None when the item is not such a name.
     """
-    entry = re.compile(rf"(?P<name>{label_grammar()})(?:[ \t]*\((?P<note>[^()\n]{{1,60}})\))?")
-    parts = [part.strip() for part in re.split(r"[,;](?![^()]*\))|[ \t]+and[ \t]+(?![^()]*\))", text)]
-    parts = [re.sub(r"^and[ \t]+", "", part) for part in parts if part]
-    found = [entry.fullmatch(part) for part in parts]
-    entries = tuple(
-        Entry(match.group(0), match["name"].strip(), None if match["note"] is None else match["note"].strip())
-        for match in found
-        if match is not None and len(match["name"].split()) <= word_limit()
+    found = re.fullmatch(
+        rf"(?P<name>{label_grammar()})(?:[ \t]*\((?P<paren>[^()\n]{{1,60}})\)|(?:[ \t]+-|[ \t]*[\u2013\u2014])[ \t]+"
+        r"(?P<dash>[^\n]{1,60}))?",
+        item,
     )
-    return entries if len(entries) >= 2 and len(entries) == len(parts) else None
+    if found is None or len(found["name"].split()) > word_limit():
+        return None
+    role = found["paren"] or found["dash"]
+    return Entry(line, item, found["name"].strip(), None if role is None else role.strip())
+
+
+def listed_entries(items: Sequence[tuple[int, str]]) -> tuple[Entry, ...] | None:
+    """The entries of a list of at least two items, each a name. None when the items are not such a list."""
+    entries = [list_entry(line, item.strip()) for line, item in items if item.strip()]
+    named = tuple(entry for entry in entries if entry is not None)
+    return named if len(named) >= 2 and len(named) == len(entries) else None
+
+
+def names_speaker(name: str, spoken: AbstractSet[str]) -> str | None:
+    """
+    The label key of the speaker that a name names: the label is the full name, its first word, its last word or
+    its initials. A title that ends with `.` before the name, such as `Dr.`, is left out of the match.
+    """
+    words = label_key(name).split()
+    core = words[1:] if len(words) > 1 and words[0].endswith(".") else words
+    whole = (" ".join(words), " ".join(core), core[0], core[-1])
+    initials = "".join(word[0] for word in core) if len(core) > 1 else None
+    return next(
+        (
+            key
+            for key in sorted(spoken)
+            if key in whole or (initials is not None and re.sub(r"[.\s]", "", key) == initials)
+        ),
+        None,
+    )
 
 
 def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
@@ -134,14 +159,16 @@ def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
     it without a label belong to it. Lines before the first label belong to no turn. `listed`: the label keys that
     the user listed, which are labels at any length and of any characters, and are matched before the grammar.
 
-    A header is a labelled line of a label that the user did not list, whose text is a list of names of which one
-    names a speaker of another labelled line, by the whole name or its first word. It starts no turn and its label
-    names no speaker: it ends the turn before it, and its lines belong to no turn. Each name of it is an attendee.
+    A header is a labelled line of a label that the user did not list, that labels no other line, and that comes
+    before the first turn of every other label. Its text, or when it has none the lines after it up to a blank line
+    or a labelled line, is a list of at least two items, apart by `,` or `;` or one on each line with an optional
+    bullet mark. Each item is a name with an optional role, and more than half of them name a speaker. A header
+    starts no turn and its label names no speaker. Each item of it is an attendee. Any other line stays a turn.
     """
     general = labelled_line(label_grammar())
     any_label = labelled_line(".+?")
     lines = numbered_lines(unicodedata.normalize("NFC", text))
-    labelled: list[tuple[int, str, str, tuple[Entry, ...] | None]] = []
+    labelled: list[tuple[int, str, str, str | None]] = []
     for number, line in enumerate(lines, start=1):
         spelled = listed_label(line, any_label, listed) if listed else None
         if spelled is not None:
@@ -150,18 +177,43 @@ def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
         found = general.match(line)
         if found is None or len(found["label"].split()) > word_limit():
             continue
-        labelled.append((number, label_key(found["label"]), found["label"].strip(), listed_names(line[found.end() :])))
-    spoken = {key for _, key, _, entries in labelled if entries is None}
+        labelled.append((number, label_key(found["label"]), found["label"].strip(), line[found.end() :]))
+    numbers = [number for number, _, _, _ in labelled]
+    first_of: dict[str, int] = {}
+    count: dict[str, int] = {}
+    for number, key, _, _ in labelled:
+        first_of.setdefault(key, number)
+        count[key] = count.get(key, 0) + 1
 
-    def speaker_of(name: str) -> str | None:
-        key = label_key(name)
-        return next((found for found in (key, key.split()[0]) if found in spoken), None)
+    def items_after(number: int) -> list[tuple[int, str]]:
+        """The lines after a labelled line up to a blank line or a labelled line, without bullet marks."""
+        items: list[tuple[int, str]] = []
+        for later in range(number + 1, len(lines) + 1):
+            if later in numbers or not lines[later - 1].strip():
+                break
+            items.append((later, re.sub(r"^[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+", "", lines[later - 1])))
+        return items
+
+    def header_entries(number: int, key: str, rest: str | None) -> tuple[Entry, ...] | None:
+        if rest is None or count[key] != 1 or any(first < number for other, first in first_of.items() if other != key):
+            return None
+        items = (
+            [(number, item) for item in re.split(r"[,;](?![^()]*\))", rest)] if rest.strip() else items_after(number)
+        )
+        entries = listed_entries(items)
+        if entries is None:
+            return None
+        spoken = frozenset(other for other in first_of if other != key)
+        named = sum(names_speaker(entry.name, spoken) is not None for entry in entries)
+        return entries if named * 2 > len(entries) else None
 
     headers = {
         number: entries
-        for number, _, _, entries in labelled
-        if entries is not None and any(speaker_of(entry.name) is not None for entry in entries)
+        for number, key, _, rest in labelled
+        if (entries := header_entries(number, key, rest)) is not None
     }
+    header_keys = {key for number, key, _, _ in labelled if number in headers}
+    spoken = frozenset(first_of.keys() - header_keys)
     starts = [(number, key) for number, key, _, _ in labelled]
     labels: dict[str, str] = {}
     for number, key, spelled, _ in labelled:
@@ -175,8 +227,8 @@ def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
         ),
         labels=labels,
         attendees=tuple(
-            Attendee(number, entry.entry, entry.name, entry.note, speaker_of(entry.name))
-            for number, entries in headers.items()
+            Attendee(entry.line, entry.entry, entry.name, entry.role, names_speaker(entry.name, spoken))
+            for entries in headers.values()
             for entry in entries
         ),
     )
