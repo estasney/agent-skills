@@ -733,6 +733,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool ta
 14. A worker records each statement of a source, also one that another source, unit or speaker contradicts. The review and the states weigh them; a worker never leaves one out.
 15. Before an open form, a worker uses the known statement: `index` for an index, `access` for a process that reads from or writes to a dataset, `derivation` for a target that a source populates, and `relationship` for datasets joined on fields.
 16. When code computes a field that means a concept, a worker states the concept's formula with the expression as the code writes it, and a description of the concept, on the same lines, that says in words what the expression computes.
+17. The verifier takes the system of a statement by the extractor's steps: the system of the repo holds for a statement that names no connection unless the unit shows another system. It rejects a person claim whose name is a heading and not the name of a person, such as the title of a list.
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
