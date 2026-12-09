@@ -52,6 +52,16 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def counted(count: int, noun: str, plural: str | None = None) -> str:
+    """
+    The count and the noun in the form that the count takes: the noun for one, else its plural. The plural is the
+    noun with `s` unless `plural` gives another form.
+    """
+    if count == 1:
+        return f"{count} {noun}"
+    return f"{count} {f'{noun}s' if plural is None else plural}"
+
+
 def key_list(fields: Sequence[FieldRef]) -> str:
     """The dataset of the fields, then their names in order."""
     return f"{key_of(fields[0].container)} ({', '.join(field.field for field in fields)})"
@@ -87,8 +97,11 @@ def describe(statement: AnyStatement) -> str:
             text = f"declared {key_of(statement.ref)} named {statement.name!r}{parent}"
         case ClassificationDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}: {statement.description}"
-        case PersonDeclaration() | OpenDeclaration():
+        case PersonDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}"
+        case OpenDeclaration():
+            home = "" if statement.home is None else f" in {key_of(statement.home)}"
+            text = f"declared {key_of(statement.ref)} named {statement.name!r}{home}"
         case PersonRole():
             text = f"{key_of(statement.subject)} has the role {statement.role!r}"
         case Authority():
@@ -143,7 +156,7 @@ def describe(statement: AnyStatement) -> str:
             having = "" if statement.having_field is None else f" having field {statement.having_field!r}"
             text = f"{key_of(statement.rule)} {statement.status} on {key_of(statement.scope)}{having}"
         case Formula():
-            inputs = ", ".join(key_of(field) for field in statement.inputs)
+            inputs = ", ".join(key_of(ref) for ref in statement.inputs)
             text = f"{key_of(statement.concept)} = {statement.expression} over {inputs}"
         case Gap():
             text = f"{key_of(statement.subject)} has no known {statement.missing} ({statement.cause.value})"

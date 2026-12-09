@@ -493,6 +493,23 @@ def claimable_task(kind: TaskKind, batch: str, worker: Agent, expired: datetime)
     )
 
 
+def held_task(kind: TaskKind, batch: str, worker: Agent, expired: datetime) -> Select[int]:
+    """The claimed task of the kind and batch whose lease the worker holds and that is not older than `expired`."""
+    return (
+        select(orm.Task.id)
+        .where(
+            orm.Task.kind == kind,
+            orm.Task.batch == batch,
+            orm.Task.state == TaskState.claimed,
+            orm.Task.worker_name == worker.name,
+            orm.Task.worker_model == worker.model,
+            orm.Task.leased_at > microseconds(expired),
+        )
+        .order_by(orm.Task.position, orm.Task.id)
+        .limit(1)
+    )
+
+
 def lease_task(task_id: TaskId, lease: LeaseId, worker: Agent, now: datetime) -> Update:
     """Release clears claims. A retry gets fresh attempts."""
     failed = orm.Task.state == TaskState.failed
@@ -956,6 +973,22 @@ class LedgerTransaction:
                 return claimed
             case PendingTask() | JudgingTask() | DoneTask() | FailedTask() | SupersededTask() as other:
                 raise ValueError(f"task {other.id} was claimed but reads as {type(other).__name__}")
+            case _ as unreachable:
+                assert_never(unreachable)
+
+    def held_by(self, kind: TaskKind, batch: str, worker: Agent, now: datetime) -> ClaimedTask | None:
+        """
+        The claimed task of the kind and batch that the worker holds under a lease within the lease time, with its
+        lease as it is. None: the worker holds none.
+        """
+        found = self.connection.execute(held_task(kind, batch, worker, now - self.settings.lease)).scalar_one_or_none()
+        if found is None:
+            return None
+        match self.task(TaskId(found)):
+            case ClaimedTask() as held:
+                return held
+            case PendingTask() | JudgingTask() | DoneTask() | FailedTask() | SupersededTask() as other:
+                raise ValueError(f"task {other.id} is held but reads as {type(other).__name__}")
             case _ as unreachable:
                 assert_never(unreachable)
 

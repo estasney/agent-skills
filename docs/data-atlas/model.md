@@ -60,7 +60,7 @@ The path of a process follows one rule:
 4. A routine that a file creates in a database is a process in the database. Its home is the system, as in item 1. A SQL file defines no function or class in code. When a finding declares a process whose home is a codebase and whose path continues after the path of a SQL file, and the repo of the file has a system, the boundary stores the process with that system as home and the rest of its path, split at the dots, as path. Each mention of it in the same submission is stored the same way. The result carries a note with the key that it stored. When the repo has no system, the finding stays as written.
 
 ## 4. Statements
-A statement can mention only declared things. A declaration needs its container to be declared.
+A statement can mention only declared things. A declaration needs its container to be declared. A submission that declares an element whose key path holds a container that no claim declares states the container itself (section 19.5).
 
 | Statement | What it says | Lists (section 4.6) | Question it answers |
 |---|---|---|---|
@@ -86,9 +86,9 @@ A statement can mention only declared things. A declaration needs its container 
 | Classification assignment | A classification is on a concept, system, namespace, dataset or field, and Atlas passes it on or not. | none | Which terms and assets carry a label. |
 | Relationship | Records of two datasets match on paired fields. | cardinality | How to join. |
 | Rule scope | A rule applies to a system, dataset or field. Status `required`: a reader must apply it. Status `holds`: the data already meets it. A system scope can name a field: the rule then applies only to datasets with a field of that name. | status | Which filters a query must apply. |
-| Formula | A concept is computed by an expression over fields. | none | How a metric is computed. |
+| Formula | A concept is computed by an expression over fields and open elements, such as the parameters of a routine. | none | How a metric is computed. |
 | Gap | An element of any kind, known or open, has a derivation, an access or a meaning that the source does not show, and why. | missing, cause (open) | Where a trace stops. |
-| Open element declaration | A thing of a kind that no known kind fits exists (section 4.7). | none | What exists that the model has no type for. |
+| Open element declaration | A thing of a kind that no known kind fits exists (section 4.7), with an optional home. | none | What exists that the model has no type for. |
 | Open field value | The value of a field of a thing of any kind, by a field name that no statement holds. | none | A fact of a thing that the model has no field for. |
 | Open relation | One thing relates to another thing or to itself by a kind that no statement fits, with an optional description. | none | How two things relate when the model has no relation for it. |
 
@@ -227,6 +227,11 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 21. `atlas_about` on a thing shows its open field values and each open relation at either end, each with its support. The values of one open field are in the order of the single-value choice, the selected value first. The declaration of an open element shows its name as written.
 22. The search entry of an open element has its kind name as its kind and its name as written as a name (section 14.2).
 23. The export writes each open form as an entity of a generic type that carries its names (section 15.1).
+24. An open element can name a home: a system, a namespace, a dataset or a process. The home is a reference with the key rules of every other reference. A declaration that names a home mentions it, so the home must be declared.
+25. A missing home is legal. The key of an open element does not hold its home.
+26. The home is a single-valued field of the open element, with the source order for meaning, apart from its name. The thing row of an open element with a home has the home as its container.
+27. A routine parameter is an open element whose home is the routine, a process. A formula accepts an open element as an input, such as such a parameter.
+28. The lookup shows the home of an open element on its own line, after the line of its name.
 
 ### 4.8 Nullability and default value of a field
 1. A field declaration can give `nullable`: false when the source states that the field is NOT NULL, true when it states that the field is NULL.
@@ -278,7 +283,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 | Order | State | Rule |
 |---|---|---|
 | 1 | rejected | Every verdict that counts rejects the claim. |
-| 2 | stale | The claim cites a document. The latest reading of that document has another revision than the claim cites, and that reading does not keep the claim (section 7). Or the claim is inferred, and a claim that it rests on is not in force, or an inference run withdrew it (section 19.2). |
+| 2 | stale | The claim cites a document. The latest reading of that document has another revision than the claim cites, and that reading does not keep the claim (section 7). Or the claim is inferred, and a claim that it rests on is not in force, or an inference run withdrew it (section 19.2). A path container claim is stale only when none of the claims that it rests on is in force (section 19.5). |
 | 3 | unverified | The claim has no verdict. |
 | 4 | upheld | Every verdict that counts upholds the claim. |
 | 5 | contested | Some verdicts uphold and some reject the claim. |
@@ -350,7 +355,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open; else `waiting` when the atlas holds a document of it with lines that wait for a plan, as `atlas_map` lists them; else `no rows file: the sources that name it state its facts` for a system without a rows file; else `built` when the atlas holds a document of it; else `tracked`. A system without a rows file holds no document of its own to read. It never shows `built`, before or after a read. A transcript, which registration stores at once, is `waiting` until it is planned, and `built` only after its extract tasks end. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
 12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
 13. `atlas_repo_files` reads no file content. It lists the most common file suffixes of a tracked repo outside excluded directories, at most `suffixes` (default 30), each with its file count and the five folders that hold most of them, and the repo's patterns if set. A folder is the first two parts of a file's directory below the root, `.` for the root. A file without a suffix counts under its name.
-14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files. A document source counts the files that `atlas_read_tracked` reads of it in the same way, and a document source whose path is gone gets one line that says so. A transcript, which registration stores, counts its stored documents with lines that wait for a plan: a build reads no file of it. The total adds the new and changed files and those transcript documents. A tracked system is left out: its rows file is imported whole, with no model. No tokens and no price: before a build the agent says which files it will scan and which concepts it will link them to.
+14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files. Each count takes the singular form of its noun for one and the plural form for any other count. A document source counts the files that `atlas_read_tracked` reads of it in the same way, and a document source whose path is gone gets one line that says so. A transcript, which registration stores, counts its stored documents with lines that wait for a plan: a build reads no file of it. The total adds the new and changed files and those transcript documents. A tracked system is left out: its rows file is imported whole, with no model. No tokens and no price: before a build the agent says which files it will scan and which concepts it will link them to.
 15. `atlas_read_tracked` is the first step of a build. For each tracked repo with patterns it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure of the tool. It also reads each tracked document source, records the coverage of each source (section 8.5) and reads again each due document (section 7.2).
 16. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
 17. `atlas_track_documents` and `atlas_track_transcript` track sources that are not things: they write no declaration (sections 8.3 and 8.4).
@@ -441,7 +446,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     6. The tracking: the table `tracked` (section 8.1). No record points at it.
     7. The coverage: the table `coverage` (section 8.5). Agent SQL and the export can read it.
     8. The persons and turns: the tables `person`, `person_role`, `authority` (section 4.5) and `turn` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
-    9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
+    9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. It also holds the marks of path container claims (section 19.5). `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
     10. The open forms (section 4.7): an open element declaration adds a row of `thing` whose `kind` is `open_element` and whose `name` is the name as written. The key holds the kind name. An open field value adds a row of `open_field`, and an open relation a row of `open_relation`. Agent SQL can read them.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
@@ -458,6 +463,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 14. Migration 0015 adds the tables `open_field` and `open_relation` and their indexes. It moves no row and changes no row. The new tables start empty. Two migrations of one store give equal stores. It has no downgrade.
 15. Migration 0017 adds the tables `rests_on` and `inference_mark` and their indexes. It moves no row and changes no row. The new tables start empty. It has no downgrade.
 16. Migration 0018 adds the column `reasoner` of `task`, the reasoner version that planned an infer task, and the table `inferred_in` with its index. It moves no row and changes no row. The column of each earlier task is empty and the table starts empty. It has no downgrade.
+17. Migration 0020 changes one comment only: an input of a formula can be an open element. It moves no row and changes no row.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -514,6 +520,7 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 11. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
 12. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The atlas skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
 13. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
+14. A worker that holds a claimed task of the kind and the batch, by agent name and model, under a lease within the lease time, gets that task again when it claims. The answer gives the task with its lease id and its context, as the first claim gave them, and a line that says that the worker holds the task already. The claim writes no new lease and hands no second task. A judging task is not handed again this way.
 
 ### 10.3 Settings
 
@@ -543,7 +550,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
-| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept, glossary or classification. A concept glossary statement. A category check of section 11.5. |
+| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. A declaration whose key path holds a container that no claim declares: the atlas states the container (section 19.5). | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing that no declaration of the submission holds on its key path. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept, glossary or classification. A concept glossary statement. A category check of section 11.5. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
 | Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes and classification assignments, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
@@ -625,6 +632,8 @@ Each boundary parses its input and checks it before a record is written. One pro
 7. A submit tool of a worker reads a list or a mapping sent as a JSON string as that list or mapping.
 8. A call to a submit tool of a worker that fails before a finding or a judgment is read costs no attempt: a missing argument, a misnamed argument, or a list argument that is not a list. Each other refusal costs one attempt.
 9. A tool of a worker and `atlas_record_verdicts` answer arguments that do not parse with one problem line each, in words. The notes of a tool of a worker stand before the problem lines. Each problem line starts with `- `, then the location, `: ` and the problem. A value that is not a list, not an object, not a text or not a whole number, an empty text and a missing argument each get their problem in words. No problem line carries the type prefix of the parsing library. A finding that is not an object gets a problem that says what a finding is.
+10. The result of a submit tool counts the new claims and, apart from them, the accepted findings whose statements the atlas held already. A count of one takes the singular form of its noun. In a review, the findings that the atlas held already include those that uphold a claim.
+11. The result of a submission that stated path containers holds one note. It names each container that the atlas stated (section 19.5).
 
 ### 11.5 Category checks
 The controlled declarations boundary and the extraction boundary check categories. A problem refuses the statement or the finding that has it.
@@ -680,7 +689,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision and the current reasoner version, one batch per namespace (section 19.4). |
 | `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
 | `atlas_record_verdicts` | atlas skill | Record a person's verdicts on claims. |
-| `atlas_claim_task` | extractor, verifier, reasoner | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
+| `atlas_claim_task` | extractor, verifier, reasoner | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. A worker that holds a claimed task of the batch gets that task again (section 10.2, item 14). |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_submit_inferences` | reasoner | Submit the inferred findings of an infer task. Refuses each finding with its problem and keeps the others; a refusal uses an attempt (section 19.4). |
@@ -819,9 +828,9 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept relation of another kind | `dataatlas_term_relation`, with `kind` the kind as written. The subject is end 1, whose `relatesTo` lists the other concept. The kind is part of the identifier of the relationship, so two kinds between two terms are two relationships. |
 | Relationship | `dataatlas_join`, with `cardinality`. `dataatlas_join_left` and `dataatlas_join_right` link it to each field of a side once, with `positions`: the places of the field in that side, from 1, in ascending order. A field can be at several places of one side. |
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
-| Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
+| Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term`, by `dataatlas_formula_inputs` to each field input and by `dataatlas_formula_parameters` to each open element input. |
 | Gap | `dataatlas_gap`, with `missing` and `cause`, linked to the entity of its subject by `dataatlas_gap_subject`, or by `dataatlas_gap_glossary_subject` when the subject is a glossary, a category or a term. A gap on a classification has no link: a classification has no entity. Another cause is the custom attribute `cause`, and the attribute `cause` stays empty. |
-| Open element declaration | `dataatlas_open_element`, with `kind` the kind name and `name` the name as written. Every kind name shares this one type. |
+| Open element declaration | `dataatlas_open_element`, with `kind` the kind name and `name` the name as written. Every kind name shares this one type. The home is the owner of the open element: `dataatlas_open_element_home` links the entity of the home, end 1, to it, end 2. A home that is not in the export gives no link. |
 | Open field value | `dataatlas_open_field_value`, qualified name `open_field:<element key>#<field name>`, with `element_key`, `field_name` and `value`. `dataatlas_open_field_value_element` links it to the entity of its thing. |
 | Open relation | `dataatlas_open_relation`, qualified name `open_relation:<subject key>#<kind name>@<other key>`, with `kind`, `subject_key`, `other_key` and the optional `description`. `dataatlas_open_relation_subject` and `dataatlas_open_relation_other` link it to the entity of each end. |
 | Claim | `dataatlas_evidence`, qualified name the claim id, linked to each entity that the claim supports: a term by `dataatlas_evidence_supports_term`, a glossary by `dataatlas_evidence_supports_glossary`, a category by `dataatlas_evidence_supports_category`, any other entity by `dataatlas_evidence_supports`. |
@@ -865,7 +874,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_open_relation` | `Referenceable` | `kind`, `subject_key`, `other_key` (required); `description` (not indexed) |
 
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists and the known names of the open lists of the model. An enum attribute of an open list is optional: another name is a custom attribute of the same key (section 4.6).
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_gap_glossary_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields`, `dataatlas_evidence_speakers` and the six open link types of item 10.
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_gap_glossary_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields`, `dataatlas_evidence_speakers`, `dataatlas_open_element_home`, `dataatlas_formula_parameters` and the six open link types of item 10.
 7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to each person who speaks in its lines, when the person is in the export.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation. `dataatlas_term_relation` has them too, and `kind`, a required string.
@@ -978,6 +987,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `name`, `description` of a classification type | Classification declaration | meaning |
 | `propagate` of a classification on an entity | Classification assignment | meaning |
 | `name` of an open element | Open element declaration | meaning |
+| `home` of an open element | Open element declaration | meaning |
 | `value` of an open field value | Open field value | meaning |
 | `description` of an open relation | Open relation | meaning |
 | `state` of an entity | Its declarations | structure |
@@ -1169,7 +1179,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 
 ### 19.1 Inference evidence
 1. Inference evidence holds the ids of the claims that the statement rests on, at least one, each once. They are stored in id order, so one set of claims gives one claim id.
-2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, or another name in its form.
+2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, or another name in its form. Only the atlas states a claim of the method `path_container` (section 19.5).
 3. It holds a reason: a few plain words on why the claims show the statement.
 4. A statement of any kind can have inference evidence.
 5. The support of an inferred claim lists its method, its reason and the support of each claim that it rests on, in claim id order. It holds no number.
@@ -1180,8 +1190,8 @@ An inferred claim states what other claims show. It never cites a source of its 
 ### 19.2 Order and force
 1. In each source order, an inference comes after every source kind (section 15.4, item 7). A written value comes before an inferred one.
 2. A person can uphold or reject an inferred claim. An inferred claim that a person upheld comes first by the person step.
-3. The state of an inferred claim follows its basis. It is stale while a claim that it rests on is not in force, and back in force when all of them are. A loss of basis writes no mark.
-4. The mark `withdrawn` is only for a run that no longer states the claim.
+3. The state of an inferred claim follows its basis. It is stale while a claim that it rests on is not in force, and back in force when all of them are. A loss of basis writes no mark. A path container claim follows the other rule of section 19.5.
+4. The mark `withdrawn` is only for a run that no longer states the claim, and for a path container claim that a claim on a larger basis replaces (section 19.5).
 5. An inference run that states the claim again gives it the mark `restated`. The claim then follows the other state rules again.
 6. An inference run that no longer derives one of its claims, while each claim that it rests on is in force, gives it the mark `withdrawn`. A claim with a basis out of force follows its basis: the run neither restates nor withdraws it.
 7. The latest mark of a claim counts. A claim whose latest mark is `withdrawn` is stale, unless the latest verdict of a person upholds it. A claim that a person upheld is stale only while a claim that it rests on is out of force. Its basis is to it what the quote is to a passage that a person upheld.
@@ -1231,6 +1241,24 @@ An inferred claim states what other claims show. It never cites a source of its 
     3. A claim that says that an application enters the data also gives the cause `entered_by_application`, and the gap rests on it too.
 14. It states a join that the claims miss: a field whose name holds a role and the name of another dataset, or a field that holds the key of another dataset without its name, such as the person who last edited a record, by `names_and_use`. It also states a meaning of a dataset or field.
 15. It never states a fact without a claim to rest on.
-16. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts.
+16. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts. A finding of the method `path_container` is refused: only the atlas states it (section 19.5).
 17. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5). A finding whose statement equals the statement of a claim that a run of an infer task of the same dataset stated, on an equal set of claims, restates that claim. No new claim is added, and the earlier claim keeps its id, its method and its reason. A statement on another set of claims is a new claim.
 18. `atlas_submit_findings` refuses an infer task, and `atlas_submit_inferences` refuses every other task.
+
+### 19.5 Path containers
+1. A reader that declares a field, a dataset, a namespace or a process does not always declare the things that its key path holds: the dataset of a field, the namespaces that the leading names of a dataset or namespace path name, the system of each of these, and the system that is the home of a process. These are its path containers. A codebase, a glossary and the home of an open element are not path containers.
+2. When a submission of an extract or review task declares an element, each path container that no claim in force declares, apart from path container claims, gets a claim. The atlas states it as an inferred claim. Its statement declares the container. Its method is `path_container`. Its producer is the script `containers`.
+3. The extraction boundary takes a container of a declaration of the same submission as declared. A finding that mentions such a container is accepted with the declaration. A container that only the key path of a refused finding holds counts as declared only by that refused finding.
+4. The claim rests on the element claims that hold the container on their key paths. A claim of the atlas that states the same statement under another id stands for an accepted finding. The reason names each element of the submission that the claim rests on and each container that the atlas stated for that element.
+5. One container gets one claim per submission, whatever the count of its elements. Its basis is the set of its element claims.
+6. The basis grows and never shrinks. The basis of a new claim is the element claims of the submission that hold the container and each claim that the path container claims in force of the container rest on. An element that a path container claim in force rests on already adds nothing.
+7. The rule of a restatement holds: a path container claim of the container on an equal basis, in any state, is stated again and keeps its id. It gets the mark `restated` when its latest mark is `withdrawn`.
+8. A new claim on a larger basis replaces each other path container claim in force of the container. Each of them gets the mark `withdrawn`. One that a person upheld stays in force (section 19.2, item 7).
+9. The basis of a path container claim holds it while one of its claims is in force. The claim is stale when no claim that it rests on is in force, such as when the only element is withdrawn. It comes back in force when one of them comes back.
+10. In each source order, a path container claim comes after every source claim, as each inferred claim does. A later source declaration of the container wins by that order. Once a source declaration of the container is in force, a submission states no path container claim of it. The lookup shows the source declaration first.
+11. Two runs over the same sources, in the same order, give equal claims: the ids of the element claims, the basis and the reason are equal.
+12. The path container claims of a project rest only on claims of that project. A declaration in force of another project counts as a claim that declares the container.
+13. An infer task does not withdraw a path container claim: it is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not withdraw one either: it marks only the claims of the script `infer`.
+14. The result of the submission holds one note that names each container that the atlas stated (section 11.4, item 11).
+15. A reset of the build removes a path container claim with the element claims that it rests on (section 19.2, item 11).
+16. `atlas_declare` and the catalog import state no path container. A person declares the container. A rows file declares what the catalog holds.

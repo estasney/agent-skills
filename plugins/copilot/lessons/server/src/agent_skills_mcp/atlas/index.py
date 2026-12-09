@@ -37,12 +37,22 @@ from agent_skills_mcp.atlas.claims import (
     UnrecognizedClaim,
     Upheld,
     basis_of,
+    held_by_one_basis,
     stored_claim,
+    stored_evidence,
     stored_verdict,
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
-from agent_skills_mcp.atlas.inference import ExactFacts, InferenceContext, TraceStop, Writer, trace_stops, writers
+from agent_skills_mcp.atlas.inference import (
+    ExactFacts,
+    HeldContainer,
+    InferenceContext,
+    TraceStop,
+    Writer,
+    trace_stops,
+    writers,
+)
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -423,18 +433,17 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
                 assert_never(unreachable)
 
 
-def basis_out_of_force(connection: Connection, claim_id: str) -> bool:
-    """A claim that the claim rests on is not in force. A claim that rests on none is not inferred."""
-    return bool(
-        connection.scalar(
-            select(
-                select(orm.RestsOn.basis)
-                .join(orm.Claim, orm.Claim.id == orm.RestsOn.basis)
-                .where(orm.RestsOn.claim == claim_id, orm.Claim.state.not_in(State.in_force_values))
-                .exists()
-            )
-        )
-    )
+def basis_out_of_force(connection: Connection, claim_id: str, *, one_holds: bool) -> bool:
+    """
+    The claims that the claim rests on do not hold it: one of them is not in force, or with `one_holds` none of them
+    is in force. A claim that rests on none is not inferred.
+    """
+    basis = select(orm.RestsOn.basis).join(orm.Claim, orm.Claim.id == orm.RestsOn.basis)
+    if one_holds:
+        in_force = basis.where(orm.RestsOn.claim == claim_id, orm.Claim.state.in_(State.in_force_values))
+        return not connection.scalar(select(in_force.exists()))
+    out = basis.where(orm.RestsOn.claim == claim_id, orm.Claim.state.not_in(State.in_force_values))
+    return bool(connection.scalar(select(out.exists())))
 
 
 def latest_mark(connection: Connection, claim_id: str) -> str | None:
@@ -454,7 +463,8 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
     claim whose state this code does not know keeps it.
 
     An inferred claim is stale while a claim that it rests on is not in force, and while its latest inference mark
-    withdraws it unless a person's latest verdict upholds it: its state follows its basis. When a claim enters or
+    withdraws it unless a person's latest verdict upholds it: its state follows its basis. A container that the
+    atlas states for the elements on its path is stale only while none of them is in force. When a claim enters or
     leaves force, the state of each claim that rests on it is computed again. Returns the ids of those claims whose
     state changed.
     """
@@ -487,7 +497,9 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
         )
     )
     inferred = evidence_kind == "inference"
-    basis_out = inferred and basis_out_of_force(connection, claim_id)
+    evidence = stored_evidence(record) if inferred else None
+    one_holds = evidence is not None and held_by_one_basis(evidence)
+    basis_out = inferred and basis_out_of_force(connection, claim_id, one_holds=one_holds)
     # A person who upheld an inferred claim keeps it against a run that no longer states it, as a quote keeps a
     # passage that a person upheld.
     withdrawn = inferred and decided != "upheld" and latest_mark(connection, claim_id) == "withdrawn"
@@ -1389,6 +1401,34 @@ def inferred_on_basis_in_force(connection: Connection, project: str, script: str
             )
         )
     )
+
+
+def held_containers(connection: Connection, project: str, keys: Iterable[str]) -> dict[str, HeldContainer]:
+    """
+    By key of each system, namespace or dataset among `keys`: whether a declaration in force of any project is not
+    a path container claim, and the path container claims of the project, in any state, oldest first.
+    """
+    wanted = sorted(set(keys))
+    rows = connection.execute(
+        select(orm.Mention.key, orm.Claim.project, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+        .where(orm.Mention.key.in_(wanted), orm.Claim.kind.in_(["system", "namespace", "dataset"]))
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    ).all()
+    sourced: set[str] = set()
+    claims: dict[str, list[Found]] = {}
+    for key, owner, claim_id, kind, record, state in rows:
+        match stored_claim(claim_id, kind, record, state):
+            case Found(claim=Claim(evidence=evidence)) as found if held_by_one_basis(evidence):
+                if owner == project:
+                    claims.setdefault(key, []).append(found)
+            case Found(state=held) if held.in_force:
+                sourced.add(key)
+            case Found() | UnrecognizedClaim():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
+    return {key: HeldContainer(key in sourced, tuple(claims.get(key, ()))) for key in wanted}
 
 
 def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:

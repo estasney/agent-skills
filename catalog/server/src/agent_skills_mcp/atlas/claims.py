@@ -103,6 +103,8 @@ class InferenceMethod(StrEnum):
     of another dataset of its system.
     names_and_use: the names, the data types, the joins and the use of a thing show the statement.
     source_trace: processes and documents show where the data of a dataset whose trace stops comes from.
+    path_container: the key of a declared element puts the thing on its path, and no other claim declares the thing.
+    Only the atlas states it.
     """
 
     key_name = "key_name"
@@ -110,6 +112,7 @@ class InferenceMethod(StrEnum):
     index_name = "index_name"
     names_and_use = "names_and_use"
     source_trace = "source_trace"
+    path_container = "path_container"
 
 
 type InferenceMethodName = Annotated[InferenceMethod | OtherName, OpenList(InferenceMethod)]
@@ -361,6 +364,28 @@ def basis_of(evidence: Evidence) -> tuple[ClaimId, ...]:
             return ()
         case _:
             assert_never(evidence)
+
+
+def held_by_one_basis(evidence: Evidence) -> bool:
+    """
+    A container that the atlas states for the elements on its path holds while one of them is in force. Every other
+    inference holds only while each claim that it rests on is in force.
+    """
+    match evidence:
+        case Inference(method=InferenceMethod.path_container):
+            return True
+        case Inference() | Passage() | Report():
+            return False
+        case _:
+            assert_never(evidence)
+
+
+def stored_evidence(record: str) -> Evidence | None:
+    """The evidence of a stored claim record. None: this version does not parse the record."""
+    try:
+        return Claim.model_validate_json(record, context=StoredRecord()).evidence
+    except ValidationError:
+        return None
 
 
 def cited_revision(evidence: Evidence) -> str | None:

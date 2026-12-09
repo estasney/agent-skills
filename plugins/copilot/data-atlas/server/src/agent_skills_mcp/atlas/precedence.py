@@ -208,12 +208,14 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
                 for facet, value in given
                 if value is not None
             )
+        case OpenDeclaration(ref=ref, home=home):
+            placed = () if home is None else (SingleValuedField((statement.kind, key_of(ref), "home"), meaning),)
+            return (SingleValuedField((statement.kind, key_of(ref)), meaning), *placed)
         case (
             GlossaryDeclaration(ref=ref)
             | CategoryDeclaration(ref=ref)
             | PersonDeclaration(ref=ref)
             | ClassificationDeclaration(ref=ref)
-            | OpenDeclaration(ref=ref)
         ):
             return (SingleValuedField((statement.kind, key_of(ref)), meaning),)
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():

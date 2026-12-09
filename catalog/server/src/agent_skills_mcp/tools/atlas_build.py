@@ -35,7 +35,7 @@ from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
-from agent_skills_mcp.atlas.render import bracketed, describe, stops_text
+from agent_skills_mcp.atlas.render import bracketed, counted, describe, stops_text
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
 from agent_skills_mcp.atlas.search import Stamp, ThingIndex, ThingKind, find_keys
 from agent_skills_mcp.atlas.service import (
@@ -163,9 +163,10 @@ def refusal_result(
             head = "Refused, and the task failed. Go to the next task."
         case Refusal(problems=problems, attempts_left=left):
             head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
-        case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left):
+        case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left, held=held):
             head = (
-                f"Accepted {accepted} findings and refused the findings below. The task is still open: it is done "
+                f"Accepted {accepted_text(accepted, held)}, and refused the findings below. The task is still open: it "
+                "is done "
                 "when you submit again, with the corrected findings, or with an empty list when none is left. Submit "
                 "a finding that you cannot correct as a gap or in an open form. Attempts left: "
                 f"{left}."
@@ -242,6 +243,14 @@ def assignment_text(assignment: Assignment, limit: int) -> str:
     return "\n".join(
         (
             f"task {task.lease}: {unit.document}{about}",
+            *(
+                (
+                    f"You hold task {task.lease} already, so this is that task again and no second task. Submit its "
+                    "findings before you claim the next task.",
+                )
+                if assignment.again
+                else ()
+            ),
             *(f"{number}: {line}" for number, line in enumerate(unit.lines, start=unit.first_line)),
             *((f"declared: {' '.join(assignment.declared)}",) if assignment.declared else ()),
             *(
@@ -344,7 +353,16 @@ def items_that_parse[T](items: object, adapter: TypeAdapter[T]) -> tuple[dict[in
 
 
 def dropped_text(dropped: int) -> str:
-    return f"The attempts ran out, so {dropped} refused findings were dropped. " if dropped else ""
+    if not dropped:
+        return ""
+    return (
+        f"The attempts ran out, so {counted(dropped, 'refused finding')} {'was' if dropped == 1 else 'were'} dropped. "
+    )
+
+
+def accepted_text(accepted: int, held: int) -> str:
+    """The accepted findings, and how many of them the atlas held already."""
+    return f"{counted(accepted, 'finding')}, of which the atlas held {held} already"
 
 
 def findings_result(
@@ -354,13 +372,15 @@ def findings_result(
 ) -> ToolResult:
     """`notes`: lines after the result, such as a known kind close to the kind of an open element."""
     match outcome:
-        case Extracted(claims=claims, dropped=dropped, notes=stored):
-            return ToolResult(
-                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *stored, *notes))
+        case Extracted(claims=claims, held=held, dropped=dropped, notes=stored):
+            accepted = (
+                f"Accepted {counted(claims, 'new claim')} and {counted(held, 'finding')} that the atlas held already."
             )
-        case Reviewed(comparison=comparison, dropped=dropped, notes=stored):
+            return ToolResult(content="\n".join((f"{accepted} {dropped_text(dropped)}Task done.", *stored, *notes)))
+        case Reviewed(comparison=comparison, held=held, dropped=dropped, notes=stored):
             head = (
-                f"{dropped_text(dropped)}Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
+                f"{dropped_text(dropped)}Upheld {counted(len(comparison.upheld), 'claim')} and added "
+                f"{len(comparison.new_claims)}. The atlas held {counted(held, 'finding')} of yours already."
             )
             if not comparison.to_judge:
                 return ToolResult(content="\n".join((f"{head} Task done.", *stored, *notes)))
@@ -485,11 +505,12 @@ def hold_arguments(
     outcome = service.hold(call.task_id, parsed, unparsed, unparsable, datetime.now(UTC))
     follow(index, service)
     match outcome:
-        case FindingsHeld(accepted=accepted, notes=stored):
+        case FindingsHeld(accepted=accepted, held=held, notes=stored):
             return ToolResult(
                 content="\n".join(
                     (
-                        f"The task is still open, and this call used no attempt. Accepted {accepted} findings.",
+                        "The task is still open, and this call used no attempt. Accepted "
+                        f"{accepted_text(accepted, held)}.",
                         *notes,
                         "Submit the statements of the ignored argument in findings, or submit an empty findings "
                         "list to end the task.",

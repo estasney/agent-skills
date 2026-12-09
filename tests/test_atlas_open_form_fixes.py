@@ -411,7 +411,7 @@ def test_a_finding_of_an_open_kind_close_to_a_known_kind_is_accepted_with_a_note
     )
 
     lines = accepted.splitlines()
-    assert lines[0] == "Accepted 1 claims. Task done."
+    assert lines[0] == "Accepted 1 new claim and 0 findings that the atlas held already. Task done."
     assert "the kind rules is close to the known kind rule" in lines[1]
 
 

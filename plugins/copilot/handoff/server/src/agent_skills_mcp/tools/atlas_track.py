@@ -21,6 +21,7 @@ from agent_skills_mcp.atlas.coverage import (
     status_of,
 )
 from agent_skills_mcp.atlas.refs import CodebaseRef, PersonRef, SystemRef, key_of
+from agent_skills_mcp.atlas.render import counted
 from agent_skills_mcp.atlas.search import ThingIndex
 from agent_skills_mcp.atlas.service import (
     AtlasService,
@@ -90,15 +91,18 @@ def files_to_read(files: FileCount | NoPatterns | MissingDocuments | StoredTrans
 def describe_estimate(estimate: SourceEstimate) -> str:
     match estimate.files:
         case FileCount(new=new, changed=changed, unchanged=unchanged):
-            return f"{estimate.key}: {new} new, {changed} changed, {unchanged} unchanged files"
+            return (
+                f"{estimate.key}: {counted(new, 'new file')}, {counted(changed, 'changed file')}, "
+                f"{counted(unchanged, 'unchanged file')}"
+            )
         case NoPatterns():
             return describe_no_patterns(estimate.key)
         case MissingDocuments(path=path):
             return f"{estimate.key}: nothing at {path}; track it again with its path, or untrack it"
         case StoredTranscript(waiting=waiting):
             return (
-                f"{estimate.key}: stored at registration, {waiting} documents wait to be extracted; register it "
-                "again to read a changed file"
+                f"{estimate.key}: stored at registration, {counted(waiting, 'document waits', 'documents wait')} "
+                "to be extracted; register it again to read a changed file"
             )
         case _:
             assert_never(estimate.files)
@@ -106,7 +110,7 @@ def describe_estimate(estimate: SourceEstimate) -> str:
 
 def write_estimate_lines(estimates: Sequence[SourceEstimate]) -> list[str]:
     to_read = sum(files_to_read(estimate.files) for estimate in estimates)
-    return [*(describe_estimate(estimate) for estimate in estimates), f"total: {to_read} files to read"]
+    return [*(describe_estimate(estimate) for estimate in estimates), f"total: {counted(to_read, 'file')} to read"]
 
 
 def describe_outcome(key: str, outcome: ItemOutcome) -> str:

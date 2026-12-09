@@ -100,6 +100,7 @@ from agent_skills_mcp.atlas.statements import (
     Meaning,
     Missing,
     Name,
+    OpenDeclaration,
     OpenFieldValue,
     OpenRelation,
     Owner,
@@ -254,6 +255,13 @@ def facts(found: Iterable[tuple[str, Found]]) -> list[Line]:
                 return [
                     (f"{prefix}{describe(statement.model_copy(update={'name': None}))}", Stated(item, "", other)),
                     (f"{prefix}declared {key_of(ref)} named {name!r}", Stated(item, "", written)),
+                ]
+            case OpenDeclaration(ref=ref, name=name, home=home) if home is not None:
+                # The home is a field of its own, selected apart from the name, as in the export.
+                named, placed = single_valued_fields(statement)
+                return [
+                    (f"{prefix}declared {key_of(ref)} named {name!r}", Stated(item, "", named)),
+                    (f"{prefix}{key_of(ref)} is in {key_of(home)}", Stated(item, "", placed)),
                 ]
             case _:
                 fact, detail = fact_and_detail(statement)
@@ -1021,10 +1029,21 @@ def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) ->
         (text, Stated(found=found, detail="", field=sole_field(meaning))) for text, found, meaning in stored
     )
     shown = {line.text for line in stored_lines[: settings.listed_assets]}
+    # A field input is in its dataset. An open element input, such as the parameter of a routine, is in none.
+    input_datasets: list[str] = []
+    for _, formula in claims.formulas:
+        for ref in formula.inputs:
+            match ref:
+                case FieldRef():
+                    input_datasets.append(key_of(ref.container))
+                case OpenRef():
+                    pass
+                case _:
+                    assert_never(ref)
     datasets = list(
         dict.fromkeys(
             [
-                *(key_of(field.container) for _, formula in claims.formulas for field in formula.inputs),
+                *input_datasets,
                 *(find_dataset(meaning.asset) for text, _, meaning in stored if text in shown),
             ]
         )

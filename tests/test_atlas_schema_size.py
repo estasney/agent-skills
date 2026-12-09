@@ -56,8 +56,9 @@ def task_id_of(claimed: str) -> int:
         # the open element, open field value and open relation findings, which hold each fact that no known type fits,
         # and when an open statement took an element of any kind and an open element its name as written. Grew by the
         # nullability and the default value of a field, which a worker stated before as a rule scope per column and
-        # an open field value.
-        pytest.param("atlas_submit_findings", 14_595, id="findings"),
+        # an open field value. Grew by the home of an open element and by an open element as an input of a formula,
+        # which a routine parameter needs.
+        pytest.param("atlas_submit_findings", 14_847, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
         # then by the classification, system kind with its product, owner, primary key, foreign key, index and
         # classification assignment statements, then by the person, person role and authority statements. Measured
@@ -67,7 +68,8 @@ def task_id_of(claimed: str) -> int:
         # as written. Grew when a concept took an optional definition and its name as written, so that a person can
         # name a concept without a definition and in their own spelling.
         # Grew by the nullability and the default value of a field.
-        pytest.param("atlas_declare", 13_924, id="declarations"),
+        # Grew by the home of an open element and by an open element as an input of a formula.
+        pytest.param("atlas_declare", 14_063, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),
@@ -91,7 +93,8 @@ def test_tool_schema_shows_each_reference_as_its_key(data_dir: Path) -> None:
     Arrange: the MCP server over an in-memory client.
     Act: list the tools and read the input schemas of the submission tools.
     Assert: a reference is a string that names its key form, without a pattern, because the server parses each key,
-    and no schema holds a property of a reference object.
+    and no schema holds a property of a reference object. The check leaves out `home`, because an open element
+    states its home with that name; the path of a process reference still shows a process reference object.
     """
     tools = listed_tools(data_dir)
 
@@ -99,14 +102,15 @@ def test_tool_schema_shows_each_reference_as_its_key(data_dir: Path) -> None:
 
     assert '"source": {"description": "A dataset or field key.", "type": "string"}' in schemas
     assert '"pattern"' not in schemas
-    assert not any(f'"{name}": {{' in schemas for name in ("home", "path", "system", "codebase", "field"))
+    assert not any(f'"{name}": {{' in schemas for name in ("path", "system", "codebase", "field"))
 
 
 def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: an atlas with the system shop declared and its catalog imported, and an extract task claimed.
     Act: submit a derivation written with keys, then review the unit with the same derivation written as objects.
-    Assert: the submission is accepted, and the review upholds its claim, because both forms are one statement.
+    Assert: the submission is accepted, and the review upholds its claim and counts its finding as one that the
+    atlas held, because both forms are one statement.
     """
     rows = tmp_path / "shop.jsonl"
     rows.write_text(shop_rows(), encoding="utf-8")
@@ -153,5 +157,7 @@ def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Pa
         },
     )
 
-    assert accepted == "Accepted 1 claims. Task done."
-    assert numbered_lines(reviewed) == ["Upheld 1 claims and added 0. Task done."]
+    assert accepted == "Accepted 1 new claim and 0 findings that the atlas held already. Task done."
+    assert numbered_lines(reviewed) == [
+        "Upheld 1 claim and added 0. The atlas held 1 finding of yours already. Task done."
+    ]

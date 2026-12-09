@@ -159,20 +159,20 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "dataset:shop/crm/customer fields deleted_at, id"
     )
     assert numbered_lines(unparsed) == [
-        "Accepted 0 findings and refused the findings below. The task is still open: it is done when you submit "
+        "Accepted 0 findings, of which the atlas held 0 already, and refused the findings below. The task is still open: it is done when you submit "
         "again, with the corrected findings, or with an empty list when none is left. Submit a finding that you "
         "cannot correct as a gap or in an open form. Attempts left: 2.",
         "- findings.0.statement.derivation.transformation: must be a known name or another name in "
         "plain words, at most 120 characters",
     ]
-    assert accepted == "Accepted 2 claims. Task done."
+    assert accepted == "Accepted 2 new claims and 0 findings that the atlas held already. Task done."
     assert planned == "Planned 1 review tasks."
     assert review.startswith(
         f"task {review_id}: catalog/shop/definitions/dataset/crm/active_customer.sql about "
         "dataset:shop/crm/active_customer\n1: select id\n"
     )
     assert numbered_lines(to_judge) == [
-        "Upheld 1 claims and added 0. Judge each claim below:",
+        "Upheld 1 claim and added 0. The atlas held 1 finding of yours already. Judge each claim below:",
         f"{filter_id}: dataset:shop/crm/active_customer <- field:shop/crm/customer/deleted_at (filter) | "
         "L3-L3 'deleted_at is null'",
     ]
@@ -325,7 +325,10 @@ def test_review_lists_new_claims_and_a_person_decides(tmp_path: Path, call_tool:
         {**base, "judgments": [{"outcome": "upheld", "claim": filter_id, "method": "stated"}], "person": "jane-doe"},
     )
 
-    assert reviewed[0] == "Upheld 0 claims and added 1. Judge each claim below:"
+    assert (
+        reviewed[0]
+        == "Upheld 0 claims and added 1. The atlas held 0 findings of yours already. Judge each claim below:"
+    )
     assert reviewed[2] == "Your new claims:"
     assert reviewed[3].endswith(": field:shop/crm/active_customer/id <- field:shop/crm/customer/id (identity)")
     assert len(reviewed) == 4
@@ -439,7 +442,9 @@ def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(
     )
 
     lines = numbered_lines(text)
-    assert lines[0].startswith("Accepted 0 findings and refused the findings below.")
+    assert lines[0].startswith(
+        "Accepted 0 findings, of which the atlas held 0 already, and refused the findings below."
+    )
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement", "- findings.1"]
     assert lines[2].startswith("- findings.1: field:shop/crm/customer/customer_id is not declared")
 
@@ -585,12 +590,12 @@ def test_finding_that_parses_beside_one_that_does_not_is_accepted(tmp_path: Path
 
     lines = numbered_lines(text)
     assert lines[0] == (
-        "Accepted 1 findings and refused the findings below. The task is still open: it is done when you submit "
+        "Accepted 1 finding, of which the atlas held 0 already, and refused the findings below. The task is still open: it is done when you submit "
         "again, with the corrected findings, or with an empty list when none is left. Submit a finding that you "
         "cannot correct as a gap or in an open form. Attempts left: 2."
     )
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement"]
-    assert again == "Accepted 0 claims. Task done."
+    assert again == "Accepted 0 new claims and 1 finding that the atlas held already. Task done."
     assert len(records_by(tmp_path, orm.Claim, "atlas-extractor")) == 1
 
 
@@ -664,7 +669,7 @@ def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and
 
     assert extracted == (
         "note: connections is not an argument of atlas_submit_findings, so it was ignored.\n"
-        "Accepted 2 claims. Task done."
+        "Accepted 2 new claims and 0 findings that the atlas held already. Task done."
     )
     assert planned == "Planned 1 review tasks."
     assert to_judge.startswith("note: notes is not an argument of atlas_submit_findings, so it was ignored.\n")
@@ -700,12 +705,12 @@ def test_a_call_that_fails_before_a_finding_is_read_costs_no_attempt(tmp_path: P
     as_json = call_tool("atlas_submit_findings", {**task, "findings": json.dumps(findings)})
 
     assert misnamed.splitlines()[:2] == [
-        "The task is still open, and this call used no attempt. Accepted 0 findings.",
+        "The task is still open, and this call used no attempt. Accepted 0 findings, of which the atlas held 0 already.",
         "note: finding is not an argument of atlas_submit_findings, so it was ignored: use findings.",
     ]
     assert missing.splitlines()[0] == "Refused:"
     assert not_a_list.splitlines()[0] == "Refused:"
-    assert as_json == "Accepted 2 claims. Task done."
+    assert as_json == "Accepted 2 new claims and 0 findings that the atlas held already. Task done."
 
 
 def test_a_person_submission_refuses_an_argument_that_it_does_not_take(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -781,12 +786,12 @@ def test_an_ignored_argument_with_content_keeps_the_task_open(tmp_path: Path, ca
     stored = [TypeAdapter(Claim).validate_json(line) for line in records_by(tmp_path, orm.Claim, "atlas-extractor")]
 
     assert misnamed.splitlines() == [
-        "The task is still open, and this call used no attempt. Accepted 0 findings.",
+        "The task is still open, and this call used no attempt. Accepted 0 findings, of which the atlas held 0 already.",
         "note: finding is not an argument of atlas_submit_findings, so it was ignored: use findings.",
         "Submit the statements of the ignored argument in findings, or submit an empty findings list to end the task.",
     ]
     assert with_gaps.splitlines()[:2] == [
-        "The task is still open, and this call used no attempt. Accepted 1 findings.",
+        "The task is still open, and this call used no attempt. Accepted 1 finding, of which the atlas held 0 already.",
         "note: gaps is not an argument of atlas_submit_findings, so it was ignored.",
     ]
     assert (held.state, held.attempts, len(held.accepted or [])) == ("claimed", 0, 1)

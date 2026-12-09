@@ -426,6 +426,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
     extracted(service, [finding(customer_declaration(), 2, "crm.customer")])
     extracted(service, [finding(customer_declaration(), 1, "crm.customer")])
     (root / "load.sql").unlink()
+    before = service.progress().claims[State.stale]
 
     notes = service.add_sources(etl(), root, ["*.md"], now() + timedelta(hours=1))
     after_notes = service.progress().claims[State.stale]
@@ -434,7 +435,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
 
     assert notes == SourcesAdded(files=1, not_text=0, unreadable=0, gone=0)
     assert sql == SourcesAdded(files=0, not_text=0, unreadable=0, gone=1)
-    assert (after_notes, after_sql) == (0, 1)
+    assert (after_notes, after_sql) == (before, before + 1)
     readings = readings_by(service, "add-sources")
     assert (readings[-1].document, readings[-1].revision) == ("codebase:etl/load.sql", document_revision(""))
 
@@ -963,7 +964,8 @@ def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
     """
     Arrange: a source file with claims, whose line 2 changed and which was added again.
     Act: extract the new revision with the statements of the kept claims and one new statement.
-    Assert: only the new statement becomes a claim.
+    Assert: only the new statement becomes a claim, the answer counts the kept statements as held, and the new
+    field grows the basis of the namespace that the atlas stated.
     """
     service, _ = sourced_atlas(tmp_path, atlas_databases)
     line_two_changed(service, tmp_path)
@@ -974,7 +976,14 @@ def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
         task.lease, [*load_findings()[:2], finding(customer_id, 2, "customer_id"), load_findings()[3]], now()
     )
 
-    assert result == Extracted(claims=1)
+    assert result == Extracted(
+        claims=1,
+        held=3,
+        notes=(
+            "note: no claim declared namespace:shop/crm, so the atlas stated each as an inferred claim that rests on "
+            "the declarations of this submission whose keys hold it on their path.",
+        ),
+    )
     written = claims_by(service, "atlas-extractor")
     assert [claim.statement for claim in written[4:]] == [parse(customer_id)]
 
@@ -1078,7 +1087,7 @@ def test_new_rendering_keeps_the_meaning_of_an_unchanged_field(tmp_path: Path, a
 def test_file_task_lists_only_the_concepts_that_its_text_names(tmp_path: Path, atlas_databases: Atlases) -> None:
     """
     Arrange: a codebase with one file that names no concept and one that names the concept customer.
-    Act: claim the extract task of each file.
+    Act: two extractors claim the extract task of each file.
     Assert: both list the system and the codebase, and only the second lists the concept.
     """
     service = declared_atlas(tmp_path / "atlas", atlas_databases)
@@ -1088,7 +1097,10 @@ def test_file_task_lists_only_the_concepts_that_its_text_names(tmp_path: Path, a
     (root / "b.sql").write_text("-- one row per customer\nselect 1\n", encoding="utf-8")
     service.add_sources(etl(), root, ["*.sql"], now())
 
-    listed = [claim_any(service, TaskKind.extract, extractor(), now()) for _ in range(2)]
+    listed = [
+        claim_any(service, TaskKind.extract, Agent(kind="agent", name="atlas-extractor", model=model), now())
+        for model in ("small", "mid")
+    ]
 
     assert [(assignment.task.unit.document, assignment.declared) for assignment in listed if assignment] == [
         ("codebase:etl/a.sql", ("codebase:etl", "system:shop")),
@@ -1199,8 +1211,8 @@ def test_rejected_claim_is_not_kept_and_its_statement_is_not_claimed_again(
     Arrange: a source file whose claim on line 3, the declaration of customer, a person rejected.
     Act: change line 2 and add the file again, then extract the new revision with the rejected statement on the
     unchanged line 3.
-    Assert: the new reading does not keep the rejected claim, which stays rejected; the extraction adds no claim,
-    because the rejected claim's quote is still in the unit.
+    Assert: the new reading does not keep the rejected claim, which stays rejected; the extraction adds no claim and
+    counts the finding as held, because the rejected claim's quote is still in the unit.
     """
     service, claims = sourced_atlas(tmp_path, atlas_databases)
     service.record_verdicts(
@@ -1216,7 +1228,7 @@ def test_rejected_claim_is_not_kept_and_its_statement_is_not_claimed_again(
     reading = readings_by(service, "add-sources")[-1]
     assert set(reading.kept) == {claims.rule.id, claims.scope.id}
     assert claim_states(service)[claims.customer.id] is State.rejected
-    assert result == Extracted(claims=0)
+    assert result == Extracted(claims=0, held=1)
 
 
 def repeated_quote_lines(first: str) -> str:
@@ -1514,7 +1526,7 @@ def test_good_findings_enter_the_atlas_beside_a_bad_one(tmp_path: Path, atlas_da
     Act: submit a good finding and one whose quote is not in its line, then the corrected finding with the good
     one repeated.
     Assert: the good finding is a claim at once and the refusal costs one attempt; the second submission adds only
-    the corrected claim and completes the task.
+    the corrected claim, counts the repeated one as held, and completes the task.
     """
     service = imported_atlas(tmp_path, atlas_databases)
     task = claimed(service, TaskKind.extract, extractor())
@@ -1530,7 +1542,7 @@ def test_good_findings_enter_the_atlas_beside_a_bad_one(tmp_path: Path, atlas_da
         attempts_left=1,
     )
     assert [claim.statement for claim in after_first] == [parse(view_id_from_table())]
-    assert second == Extracted(claims=1)
+    assert second == Extracted(claims=1, held=1)
     assert len(claims_by(service, "atlas-extractor")) == 2
     assert TaskCount(TaskKind.extract, TaskState.done, 1) in service.progress().tasks.counts
 
@@ -1578,8 +1590,8 @@ def test_review_compares_once_every_finding_is_accepted(tmp_path: Path, atlas_da
     """
     Arrange: an extraction of the view's SQL with two claims, and a claimed review.
     Act: the verifier reproduces one claim beside a bad finding, then submits the corrected finding alone.
-    Assert: the first submission records no verdict and no claim; the second upholds both claims, the first one
-    from the earlier submission.
+    Assert: the first submission records no verdict and no claim, and counts the reproduced claim as held; the
+    second upholds both claims, the first one from the earlier submission.
     """
     service = imported_atlas(tmp_path, atlas_databases)
     extracted(
@@ -1596,6 +1608,7 @@ def test_review_compares_once_every_finding_is_accepted(tmp_path: Path, atlas_da
         accepted=1,
         problems=("findings.1: the quote is not in lines 3-3: 'where removed_at is null'",),
         attempts_left=1,
+        held=1,
     )
     assert verdicts_before == []
     assert not claims_by(service, "atlas-verifier")
@@ -1764,8 +1777,8 @@ def test_reset_deletes_tasks_worker_claims_and_summaries_and_keeps_declarations(
     Arrange: a tracked repo whose source file has extracted claims reviewed by a verifier, and a stored file
     summary.
     Act: reset the build.
-    Assert: the tasks, worker claims, worker verdicts and summaries are gone; the system, codebase and concept stay
-    declared; the file waits for a plan again and plans again.
+    Assert: the tasks, worker claims, the namespace that the atlas stated for them, worker verdicts and summaries
+    are gone; the system, codebase and concept stay declared; the file waits for a plan again and plans again.
     """
     service, _ = sourced_atlas(tmp_path, atlas_databases)
     service.plan_reviews()
@@ -1776,7 +1789,7 @@ def test_reset_deletes_tasks_worker_claims_and_summaries_and_keeps_declarations(
 
     result = service.reset_build()
 
-    assert result == BuildReset(tasks=2, claims=4, verdicts=4, summaries=1)
+    assert result == BuildReset(tasks=2, claims=5, verdicts=4, summaries=1)
     assert claims_by(service, "atlas-extractor") == []
     assert verdicts_by(service, "atlas-verifier") == []
     with service.writer.connect() as connection:
@@ -1785,6 +1798,7 @@ def test_reset_deletes_tasks_worker_claims_and_summaries_and_keeps_declarations(
         things = set(connection.scalars(select(orm.Thing.key)))
     assert {"system:shop", "codebase:etl", "concept:customer"} <= things
     assert "field:shop/crm/customer/id" not in things
+    assert "namespace:shop/crm" not in things
     assert [found.document for found in service.unplanned()] == ["codebase:etl/load.sql"]
     match service.plan(batches_of(service.unplanned(), max_lines=40)):
         case Planned(tasks=count):

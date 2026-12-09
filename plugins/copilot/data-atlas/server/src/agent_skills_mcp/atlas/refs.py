@@ -456,6 +456,30 @@ type OwnedRef = Annotated[
         mode="validation",
     ),
 ]
+type ElementHomeRef = Annotated[
+    SystemRef | NamespaceRef | DatasetRef | ProcessRef,
+    Field(discriminator="kind"),
+    WrapValidator(ref_from_key),
+    WithJsonSchema(
+        key_schema(
+            "A system, namespace, dataset or process key, such as the routine of a parameter.",
+            SystemRef,
+            NamespaceRef,
+            DatasetRef,
+            ProcessRef,
+        ),
+        mode="validation",
+    ),
+]
+type InputRef = Annotated[
+    FieldRef | OpenRef,
+    Field(discriminator="kind"),
+    WrapValidator(ref_from_key),
+    WithJsonSchema(
+        key_schema("A field key, or the key of an open element such as a routine parameter.", FieldRef, OpenRef),
+        mode="validation",
+    ),
+]
 type ClassifiedRef = Annotated[
     ConceptRef | SystemRef | NamespaceRef | DatasetRef | FieldRef | OpenRef,
     Field(discriminator="kind"),
@@ -810,6 +834,40 @@ def name_of(ref: Ref) -> str:
             return ref.person
         case OpenRef():
             return ref.name
+        case _:
+            assert_never(ref)
+
+
+def path_containers(ref: Ref) -> tuple[SystemRef | NamespaceRef | DatasetRef, ...]:
+    """
+    The things that the key of the thing puts it in, nearest first: the dataset of a field, each namespace that the
+    leading names of a dataset or namespace path name, the system of each of these, and the system that is the home
+    of a process. A codebase, a glossary and the home of an open element are not on a key path of this kind.
+    """
+    match ref:
+        case FieldRef():
+            return (ref.container, *path_containers(ref.container))
+        case DatasetRef(path=path) | NamespaceRef(path=path):
+            namespaces = tuple(
+                NamespaceRef(kind="namespace", system=ref.system, path=path[:end])
+                for end in range(len(path) - 1, 0, -1)
+            )
+            return (*namespaces, SystemRef(kind="system", system=ref.system))
+        case ProcessRef(home=SystemRef() as home):
+            return (home,)
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+            | ProcessRef()
+            | OpenRef()
+        ):
+            return ()
         case _:
             assert_never(ref)
 

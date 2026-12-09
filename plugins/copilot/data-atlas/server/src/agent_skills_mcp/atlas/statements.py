@@ -27,8 +27,10 @@ from agent_skills_mcp.atlas.refs import (
     ConceptRef,
     DataRef,
     DatasetRef,
+    ElementHomeRef,
     FieldRef,
     GlossaryRef,
+    InputRef,
     NamedRef,
     NamespaceRef,
     OpenRef,
@@ -42,6 +44,7 @@ from agent_skills_mcp.atlas.refs import (
     container_of,
     key_of,
     known_kind_hint,
+    path_containers,
     unescaped_name,
 )
 
@@ -393,6 +396,10 @@ class OpenDeclaration(Declaration):
     kind: Literal["open_element"]
     ref: OpenRef
     name: Text = Field(description="The name as the source writes it. Without it, the name of the key as written.")
+    home: ElementHomeRef | SkipJsonSchema[None] = Field(
+        default=None,
+        description="The system, namespace, dataset or process that holds it, such as the routine of a parameter.",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -673,8 +680,9 @@ class Formula(AtlasRecord):
     kind: Literal["formula"]
     concept: ConceptRef
     expression: Text = Field(description="The computation as the source writes it.")
-    inputs: tuple[FieldRef, ...] = Field(
+    inputs: tuple[InputRef, ...] = Field(
         min_length=1,
+        description="Fields, or open elements such as the parameters of a routine.",
     )
 
 
@@ -713,6 +721,8 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (part_of,)
         case CategoryDeclaration(parent=CategoryRef() as parent):
             return (statement.ref.container, parent)
+        case OpenDeclaration(home=home):
+            return () if home is None else (home,)
         case Declaration():
             container = container_of(statement.ref)
             return () if container is None else (container,)
@@ -867,6 +877,15 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             return None
         case _:
             assert_never(statement)
+
+
+def declared_on_path(statement: AnyStatement) -> tuple[Ref, ...]:
+    """
+    The thing that the statement declares, then each container on its key path. A submission that declares the
+    thing states the containers that no claim declares (`path_containers`).
+    """
+    declared = declared_by(statement)
+    return () if declared is None else (declared, *path_containers(declared))
 
 
 def with_refs_renamed[S: AtlasRecord](

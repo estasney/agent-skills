@@ -62,6 +62,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     Usage,
     declared_by,
+    declared_on_path,
     mentioned_by,
     undeclared,
     with_refs_renamed,
@@ -207,10 +208,11 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
 
 
 def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[Problem]:
-    """Suggest same-name things."""
-    known = declared | {
-        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
-    }
+    """
+    Suggest same-name things. A thing that a finding declares is known, and so is each container on its key path:
+    the server states a container that no claim declares.
+    """
+    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_on_path(finding.statement)}
     mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in findings.items():
         for key in undeclared([finding.statement], known):
@@ -237,13 +239,11 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
 def dependency_problems(
     findings: Mapping[int, Finding], refused: Mapping[int, Finding], declared: AbstractSet[str]
 ) -> list[Problem]:
-    """Mentions of things that only refused findings declare."""
-    known = declared | {
-        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
-    }
+    """Mentions of things that only refused findings declare, or that only their key paths hold."""
+    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_on_path(finding.statement)}
     declarers: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in refused.items():
-        if (ref := declared_by(finding.statement)) is not None:
+        for ref in declared_on_path(finding.statement):
             declarers[key_of(ref)].append(position)
     return [
         Problem(
