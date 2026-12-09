@@ -717,10 +717,10 @@ def atlas_infer(
     dataset of its system joins that key many to one. A field that is the single field of an index whose name
     starts with the word FK joins the single-field primary key of the other dataset of its system whose name its
     own name holds, the one with the most name words, when one alone has the most; unless a join or foreign key in
-    force that a source states, or a join of a key name, holds the field on its referring side. A join is stated
-    only when both data types, where the inference knows them, are of one family. Each such join cites the claims
-    that it rests on. A join that an earlier call stated and that no longer follows leaves force. Returns the
-    counts.
+    force that a source states, or a join of a key name, holds the field on its referring side, or a source states
+    a join or foreign key on that pair of fields in either order. A join is stated only when both data types,
+    where the inference knows them, are of one family. Each such join cites the claims that it rests on. A join
+    that an earlier call stated and that no longer follows leaves force. Returns the counts.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

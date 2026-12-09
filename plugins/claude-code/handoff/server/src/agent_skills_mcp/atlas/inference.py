@@ -424,12 +424,14 @@ def index_name_joins(
     `joined`, and that no join or foreign key that a source states holds on its left side: a many-to-one join to
     the single-field primary key of the one other dataset of its system whose name words the field's name holds,
     when both data types, if known, are of one family. Of several such datasets, the one with the most name words
-    wins; a tie states no join. A field takes its earliest index of that name. Each claim rests on the index, the
-    field's declaration, the primary key and the key field's declaration.
+    wins; a tie states no join. No join is stated on a pair that a single-pair join or foreign key of a source
+    holds, in either order (`stated_pairs`). A field takes its earliest index of that name. Each claim rests on the
+    index, the field's declaration, the primary key and the key field's declaration.
     """
     declarations = earliest_declarations(facts.declarations)
     targets = key_targets(facts.primary_keys)
     blocked = {*joined, *(key_of(field) for join in source_joins(facts.joins) for field in left_fields(join))}
+    stated = stated_pairs(facts.joins)
     claims: list[Claim] = []
     for field_key, (index, index_name) in sorted(fk_indexes(facts.indexes).items()):
         if field_key in blocked:
@@ -456,6 +458,8 @@ def index_name_joins(
         if len(best) != 1:
             continue
         (target,) = best
+        if frozenset({field_key, key_of(target.field)}) in stated:
+            continue
         reason = (
             f"the name of the index {index_name} on {field.field} marks a foreign key, and {field.field} holds the "
             f"name of the dataset {key_of(dataset_of(target.field))}"

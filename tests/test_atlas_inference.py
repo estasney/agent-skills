@@ -1952,3 +1952,15 @@ def test_a_second_run_sees_the_stop_and_the_writers_without_what_the_first_run_s
     assert lines[-1] == "upstream trace stops at: dataset:shop/orders"
     assert "load_orders" not in second
     assert upstream.splitlines()[-1] == "upstream trace stops at: dataset:shop/customers"
+
+
+def test_a_source_join_written_with_the_key_on_the_left_stops_the_index_join_on_that_pair() -> None:
+    """
+    Arrange: the warehouse with a join that a source states from the key of Date to the fact field Order Date Key,
+    the key on the left side, and the index named as a foreign key on the fact field.
+    Act: run the exact inference.
+    Assert: no inferred join, as the source join holds the pair.
+    """
+    stated = reported_claim(join_payload(field("dw", "Date", "Date"), field("dw", "Order", "Order Date Key")))
+
+    assert exact_joins(facts_of([*warehouse_claims(), stated]), infer_script(), recorded()) == []
