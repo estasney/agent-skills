@@ -71,7 +71,9 @@ def describe(statement: AnyStatement) -> str:
             data_type = "" if statement.data_type is None else f" ({statement.data_type})"
             text = f"declared {key_of(statement.ref)}{data_type}"
         case ConceptDeclaration():
-            text = f"declared {key_of(statement.ref)}: {statement.definition}"
+            named = "" if statement.name is None else f" named {statement.name!r}"
+            definition = "definition not known" if statement.definition is None else statement.definition
+            text = f"declared {key_of(statement.ref)}{named}: {definition}"
         case RuleDeclaration():
             expression = "" if statement.expression is None else f" [{statement.expression}]"
             text = f"declared {key_of(statement.ref)}: {statement.description}{expression}"

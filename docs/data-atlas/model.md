@@ -28,6 +28,8 @@
 6. A tool's input schema shows each reference as one string with a pattern, not as an object.
 7. A key whose kind is not a known kind is the key of an open element: `<kind name>:<name>` (section 4.7). Inside the kind name, `%` is written `%25`, `/` is written `%2F` and `:` is written `%3A`.
 8. A key without a colon is refused. The problem names the key forms.
+9. The name in a concept key is the name of the concept in its key form. A boundary accepts the name as written, with blanks, capitals, `-` and `_`, and puts it in the key form: Unicode normal form NFC, case folded, each run of blanks, `-` and `_` one `-`, none at the ends. Letters, digits and other characters of any script stay. Inside the name, `%` is written `%25` and `/` is written `%2F`. A bare name is in its key form. Only a name that holds no character that is not blank is refused.
+10. A stored concept key is read as written.
 
 | Thing | Meaning | Container | Key form |
 |---|---|---|---|
@@ -36,7 +38,7 @@
 | Dataset | A collection of records that share fields. | System | `dataset:<system>/<names>` |
 | Field | One named value in the records of a dataset. | Dataset | `field:<system>/<dataset names>/<field>` |
 | Process | A unit of logic that runs and reads or writes data. | System or Codebase | `process:<home key>/<names>` |
-| Concept | A business idea, apart from where it is stored. The term of a glossary. | none | `concept:<concept>` |
+| Concept | A business idea, apart from where it is stored. The term of a glossary. | none | `concept:<concept>`, the name in its key form (item 9) |
 | Rule | A condition on data. | none | `rule:<rule>` |
 | Glossary | A vocabulary for one domain. | none | `glossary:<glossary>` |
 | Category | A group of terms in one glossary. | Glossary | `category:<glossary>/<category>` |
@@ -53,7 +55,7 @@ A statement can mention only declared things. A declaration needs its container 
 
 | Statement | What it says | Lists (section 4.6) | Question it answers |
 |---|---|---|---|
-| Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type. A concept declaration gives its definition. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
+| Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type. A concept declaration can give its definition and its name as written. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
 | Name | A name that people or systems use for a thing. | none | Find a thing by another name. |
 | Description | What the source says a thing is. | none | What a thing is. |
 | Derivation | A dataset or field gets data from another, with the process and expression where known. One statement per source. | transformation (open) | Where data comes from. Renames. Partial inputs. Upstream systems. |
@@ -114,9 +116,10 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 8. A user can declare more glossaries. An agent cannot declare a glossary.
 9. A category belongs to the glossary of its key. It has a name. It has one parent category at most, in the same glossary.
 10. A term can be in any number of categories of its own glossary.
-11. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
-12. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
-13. A category declaration mentions its glossary and its parent. Each must be declared first.
+11. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. A concept can be declared without a definition: a person who names a concept may give none. Its lookup and `atlas_tracked` then say that the definition is not known, and the term lacks its long description in the export.
+12. A concept declaration keeps the name of the concept as written. Without a name of its own, it takes the name of the key as the input writes it, when that differs from the key form. A declaration whose key is already in its key form gives no name. The name is the `name` of the term in the export, and the name of the thing row. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
+13. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
+14. A category declaration mentions its glossary and its parent. Each must be declared first.
 
 ### 4.3 System kinds, owners, keys and classifications
 1. The known system kinds. The list is open (section 4.6):
@@ -324,7 +327,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 7. Tracking a tracked repo again updates its root, and its patterns when given. Without patterns it keeps the earlier ones. Tracking an untracked thing again tracks it again.
 8. `atlas_track_source` takes a name, and an optional rows file path. Tracking it again without a path keeps the earlier path. `scopes` records the parts of the source in use: each scope is the names that start its dataset paths, outermost first, at any depth. A scope is a prefix of a dataset path and not a thing of its own; a later kind for a database or a schema can take these prefixes as its keys. `atlas_map_connections` records which system, and which scope of it, each connection identifier in code reaches. Two repos of one project can use one identifier for different systems, so a connection is mapped for every repo of the project (table `connection`) or, with `repo`, for one repo (table `codebase_connection`). In the files of that repo, the repo's own connection replaces the connection of the same identifier that holds for every repo. Every extract and review task lists the connections that hold for the repo of its document. A change reopens only the units of the repos in which the identifier now reaches something else. A statement on a connection that neither the map nor the unit resolves gets a gap with cause `unknown_connection` and no dataset: the atlas does not guess a system.
 9. `owner` is optional free text on both tracking tools: who is responsible for the repo or source, a person, a team or any string. It is stripped, and empty means none. The agent never asks for it and passes it only when the user says it. Tracking again without `owner` keeps the earlier owner; with `owner` it replaces it. `atlas_tracked` shows it on the item's line when one is set.
-10. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
+10. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words. The key can hold the name as the person says it (section 3, item 9), and the definition can be left out.
 11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
 12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
 13. `atlas_repo_files` reads no file content. It lists the most common file suffixes of a tracked repo outside excluded directories, at most `suffixes` (default 30), each with its file count and the five folders that hold most of them, and the repo's patterns if set. A folder is the first two parts of a file's directory below the root, `.` for the root. A file without a suffix counts under its name.
@@ -723,7 +726,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 |---|---|
 | Glossary declaration | `AtlasGlossary`. The name is `name`. |
 | Category declaration | `AtlasGlossaryCategory`. The name is `name`. `AtlasGlossaryCategoryAnchor` links it to its glossary. `AtlasGlossaryCategoryHierarchyLink` links the parent, end 1, to it, end 2. |
-| Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. |
+| Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. The name as written, when given, is `name`; else the name of the key. |
 | Concept glossary | `AtlasGlossaryTermAnchor` from the glossary to the term. |
 | Concept without a concept glossary in force | `AtlasGlossaryTermAnchor` from the default glossary of the project of its best declaration (section 4.2). |
 | Default glossary of a project | `AtlasGlossary`, for each project, also when its declaration claim is rejected or absent. Without a declaration in the export, its name is the project id, and it carries no state. |
@@ -892,7 +895,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     2. For meaning: `document`, `transcript`, `catalog`, `code`. A document records what people mean.
 7. A report comes before every kind in both orders. A kind that an order does not name comes after each kind that it names: a rendering, and a kind that the code does not know. Kinds that an order does not name are equal.
 8. The kind of a passage is the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind.
-9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type.
+9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type, a concept declaration without a definition and a name. A concept declaration with only one of them agrees with a declaration that gives the other.
 10. One pure function orders the claims of a single-valued field, the claim of the selected value first: by the single-value choice, or for the role and the authority of a person by the order of section 8.4. A lookup and the export both use it with the same claims, so they give the same answer.
 9. The single-valued fields and their source order:
 
@@ -903,7 +906,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `data_type` of a field | Field declaration | structure |
 | `transformation`, `expression` of a derivation | Derivation | structure |
 | `cardinality` of a join | Relationship | structure |
-| `longDescription` of a term | Concept declaration | meaning |
+| `longDescription`, `name` of a term | Concept declaration | meaning |
 | `name` of a glossary | Glossary declaration | meaning |
 | `name`, `parentCategory` of a category | Category declaration | meaning |
 | `anchor` of a term | Concept glossary | meaning |

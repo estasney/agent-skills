@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, model_validator
+from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text, terse_schema
+from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, StoredRecord, Text, terse_schema
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -276,7 +276,36 @@ class ProcessDeclaration(Declaration):
 class ConceptDeclaration(Declaration):
     kind: Literal["concept"]
     ref: ConceptRef
-    definition: Text
+    definition: OptionalText = Field(default=None, description="Left out when none is given.")
+    name: OptionalText = Field(default=None, description="As written. Without it, the name of the key as written.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_as_written(cls, data: object, info: ValidationInfo) -> object:
+        """
+        The key holds the name in its key form. The concept keeps the name as the input writes it. A stored record
+        is read as written.
+        """
+        try:
+            fields = TypeAdapter(dict[str, object]).validate_python(data)
+        except ValidationError:
+            return data
+        match fields:
+            case _ if isinstance(info.context, StoredRecord):
+                return fields
+            case {"name": _}:
+                return fields
+            case {"ref": str() as key} if key.startswith("concept:"):
+                written = unescaped_name(key.split(":", 1)[1]).strip()
+            case {"ref": {"concept": str() as written}}:
+                written = written.strip()
+            case _:
+                return fields
+        try:
+            form = ConceptRef.model_validate({"kind": "concept", "concept": written}).concept
+        except ValidationError:
+            return fields
+        return fields if written == form else fields | {"name": written}
 
 
 class RuleDeclaration(Declaration):

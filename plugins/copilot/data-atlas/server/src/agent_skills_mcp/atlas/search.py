@@ -242,8 +242,9 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 names.append(name)
             case Description(subject=subject, text=text) if key_of(subject) == key:
                 descriptions.append(text)
-            case ConceptDeclaration(ref=ref, definition=definition) if key_of(ref) == key:
-                descriptions.append(definition)
+            case ConceptDeclaration(ref=ref, definition=definition, name=name) if key_of(ref) == key:
+                descriptions.extend(() if definition is None else (definition,))
+                names.extend(() if name is None else (name,))
             case RuleDeclaration(ref=ref, description=description, expression=expression) if key_of(ref) == key:
                 descriptions.append(description)
                 details.extend(() if expression is None else (expression,))
@@ -378,12 +379,12 @@ def read_statements_about(connection: Connection, keys: Sequence[str] | None) ->
 
 
 def read_concept_definitions(connection: Connection, concepts: Iterable[str]) -> dict[str, str]:
-    """Oldest declaration wins."""
+    """Oldest declaration with a definition wins. A concept without one is left out."""
     definitions: dict[str, str] = {}
     for key, statements in read_statements_about(connection, sorted(set(concepts))).items():
         for statement in statements:
             match statement:
-                case ConceptDeclaration(definition=definition):
+                case ConceptDeclaration(definition=str() as definition):
                     definitions.setdefault(key, definition)
                 case _:
                     pass

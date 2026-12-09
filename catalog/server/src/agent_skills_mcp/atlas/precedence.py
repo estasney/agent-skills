@@ -184,6 +184,8 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             return SingleValuedField((statement.kind, key_of(ref)), structure)
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
             return None
+        case ConceptDeclaration(definition=None, name=None):
+            return None
         case (
             ConceptDeclaration(ref=ref)
             | RuleDeclaration(ref=ref)

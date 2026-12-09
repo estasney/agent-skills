@@ -657,7 +657,8 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
     """
     Arrange: many generated texts that start with a kind and hold names, separators, escapes and spaces.
     Act: read each as a key, and print the key of each that is accepted.
-    Assert: some texts are accepted and some refused, and each accepted text is printed unchanged.
+    Assert: some texts are accepted and some refused; each accepted text is printed unchanged, but a concept key,
+    which is printed in its key form, and that form reads back to itself.
     """
     rng = random.Random(20261204)
     kinds = ["system:", "codebase:", "dataset:", "field:", "process:system:", "process:codebase:", "concept:", "rule:"]
@@ -677,7 +678,11 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         except ValueError:
             continue
         accepted.append(candidate)
-        assert key_of(ref) == candidate
+        match ref:
+            case ConceptRef():
+                assert key_of(parse_key(key_of(ref))) == key_of(ref)
+            case _:
+                assert key_of(ref) == candidate
 
     assert 100 < len(accepted) < len(texts) - 100
 

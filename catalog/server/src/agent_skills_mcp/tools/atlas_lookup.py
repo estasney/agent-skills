@@ -1230,7 +1230,10 @@ def atlas_concept(
 
 class ConceptProposal(BaseModel):
     name: Annotated[str, Field(min_length=1, description="The proposed concept name, such as 'churned customer'.")]
-    definition: Annotated[str, Field(min_length=1, description="A few words on what it means.")]
+    definition: Annotated[
+        str | None,
+        Field(min_length=1, description="A few words on what it means. Leave out when the user gave no definition."),
+    ] = None
 
 
 def build_concept_match_lines(matches: ConceptMatches) -> list[str]:

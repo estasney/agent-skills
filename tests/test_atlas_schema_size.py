@@ -62,8 +62,9 @@ def task_id_of(claimed: str) -> int:
         # again when the concept relation and the system kind became open lists, and when they took a name in plain
         # words and the tool recorded each statement that parses. Grew by the open element, open field value and open
         # relation statements, and when an open statement took an element of any kind and an open element its name
-        # as written.
-        pytest.param("atlas_declare", 13_649, id="declarations"),
+        # as written. Grew when a concept took an optional definition and its name as written, so that a person can
+        # name a concept without a definition and in their own spelling.
+        pytest.param("atlas_declare", 13_800, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),

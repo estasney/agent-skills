@@ -931,7 +931,10 @@ def atlas_tracked(
                 ),
                 *(() if listed.things else ("Nothing is tracked.",)),
                 *(describe_connection(item) for item in connections),
-                *(f"{concept}: {definition}" for concept, definition in listed.concepts),
+                *(
+                    f"{concept}: {'definition not known' if definition is None else definition}"
+                    for concept, definition in listed.concepts
+                ),
                 *(() if listed.concepts else ("No concept is declared.",)),
                 "claims: " + ", ".join(f"{state} {listed.claims[state]}" for state in State),
             )

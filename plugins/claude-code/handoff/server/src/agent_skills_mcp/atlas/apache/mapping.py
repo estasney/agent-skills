@@ -617,8 +617,8 @@ def declaration_slot(statement: Declaration, node: Node, placement: Placement) -
             return Slot(node, (("level", level),))
         case FieldDeclaration(data_type=str() as data_type):
             return Slot(node, (("data_type", data_type),))
-        case ConceptDeclaration(definition=definition):
-            return Slot(node, (("longDescription", definition),))
+        case ConceptDeclaration(definition=definition, name=name):
+            return Slot(node, (("longDescription", definition), ("name", name)))
         case RuleDeclaration(description=description, expression=expression):
             return Slot(node, (("description", description), ("expression", expression)))
         case GlossaryDeclaration(name=name):

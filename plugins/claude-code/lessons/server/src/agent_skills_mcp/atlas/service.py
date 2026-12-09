@@ -344,7 +344,7 @@ class TrackedThing:
 @dataclass(frozen=True)
 class TrackedList:
     things: tuple[TrackedThing, ...]
-    concepts: tuple[tuple[str, str], ...]
+    concepts: tuple[tuple[str, str | None], ...]
     claims: dict[State, int]
 
 
