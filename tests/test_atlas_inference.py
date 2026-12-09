@@ -41,13 +41,20 @@ from agent_skills_mcp.atlas.inference import (
     KeyNameFacts,
     accept_inferences,
     key_name_joins,
+    name_words,
+    same_word,
     trace_stops,
 )
+from agent_skills_mcp.atlas.ledger import TaskKind
 from agent_skills_mcp.atlas.precedence import Precedence, Step
+from agent_skills_mcp.atlas.projects import Project, add_project
+from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.service import AtlasService
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder
 from agent_skills_mcp.atlas.statements import Cardinality, Derivation, Relationship
 from agent_skills_mcp.atlas.support import CitedInference, HeldClaim, Support, UnreadBasis, supports_of
+from agent_skills_mcp.settings import AtlasSettings
 from tests.atlas_db import Atlases, build_test_project, fill
 from tests.atlas_payloads import Payload, dataset, field, parse, process, system
 from tests.conftest import ToolCaller
@@ -339,16 +346,15 @@ def states_of(connection: Connection, *claims: Claim) -> list[str | None]:
     return [connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim.id)) for claim in claims]
 
 
-def test_an_inferred_claim_leaves_force_with_a_claim_it_rests_on_and_comes_back_only_by_a_new_run(
+def test_an_inferred_claim_follows_the_force_of_the_claims_it_rests_on(
     data_dir: Path, atlas_databases: Atlases
 ) -> None:
     """
     Arrange: the shop, an inferred description that rests on a field declaration, and an inferred description
     that rests on the first inference.
-    Act: the user rejects the field declaration, then upholds it again, then an inference run states the first
-    inference again.
-    Assert: both inferences go stale with the rejection; the field declaration back in force leaves them stale;
-    the run brings back the one it states, and the one that rests on it follows only once a run states it too.
+    Act: the user rejects the field declaration, then upholds it again.
+    Assert: both inferences go stale with the rejection, and both are in force again once the field declaration
+    is, without a run; no mark is written.
     """
     shop = shop_claims()
     column = shop[3]
@@ -362,15 +368,39 @@ def test_an_inferred_claim_leaves_force_with_a_claim_it_rests_on_and_comes_back_
         rejected = states_of(connection, column, first, second)
         add_records(connection, project, verdicts=[person_verdict(column, "upheld", 3)])
         upheld_again = states_of(connection, column, first, second)
-        mark_inferences(connection, [first.id], [])
-        restated_first = states_of(connection, column, first, second)
-        mark_inferences(connection, [second.id], [])
-        restated_both = states_of(connection, column, first, second)
+        marks = connection.scalars(select(orm.InferenceMark.mark)).all()
 
     assert rejected == ["rejected", "stale", "stale"]
-    assert upheld_again == ["upheld", "stale", "stale"]
-    assert restated_first == ["upheld", "unverified", "stale"]
-    assert restated_both == ["upheld", "unverified", "unverified"]
+    assert upheld_again == ["upheld", "unverified", "unverified"]
+    assert marks == []
+
+
+def test_an_exact_run_while_a_basis_is_out_of_force_leaves_the_join_to_follow_its_basis(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop and the join that the exact inference states.
+    Act: the user rejects the orders field declaration, the exact inference runs, the user upholds it again.
+    Assert: the run withdraws nothing, and the join is in force again with the declaration, with no mark.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    base = {"project": build_test_project().id}
+    call_tool("atlas_infer", base)
+    project = build_test_project().id
+    with atlas_databases.open(data_dir).writer.begin() as connection:
+        join = connection.scalar(select(orm.Claim.id).where(orm.Claim.producer_name == "infer"))
+        field_declaration = shop[3]
+        add_records(connection, project, verdicts=[person_verdict(field_declaration, "rejected", 2)])
+
+    during = call_tool("atlas_infer", base)
+    with atlas_databases.open(data_dir).writer.begin() as connection:
+        add_records(connection, project, verdicts=[person_verdict(field_declaration, "upheld", 3)])
+        state = connection.scalar(select(orm.Claim.state).where(orm.Claim.id == join))
+        marks = connection.scalars(select(orm.InferenceMark.mark)).all()
+
+    assert during.startswith("Stated 0 new inferred joins. 0 earlier ones still follow and 0 no longer follow.")
+    assert (state, marks) == ("unverified", [])
 
 
 def test_a_run_that_no_longer_derives_an_inferred_claim_makes_it_stale(
@@ -552,28 +582,143 @@ def test_two_known_data_types_must_be_of_one_family(data_type: str, count: int) 
     assert len(joins) == count
 
 
-def test_each_candidate_key_is_stated_and_only_inside_the_system_of_the_field() -> None:
+def test_a_generic_key_name_is_matched_with_the_name_of_its_dataset_and_only_inside_its_system() -> None:
     """
-    Arrange: orders with a field customer_id, two tables whose primary key is a field named id, and a table of
-    another system whose key is named customer_id.
+    Arrange: orders with the fields customer_id, billing_customer_id and product_id; customers and products whose
+    keys are named id; and a table of another system whose key is named customer_id.
     Act: run the exact inference.
-    Assert: the field joins each id key, by the ending method, and nothing of the other system.
+    Assert: customer_id joins the key of customers by its name, billing_customer_id by the ending, product_id the
+    key of products, and no field joins the key of another dataset's generic name or of the other system.
     """
     claims = [
         catalog_claim({"kind": "field", "ref": field("shop", "orders", "customer_id"), "data_type": "int"}, 1),
-        catalog_claim({"kind": "field", "ref": field("shop", "clients", "id"), "data_type": "int"}, 2),
-        catalog_claim({"kind": "primary_key", "fields": [field("shop", "clients", "id")]}, 3),
-        catalog_claim({"kind": "field", "ref": field("shop", "products", "id"), "data_type": "int"}, 4),
-        catalog_claim({"kind": "primary_key", "fields": [field("shop", "products", "id")]}, 5),
-        catalog_claim({"kind": "field", "ref": field("crm", "customers", "customer_id"), "data_type": "int"}, 6),
-        catalog_claim({"kind": "primary_key", "fields": [field("crm", "customers", "customer_id")]}, 7),
+        catalog_claim({"kind": "field", "ref": field("shop", "orders", "billing_customer_id"), "data_type": "int"}, 2),
+        catalog_claim({"kind": "field", "ref": field("shop", "orders", "product_id"), "data_type": "int"}, 3),
+        catalog_claim({"kind": "field", "ref": field("shop", "customers", "id"), "data_type": "int"}, 4),
+        catalog_claim({"kind": "primary_key", "fields": [field("shop", "customers", "id")]}, 5),
+        catalog_claim({"kind": "field", "ref": field("shop", "products", "id"), "data_type": "int"}, 6),
+        catalog_claim({"kind": "primary_key", "fields": [field("shop", "products", "id")]}, 7),
+        catalog_claim({"kind": "field", "ref": field("crm", "clients", "customer_id"), "data_type": "int"}, 8),
+        catalog_claim({"kind": "primary_key", "fields": [field("crm", "clients", "customer_id")]}, 9),
     ]
 
     joins = key_name_joins(facts_of(claims), infer_script(), recorded())
 
     assert joins_of(joins) == [
-        ("field:shop/orders/customer_id", "field:shop/clients/id", "key_name_ending"),
-        ("field:shop/orders/customer_id", "field:shop/products/id", "key_name_ending"),
+        ("field:shop/orders/billing_customer_id", "field:shop/customers/id", "key_name_ending"),
+        ("field:shop/orders/customer_id", "field:shop/customers/id", "key_name"),
+        ("field:shop/orders/product_id", "field:shop/products/id", "key_name"),
+    ]
+
+
+def test_the_words_of_a_name_split_at_camel_case_and_compare_without_a_plural_ending() -> None:
+    """
+    Arrange: names in camel case, with a run of capitals, and in snake case.
+    Act: split them into words, and compare words with and without a plural ending.
+    Assert: each splits at its borders, and a plural equals its singular.
+    """
+    assert name_words("ShippingZoneID") == ("shipping", "zone", "id")
+    assert name_words("TicketIDList") == ("ticket", "id", "list")
+    assert name_words("billing_customer id") == ("billing", "customer", "id")
+    assert [same_word("cities", "city"), same_word("addresses", "address"), same_word("types", "type")] == [
+        True,
+        True,
+        True,
+    ]
+    assert same_word("order", "orders") and not same_word("order", "item")
+
+
+def key_claims(system_name: str, dataset_name: str, key: str, line: int) -> list[Claim]:
+    """A dataset's field and the primary key on it, as the catalog states them."""
+    return [
+        catalog_claim({"kind": "field", "ref": field(system_name, dataset_name, key), "data_type": "int"}, line),
+        catalog_claim({"kind": "primary_key", "fields": [field(system_name, dataset_name, key)]}, line + 1),
+    ]
+
+
+def test_a_field_joins_the_key_of_the_home_of_its_name_only_and_a_key_field_joins_its_home_one_to_one() -> None:
+    """
+    Arrange: Parts keyed by PartID, PartStocks keyed by PartID too, a table type TicketIDList keyed by TicketID,
+    Tickets keyed by TicketID with a field ParentTicketID, and TicketLines with the fields PartID and TicketID.
+    Act: run the exact inference.
+    Assert: the ticket line fields join Parts and Tickets, the homes of their names, and not the part stocks or
+    the table type; ParentTicketID joins the key of its own table; the keys of the part stocks and of the table
+    type join the keys of Parts and Tickets one to one; no key field joins itself.
+    """
+    claims = [
+        *key_claims("wh", "Parts", "PartID", 1),
+        *key_claims("wh", "PartStocks", "PartID", 3),
+        *key_claims("wh", "TicketIDList", "TicketID", 5),
+        *key_claims("wh", "Tickets", "TicketID", 7),
+        catalog_claim({"kind": "field", "ref": field("wh", "Tickets", "ParentTicketID"), "data_type": "int"}, 9),
+        catalog_claim({"kind": "field", "ref": field("wh", "TicketLines", "PartID"), "data_type": "int"}, 10),
+        catalog_claim({"kind": "field", "ref": field("wh", "TicketLines", "TicketID"), "data_type": "int"}, 11),
+    ]
+
+    joins = key_name_joins(facts_of(claims), infer_script(), recorded())
+
+    assert joins_of(joins) == [
+        ("field:wh/PartStocks/PartID", "field:wh/Parts/PartID", "key_name"),
+        ("field:wh/TicketIDList/TicketID", "field:wh/Tickets/TicketID", "key_name"),
+        ("field:wh/TicketLines/PartID", "field:wh/Parts/PartID", "key_name"),
+        ("field:wh/TicketLines/TicketID", "field:wh/Tickets/TicketID", "key_name"),
+        ("field:wh/Tickets/ParentTicketID", "field:wh/Tickets/TicketID", "key_name_ending"),
+    ]
+    assert [str(join.statement.cardinality) for join in joins if isinstance(join.statement, Relationship)] == [
+        "one_to_one",
+        "one_to_one",
+        "many_to_one",
+        "many_to_one",
+        "many_to_one",
+    ]
+
+
+def test_without_a_home_each_key_of_the_name_is_joined_and_the_reason_counts_them() -> None:
+    """
+    Arrange: two tables, neither the home of the key name customer_code, each keyed by it, and a field with that
+    name.
+    Act: run the exact inference.
+    Assert: the field joins both keys, and each reason says that two datasets have a key with that name.
+    """
+    claims = [
+        *key_claims("shop", "customer_codes_old", "customer_code", 1),
+        *key_claims("shop", "customer_code_map", "customer_code", 3),
+        catalog_claim({"kind": "field", "ref": field("shop", "invoices", "customer_code"), "data_type": "int"}, 5),
+    ]
+
+    joins = [
+        join
+        for join in key_name_joins(facts_of(claims), infer_script(), recorded())
+        if "invoices" in join.statement.model_dump_json()
+    ]
+
+    assert len(joins) == 2
+    assert all(
+        isinstance(join.evidence, Inference)
+        and join.evidence.reason.endswith("2 datasets of the system have a key with that name")
+        for join in joins
+    )
+
+
+def test_a_field_named_for_a_whole_key_name_does_not_join_a_key_named_for_its_last_words() -> None:
+    """
+    Arrange: Tickets keyed by TicketID, RepairTickets keyed by RepairTicketID, and fields RepairTicketID and
+    FollowUpTicketID of a line table.
+    Act: run the exact inference.
+    Assert: RepairTicketID joins only RepairTickets, its whole name; FollowUpTicketID joins Tickets by the ending.
+    """
+    claims = [
+        *key_claims("wh", "Tickets", "TicketID", 1),
+        *key_claims("wh", "RepairTickets", "RepairTicketID", 3),
+        catalog_claim({"kind": "field", "ref": field("wh", "Lines", "RepairTicketID"), "data_type": "int"}, 5),
+        catalog_claim({"kind": "field", "ref": field("wh", "Lines", "FollowUpTicketID"), "data_type": "int"}, 6),
+    ]
+
+    joins = key_name_joins(facts_of(claims), infer_script(), recorded())
+
+    assert joins_of(joins) == [
+        ("field:wh/Lines/FollowUpTicketID", "field:wh/Tickets/TicketID", "key_name_ending"),
+        ("field:wh/Lines/RepairTicketID", "field:wh/RepairTickets/RepairTicketID", "key_name"),
     ]
 
 
@@ -702,8 +847,9 @@ def test_an_inferred_finding_is_refused_only_for_a_claim_that_is_missing_or_out_
     assert [basis_of(claim.evidence) for claim in checked.claims] == [(shop[3].id,)]
     assert checked.refused == (1, 2)
     assert checked.problems == (
-        f"findings.1: claim {missing} does not exist",
-        f"findings.2: claim {shop[4].id} is stale, not in force",
+        f"findings.1: claim {missing} does not exist: copy each id from the task or from a lookup line, as written",
+        f"findings.2: claim {shop[4].id} is stale, not in force: remove that id and rest on claims that the task "
+        "lists, or drop the finding",
     )
 
 
@@ -997,3 +1143,148 @@ def test_the_infer_tasks_of_the_datasets_of_one_namespace_form_one_batch(data_di
         "open infer batch namespace:shop/sales: 1",
         "open infer batch system:shop: 1",
     ]
+
+
+def test_a_reset_removes_a_join_of_the_script_that_rests_on_a_claim_of_an_agent(
+    data_dir: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, whose orders field an agent read in code, and a join of the script that rests on that
+    reading.
+    Act: remove the claims of the agents, as a reset of the build does.
+    Assert: the join is gone with its rows, so no inferred claim stays in force without its basis.
+    """
+    shop = shop_claims()
+    read = Claim.record(
+        parse({"kind": "field", "ref": field("shop", "orders", "customer_id"), "data_type": "int"}),
+        Passage(kind="passage", document="etl/load.sql", revision="r1", first_line=1, last_line=1, quote="customer"),
+        Agent(kind="agent", name="atlas-extractor", model="small"),
+        recorded(),
+    )
+    joined = Claim.record(
+        parse(join_payload(field("shop", "orders", "customer_id"), field("shop", "customers", "customer_id"))),
+        Inference(kind="inference", rests_on=(read.id, shop[5].id), method=InferenceMethod.key_name, reason="named"),
+        infer_script(),
+        recorded(),
+    )
+    fill(data_dir, claims=[*shop, read, joined])
+
+    with atlas_databases.open(data_dir).writer.begin() as connection:
+        removed = remove_extracted_claims(connection, build_test_project().id)
+        left = set(connection.scalars(select(orm.Claim.id)))
+        joins = connection.scalars(select(orm.Relationship.claim)).all()
+        resting = connection.scalars(select(orm.RestsOn.claim)).all()
+
+    assert removed.claims == 2
+    assert not {read.id, joined.id} & left
+    assert (joins, resting) == ([], [])
+
+
+def claim_infer_task(call_tool: ToolCaller, batch: str) -> str:
+    project = build_test_project().id
+    return call_tool(
+        "atlas_claim_task",
+        {"project": project, "kind": "infer", "batch": batch, "agent": "atlas-reasoner", "model": "mid"},
+    )
+
+
+def test_a_new_reasoner_version_plans_again_and_a_later_infer_task_replaces_an_earlier_one(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered, with a done infer task of orders that described it.
+    Act: plan inference with the same reasoner version, then with a new one; run the new task of orders with
+    another description.
+    Assert: the same version plans nothing; the new version plans each rendering again; the earlier description is withdrawn and the new one is in force.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+    call_tool("atlas_plan_inference", base)
+    claim_infer_task(call_tool, "system:shop")
+    first_task = task_id_of(claim_infer_task(call_tool, "system:shop"))
+    call_tool(
+        "atlas_submit_inferences",
+        {**base, "task_id": first_task, "findings": [description_finding("One row per order.", [shop[3].id])]},
+    )
+    newer = AtlasService(
+        atlas_databases.open(data_dir).writer,
+        AtlasSettings(lease=timedelta(minutes=10), max_attempts=2),
+        build_test_project().id,
+        ReaderVersions(reasoner=ReaderVersions().reasoner + 1),
+    )
+
+    same = call_tool("atlas_plan_inference", base)
+    again = newer.plan_inference()
+    newer.claim_task(TaskKind.infer, "system:shop", Agent(kind="agent", name="atlas-reasoner", model="mid"), recorded())
+    second = newer.claim_task(
+        TaskKind.infer, "system:shop", Agent(kind="agent", name="atlas-reasoner", model="mid"), recorded()
+    )
+    if second is None:
+        pytest.fail("no second infer task")
+    newer.submit_inferences(
+        second.task.lease,
+        [InferredFinding.model_validate(description_finding("Each order of a customer.", [shop[3].id]))],
+        recorded(),
+    )
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        states = connection.scalars(
+            select(orm.Claim.state)
+            .where(orm.Claim.id.in_(select(orm.InferredIn.claim).distinct()))
+            .order_by(orm.Claim.state)
+        ).all()
+        descriptions = connection.scalars(select(orm.Description.text)).all()
+
+    assert same.startswith("Planned 0 infer tasks")
+    assert (again.tasks, again.batches) == (2, 1)
+    assert states == ["stale", "unverified"]
+    assert "Each order of a customer." in descriptions
+    assert "One row per order." not in descriptions
+
+
+def test_the_exact_inference_reads_and_states_within_its_project(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop in the test project, and a second project without claims.
+    Act: run the exact inference twice for the second project.
+    Assert: it states nothing either time.
+    """
+    fill(data_dir, claims=shop_claims())
+    other = Project(id="other-0000", origin="example.com/acme/other")
+    with atlas_databases.open(data_dir).writer.begin() as connection:
+        add_project(connection, other, recorded())
+
+    answers = [call_tool("atlas_infer", {"project": other.id}) for _ in range(2)]
+
+    assert all(answer.startswith("Stated 0 new inferred joins.") for answer in answers)
+
+
+def test_an_inference_submission_of_a_wrong_shape_keeps_the_good_findings_and_costs_an_attempt(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop, rendered, with an infer task of customers claimed.
+    Act: submit one good finding and one without a method.
+    Assert: the good finding is kept, the other is refused with its problem, and one of three attempts is used.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    base = {"project": build_test_project().id}
+    added = call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+    call_tool("atlas_plan_inference", base)
+    task = task_id_of(claim_infer_task(call_tool, "system:shop"))
+    broken = description_finding("Customers.", [shop[4].id])
+    del broken["method"]
+
+    answer = refusal(
+        call_tool,
+        "atlas_submit_inferences",
+        {**base, "task_id": task, "findings": [description_finding("Customers.", [shop[4].id]), broken]},
+    )
+
+    assert answer.startswith("Accepted 1 findings and refused the findings below.")
+    assert "Attempts left: 2." in answer
+    assert "findings.1.method" in answer
+    assert added.endswith("In the infer step, call atlas_plan_inference.")

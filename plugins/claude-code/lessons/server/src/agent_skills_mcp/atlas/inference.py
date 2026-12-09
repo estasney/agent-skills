@@ -5,6 +5,7 @@ gives one result. The reasoned inference takes what an agent infers from the cla
 statement rests on claims in force.
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -12,7 +13,7 @@ from typing import Annotated
 
 from pydantic import AwareDatetime, Field
 
-from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId, Text, name_form
+from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId, Text
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -20,7 +21,9 @@ from agent_skills_mcp.atlas.claims import (
     Inference,
     InferenceMethod,
     InferenceMethodName,
+    Passage,
     Producer,
+    Report,
     State,
 )
 from agent_skills_mcp.atlas.refs import FieldRef, key_of
@@ -115,9 +118,38 @@ def type_family(data_type: str) -> TypeFamily | None:
             return None
 
 
-def name_words(field: FieldRef) -> tuple[str, ...]:
-    """The words of the key form of the field's name."""
-    return tuple(name_form(field.field).split("_"))
+def name_words(name: str) -> tuple[str, ...]:
+    """
+    The words of a name in lower case: split at `_`, `-` and blanks, before an upper case letter that follows a lower
+    case letter or a digit, and before the last upper case letter of a run when a lower case letter follows it.
+    """
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", name)
+    return tuple(word for word in re.split(r"[\s_-]+", spaced.casefold()) if word)
+
+
+def word_forms(word: str) -> frozenset[str]:
+    """The word, and the word without a plural ending: `s`, `es`, or `ies` that becomes `y`."""
+    forms = {word}
+    if word.endswith("s"):
+        forms.add(word[:-1])
+    if word.endswith("es"):
+        forms.add(word[:-2])
+    if word.endswith("ies"):
+        forms.add(f"{word[:-3]}y")
+    return frozenset(forms)
+
+
+def same_word(first: str, second: str) -> bool:
+    """Equal words, also when one of them has a plural ending."""
+    return bool(word_forms(first) & word_forms(second))
+
+
+def same_words(first: Sequence[str], second: Sequence[str]) -> bool:
+    return len(first) == len(second) and all(map(same_word, first, second))
+
+
+def holds_word(words: Sequence[str], word: str) -> bool:
+    return any(same_word(held, word) for held in words)
 
 
 @dataclass(frozen=True)
@@ -133,10 +165,29 @@ class KeyNameFacts:
 
 @dataclass(frozen=True)
 class KeyTarget:
-    """The single field of a primary key, with the claim that states the key."""
+    """
+    The single field of a primary key, with the claim that states the key, the words that a field must match to
+    join it, and whether its dataset is the home of those words.
+    """
 
     field: FieldRef
     key: Claim
+    name: tuple[str, ...]
+    home: bool
+
+
+def key_target(field: FieldRef, key: Claim) -> KeyTarget:
+    """
+    A key name that holds a word of the dataset's name is the key's own name. Another one, such as `id`, is
+    generic: the name to match is the dataset's name followed by it. A dataset is the home of the name when its
+    words are the name without its last word, or the name holds each word of the dataset's name.
+    """
+    key_words = name_words(field.field)
+    dataset_words = name_words(field.path[-1])
+    generic = not any(holds_word(dataset_words, word) for word in key_words)
+    name = (*dataset_words, *key_words) if generic else key_words
+    home = same_words(dataset_words, name[:-1]) or all(holds_word(name, word) for word in dataset_words)
+    return KeyTarget(field, key, name, home)
 
 
 def earliest_declarations(declarations: Iterable[Found]) -> dict[str, Claim]:
@@ -160,7 +211,7 @@ def key_targets(primary_keys: Iterable[Found]) -> list[KeyTarget]:
     for found in sorted(primary_keys, key=lambda found: (found.claim.recorded, found.claim.id)):
         match found.claim.statement:
             case PrimaryKey(fields=(single,)):
-                targets.setdefault(key_of(single), KeyTarget(single, found.claim))
+                targets.setdefault(key_of(single), key_target(single, found.claim))
             case _:
                 pass
     return [targets[key] for key in sorted(targets)]
@@ -170,10 +221,11 @@ def stated_pairs(joins: Iterable[Found]) -> frozenset[frozenset[str]]:
     """The field pairs of the single-pair joins and foreign keys that a source states, not an inference."""
     pairs: set[frozenset[str]] = set()
     for found in joins:
-        if isinstance(found.claim.evidence, Inference):
-            continue
-        match found.claim.statement:
-            case Relationship(left=(left,), right=(right,)) | ForeignKey(fields=(left,), references=(right,)):
+        match found.claim.statement, found.claim.evidence:
+            case (
+                Relationship(left=(left,), right=(right,)) | ForeignKey(fields=(left,), references=(right,)),
+                Passage() | Report(),
+            ):
                 pairs.add(frozenset({key_of(left), key_of(right)}))
             case _:
                 pass
@@ -188,32 +240,75 @@ def data_type_of(declaration: Claim | None) -> str | None:
             return None
 
 
-def name_match(field: FieldRef, target: FieldRef) -> tuple[InferenceMethod, str] | None:
+@dataclass(frozen=True)
+class Candidate:
+    """A key that a field can join, by a method, with the reason."""
+
+    target: KeyTarget
+    method: InferenceMethod
+    reason: str
+
+
+def name_match(field: FieldRef, target: KeyTarget) -> Candidate | None:
     """
-    The method and the reason: key_name when the names are equal, key_name_ending when the field's name ends with
-    the key's name. None: the names do not match.
+    key_name when the words of the field's name are the key name, key_name_ending when they end with it and are
+    more. A field of the key's own dataset joins it only by the ending. None: the names do not match.
     """
-    words, key_words = name_words(field), name_words(target)
-    if words == key_words:
-        return InferenceMethod.key_name, f"{field.field} has the name of the primary key {key_of(target)}"
-    if len(words) > len(key_words) and words[-len(key_words) :] == key_words:
-        return InferenceMethod.key_name_ending, f"{field.field} ends with the name of the primary key {key_of(target)}"
+    words = name_words(field.field)
+    spoken = " ".join(target.name)
+    if same_words(words, target.name) and field.path != target.field.path:
+        return Candidate(
+            target, InferenceMethod.key_name, f"{field.field} is named {spoken}, as the key {key_of(target.field)}"
+        )
+    if len(words) > len(target.name) and same_words(words[-len(target.name) :], target.name):
+        return Candidate(
+            target,
+            InferenceMethod.key_name_ending,
+            f"{field.field} ends with {spoken}, the name of the key {key_of(target.field)}",
+        )
     return None
+
+
+def types_agree(first: Claim | None, second: Claim | None) -> bool:
+    """When both data types are known, they are of one family."""
+    families = {type_family(data_type) for data_type in (data_type_of(first), data_type_of(second)) if data_type}
+    return None in families or len(families) < 2
 
 
 def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
     """
-    For each declared field of one dataset whose name equals, or ends with the words of, the name of the single
-    field of the primary key of another dataset of its system: a many-to-one join from the field to the key. A field
-    that is itself the single field of its dataset's primary key is not a candidate. When both data types are
-    known, they must be of one family. A join that a source states on the same pair is not stated again. Each claim
-    rests on the field's declaration, the primary key and the key field's declaration.
+    For each declared field whose words match the key name of the single field of a primary key of its system
+    (`key_target`): a many-to-one join from the field to the key, of another dataset, or of its own dataset by the
+    ending. Only the keys with the longest matching name are joined: a field named for a whole key name does not
+    also join a key whose name is its last words. When some of those keys are of a home dataset, only those are
+    joined. When both data types are
+    known, they must be of one family. A field that is itself the single field of its dataset's primary key joins
+    only one-to-one the key of the same name of the home dataset, when its own dataset is not that home. A join
+    that a source states on the same pair is not stated again. Each claim rests on the field's declaration, the
+    primary key and the key field's declaration.
     """
     declarations = earliest_declarations(facts.declarations)
     targets = key_targets(facts.primary_keys)
-    own_keys = {key_of(target.field) for target in targets}
     stated = stated_pairs(facts.joins)
+    own = {key_of(target.field): target for target in targets}
     claims: list[Claim] = []
+
+    def state(field: FieldRef, candidate: Candidate, cardinality: Cardinality) -> None:
+        target_key = key_of(candidate.target.field)
+        if frozenset({key_of(field), target_key}) in stated:
+            return
+        rests_on = {declarations[key_of(field)].id, candidate.target.key.id}
+        target_declaration = declarations.get(target_key)
+        if target_declaration is not None:
+            rests_on.add(target_declaration.id)
+        evidence = Inference(
+            kind="inference", rests_on=tuple(sorted(rests_on)), method=candidate.method, reason=candidate.reason
+        )
+        statement = Relationship(
+            kind="relationship", left=(field,), right=(candidate.target.field,), cardinality=cardinality
+        )
+        claims.append(Claim.record(statement, evidence, producer, now))
+
     for field_key in sorted(declarations):
         declaration = declarations[field_key]
         match declaration.statement:
@@ -221,34 +316,49 @@ def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) 
                 pass
             case _:
                 continue
-        if field_key in own_keys:
+        same_system = [
+            target
+            for target in targets
+            if target.field.system == field.system
+            and key_of(target.field) != field_key
+            and types_agree(declaration, declarations.get(key_of(target.field)))
+        ]
+        if field_key in own:
+            key = own[field_key]
+            if key.home:
+                continue
+            for target in same_system:
+                if target.home and target.field.path != field.path and same_words(target.name, key.name):
+                    state(
+                        field,
+                        Candidate(
+                            target,
+                            InferenceMethod.key_name,
+                            f"{field.field} is the key of its dataset and of the dataset that {' '.join(key.name)} "
+                            "names",
+                        ),
+                        Cardinality.one_to_one,
+                    )
             continue
-        for target in targets:
-            target_key = key_of(target.field)
-            if field.system != target.field.system or field.path == target.field.path:
-                continue
-            if frozenset({field_key, target_key}) in stated:
-                continue
-            matched = name_match(field, target.field)
-            if matched is None:
-                continue
-            method, reason = matched
-            target_declaration = declarations.get(target_key)
-            families = {
-                type_family(data_type)
-                for data_type in (data_type_of(declaration), data_type_of(target_declaration))
-                if data_type is not None
-            }
-            if None not in families and len(families) > 1:
-                continue
-            rests_on = {declaration.id, target.key.id}
-            if target_declaration is not None:
-                rests_on.add(target_declaration.id)
-            evidence = Inference(kind="inference", rests_on=tuple(sorted(rests_on)), method=method, reason=reason)
-            statement = Relationship(
-                kind="relationship", left=(field,), right=(target.field,), cardinality=Cardinality.many_to_one
-            )
-            claims.append(Claim.record(statement, evidence, producer, now))
+        matches = [found for target in same_system if (found := name_match(field, target)) is not None]
+        longest = max((len(candidate.target.name) for candidate in matches), default=0)
+        candidates = [candidate for candidate in matches if len(candidate.target.name) == longest]
+        homes = [candidate for candidate in candidates if candidate.target.home]
+        if homes:
+            chosen = homes
+        else:
+            chosen = [
+                Candidate(
+                    candidate.target,
+                    candidate.method,
+                    f"{candidate.reason}; {len(candidates)} datasets of the system have a key with that name",
+                )
+                if len(candidates) > 1
+                else candidate
+                for candidate in candidates
+            ]
+        for candidate in chosen:
+            state(field, candidate, Cardinality.many_to_one)
     return claims
 
 
@@ -272,14 +382,21 @@ class InferredFinding(AtlasRecord):
 
 
 def basis_problems(finding: InferredFinding, states: Mapping[str, State]) -> list[str]:
-    """Each claim that the finding names and that the atlas does not hold, or holds out of force."""
+    """
+    Each claim that the finding names and that the project does not hold, or holds out of force, with what to do.
+    """
     problems: list[str] = []
     for claim_id in dict.fromkeys(finding.rests_on):
         state = states.get(claim_id)
         if state is None:
-            problems.append(f"claim {claim_id} does not exist")
+            problems.append(
+                f"claim {claim_id} does not exist: copy each id from the task or from a lookup line, as written"
+            )
         elif not state.in_force:
-            problems.append(f"claim {claim_id} is {state}, not in force")
+            problems.append(
+                f"claim {claim_id} is {state}, not in force: remove that id and rest on claims that the task lists, "
+                "or drop the finding"
+            )
     return problems
 
 

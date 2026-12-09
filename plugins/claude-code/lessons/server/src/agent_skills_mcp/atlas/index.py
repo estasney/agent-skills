@@ -3,6 +3,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import batched
 from typing import assert_never
 
 from sqlalchemy import (
@@ -20,6 +21,7 @@ from sqlalchemy import (
     union_all,
     update,
 )
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlParameter, TableDescription
@@ -450,9 +452,8 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
     claim whose state this code does not know keeps it.
 
     An inferred claim is stale while a claim that it rests on is not in force, and while its latest inference mark
-    withdraws it. When it leaves force because a claim that it rests on did, it gets a withdrawn mark: it comes back
-    only when an inference run states it again, not by itself. When a claim enters or leaves force, the state of
-    each claim that rests on it is computed again. Returns the ids of those claims whose state changed.
+    withdraws it: its state follows its basis. When a claim enters or leaves force, the state of each claim that
+    rests on it is computed again. Returns the ids of those claims whose state changed.
     """
     kind, record, old, document, revision, project, evidence_kind = connection.execute(
         select(
@@ -495,8 +496,6 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
             or withdrawn
         ):
             new = State.stale
-            if basis_out and not withdrawn:
-                connection.execute(insert(orm.InferenceMark).values(claim=claim_id, mark="withdrawn"))
         case []:
             new = State.unverified
         case ["upheld"]:
@@ -537,17 +536,13 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
 
 def mark_inferences(connection: Connection, restated: Iterable[str], withdrawn: Iterable[str]) -> list[str]:
     """
-    An inference run stated the `restated` claims again and no longer derives the `withdrawn` ones. A restated
-    claim whose latest mark withdraws it gets a restated mark; a withdrawn claim in force gets a withdrawn mark.
-    Returns the ids of the claims whose state changed.
+    An inference run stated the `restated` claims again and no longer states the `withdrawn` ones. A restated
+    claim whose latest mark withdraws it gets a restated mark; a withdrawn claim whose latest mark does not withdraw
+    it gets a withdrawn mark. Returns the ids of the claims whose state changed.
     """
     marked = [
         *((claim_id, "restated") for claim_id in restated if latest_mark(connection, claim_id) == "withdrawn"),
-        *(
-            (claim_id, "withdrawn")
-            for claim_id in withdrawn
-            if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id)) in State.in_force_values
-        ),
+        *((claim_id, "withdrawn") for claim_id in withdrawn if latest_mark(connection, claim_id) != "withdrawn"),
     ]
     changed: list[str] = []
     for claim_id, mark in marked:
@@ -1161,28 +1156,31 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
         .cte("removed", recursive=True)
     )
     removed = removed.union(select(orm.RestsOn.claim).join(removed, orm.RestsOn.basis == removed.c.id))
-    extracted = select(removed.c.id)
+    # Read once, before the first delete: the query follows `rests_on`, which the deletes empty.
+    extracted = sorted(connection.scalars(select(removed.c.id)))
     of_project = select(orm.Claim.id).where(orm.Claim.project == project)
-    judged = list(
-        connection.scalars(
-            select(orm.Verdict.claim)
-            .distinct()
-            .where(
-                orm.Verdict.producer_kind == "agent",
-                orm.Verdict.claim.in_(of_project),
-                ~orm.Verdict.claim.in_(extracted),
+    judged = sorted(
+        set(
+            connection.scalars(
+                select(orm.Verdict.claim)
+                .distinct()
+                .where(orm.Verdict.producer_kind == "agent", orm.Verdict.claim.in_(of_project))
             )
         )
+        - set(extracted)
     )
-    rows = connection.execute(
-        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(extracted))
-    ).all()
-    removed_verdicts = orm.Verdict.claim.in_(extracted) | (
-        (orm.Verdict.producer_kind == "agent") & orm.Verdict.claim.in_(of_project)
-    )
-    # Counted apart: a delete with a common table expression gives no row count.
-    verdicts = connection.scalar(select(func.count()).select_from(orm.Verdict).where(removed_verdicts)) or 0
-    connection.execute(delete(orm.Verdict).where(removed_verdicts))
+    rows = [
+        row
+        for part in batched(extracted, 500)
+        for row in connection.execute(
+            select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(part))
+        ).all()
+    ]
+    agent_verdicts = (orm.Verdict.producer_kind == "agent") & orm.Verdict.claim.in_(of_project)
+    verdicts = connection.scalar(select(func.count()).select_from(orm.Verdict).where(agent_verdicts)) or 0
+    connection.execute(delete(orm.Verdict).where(agent_verdicts))
+    for part in batched(extracted, 500):
+        verdicts += connection.execute(delete(orm.Verdict).where(orm.Verdict.claim.in_(part))).rowcount
     declared = {
         key_of(ref): ref
         for found in read_found(rows)
@@ -1193,12 +1191,14 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
     for claim_id, _, _, _ in rows:
         for statement in statement_deletes(claim_id):
             connection.execute(statement)
-    connection.execute(delete(orm.Kept).where(orm.Kept.claim.in_(extracted)))
-    connection.execute(delete(orm.RestsOn).where(orm.RestsOn.claim.in_(extracted)))
-    connection.execute(delete(orm.InferenceMark).where(orm.InferenceMark.claim.in_(extracted)))
-    connection.execute(delete(orm.Mention).where(orm.Mention.claim.in_(extracted)))
-    connection.execute(delete(orm.Assumption).where(orm.Assumption.claim.in_(extracted)))
-    connection.execute(delete(orm.Claim).where(orm.Claim.id.in_(extracted)))
+    for part in batched(extracted, 500):
+        connection.execute(delete(orm.Kept).where(orm.Kept.claim.in_(part)))
+        connection.execute(delete(orm.RestsOn).where(orm.RestsOn.claim.in_(part)))
+        connection.execute(delete(orm.InferenceMark).where(orm.InferenceMark.claim.in_(part)))
+        connection.execute(delete(orm.InferredIn).where(orm.InferredIn.claim.in_(part)))
+        connection.execute(delete(orm.Mention).where(orm.Mention.claim.in_(part)))
+        connection.execute(delete(orm.Assumption).where(orm.Assumption.claim.in_(part)))
+        connection.execute(delete(orm.Claim).where(orm.Claim.id.in_(part)))
     for ref in declared.values():
         restore_declaration(connection, ref, "")
     for claim_id in judged:
@@ -1206,11 +1206,12 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
     return RemovedClaims(claims=len(rows), verdicts=verdicts)
 
 
-def key_name_facts(connection: Connection) -> KeyNameFacts:
-    """The field declarations, primary keys, joins and foreign keys in force."""
+def key_name_facts(connection: Connection, project: str) -> KeyNameFacts:
+    """The project's field declarations, primary keys, joins and foreign keys in force."""
     rows = connection.execute(
         select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(
+            orm.Claim.project == project,
             orm.Claim.kind.in_(("field", "primary_key", "relationship", "foreign_key")),
             orm.Claim.state.in_(State.in_force_values),
         )
@@ -1224,8 +1225,51 @@ def key_name_facts(connection: Connection) -> KeyNameFacts:
     )
 
 
-def inferred_by(connection: Connection, project: str, script: str) -> frozenset[str]:
-    """The ids of the project's inferred claims that a script stated, in any state."""
+def basis_states(connection: Connection, project: str, claim_ids: Iterable[str]) -> dict[str, State]:
+    """The state of each claim among `claim_ids` that the project holds and that this version recognizes."""
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(
+            orm.Claim.project == project, orm.Claim.id.in_(sorted(set(claim_ids)))
+        )
+    )
+    return {found.claim.id: found.state for found in read_found(rows)}
+
+
+def record_inferred_in(connection: Connection, lease: int, dataset: str, claim_ids: Iterable[str]) -> None:
+    """The claims that a run of an infer task of the dataset stated, new or again."""
+    rows = [{"claim": claim_id, "lease": lease, "dataset": dataset} for claim_id in sorted(set(claim_ids))]
+    if rows:
+        connection.execute(sqlite_insert(orm.InferredIn).on_conflict_do_nothing(), rows)
+
+
+def replaced_inferences(connection: Connection, lease: int, dataset: str) -> list[str]:
+    """The claims that an earlier run of an infer task of the dataset stated and that this run did not state."""
+    stated = select(orm.InferredIn.claim).where(orm.InferredIn.lease == lease)
+    return list(
+        connection.scalars(
+            select(orm.InferredIn.claim)
+            .distinct()
+            .where(
+                orm.InferredIn.dataset == dataset,
+                orm.InferredIn.lease != lease,
+                orm.InferredIn.claim.not_in(stated),
+            )
+            .order_by(orm.InferredIn.claim)
+        )
+    )
+
+
+def inferred_on_basis_in_force(connection: Connection, project: str, script: str) -> frozenset[str]:
+    """
+    The ids of the project's inferred claims that a script stated, in any state, whose every basis claim is in
+    force. A claim with a basis out of force follows its basis, so a run neither restates nor withdraws it.
+    """
+    basis = orm.Claim.__table__.alias("basis")
+    basis_out_of_force = (
+        select(orm.RestsOn.claim)
+        .join(basis, basis.c.id == orm.RestsOn.basis)
+        .where(basis.c.state.not_in(State.in_force_values))
+    )
     return frozenset(
         connection.scalars(
             select(orm.Claim.id).where(
@@ -1233,6 +1277,7 @@ def inferred_by(connection: Connection, project: str, script: str) -> frozenset[
                 orm.Claim.evidence_kind == "inference",
                 orm.Claim.producer_kind == "script",
                 orm.Claim.producer_name == script,
+                orm.Claim.id.not_in(basis_out_of_force),
             )
         )
     )

@@ -198,8 +198,8 @@ class InferenceMark(Base):
         {
             "sqlite_strict": True,
             "comment": (
-                "When an inferred claim left force and when an inference run stated it again. While its latest mark "
-                "is 'withdrawn', it stays stale."
+                "When an inference run no longer stated an inferred claim and when one stated it again. While its "
+                "latest mark is 'withdrawn', it stays stale."
             ),
         },
     )
@@ -208,11 +208,33 @@ class InferenceMark(Base):
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"))
     mark: Mapped[str] = mapped_column(
         Text,
-        comment=(
-            "'withdrawn': a claim that it rests on left force, or the exact inference no longer derives it. "
-            "'restated': an inference run stated it again."
-        ),
+        comment=("'withdrawn': an inference run no longer states it. 'restated': an inference run stated it again."),
     )
+
+
+class InferredIn(Base):
+    __tablename__ = "inferred_in"
+    __table_args__ = (
+        Index("inferred_in_dataset", "dataset", "lease"),
+        {
+            "sqlite_strict": True,
+            "comment": (
+                "Each inferred claim that a run of an infer task stated, new or again. A later run of an infer task "
+                "of the dataset withdraws what an earlier run stated and it does not state again."
+            ),
+        },
+    )
+
+    claim: Mapped[str] = mapped_column(
+        Text, ForeignKey("claim.id"), primary_key=True, comment="An inferred claim that the run stated."
+    )
+    lease: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("lease.id"),
+        primary_key=True,
+        comment="The lease of the run. A reopened infer task keeps its id and gets a new lease.",
+    )
+    dataset: Mapped[str] = mapped_column(Text, comment="The key of the dataset of the infer task.")
 
 
 class Verdict(Readable):
@@ -738,6 +760,7 @@ class Task(Base):
         JSON(none_as_null=True),
         comment="Claims of the findings accepted so far. A review compares them once no finding is left to correct.",
     )
+    reasoner: Mapped[int | None] = mapped_column(Integer, comment="The reasoner version that planned an infer task.")
 
 
 class Lease(Base):

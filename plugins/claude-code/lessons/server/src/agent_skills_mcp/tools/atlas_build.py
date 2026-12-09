@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
-from typing import Annotated, assert_never
+from typing import Annotated, ClassVar, assert_never
 
 from fastmcp.exceptions import ValidationError
 from fastmcp.tools import Tool, ToolResult
@@ -374,7 +374,13 @@ def refuse_arguments(
     settings: ServerSettings,
     writer: Engine,
     index: ThingIndex | None,
+    *,
+    inferences: bool,
 ) -> ToolResult:
+    """
+    Take the findings that parse of a submission whose arguments do not parse, and refuse the rest. `inferences`:
+    the findings are inferred findings of an infer task.
+    """
     limit = settings.atlas.listed_problems
     try:
         project = TypeAdapter(ProjectId).validate_python(arguments.get("project"))
@@ -385,12 +391,17 @@ def refuse_arguments(
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
-            parsed, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(Finding))
-            outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
-            follow(index, service)
-            return findings_result(outcome, limit, ())
+            pass
         case _ as unreachable:
             assert_never(unreachable)
+    if inferences:
+        inferred, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(InferredFinding))
+        outcome = service.refuse_inferences(lease, problems, inferred, unparsable, datetime.now(UTC))
+    else:
+        parsed, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(Finding))
+        outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
+    follow(index, service)
+    return findings_result(outcome, limit, ())
 
 
 class SubmissionTool(FunctionTool):
@@ -398,6 +409,9 @@ class SubmissionTool(FunctionTool):
     A submission whose arguments do not parse never reaches the function. This tool still answers with one short
     line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
     """
+
+    takes_inferences: ClassVar[bool] = False
+    """The findings are the inferred findings of an infer task."""
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         try:
@@ -409,7 +423,21 @@ class SubmissionTool(FunctionTool):
                 case _:
                     raise
         with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
-            return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, writer, index)
+            return await asyncio.to_thread(
+                refuse_arguments,
+                arguments,
+                problems,
+                settings,
+                writer,
+                index,
+                inferences=self.takes_inferences,
+            )
+
+
+class InferenceSubmissionTool(SubmissionTool):
+    """A submission of inferred findings, refused per finding as the other submissions are."""
+
+    takes_inferences: ClassVar[bool] = True
 
 
 class Declarer(Model):
@@ -652,7 +680,8 @@ def atlas_add_datasets(
     match result:
         case DatasetsAdded(datasets=datasets, gone=gone):
             return ToolResult(
-                content=f"Rendered {datasets} datasets. {gone} datasets are gone. Call atlas_map, then atlas_plan."
+                content=f"Rendered {datasets} datasets. {gone} datasets are gone. To extract the renderings, call "
+                "atlas_map, then atlas_plan. In the infer step, call atlas_plan_inference."
             )
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
@@ -917,7 +946,7 @@ def atlas_plan_inference(
     )
 
 
-@plain_tool
+@InferenceSubmissionTool.from_function
 def atlas_submit_inferences(
     project: ProjectId,
     task_id: SubmittedTaskId,

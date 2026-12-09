@@ -56,6 +56,7 @@ from agent_skills_mcp.atlas.index import (
     add_documents,
     add_records,
     assume,
+    basis_states,
     claim_counts,
     claims_about,
     claims_citing,
@@ -69,7 +70,7 @@ from agent_skills_mcp.atlas.index import (
     documents_below,
     held_claim_ids,
     inference_context,
-    inferred_by,
+    inferred_on_basis_in_force,
     kept_claims,
     key_name_facts,
     latest_revision,
@@ -77,8 +78,10 @@ from agent_skills_mcp.atlas.index import (
     open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
+    record_inferred_in,
     refresh_assuming,
     remove_extracted_claims,
+    replaced_inferences,
     required_rules,
     rules_in_scope,
     seen_document,
@@ -1885,21 +1888,18 @@ class AtlasService:
     def infer(self, now: AwareDatetime) -> Inferred:
         """
         State the joins that the names of fields and the primary keys show. A claim that an earlier run stated and
-        that follows again is restated; one that no longer follows is withdrawn.
+        that follows again is restated; one that no longer follows, while its basis is in force, is withdrawn.
         """
         script = Script(kind="script", name="infer")
         with self.writer.begin() as connection:
-            derived = key_name_joins(key_name_facts(connection), script, now)
-            held = inferred_by(connection, self.project, script.name)
+            derived = key_name_joins(key_name_facts(connection, self.project), script, now)
+            held = inferred_on_basis_in_force(connection, self.project, script.name)
             derived_ids = {claim.id for claim in derived}
             restated, withdrawn = sorted(held & derived_ids), sorted(held - derived_ids)
-            self.add(
-                connection,
-                claims=[claim for claim in derived if claim.id not in held],
-                restated=restated,
-                withdrawn=withdrawn,
-            )
-        return Inferred(added=len(derived_ids - held), restated=len(restated), withdrawn=len(withdrawn))
+            stored = held_claim_ids(connection, derived_ids)
+            new_claims = [claim for claim in derived if claim.id not in stored]
+            self.add(connection, claims=new_claims, restated=restated, withdrawn=withdrawn)
+        return Inferred(added=len(new_claims), restated=len(restated), withdrawn=len(withdrawn))
 
     def concept_texts(self, concept: ConceptRef) -> tuple[str, ...] | Refused:
         """The concept's names, then its definition: the texts to search for it."""
@@ -2191,9 +2191,33 @@ class AtlasService:
         self, lease: LeaseId, findings: Sequence[InferredFinding], now: AwareDatetime
     ) -> Extracted | FindingsRefused | WrongTask | EndedLease:
         """
-        Take the inferred findings of an infer task. A finding that names a claim that the atlas does not hold, or
-        holds out of force, is refused. An accepted finding that the atlas already holds is stated again, which
-        brings it back into force when it left force with a claim that it rests on.
+        Take the inferred findings of an infer task. A finding that names a claim that the project does not hold,
+        or holds out of force, is refused. An accepted finding that the atlas already holds is stated again.
+        """
+        return self.inferences_of_lease(lease, dict(enumerate(findings)), (), 0, now)
+
+    def refuse_inferences(
+        self,
+        lease: LeaseId,
+        problems: tuple[str, ...],
+        parsed: Mapping[int, InferredFinding],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | FindingsRefused | WrongTask | EndedLease:
+        """Arguments that do not parse. Takes the findings that parse. Costs an attempt."""
+        return self.inferences_of_lease(lease, parsed, problems, unparsable, now)
+
+    def inferences_of_lease(
+        self,
+        lease: LeaseId,
+        findings: Mapping[int, InferredFinding],
+        unparsed: tuple[str, ...],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | FindingsRefused | WrongTask | EndedLease:
+        """
+        Keep the good findings of an infer task. A refusal costs an attempt. When the task ends as done, each
+        inferred claim that an earlier infer task of the dataset stated and this task did not state is withdrawn.
         """
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
@@ -2214,20 +2238,21 @@ class AtlasService:
                     return WrongTask(lease, other)
                 case _ as unreachable:
                     assert_never(unreachable)
-            named = {claim_id for finding in findings for claim_id in finding.rests_on}
-            states = {claim_id: found.state for claim_id, found in claims_with_ids(connection, named).items()}
-            checked = accept_inferences(dict(enumerate(findings)), states, task.worker, now)
+            named = {claim_id for finding in findings.values() for claim_id in finding.rests_on}
+            checked = accept_inferences(findings, basis_states(connection, self.project, named), task.worker, now)
             held = held_claim_ids(connection, [claim.id for claim in checked.claims])
             new_claims = [claim for claim in checked.claims if claim.id not in held]
             self.add(connection, claims=new_claims, restated=sorted(held))
+            record_inferred_in(connection, lease, task.about, [claim.id for claim in checked.claims])
+            problems = (*unparsed, *checked.problems)
             accepted = (*task.accepted, *checked.claims)
-            if checked.problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
-                return self.refuse_findings(tasks, task, checked.problems, checked.claims)
-            dropped = len(checked.refused)
+            if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
+                return self.refuse_findings(tasks, task, problems, checked.claims)
+            dropped = len(checked.refused) + unparsable if problems else 0
             tasks.complete(
-                task,
-                (f"{dropped} findings were dropped when the attempts ran out", *checked.problems) if dropped else (),
+                task, (f"{dropped} findings were dropped when the attempts ran out", *problems) if problems else ()
             )
+            self.add(connection, withdrawn=replaced_inferences(connection, lease, task.about))
             self.ended = True
             return Extracted(claims=len(new_claims), dropped=dropped)
 
@@ -2251,7 +2276,9 @@ class AtlasService:
                 planned = batches.setdefault(batch, [])
                 window = Window(seen.document, seen.revision, 1, max(lines, 1))
                 planned.append(PlannedUnit(window, batch, len(planned) + 1))
-            counts = {batch: tasks.plan_inferences(planned) for batch, planned in batches.items()}
+            counts = {
+                batch: tasks.plan_inferences(planned, self.readers.reasoner) for batch, planned in batches.items()
+            }
         return Planned(tasks=sum(counts.values()), batches=sum(1 for count in counts.values() if count))
 
     def submit_judgments(
