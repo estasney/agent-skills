@@ -1434,3 +1434,24 @@ def test_a_transcript_waits_for_extraction_until_its_task_is_done(tmp_path: Path
     built = state()
 
     assert (waiting, building, built) == ("waiting", "building", "built")
+
+
+def test_the_estimate_counts_document_sources_and_transcripts(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked folder of two notes and a registered transcript, nothing read by a build yet.
+    Act: estimate a build.
+    Assert: the folder shows two new files, the transcript one stored document that waits to be extracted, and the
+    total counts all three.
+    """
+    notes = write_files(tmp_path / "notes", {"orders.md": "An order counts when it ships.\n", "terms.md": "Net.\n"})
+    meeting = tmp_path / "meeting.txt"
+    meeting.write_text("Ann: Orders count when they ship.\n", encoding="utf-8")
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_documents", {**base, "path": str(notes)})
+    call_tool("atlas_track_transcript", {**base, "path": str(meeting)})
+
+    estimate = call_tool("atlas_estimate", base).splitlines()
+
+    assert "documents:notes: 2 new, 0 changed, 0 unchanged files" in estimate
+    assert any(line.startswith("transcript:meeting: stored at registration, 1 documents") for line in estimate)
+    assert estimate[-1] == "total: 3 files to read"

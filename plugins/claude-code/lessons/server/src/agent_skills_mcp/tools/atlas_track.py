@@ -35,10 +35,11 @@ from agent_skills_mcp.atlas.service import (
     NoRowsFile,
     PartText,
     ReadAtRegistration,
-    RepoEstimate,
     RepoFiles,
     RepoSummaries,
+    SourceEstimate,
     SourcesAdded,
+    StoredTranscript,
     SummariesRecorded,
     TrackedRead,
     TranscriptRegistered,
@@ -72,30 +73,38 @@ def describe_no_patterns(key: str) -> str:
     )
 
 
-def count_of(files: FileCount | NoPatterns) -> FileCount:
-    """Zero for a repo without patterns."""
+def files_to_read(files: FileCount | NoPatterns | MissingDocuments | StoredTranscript) -> int:
+    """The new and changed files, the stored transcripts that wait to be extracted, else none."""
     match files:
-        case FileCount():
-            return files
-        case NoPatterns():
-            return FileCount(new=0, changed=0, unchanged=0)
+        case FileCount(new=new, changed=changed):
+            return new + changed
+        case StoredTranscript(waiting=waiting):
+            return waiting
+        case NoPatterns() | MissingDocuments():
+            return 0
         case _:
             assert_never(files)
 
 
-def describe_estimate(estimate: RepoEstimate) -> str:
+def describe_estimate(estimate: SourceEstimate) -> str:
     match estimate.files:
         case FileCount(new=new, changed=changed, unchanged=unchanged):
             return f"{estimate.key}: {new} new, {changed} changed, {unchanged} unchanged files"
         case NoPatterns():
             return describe_no_patterns(estimate.key)
+        case MissingDocuments(path=path):
+            return f"{estimate.key}: nothing at {path}; track it again with its path, or untrack it"
+        case StoredTranscript(waiting=waiting):
+            return (
+                f"{estimate.key}: stored at registration, {waiting} documents wait to be extracted; register it "
+                "again to read a changed file"
+            )
         case _:
             assert_never(estimate.files)
 
 
-def write_estimate_lines(estimates: Sequence[RepoEstimate]) -> list[str]:
-    counts = [count_of(estimate.files) for estimate in estimates]
-    to_read = sum(count.new + count.changed for count in counts)
+def write_estimate_lines(estimates: Sequence[SourceEstimate]) -> list[str]:
+    to_read = sum(files_to_read(estimate.files) for estimate in estimates)
     return [*(describe_estimate(estimate) for estimate in estimates), f"total: {to_read} files to read"]
 
 
@@ -983,9 +992,10 @@ def atlas_estimate(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Estimate a build without a model: for each tracked repository, the new, changed and unchanged files against
-    what the atlas holds, and the number of files that a build reads. A repository without chosen files is named
-    and not read. Writes nothing.
+    Estimate a build without a model: for each tracked repository and document source, the new, changed and
+    unchanged files against what the atlas holds; for each transcript, its stored transcripts that wait to be
+    extracted; and the number of files that a build reads. A repository without chosen files is named and not
+    read. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

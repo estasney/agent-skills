@@ -358,12 +358,6 @@ class NoPatterns:
 
 
 @dataclass(frozen=True)
-class RepoEstimate:
-    key: str
-    files: FileCount | NoPatterns
-
-
-@dataclass(frozen=True)
 class RepoFiles:
     item: TrackedItem
     listing: RepoListing
@@ -430,6 +424,21 @@ class MissingDocuments:
     """The file or folder of a document source is not there."""
 
     path: Path
+
+
+@dataclass(frozen=True)
+class StoredTranscript:
+    """A transcript, which registration stores: the count of its stored documents that wait to be extracted."""
+
+    waiting: int
+
+
+@dataclass(frozen=True)
+class SourceEstimate:
+    """What a build reads of one tracked repo, document source or transcript."""
+
+    key: str
+    files: FileCount | NoPatterns | MissingDocuments | StoredTranscript
 
 
 @dataclass(frozen=True)
@@ -579,19 +588,39 @@ def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Pa
     return sorted(path for path in found if path.is_file() and path.resolve().is_relative_to(resolved_root))
 
 
-def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mapping[str, str]) -> FileCount:
-    """New, changed and unchanged files."""
-    paths = {path for pattern in patterns for path in files_below(root, pattern, excluding=True)}
+def chosen_files(root: Path, patterns: Sequence[str]) -> list[PurePosixPath]:
+    """The files that the patterns name below the root, outside excluded directories, relative to the root."""
+    return [
+        PurePosixPath(path.relative_to(root).as_posix())
+        for pattern in patterns
+        for path in files_below(root, pattern, excluding=True)
+    ]
+
+
+def count_files(root: Path, relative: Iterable[PurePosixPath], home_key: str, seen: Mapping[str, str]) -> FileCount:
+    """New, changed and unchanged text files, each a path relative to the root, against the revisions seen."""
     texts = {
-        f"{home_key}/{path.relative_to(root).as_posix()}": text
-        for path in sorted(paths)
-        if (text := text_of_file(path)) is not None
+        f"{home_key}/{path.as_posix()}": text
+        for path in sorted(set(relative))
+        if (text := text_of_file(root / path)) is not None
     }
     new = [text for document, text in texts.items() if document not in seen]
     changed = [
         text for document, text in texts.items() if document in seen and seen[document] != document_revision(text)
     ]
     return FileCount(new=len(new), changed=len(changed), unchanged=len(texts) - len(new) - len(changed))
+
+
+def document_source_files(path: Path) -> tuple[Path, Survey] | None:
+    """
+    The folder of a document source and the survey of its files below it: the file alone, or each file below the
+    folder outside excluded, dot and ignored folders. None when nothing is at the path.
+    """
+    if path.is_file():
+        return path.parent, Survey((PurePosixPath(path.name),), (), (), ())
+    if path.is_dir():
+        return path, survey_files(path)
+    return None
 
 
 def read_file_text(document: str, path: Path) -> str | PartFailed:
@@ -1326,17 +1355,36 @@ class AtlasService:
             )
         return SummariesRecorded(len(texts), tuple(relative for relative in summaries if relative not in texts))
 
-    def estimate(self, items: Sequence[TrackedItem]) -> list[RepoEstimate]:
-        """Reads files, writes nothing. A repo without chosen files is not read."""
-        estimates: list[RepoEstimate] = []
+    def estimate(self, items: Sequence[TrackedItem]) -> list[SourceEstimate]:
+        """
+        Reads files, writes nothing. A repo without chosen files is not read. A document source counts its files as
+        a repo does. A transcript counts its stored documents that wait to be extracted: a build reads no file of
+        it. A system is left out: its rows file is imported whole, with no model.
+        """
+        with self.writer.begin() as connection:
+            waiting = [found.document for found in self.ledger.transaction(connection).unplanned(())]
+        estimates: list[SourceEstimate] = []
         for item in items:
+            with self.writer.begin() as connection:
+                seen = {found.document: found.revision for found in documents_below(connection, item.key)}
             match item:
+                case TrackedItem(kind=SourceKind.transcript):
+                    stored = StoredTranscript(sum(document.startswith(f"{item.key}/") for document in waiting))
+                    estimates.append(SourceEstimate(item.key, stored))
+                case TrackedItem(path=Path() as path):
+                    match document_source_files(path):
+                        case (folder, Survey() as survey):
+                            files = count_files(folder, survey.files, item.key, seen)
+                            estimates.append(SourceEstimate(item.key, files))
+                        case None:
+                            estimates.append(SourceEstimate(item.key, MissingDocuments(path)))
+                        case _ as unreachable:
+                            assert_never(unreachable)
                 case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
-                    with self.writer.begin() as connection:
-                        seen = {found.document: found.revision for found in documents_below(connection, item.key)}
-                    estimates.append(RepoEstimate(item.key, count_files(root, patterns, item.key, seen)))
+                    files = count_files(root, chosen_files(root, patterns), item.key, seen)
+                    estimates.append(SourceEstimate(item.key, files))
                 case TrackedItem(root=Path()):
-                    estimates.append(RepoEstimate(item.key, NoPatterns()))
+                    estimates.append(SourceEstimate(item.key, NoPatterns()))
                 case _:
                     pass
         return estimates
@@ -1429,15 +1477,14 @@ class AtlasService:
         Read a file, or each file below a folder outside excluded, dot and ignored folders, as documents of the
         source's kind, named by the key, `/` and the path relative to the folder, or the file name.
         """
-        if path.is_file():
-            survey = Survey((PurePosixPath(path.name),), (), (), ())
-            folder = path.parent
-        elif path.is_dir():
-            survey = survey_files(path)
-            folder = path
-        else:
-            self.cover(key, [PartFailed(key, FailReason.missing)])
-            return MissingDocuments(path)
+        match document_source_files(path):
+            case (folder, Survey() as survey):
+                pass
+            case None:
+                self.cover(key, [PartFailed(key, FailReason.missing)])
+                return MissingDocuments(path)
+            case _ as unreachable:
+                assert_never(unreachable)
         attempted: dict[str, PartRead | PartFailed] = {}
         current: list[DocumentText] = []
         for relative in survey.files:
@@ -1520,7 +1567,7 @@ class AtlasService:
                 case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
                     with self.writer.begin() as connection:
                         seen = {found.document: found.revision for found in documents_below(connection, item.key)}
-                    count = count_files(root, patterns, item.key, seen)
+                    count = count_files(root, chosen_files(root, patterns), item.key, seen)
                     if count.new or count.changed:
                         return (
                             f"{item.key}: {count.new} new and {count.changed} changed files are not read. "
