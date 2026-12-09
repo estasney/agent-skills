@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt, StringConstraints
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
@@ -166,9 +166,8 @@ class ConnectionMapping(BaseModel):
 
     system: SystemRef
     identifier: Annotated[
-        str | None,
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None,
         Field(
-            min_length=1,
             description="The name that code uses when it opens or picks the connection, spelled as the code that "
             "runs statements spells it: a variable, an attribute, a setting, a profile, a decorator argument. Leave "
             "out, with `repo`, for the system of the repo: the one that a unit naming no connection runs on.",
@@ -899,7 +898,7 @@ def atlas_map_connections(
             assert_never(unreachable)
     mapped = [
         MappedConnection(
-            identifier="" if item.identifier is None else item.identifier.strip(),
+            identifier="" if item.identifier is None else item.identifier,
             system=key_of(item.system),
             scope=join_names(item.scope) or None,
             note=(item.note or "").strip() or None,

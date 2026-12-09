@@ -173,3 +173,25 @@ def test_a_change_of_the_system_of_a_repo_reopens_only_the_units_that_rest_on_it
 
     assert waiting == ["orders.sql", "run.py"]
     assert "2 extracted units (4 lines)" in changed
+
+
+def test_an_identifier_of_blanks_is_refused_and_sets_no_system(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked repo and a tracked system.
+    Act: map a connection whose identifier holds only blanks, for the repo, then list the map.
+    Assert: the call is refused, and no connection is mapped.
+    """
+    root = write_files(tmp_path / "etl", {"orders.sql": SQL})
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": ["orders.sql"]})
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+
+    refused = refusal(
+        call_tool,
+        "atlas_map_connections",
+        {**base, "repo": "codebase:etl", "connections": [{"identifier": "   ", "system": "system:shop"}]},
+    )
+    listed = call_tool("atlas_map_connections", base)
+
+    assert "identifier" in refused
+    assert listed.splitlines() == ["No connection is mapped."]
