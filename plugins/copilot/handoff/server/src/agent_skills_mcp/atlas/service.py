@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import accumulate
@@ -129,6 +130,7 @@ from agent_skills_mcp.atlas.statements import (
     Authority,
     AuthorityLevel,
     CodebaseDeclaration,
+    Name,
     PersonDeclaration,
     PersonRole,
     RuleScope,
@@ -176,7 +178,7 @@ from agent_skills_mcp.atlas.tracking import (
     write_connections,
     write_summaries,
 )
-from agent_skills_mcp.atlas.transcripts import label_key, parse_transcript
+from agent_skills_mcp.atlas.transcripts import Attendee, label_key, parse_transcript
 from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, SourceUnit, Window, document_revision
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
@@ -495,6 +497,16 @@ class FoundSpeaker:
 
 
 @dataclass(frozen=True)
+class FoundAttendee:
+    """A name of a header line of a transcript, the person it names, its role if the line gives one, and the line."""
+
+    name: str
+    person: str
+    role: str | None
+    line: int
+
+
+@dataclass(frozen=True)
 class SpeakerWithoutPerson:
     """A speaker label whose person is not declared, so that its lines belong to no turn, and why."""
 
@@ -519,12 +531,52 @@ class TranscriptRegistered:
     unseen: tuple[str, ...]
     without_person: tuple[SpeakerWithoutPerson, ...]
     unrecorded: tuple[str, ...]
+    attendees: tuple[FoundAttendee, ...] = ()
 
 
 @dataclass(frozen=True)
 class ConceptCandidates:
     files: tuple[str, ...]
     words: tuple[tuple[str, int], ...]
+
+
+def attendee_claims(
+    attendees: Sequence[tuple[Attendee, PersonRef]],
+    given_roles: AbstractSet[str],
+    document: str,
+    revision: str,
+    producer: Script,
+    now: AwareDatetime,
+) -> list[Claim]:
+    """
+    The claims of the names of the header lines of a transcript, each with its name and note on its line as a
+    passage: the role of a person that a note gives, unless the user gave that person a role, and the name of a
+    speaker whose label is another name. `given_roles`: the keys of the persons to whom the user gave a role.
+    """
+
+    def passage(attendee: Attendee) -> Passage:
+        return Passage(
+            kind="passage",
+            document=document,
+            revision=revision,
+            first_line=attendee.line,
+            last_line=attendee.line,
+            quote=attendee.entry,
+        )
+
+    roles = [
+        Claim.record(
+            PersonRole(kind="person_role", subject=person, role=attendee.role), passage(attendee), producer, now
+        )
+        for attendee, person in attendees
+        if attendee.role is not None and key_of(person) not in given_roles
+    ]
+    names = [
+        Claim.record(Name(kind="name", subject=person, name=attendee.name), passage(attendee), producer, now)
+        for attendee, person in attendees
+        if attendee.speaker is not None and label_key(attendee.name) != attendee.speaker
+    ]
+    return [*roles, *names]
 
 
 def text_of_file(path: Path) -> str | None:
@@ -1056,6 +1108,15 @@ class AtlasService:
                     persons[label] = PersonRef(kind="person", person=person_name(label))
                 case _ as unreachable:
                     assert_never(unreachable)
+        attendees = [
+            (
+                attendee,
+                persons[attendee.speaker]
+                if attendee.speaker is not None
+                else PersonRef(kind="person", person=person_name(attendee.name)),
+            )
+            for attendee in parsed.attendees
+        ]
         document = f"{key}/{path.name}"
         revision = document_revision(parsed.text)
         script = Script(kind="script", name="add-transcript")
@@ -1068,10 +1129,12 @@ class AtlasService:
             declared_before = declared_keys(connection)
             new_persons: dict[str, tuple[str, PersonRef]] = {}
             for label, person in persons.items():
-                new_persons.setdefault(key_of(person), (label, person))
+                new_persons.setdefault(key_of(person), (spellings[label], person))
+            for attendee, person in attendees:
+                new_persons.setdefault(key_of(person), (attendee.name, person))
             declarations = [
-                PersonDeclaration(kind="person", ref=person, name=spellings[label])
-                for person_key, (label, person) in new_persons.items()
+                PersonDeclaration(kind="person", ref=person, name=spelled)
+                for person_key, (spelled, person) in new_persons.items()
                 if person_key not in declared_before
             ]
             reason = "its person is not declared: a person rejected the declaration"
@@ -1111,6 +1174,19 @@ class AtlasService:
                         unrecorded = problems
                     case _ as unreachable:
                         assert_never(unreachable)
+            self.add(
+                connection,
+                claims=attendee_claims(
+                    [(attendee, person) for attendee, person in attendees if key_of(person) in declared],
+                    frozenset(
+                        key_of(persons[label]) for label, (_, speaker) in listed.items() if speaker.role is not None
+                    ),
+                    document,
+                    revision,
+                    script,
+                    now,
+                ),
+            )
             write_turns(
                 connection,
                 document,
@@ -1140,6 +1216,10 @@ class AtlasService:
                 if label in undeclared
             ),
             unrecorded=unrecorded,
+            attendees=tuple(
+                FoundAttendee(attendee.name, key_of(person), attendee.role, attendee.line)
+                for attendee, person in attendees
+            ),
         )
 
     def map_connections(

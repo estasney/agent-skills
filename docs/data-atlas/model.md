@@ -161,8 +161,8 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 3. Without an authority statement a person has the authority `unknown`.
 4. The role and the authority are single-valued statements. Section 8.4 says which claim gives each.
 5. Only the user states an authority. The boundary refuses an authority statement that a person did not state (section 15.4).
-6. The user and an agent with evidence state a role.
-7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name.
+6. The user and an agent with evidence state a role. The registration of a transcript states, by a script, the role that a header line gives a name, with the line as a passage (section 8.4).
+7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name, and for each name of a header line that names no speaker (section 8.4).
 
 ### 4.6 Open and closed lists
 1. A list of names that describes the world of the organization is open. The open lists: the kind of a system (section 4.3), the kind of a concept relation (section 4.1), the transformation of a derivation (section 4), the cause of a gap, and the kind of a source (section 8.2).
@@ -387,6 +387,11 @@ One database holds the atlas of every project. Systems and datasets are shared b
 27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
 28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
 29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
+30. A header is a labelled line whose label the user did not list and whose text is a list of the speakers of the transcript. Its text is a list when it holds at least two entries, apart by `,`, `;` or a last `and`, each a name of the general grammar of at most six words with an optional note in parentheses. The list is of the speakers when one of its names names a speaker of another labelled line: the label key of that line equals the name, or the first word of the name.
+31. A header starts no turn, and its label names no person. It ends the turn before it. Its lines belong to no turn and have no speaker.
+32. Each name of a header is a person of the transcript. A name that names a speaker is the person of that speaker. Any other name is the person of its person name, declared by the script as a label is, with the name as written.
+33. A note in parentheses after a name of a header is the role of that person. The script records the role with the passage of the header line, and the entry, the name with its note, as the quote. A name that names a speaker by another spelling, such as the full name of a speaker whose label is the first name, is a name statement of the person with the same passage. When the user gives a role for the label of that person at the same registration, the script records no role from the header: the user's word decides.
+34. The tool result lists each name of a header, with its line, its person and its role.
 
 ### 8.5 Coverage
 1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.

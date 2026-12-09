@@ -35,6 +35,10 @@
     {
       "digest": "c15499f27c7ff5563cbc9c133ed7fd3a942bdd7b70d548a86304ede7b84d16c7",
       "version": 2
+    },
+    {
+      "digest": "f3735694f7557886d086821d6460cbac0a81b0af2e1ed332ec86205f8ee477f5",
+      "version": 3
     }
   ]
 }

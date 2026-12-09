@@ -743,6 +743,7 @@ def atlas_track_transcript(
             unseen=unseen,
             without_person=without_person,
             unrecorded=unrecorded,
+            attendees=attendees,
         ):
             lines = [
                 f"Tracked {key} and stored {document}@{revision} with {len(found)} speakers. Call atlas_map, then "
@@ -762,6 +763,18 @@ def atlas_track_transcript(
                         *(f"  {speaker.label}: {speaker.person}, {speaker.reason}" for speaker in without_person),
                     ]
                     if without_person
+                    else []
+                ),
+                *(
+                    [
+                        "Names of header lines, which are not turns:",
+                        *(
+                            f"  line {attendee.line} {attendee.name}: {attendee.person}"
+                            + ("" if attendee.role is None else f", role {attendee.role!r}")
+                            for attendee in attendees
+                        ),
+                    ]
+                    if attendees
                     else []
                 ),
                 *(
