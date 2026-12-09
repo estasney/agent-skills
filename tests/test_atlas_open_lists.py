@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import BareName, OtherName
 from agent_skills_mcp.atlas.claims import Claim, Report, Script, State
 from agent_skills_mcp.atlas.refs import SystemRef
+from agent_skills_mcp.atlas.render import counted
 from agent_skills_mcp.atlas.sources import SourceKind, SourceKindName
 from agent_skills_mcp.atlas.statements import (
     Cause,
@@ -208,7 +209,9 @@ def open_names_atlas(tmp_path: Path, call_tool: ToolCaller) -> dict[str, object]
             "atlas_claim_task", {**base, "kind": "extract", "batch": batch, "agent": "atlas-extractor", "model": "h"}
         )
         accepted = call_tool("atlas_submit_findings", {**base, "task_id": task_id_of(claimed), "findings": submitted})
-        assert accepted == f"Accepted {len(submitted)} claims. Task done."
+        assert accepted == (
+            f"Accepted {counted(len(submitted), 'new claim')} and 0 findings that the atlas held already. Task done."
+        )
     return base
 
 
@@ -680,7 +683,7 @@ def test_a_task_keeps_an_accepted_claim_that_does_not_parse(
 
     with Atlases() as atlases, atlases.open(data_dir).writer.connect() as connection:
         accepted = connection.scalar(select(orm.Task.accepted).where(orm.Task.id == task_id_of(claimed)))
-    assert refused.startswith("Accepted 0 findings and refused the findings below.")
+    assert refused.startswith("Accepted 0 findings, of which the atlas held 0 already, and refused the findings below.")
     assert "extract:" in progress
     assert accepted == [entry]
 

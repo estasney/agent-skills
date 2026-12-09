@@ -50,7 +50,7 @@ You decide the batches and the slices.
 Start a subagent with the Agent tool. The extractor is `data-atlas:atlas-extractor`. The verifier is `data-atlas:atlas-verifier`. The reasoner is `data-atlas:atlas-reasoner`.
 
 1. The prompt of a subagent holds only the project id, the task kind, the model name and one open batch. The extractor's model name is `haiku`. The verifier's model name is `opus`. The reasoner's model name is `sonnet`, and its task kind is always `infer`.
-2. A worker pulls the tasks of its batch until none is left. The build does not depend on how many run at once: start as many as the harness allows, one is enough. Each time a worker finishes, call `atlas_progress` and start a worker for the next open batch that no worker holds. Stop when no batch of the kind is open.
+2. A worker pulls the tasks of its batch until none is left. The build does not depend on how many run at once: start as many as the harness allows, one is enough. Each time a worker finishes, call `atlas_progress` and start a worker for the next open batch that no worker holds. Stop when no batch of the kind is open. Never start two workers on one batch: two workers with one agent name and one model in one batch get the same task.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. Claimed or judging tasks left after every worker finished were abandoned. Tell the user. Start a worker for that batch after the `lease` time.
 5. The verifier never reviews an inferred claim. An inferred claim rests on other claims, and it leaves force when one of them does.

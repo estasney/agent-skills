@@ -1,6 +1,7 @@
 import difflib
 import re
 import unicodedata
+from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Annotated, ClassVar, Literal, NewType, Self, assert_never
 
@@ -81,15 +82,28 @@ def key_schema(description: str, *ref_types: type[KeyedRef]) -> dict[str, str]:
     return {"type": "string", "description": description}
 
 
-def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo) -> object:
-    """Key to ref."""
-    match value, info.context:
-        case str(), StoredRecord():
-            return handler(stored_ref(value))
-        case str(), _:
-            return handler(parse_key(value))
-        case _:
-            return handler(value)
+def ref_from_key(
+    *ref_types: type[KeyedRef],
+) -> Callable[[object, ValidatorFunctionWrapHandler, ValidationInfo], object]:
+    """
+    The validator of a union of references: a key becomes the reference of one of `ref_types`. A key of another
+    kind is refused in words that name the key forms of `ref_types`, as a single reference type refuses it.
+    """
+
+    def from_key(value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo) -> object:
+        match value, info.context:
+            case str(), StoredRecord():
+                return handler(stored_ref(value))
+            case str(), _:
+                ref = parse_key(value)
+                if type(ref) not in ref_types:
+                    forms = " or ".join(ref_type.key_form for ref_type in ref_types)
+                    raise ValueError(f"must be {forms}, not the key of a {kind_name(ref)}")
+                return handler(ref)
+            case _:
+                return handler(value)
+
+    return from_key
 
 
 earlier_keys: ContextVar[frozenset[str]] = ContextVar("earlier_keys", default=frozenset())
@@ -335,7 +349,7 @@ class RuleRef(KeyedRef):
 type HomeRef = Annotated[
     SystemRef | CodebaseRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(ref_from_key(SystemRef, CodebaseRef)),
     WithJsonSchema(key_schema("system:<system> or codebase:<codebase>", SystemRef, CodebaseRef), mode="validation"),
 ]
 
@@ -435,13 +449,13 @@ type AnyRef = (
 type DataRef = Annotated[
     DatasetRef | FieldRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(ref_from_key(DatasetRef, FieldRef)),
     WithJsonSchema(key_schema("A dataset or field key.", DatasetRef, FieldRef), mode="validation"),
 ]
 type ScopeRef = Annotated[
     SystemRef | NamespaceRef | DatasetRef | FieldRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(ref_from_key(SystemRef, NamespaceRef, DatasetRef, FieldRef)),
     WithJsonSchema(
         key_schema("A system, namespace, dataset or field key.", SystemRef, NamespaceRef, DatasetRef, FieldRef),
         mode="validation",
@@ -450,16 +464,40 @@ type ScopeRef = Annotated[
 type OwnedRef = Annotated[
     SystemRef | DatasetRef | CodebaseRef | OpenRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(ref_from_key(SystemRef, DatasetRef, CodebaseRef, OpenRef)),
     WithJsonSchema(
         key_schema("A system, dataset, codebase or open element key.", SystemRef, DatasetRef, CodebaseRef, OpenRef),
+        mode="validation",
+    ),
+]
+type ElementHomeRef = Annotated[
+    SystemRef | NamespaceRef | DatasetRef | ProcessRef,
+    Field(discriminator="kind"),
+    WrapValidator(ref_from_key(SystemRef, NamespaceRef, DatasetRef, ProcessRef)),
+    WithJsonSchema(
+        key_schema(
+            "A system, namespace, dataset or process key, such as the routine of a parameter.",
+            SystemRef,
+            NamespaceRef,
+            DatasetRef,
+            ProcessRef,
+        ),
+        mode="validation",
+    ),
+]
+type InputRef = Annotated[
+    FieldRef | OpenRef,
+    Field(discriminator="kind"),
+    WrapValidator(ref_from_key(FieldRef, OpenRef)),
+    WithJsonSchema(
+        key_schema("A field key, or the key of an open element such as a routine parameter.", FieldRef, OpenRef),
         mode="validation",
     ),
 ]
 type ClassifiedRef = Annotated[
     ConceptRef | SystemRef | NamespaceRef | DatasetRef | FieldRef | OpenRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(ref_from_key(ConceptRef, SystemRef, NamespaceRef, DatasetRef, FieldRef, OpenRef)),
     WithJsonSchema(
         key_schema(
             "A concept, system, namespace, dataset, field or open element key.",
@@ -488,7 +526,23 @@ type Ref = Annotated[
     | PersonRef
     | OpenRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(
+        ref_from_key(
+            SystemRef,
+            CodebaseRef,
+            NamespaceRef,
+            DatasetRef,
+            FieldRef,
+            ProcessRef,
+            ConceptRef,
+            RuleRef,
+            GlossaryRef,
+            CategoryRef,
+            ClassificationRef,
+            PersonRef,
+            OpenRef,
+        )
+    ),
     WithJsonSchema(
         key_schema(
             "A key of any kind.",
@@ -523,7 +577,22 @@ type NamedRef = Annotated[
     | PersonRef
     | OpenRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
+    WrapValidator(
+        ref_from_key(
+            SystemRef,
+            CodebaseRef,
+            NamespaceRef,
+            DatasetRef,
+            FieldRef,
+            ProcessRef,
+            ConceptRef,
+            RuleRef,
+            GlossaryRef,
+            CategoryRef,
+            PersonRef,
+            OpenRef,
+        )
+    ),
     WithJsonSchema(
         key_schema(
             "Any key but a classification.",
@@ -810,6 +879,40 @@ def name_of(ref: Ref) -> str:
             return ref.person
         case OpenRef():
             return ref.name
+        case _:
+            assert_never(ref)
+
+
+def path_containers(ref: Ref) -> tuple[SystemRef | NamespaceRef | DatasetRef, ...]:
+    """
+    The things that the key of the thing puts it in, nearest first: the dataset of a field, each namespace that the
+    leading names of a dataset or namespace path name, the system of each of these, and the system that is the home
+    of a process. A codebase, a glossary and the home of an open element are not on a key path of this kind.
+    """
+    match ref:
+        case FieldRef():
+            return (ref.container, *path_containers(ref.container))
+        case DatasetRef(path=path) | NamespaceRef(path=path):
+            namespaces = tuple(
+                NamespaceRef(kind="namespace", system=ref.system, path=path[:end])
+                for end in range(len(path) - 1, 0, -1)
+            )
+            return (*namespaces, SystemRef(kind="system", system=ref.system))
+        case ProcessRef(home=SystemRef() as home):
+            return (home,)
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+            | ProcessRef()
+            | OpenRef()
+        ):
+            return ()
         case _:
             assert_never(ref)
 

@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import OtherName
 from agent_skills_mcp.atlas.claims import Claim, Inference, Passage, Report
-from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
+from agent_skills_mcp.atlas.refs import Ref, SystemRef, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -104,7 +104,9 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
     """The row of the declared thing. An existing row is kept."""
     match statement:
         case SystemDeclaration(part_of=SystemRef() as part_of):
-            container = part_of
+            container: Ref | None = part_of
+        case OpenDeclaration(home=home):
+            container = home
         case _:
             container = container_of(statement.ref)
     match statement:
@@ -354,7 +356,7 @@ def statement_inserts(claim: Claim) -> list[Insert]:
                     claim=claim.id, concept=key_of(statement.concept), expression=statement.expression
                 ),
                 insert(orm.FormulaInput).values(
-                    [{"claim": claim.id, "field": key_of(field)} for field in statement.inputs]
+                    [{"claim": claim.id, "field": key_of(ref)} for ref in statement.inputs]
                 ),
             ]
         case Gap():

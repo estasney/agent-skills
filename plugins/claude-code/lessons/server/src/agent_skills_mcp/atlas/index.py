@@ -32,6 +32,7 @@ from agent_skills_mcp.atlas.claims import (
     Found,
     Reading,
     Rejected,
+    Script,
     State,
     StoredVerdict,
     UnrecognizedClaim,
@@ -54,6 +55,7 @@ from agent_skills_mcp.atlas.queries.concepts import (
     build_meaning_gaps_select,
     build_stated_glossaries_select,
 )
+from agent_skills_mcp.atlas.queries.containers import build_missing_containers_select, build_rejected_containers_select
 from agent_skills_mcp.atlas.queries.lineage import (
     downstream_select,
     inside_select,
@@ -72,7 +74,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     statement_inserts,
     utc_text,
 )
-from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, stored_ref
+from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, SystemRef, enclosing_of, key_of, stored_ref
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -94,6 +96,7 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenDeclaration,
     OpenFieldValue,
     OpenRelation,
     Owner,
@@ -390,7 +393,7 @@ def refresh_assuming(connection: Connection, project: str, identifiers: Iterable
         if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id)) != before:
             changed.append(claim_id)
         changed.extend(further)
-    return frozenset(connection.scalars(build_mentioned_keys_select(changed)))
+    return mentioned_keys(connection, changed)
 
 
 def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> None:
@@ -421,6 +424,43 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
+
+
+def place_open_element(connection: Connection, element: str) -> None:
+    """
+    The thing row of the open element `element` takes the home that the single-value choice selects among its
+    declarations that are not rejected and name a home, as the lookup and the export select it. With no such
+    declaration the row names no home.
+    """
+    held = read_found(
+        connection.execute(
+            select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+            .select_from(orm.Mention)
+            .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+            .where(
+                orm.Mention.key == element,
+                orm.Claim.kind == "open_element",
+                orm.Claim.state.is_not(None),
+                orm.Claim.state != State.rejected.value,
+            )
+        )
+    )
+    homes: dict[ClaimId, str] = {}
+    competing: SingleValuedField | None = None
+    for found in held:
+        match found.claim.statement:
+            case OpenDeclaration(home=home) as statement:
+                if home is not None:
+                    homes[found.claim.id] = key_of(home)
+                    competing = next(field for field in single_valued_fields(statement) if field.identity[-1] == "home")
+            case statement:
+                raise TypeError(f"expected an open element declaration, got {statement.kind}")
+    selected = None
+    if competing is not None:
+        supports = read_supports(connection, (found for found in held if found.claim.id in homes))
+        ordered = in_field_order((supports[claim_id] for claim_id in homes), competing)
+        selected = homes[ordered[0].claim.id]
+    connection.execute(update(orm.Thing).where(orm.Thing.key == element).values(container=selected))
 
 
 def basis_out_of_force(connection: Connection, claim_id: str) -> bool:
@@ -508,8 +548,14 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
         case _:
             new = State.contested
     was_in_force = old in State.in_force_values
+    open_element: str | None = None
     match stored_claim(claim_id, kind, record, new):
         case Found(claim=held):
+            match held.statement:
+                case OpenDeclaration(ref=element):
+                    open_element = key_of(element)
+                case _:
+                    pass
             if was_in_force and not new.in_force:
                 for statement in statement_deletes(claim_id):
                     connection.execute(statement)
@@ -524,6 +570,8 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
         case _ as unreachable:
             assert_never(unreachable)
     connection.execute(update(orm.Claim).where(orm.Claim.id == claim_id).values(state=new))
+    if open_element is not None:
+        place_open_element(connection, open_element)
     # A claim without a state is new, and no claim rests on it yet: a claim can rest only on a stored claim.
     if old is None or was_in_force == new.in_force:
         return []
@@ -636,6 +684,15 @@ def add_readings(connection: Connection, project: str, readings: Iterable[Readin
     return refreshed
 
 
+def mentioned_keys(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:
+    """The keys that the claims mention. Each query reads at most 500 claims, below the limit of query parameters."""
+    return frozenset(
+        key
+        for part in batched(sorted(set(claim_ids)), 500)
+        for key in connection.scalars(build_mentioned_keys_select(part))
+    )
+
+
 def add_records(
     connection: Connection,
     project: str,
@@ -652,7 +709,7 @@ def add_records(
         *add_readings(connection, project, readings),
         *mark_inferences(connection, restated, withdrawn),
     ]
-    return frozenset(connection.scalars(build_mentioned_keys_select(touched)))
+    return mentioned_keys(connection, touched)
 
 
 def container_chain(thing: str, containers: Mapping[str, str]) -> list[str]:
@@ -1232,6 +1289,17 @@ def declared_keys(connection: Connection) -> frozenset[str]:
     return frozenset(connection.scalars(select(orm.Thing.key)))
 
 
+def settled_containers(connection: Connection, keys: Iterable[str], producer: Script) -> frozenset[str]:
+    """
+    The keys among `keys` that need no path container claim: a claim in force declares the thing, or a person
+    rejected a path container claim of `producer` for it.
+    """
+    wanted = sorted(set(keys))
+    declared = connection.scalars(select(orm.Thing.key).where(orm.Thing.key.in_(wanted)))
+    rejected = connection.scalars(build_rejected_containers_select(producer).where(orm.Mention.key.in_(wanted)))
+    return frozenset((*declared, *rejected))
+
+
 def read_earlier_keys(connection: Connection) -> frozenset[str]:
     """The keys that an earlier version stored, of each kind whose key holds a bare name."""
     return frozenset(connection.scalars(select(orm.EarlierKey.key)))
@@ -1389,6 +1457,28 @@ def inferred_on_basis_in_force(connection: Connection, project: str, script: str
             )
         )
     )
+
+
+def missing_containers(
+    connection: Connection, project: str, producer: Script
+) -> list[tuple[SystemRef | NamespaceRef | DatasetRef, Claim]]:
+    """
+    Each container on the key path of a declared thing of the project that no claim in force declares, with its
+    witness (`build_missing_containers_select`). Only the record of each witness is read. A container whose witness
+    record this version does not recognize is left out, so that the rest of the run goes on.
+    """
+    missing: list[tuple[SystemRef | NamespaceRef | DatasetRef, Claim]] = []
+    for container, claim_id, kind, record, state in connection.execute(
+        build_missing_containers_select(project, producer)
+    ):
+        match stored_ref(container), stored_claim(claim_id, kind, record, state):
+            case SystemRef() | NamespaceRef() | DatasetRef() as ref, Found(claim=witness):
+                missing.append((ref, witness))
+            case SystemRef() | NamespaceRef() | DatasetRef(), UnrecognizedClaim():
+                pass
+            case ref, _:
+                raise ValueError(f"{key_of(ref)} is not a container that a witness of {claim_id} can hold")
+    return missing
 
 
 def held_claim_ids(connection: Connection, claim_ids: Iterable[str]) -> frozenset[str]:

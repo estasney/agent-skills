@@ -613,6 +613,17 @@ def container_link(ref: NamedRef, placement: Placement) -> Link | None:
             assert_never(ref)
 
 
+def formula_input_link(formula: Node, ref: FieldRef | OpenRef, placement: Placement) -> Link:
+    """A field input is a data set of the formula. An open element input, such as a routine parameter, is not."""
+    match ref:
+        case FieldRef():
+            return Link(CustomRelation.formula_inputs, formula, placement.node(ref))
+        case OpenRef():
+            return Link(CustomRelation.formula_parameters, formula, placement.node(ref))
+        case _:
+            assert_never(ref)
+
+
 def declaration_slots(statement: Declaration, node: Node, placement: Placement) -> tuple[Slot, ...]:
     """
     One slot for each single-valued field that the declaration gives a value. A declaration that gives none has
@@ -658,7 +669,14 @@ def declaration_slots(statement: Declaration, node: Node, placement: Placement) 
             return (Slot(node, (("name", name), ("parentCategory", held_by))),)
         case NamespaceDeclaration() | FieldDeclaration():
             return ()
-        case PersonDeclaration(name=name) | OpenDeclaration(name=name):
+        case OpenDeclaration(name=name, home=home):
+            placed = (
+                (Slot(node, (("home", Link(CustomRelation.open_element_home, placement.node(home), node)),)),)
+                if home is not None and key_of(home) in placement.present
+                else ()
+            )
+            return (Slot(node, (("name", name),)), *placed)
+        case PersonDeclaration(name=name):
             return (Slot(node, (("name", name),)),)
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration() | ClassificationDeclaration():
             return ()
@@ -1114,7 +1132,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 nodes=(NodeSpec(formula, attributes=(("expression", expression),)),),
                 links=(
                     Link(CustomRelation.formula_term, placement.node(concept), formula),
-                    *(Link(CustomRelation.formula_inputs, formula, placement.node(ref)) for ref in inputs),
+                    *(formula_input_link(formula, ref, placement) for ref in inputs),
                 ),
                 supports=(formula,),
             )
@@ -1523,6 +1541,8 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
             | CustomRelation.open_relation_glossary_other
             | CustomRelation.formula_term
             | CustomRelation.formula_inputs
+            | CustomRelation.formula_parameters
+            | CustomRelation.open_element_home
             | CustomRelation.rule_scopes
             | CustomRelation.rule_scope_target
             | CustomRelation.gap_subject

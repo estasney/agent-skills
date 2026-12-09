@@ -149,6 +149,8 @@ class CustomRelation(StrEnum):
     open_relation_glossary_subject = "dataatlas_open_relation_glossary_subject"
     open_relation_other = "dataatlas_open_relation_other"
     open_relation_glossary_other = "dataatlas_open_relation_glossary_other"
+    open_element_home = "dataatlas_open_element_home"
+    formula_parameters = "dataatlas_formula_parameters"
 
 
 class CustomEnum(StrEnum):
@@ -495,6 +497,15 @@ def custom_types() -> TypesDef:
                 RelationshipEndDef(type_name=StandardEntity.process, name="home", cardinality=one),
             ),
             relation(
+                CustomRelation.open_element_home,
+                RelationshipCategory.aggregation,
+                "A system, namespace, dataset or process holds an open element, such as a routine its parameter.",
+                RelationshipEndDef(
+                    type_name=StandardEntity.asset, name="openElements", cardinality=many, is_container=True
+                ),
+                RelationshipEndDef(type_name=CustomEntity.open_element, name="home", cardinality=one),
+            ),
+            relation(
                 CustomRelation.derivation_process,
                 RelationshipCategory.aggregation,
                 "A process does a field derivation.",
@@ -563,6 +574,13 @@ def custom_types() -> TypesDef:
                 "A formula reads a field.",
                 RelationshipEndDef(type_name=CustomEntity.formula, name="inputFields", cardinality=many),
                 RelationshipEndDef(type_name=StandardEntity.dataset, name="formulas", cardinality=many),
+            ),
+            relation(
+                CustomRelation.formula_parameters,
+                RelationshipCategory.association,
+                "A formula reads an open element, such as the parameter of a routine.",
+                RelationshipEndDef(type_name=CustomEntity.formula, name="inputParameters", cardinality=many),
+                RelationshipEndDef(type_name=CustomEntity.open_element, name="formulas", cardinality=many),
             ),
             relation(
                 CustomRelation.rule_scopes,

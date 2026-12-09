@@ -920,7 +920,7 @@ def test_the_upstream_trace_stops_at_each_dataset_that_it_reaches_and_no_derivat
     base = {"project": build_test_project().id}
     call_tool("atlas_add_datasets", {**base, "system": "system:dw"})
     call_tool("atlas_plan_inference", base)
-    claimed = [claim_infer_task(call_tool, "system:dw") for _ in range(2)]
+    claimed = [claim_infer_task(call_tool, "system:dw", model) for model in ("mid", "top")]
     upstream = call_tool("atlas_upstream", {"key": "dataset:dw/sales_stage"})
 
     stops = "dataset:dw/dates, dataset:dw/sales_stage (no derivation gives field:dw/sales_stage/amount)"
@@ -949,7 +949,7 @@ def test_a_reasoner_infers_from_the_claims_of_a_rendered_dataset_and_a_plan_name
     second_plan = call_tool("atlas_plan_inference", base)
     arguments = {**base, "kind": "infer", "batch": "system:shop", "agent": "atlas-reasoner", "model": "mid"}
     customers = call_tool("atlas_claim_task", arguments)
-    claimed = call_tool("atlas_claim_task", arguments)
+    claimed = call_tool("atlas_claim_task", {**arguments, "model": "top"})
     task = task_id_of(claimed)
     missing = "c-ffffffffffffffff"
     refused = refusal(
@@ -973,9 +973,9 @@ def test_a_reasoner_infers_from_the_claims_of_a_rendered_dataset_and_a_plan_name
     assert claimed.splitlines()[0] == f"task {task}: dataset:shop/orders"
     assert f"{shop[3].id} declared field:shop/orders/customer_id (int)" in claimed.splitlines()
     assert claimed.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
-    assert refused.startswith("Accepted 1 findings and refused the findings below.")
+    assert refused.startswith("Accepted 1 finding, of which the atlas held 0 already, and refused the findings below.")
     assert f"findings.1: claim {missing} does not exist" in refused
-    assert done.startswith("Accepted 0 claims.")
+    assert done.startswith("Accepted 0 new claims and 0 findings that the atlas held already.")
     assert "dataset:shop/orders: One row per order. | " in about
 
 
@@ -1237,11 +1237,12 @@ def test_a_reset_removes_a_join_of_the_script_that_rests_on_a_claim_of_an_agent(
     assert (joins, resting) == ([], [])
 
 
-def claim_infer_task(call_tool: ToolCaller, batch: str) -> str:
+def claim_infer_task(call_tool: ToolCaller, batch: str, model: str = "mid") -> str:
+    """Claim an infer task as a reasoner of `model`. A reasoner that holds a task gets that task again."""
     project = build_test_project().id
     return call_tool(
         "atlas_claim_task",
-        {"project": project, "kind": "infer", "batch": batch, "agent": "atlas-reasoner", "model": "mid"},
+        {"project": project, "kind": "infer", "batch": batch, "agent": "atlas-reasoner", "model": model},
     )
 
 
@@ -1260,7 +1261,7 @@ def test_a_new_reasoner_version_plans_again_and_a_later_infer_task_replaces_an_e
     call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
     call_tool("atlas_plan_inference", base)
     claim_infer_task(call_tool, "system:shop")
-    first_task = task_id_of(claim_infer_task(call_tool, "system:shop"))
+    first_task = task_id_of(claim_infer_task(call_tool, "system:shop", "top"))
     call_tool(
         "atlas_submit_inferences",
         {**base, "task_id": first_task, "findings": [description_finding("One row per order.", [shop[3].id])]},
@@ -1276,7 +1277,7 @@ def test_a_new_reasoner_version_plans_again_and_a_later_infer_task_replaces_an_e
     again = newer.plan_inference()
     newer.claim_task(TaskKind.infer, "system:shop", Agent(kind="agent", name="atlas-reasoner", model="mid"), recorded())
     second = newer.claim_task(
-        TaskKind.infer, "system:shop", Agent(kind="agent", name="atlas-reasoner", model="mid"), recorded()
+        TaskKind.infer, "system:shop", Agent(kind="agent", name="atlas-reasoner", model="top"), recorded()
     )
     if second is None:
         pytest.fail("no second infer task")
@@ -1341,7 +1342,7 @@ def test_an_inference_submission_of_a_wrong_shape_keeps_the_good_findings_and_co
         {**base, "task_id": task, "findings": [description_finding("Customers.", [shop[4].id]), broken]},
     )
 
-    assert answer.startswith("Accepted 1 findings and refused the findings below.")
+    assert answer.startswith("Accepted 1 finding, of which the atlas held 0 already, and refused the findings below.")
     assert "Attempts left: 2." in answer
     assert "findings.1.method" in answer
     assert added.endswith("In the infer step, call atlas_plan_inference.")
@@ -1536,7 +1537,7 @@ def test_two_runs_that_state_one_join_on_the_same_claims_keep_one_claim_and_what
     """
     shop = rendered_shop(data_dir, call_tool)
     customers = claim_infer_task(call_tool, "system:shop")
-    orders = claim_infer_task(call_tool, "system:shop")
+    orders = claim_infer_task(call_tool, "system:shop", "top")
     basis = [shop[3].id, shop[5].id]
     join = join_payload(field("shop", "orders", "customer_id"), field("shop", "customers", "customer_id"))
 
@@ -1656,7 +1657,7 @@ def test_an_infer_task_lists_each_writer_of_the_dataset_with_its_access_claims_a
     base = {"project": build_test_project().id}
     call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
     call_tool("atlas_plan_inference", base)
-    claimed = [claim_infer_task(call_tool, "system:shop") for _ in range(2)]
+    claimed = [claim_infer_task(call_tool, "system:shop", model) for model in ("mid", "top")]
 
     (task,) = [text for text in claimed if text.splitlines()[0].endswith(": dataset:shop/orders")]
     lines = task.splitlines()
@@ -1941,7 +1942,7 @@ def test_the_trace_reaches_the_fields_of_a_dataset_it_reaches_and_a_closed_cycle
     base = {"project": build_test_project().id}
     call_tool("atlas_add_datasets", {**base, "system": "system:dw"})
     call_tool("atlas_plan_inference", base)
-    tasks = [claim_infer_task(call_tool, "system:dw") for _ in range(5)]
+    tasks = [claim_infer_task(call_tool, "system:dw", f"reasoner {number}") for number in range(5)]
     with atlas_databases.open(data_dir).reader.connect() as connection:
         far = upstream_trace_stops(connection, "dataset:dw/a", frozenset())
 

@@ -25,13 +25,15 @@ from agent_skills_mcp.atlas.claims import (
     Passage,
     Producer,
     Report,
+    Script,
     State,
 )
-from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, key_of
+from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, NamespaceRef, SystemRef, key_of, path_containers
 from agent_skills_mcp.atlas.statements import (
     Access,
     AccessMode,
     Cardinality,
+    DatasetDeclaration,
     DatasetIndex,
     Derivation,
     Description,
@@ -40,10 +42,13 @@ from agent_skills_mcp.atlas.statements import (
     Gap,
     Meaning,
     Name,
+    NamespaceDeclaration,
     OpenRelation,
     PrimaryKey,
     Relationship,
+    SystemDeclaration,
     comparison_key,
+    declared_by,
 )
 from agent_skills_mcp.atlas.submission import Checked, Problem, dataset_of
 
@@ -543,6 +548,14 @@ def accept_inferences(
         for position, finding in findings.items()
         for problem in basis_problems(finding, states)
     ]
+    problems.extend(
+        Problem(
+            (position,),
+            f"the method {InferenceMethod.path_container} is for the containers that the atlas states: name another",
+        )
+        for position, finding in findings.items()
+        if finding.method == InferenceMethod.path_container
+    )
     refused = {position for problem in problems for position in problem.positions}
     kept: dict[tuple[str, tuple[str, ...]], Claim] = {}
     for claim in earlier:
@@ -654,3 +667,62 @@ def trace_stops(datasets: Mapping[str, Sequence[str]], derivations: Iterable[Der
         elif underived:
             stops.append(TraceStop(dataset, underived))
     return stops
+
+
+def container_declaration(
+    ref: SystemRef | NamespaceRef | DatasetRef,
+) -> SystemDeclaration | NamespaceDeclaration | DatasetDeclaration:
+    match ref:
+        case SystemRef():
+            return SystemDeclaration(kind="system", ref=ref)
+        case NamespaceRef():
+            return NamespaceDeclaration(kind="namespace", ref=ref)
+        case DatasetRef():
+            return DatasetDeclaration(kind="dataset", ref=ref)
+        case _:
+            assert_never(ref)
+
+
+def container_claim(
+    container: SystemRef | NamespaceRef | DatasetRef,
+    witness: Claim,
+    producer: Script,
+    recorded: AwareDatetime,
+) -> Claim | None:
+    """
+    The claim that states the container on the key path of the element that `witness` declares, and rests on the
+    witness alone. Its reason names the witness, so the same witness gives the same claim id. None: the witness
+    declares nothing.
+    """
+    declared = declared_by(witness.statement)
+    if declared is None:
+        return None
+    evidence = Inference(
+        kind="inference",
+        rests_on=(witness.id,),
+        method=InferenceMethod.path_container,
+        reason=f"the key of {key_of(declared)} puts it on its path",
+    )
+    return Claim.record(container_declaration(container), evidence, producer, recorded)
+
+
+def stated_containers(
+    elements: Iterable[Claim], settled: frozenset[str], producer: Script, recorded: AwareDatetime
+) -> dict[str, Claim]:
+    """
+    By container key, one claim for each container on the key path of an element of `elements` whose key is not in
+    `settled`. Its witness is the element with the smallest key that holds the container on its path, then the
+    smallest claim id.
+    """
+    keyed = {element.id: (ref, element) for element in elements if (ref := declared_by(element.statement)) is not None}
+    claims: dict[str, Claim] = {}
+    for witness_id in sorted(keyed, key=lambda claim_id: (key_of(keyed[claim_id][0]), claim_id)):
+        ref, witness = keyed[witness_id]
+        for container in path_containers(ref):
+            key = key_of(container)
+            if key in settled or key in claims:
+                continue
+            stated = container_claim(container, witness, producer, recorded)
+            if stated is not None:
+                claims[key] = stated
+    return claims

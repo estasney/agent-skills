@@ -44,7 +44,7 @@ def test_a_gap_can_have_an_open_element_or_a_concept_as_its_subject(tmp_path: Pa
     )
     entities = exported_entities(call_tool, tmp_path / "atlas.zip")
 
-    assert accepted == "Accepted 2 claims. Task done."
+    assert accepted == "Accepted 2 new claims and 0 findings that the atlas held already. Task done."
     product_gap = entities[f"gap:{PRODUCT}#derivation/source_unavailable"].model_dump_json(by_alias=True)
     concept_gap = entities["gap:concept:customer#derivation/source_unavailable"].model_dump_json(by_alias=True)
     assert "dataatlas_gap_subject" in product_gap

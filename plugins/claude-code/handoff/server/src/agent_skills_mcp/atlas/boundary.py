@@ -1,6 +1,9 @@
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import assert_never
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import ErrorDetails
 
 from agent_skills_mcp.atlas.claims import Claim
@@ -43,9 +46,47 @@ def validation_problems(error: ValidationError, under: tuple[str, ...] = ()) -> 
             case _:
                 return problem["msg"].removeprefix("Value error, ")
 
-    return tuple(
-        f"{location}: {words(problem)}"
-        if (location := ".".join(str(part) for part in (*under, *problem["loc"])))
-        else words(problem)
+    def record_classes(model: type[BaseModel]) -> Iterator[str]:
+        """The name of each record class of this code base below `model`."""
+        for below in model.__subclasses__():
+            if below.__module__.split(".")[0] == __name__.split(".")[0]:
+                yield below.__name__
+            yield from record_classes(below)
+
+    library_names = {"none", "str", "int", "float", "bool", *record_classes(BaseModel)}
+
+    def written(part: str | int) -> bool:
+        """
+        A location part that names an argument, a position, a field or a mapping key as the caller wrote it. The
+        parsing library adds other parts: a label such as `function-wrap[from_key()]` or `list[str]`, a scalar type
+        name such as `none`, or the name of a record class for a union branch.
+        """
+        match part:
+            case int():
+                return True
+            case str():
+                return part not in library_names and re.fullmatch(r"[a-z]+(-[a-z]+)*\[.*\]", part) is None
+            case _:
+                assert_never(part)
+
+    located = [
+        (".".join(str(part) for part in (*under, *problem["loc"]) if written(part)), problem)
         for problem in error.errors()
+    ]
+    # The `None` branch of an optional value fails whenever its other branch fails, and a list counts only the items
+    # that parse. Such a problem says nothing more when the same location, or an item inside a list, holds another.
+    located = [
+        (location, problem)
+        for location, problem in located
+        if not any(
+            other is not problem
+            and (
+                (problem["type"] == "none_required" and place == location)
+                or (problem["type"] == "too_short" and place.startswith(f"{location}."))
+            )
+            for place, other in located
+        )
+    ]
+    return tuple(
+        dict.fromkeys(f"{location}: {words(problem)}" if location else words(problem) for location, problem in located)
     )

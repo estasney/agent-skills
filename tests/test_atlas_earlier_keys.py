@@ -153,7 +153,7 @@ def test_a_finding_meets_a_rule_keyed_by_an_earlier_slug(data_dir: Path, call_to
         {"project": project, "task_id": task_id_of(claimed), "findings": [finding(rule, 3, "deleted_at is null")]},
     )
 
-    assert submitted.startswith("Accepted 1 claims")
+    assert submitted.startswith("Accepted 1 new claim")
     assert keys_of_kind(call_tool, "rule") == ["rule:ck-orders-amount"]
 
 

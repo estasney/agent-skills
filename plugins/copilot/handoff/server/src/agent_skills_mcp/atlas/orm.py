@@ -662,7 +662,9 @@ class FormulaInput(Readable):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     claim: Mapped[str] = claim_key()
-    field: Mapped[str] = mapped_column(Text)
+    field: Mapped[str] = mapped_column(
+        Text, comment="The key of the field, or of an open element that the formula reads, such as a routine parameter."
+    )
 
 
 class Gap(Readable):

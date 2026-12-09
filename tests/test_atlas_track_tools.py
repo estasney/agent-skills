@@ -238,7 +238,7 @@ def test_track_repo_again_updates_its_path_and_files(tmp_path: Path, call_tool: 
 
     assert again == f"Tracked codebase:etl at {second} with 1 files. Nothing was read."
     assert [line for line in listed.splitlines() if line.startswith("codebase:")] == [f"codebase:etl {second} tracked"]
-    assert estimate.splitlines()[0] == "codebase:etl: 1 new, 0 changed, 0 unchanged files"
+    assert estimate.splitlines()[0] == "codebase:etl: 1 new file, 0 changed files, 0 unchanged files"
 
 
 def test_track_source_records_its_rows_file_without_reading_it(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -336,7 +336,7 @@ def test_estimate_counts_new_changed_and_unchanged_files(tmp_path: Path, call_to
 
     assert read.splitlines()[0] == "codebase:etl: read 2 files, skipped 0 that are not text, 0 gone"
     assert estimate.splitlines() == [
-        "codebase:etl: 1 new, 1 changed, 1 unchanged files",
+        "codebase:etl: 1 new file, 1 changed file, 1 unchanged file",
         "total: 2 files to read",
     ]
     assert read_documents(tmp_path) == before
@@ -571,7 +571,7 @@ def test_track_repo_without_files_keeps_the_earlier_ones(tmp_path: Path, call_to
 
     assert again == f"Tracked codebase:etl at {root} with 1 files. Nothing was read."
     assert files.splitlines()[1] == "chosen: a.sql"
-    assert estimate.splitlines()[0] == "codebase:etl: 1 new, 0 changed, 0 unchanged files"
+    assert estimate.splitlines()[0] == "codebase:etl: 1 new file, 0 changed files, 0 unchanged files"
 
 
 def test_estimate_and_read_skip_a_repo_without_files(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -595,7 +595,7 @@ def test_estimate_and_read_skip_a_repo_without_files(tmp_path: Path, call_tool: 
     read = call_tool("atlas_read_tracked", base).splitlines()
 
     assert estimate[1] == unset
-    assert estimate[2] == "total: 1 files to read"
+    assert estimate[2] == "total: 1 file to read"
     assert read[:2] == ["codebase:etl: read 1 files, skipped 0 that are not text, 0 gone", unset]
     assert [document for document, _ in read_documents(tmp_path)] == ["codebase:etl/a.sql"]
 
@@ -1024,6 +1024,22 @@ def test_summaries_of_an_untracked_key_are_refused(tmp_path: Path, call_tool: To
     assert "codebase:etl" in stored
 
 
+@pytest.mark.parametrize("path", ["README.md", "Makefile", "Sales/Orders.sql", "pages/[id].tsx"])
+def test_an_empty_summary_is_refused_with_its_file_name(tmp_path: Path, call_tool: ToolCaller, path: str) -> None:
+    """
+    Arrange: a located project.
+    Act: store an empty summary for a file whose name holds a capital letter, a folder or brackets.
+    Assert: refused with one problem line that names the file as the worker wrote it.
+    """
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+
+    stored = refusal(call_tool, "atlas_record_summaries", {**base, "summaries": {path: ""}})
+
+    assert [line for line in stored.splitlines() if line.startswith("- ")] == [
+        f"- summaries.{path}: must be a text that is not empty"
+    ]
+
+
 def test_source_scopes_are_stored_kept_and_cleared(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: a located project.
@@ -1242,16 +1258,18 @@ def test_a_changed_connection_reopens_only_the_units_that_name_it(tmp_path: Path
     assert ["1 extracted units (2 lines)" in reply for reply in replies] == [True, False, True, True]
 
 
-def claim_extract(call_tool: ToolCaller, base: dict[str, str]) -> str:
+def claim_extract(call_tool: ToolCaller, base: dict[str, str], model: str = "haiku") -> str:
+    """Claim an extract task as a worker of `model`. A worker that holds a task gets that task again."""
     return call_tool(
-        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": model}
     )
 
 
 def test_two_repos_map_one_identifier_to_different_systems(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: two tracked repos whose files each run a statement on `db`, and two tracked sources.
-    Act: map `db` for every repo, map `db` again for one repo only, list the map, and claim both extract tasks.
+    Act: map `db` for every repo, map `db` again for one repo only, list the map, and two workers claim the two extract
+    tasks.
     Assert: both connections are kept, and each task lists the connection that holds for the repo of its file.
     """
     code = "def load():\n    db.execute('select id from orders')\n"
@@ -1274,7 +1292,7 @@ def test_two_repos_map_one_identifier_to_different_systems(tmp_path: Path, call_
         claimed.splitlines()[0].split("/load.py")[0].rsplit(" ", 1)[-1]: [
             line.strip() for line in claimed.splitlines() if line.startswith("  db = ")
         ]
-        for claimed in (claim_extract(call_tool, base), claim_extract(call_tool, base))
+        for claimed in (claim_extract(call_tool, base), claim_extract(call_tool, base, "sonnet"))
     }
 
     assert listed.splitlines() == [
@@ -1480,8 +1498,11 @@ def test_the_estimate_counts_document_sources_and_transcripts(tmp_path: Path, ca
 
     estimate = call_tool("atlas_estimate", base).splitlines()
 
-    assert "documents:notes: 2 new, 0 changed, 0 unchanged files" in estimate
-    assert any(line.startswith("transcript:meeting: stored at registration, 1 documents") for line in estimate)
+    assert "documents:notes: 2 new files, 0 changed files, 0 unchanged files" in estimate
+    assert any(
+        line.startswith("transcript:meeting: stored at registration, 1 document waits to be extracted")
+        for line in estimate
+    )
     assert estimate[-1] == "total: 3 files to read"
 
 

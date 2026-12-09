@@ -98,7 +98,7 @@ def open_forms_atlas(tmp_path: Path, call_tool: ToolCaller) -> dict[str, object]
         ),
     ]
     accepted = call_tool("atlas_submit_findings", {**base, "task_id": task_id, "findings": findings})
-    assert accepted == "Accepted 3 claims. Task done."
+    assert accepted == "Accepted 3 new claims and 0 findings that the atlas held already. Task done."
     return base
 
 
@@ -394,7 +394,7 @@ def test_a_submission_with_one_refused_open_form_writes_the_other_statements(
     )
     values = call_tool("atlas_query", {"sql": "select field from open_field"})
 
-    assert refused.startswith("Accepted 2 findings and refused the findings below.")
+    assert refused.startswith("Accepted 2 findings, of which the atlas held 0 already, and refused the findings below.")
     assert "must be field:<system>/<dataset names>/<field>: the kind is written in lower case" in refused
     assert "filter_rule:not_deleted" in things.splitlines()
     assert "row_filter" in values.splitlines()

@@ -103,6 +103,8 @@ class InferenceMethod(StrEnum):
     of another dataset of its system.
     names_and_use: the names, the data types, the joins and the use of a thing show the statement.
     source_trace: processes and documents show where the data of a dataset whose trace stops comes from.
+    path_container: the key of a declared element puts the thing on its path, and no other claim declares the thing.
+    Only the atlas states it.
     """
 
     key_name = "key_name"
@@ -110,6 +112,7 @@ class InferenceMethod(StrEnum):
     index_name = "index_name"
     names_and_use = "names_and_use"
     source_trace = "source_trace"
+    path_container = "path_container"
 
 
 type InferenceMethodName = Annotated[InferenceMethod | OtherName, OpenList(InferenceMethod)]
