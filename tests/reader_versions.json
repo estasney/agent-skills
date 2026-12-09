@@ -25,6 +25,10 @@
     {
       "digest": "e735a6f004c5c64b4f157783dfffd296d8bd5ad7ea6a87a413be2879db1855b3",
       "version": 2
+    },
+    {
+      "digest": "0dcc16ee67f62c2c86ce1be8720ef69ba566d167ba1f6d3eb0e42da1b49f0b10",
+      "version": 3
     }
   ],
   "transcript-parser": [

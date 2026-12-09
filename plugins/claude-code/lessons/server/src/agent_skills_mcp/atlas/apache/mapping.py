@@ -615,8 +615,11 @@ def declaration_slot(statement: Declaration, node: Node, placement: Placement) -
             return Slot(node, (("level", Custom(level)),))
         case NamespaceDeclaration(level=str() as level):
             return Slot(node, (("level", level),))
-        case FieldDeclaration(data_type=str() as data_type):
-            return Slot(node, (("data_type", data_type),))
+        case FieldDeclaration(data_type=data_type, nullable=nullable, default_value=default_value) if (
+            data_type is not None or nullable is not None or default_value is not None
+        ):
+            null_attribute = "isNullable" if node.type_name is RdbmsEntity.column else "is_nullable"
+            return Slot(node, (("data_type", data_type), (null_attribute, nullable), ("default_value", default_value)))
         case ConceptDeclaration(definition=definition, name=name):
             return Slot(node, (("longDescription", definition), ("name", name)))
         case RuleDeclaration(description=description, expression=expression):

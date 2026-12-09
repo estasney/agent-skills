@@ -180,6 +180,8 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             SystemDeclaration(ref=ref, part_of=SystemRef())
             | NamespaceDeclaration(ref=ref, level=str())
             | FieldDeclaration(ref=ref, data_type=str())
+            | FieldDeclaration(ref=ref, nullable=bool())
+            | FieldDeclaration(ref=ref, default_value=str())
         ):
             return SingleValuedField((statement.kind, key_of(ref)), structure)
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():

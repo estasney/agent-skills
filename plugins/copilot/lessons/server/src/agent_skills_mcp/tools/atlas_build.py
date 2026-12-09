@@ -502,7 +502,7 @@ def atlas_import_catalog(
     Import the catalog metadata of one declared system from a rows file: JSON Lines, one object per line, whose
     `kind` is `system` (system, system_kind, owner, at least one of them), `dataset` (system, path, optional
     description, definition, the SQL of a view, and owner), `field` (system, path of its dataset, field, optional
-    data_type and description), `primary_key` (system, path, fields), `foreign_key` (system, path, fields,
+    data_type, nullable (false for NOT NULL), default_value and description), `primary_key` (system, path, fields), `foreign_key` (system, path, fields,
     target_path, target_fields, optional name), `index` (system, path, name, fields, unique) or `routine` (system,
     path, optional description and definition, its source). Fields are column names in key order. `system` is the system's bare name, `path` lists the names from the system down to the
     dataset or routine, such as database, schema and table, and an empty text must be null.

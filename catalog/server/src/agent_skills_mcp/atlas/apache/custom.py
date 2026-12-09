@@ -282,6 +282,9 @@ def custom_types() -> TypesDef:
                 StandardEntity.dataset,
                 "One named value in the records of a dataset.",
                 AttributeDef(name="data_type", type_name="string", is_optional=True),
+                AttributeDef(name="is_nullable", type_name="boolean", is_optional=True),
+                AttributeDef(name="default_value", type_name="string", is_optional=True),
+                version="1.1",
             ),
             entity(
                 CustomEntity.codebase, StandardEntity.infrastructure, "A repository or service of the organization."

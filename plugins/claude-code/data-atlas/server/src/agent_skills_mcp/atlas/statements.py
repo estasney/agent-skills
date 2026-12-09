@@ -263,6 +263,10 @@ class FieldDeclaration(Declaration):
     kind: Literal["field"]
     ref: FieldRef
     data_type: OptionalCopy = Field(default=None, description="As the system reports it.")
+    nullable: Annotated[bool | SkipJsonSchema[None], SourceCopy()] = Field(
+        default=None, description="False for NOT NULL."
+    )
+    default_value: OptionalCopy = None
 
 
 class ProcessDeclaration(Declaration):

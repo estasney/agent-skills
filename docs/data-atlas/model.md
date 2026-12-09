@@ -55,7 +55,7 @@ A statement can mention only declared things. A declaration needs its container 
 
 | Statement | What it says | Lists (section 4.6) | Question it answers |
 |---|---|---|---|
-| Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type. A concept declaration can give its definition and its name as written. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
+| Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type, whether the field can be null, and its default value. A concept declaration can give its definition and its name as written. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
 | Name | A name that people or systems use for a thing. | none | Find a thing by another name. |
 | Description | What the source says a thing is. | none | What a thing is. |
 | Derivation | A dataset or field gets data from another, with the process and expression where known. One statement per source. | transformation (open) | Where data comes from. Renames. Partial inputs. Upstream systems. |
@@ -218,6 +218,15 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 21. `atlas_about` on a thing shows its open field values and each open relation at either end, each with its support. The values of one open field are in the order of the single-value choice, the selected value first. The declaration of an open element shows its name as written.
 22. The search entry of an open element has its kind name as its kind and its name as written as a name (section 14.2).
 23. The export writes each open form as an entity of a generic type that carries its names (section 15.1).
+
+### 4.8 Nullability and default value of a field
+1. A field declaration can give `nullable`: false when the source states that the field is NOT NULL, true when it states that the field is NULL.
+2. A field declaration can give `default_value`: the default of the field, copied from the source.
+3. Both take the form of the data type. Each is optional, each copies the source, and the comparison key ignores each (section 11.1). Together with the data type they are one single-valued field of the field declaration, with the source order for structure (section 15.4).
+4. A NOT NULL constraint is the nullability of its field. It is not a rule and not a rule scope. A default is the default value of its field. It is not an open field value.
+5. The lookup shows them after the data type: `null` or `not null`, then `default` and the value.
+6. The export writes them as `isNullable` and `default_value` of an `rdbms_column`, and as `is_nullable` and `default_value` of a `dataatlas_field`.
+7. A catalog rows file gives them in a field row (section 11.2.1). The catalog import has version 3 since the rows file can give them.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -540,14 +549,14 @@ Each boundary parses its input and checks it before a record is written. One pro
 4. The verifier gets the unit text and the declared things that the unit names. It also gets the keys of the processes and rules that the claims of the unit declared. It sees no derivation, access, meaning or rule scope of a claim.
 5. The verifier extracts again. Its findings pass the extraction boundary. The ledger keeps its accepted findings until none is left to correct or the attempts run out. Only then does the script compare. After that, the task is done or waits for judgments, and it takes no more findings.
 6. The script compares the verifier's statements with the claims of the unit that the verifier did not produce. A verifier never upholds its own claim.
-7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
+7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type, the nullability and the default value of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
 9. A statement of the verifier that no claim of the document holds (section 7.1), in the text of the unit, becomes a new claim by the verifier.
 10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids. The task is then judging.
 
 ### 11.2 Catalog import
 1. The rows file is JSON Lines. Each row has `kind` and `system`. Each row but a system row has `path`. Kinds: `system`, `dataset`, `field`, `primary_key`, `foreign_key`, `index` and `routine`.
-2. A system row gives a system kind with its optional product, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
+2. A system row gives a system kind with its optional product, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, nullability and default value, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
 3. Each claim cites its row as a passage. The quote copies only the members of the row that show the statement.
 4. The source text of a view or a routine is written to a definition file. Each definition file gets extract tasks.
 5. The producer is the script `catalog-import`.
@@ -563,7 +572,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 |---|---|---|---|
 | `system` | The system of the file. At most one row. | `system`, and `system_kind` or `owner` | `system_kind` (`relational_database` for a relational catalog), `product` (the database product, only with `system_kind`), `owner` |
 | `dataset` | A table or a view. | `system`, `path` | `description` (the comment), `definition` (the SQL of a view), `owner` |
-| `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `description` (the comment) |
+| `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `nullable` (false for NOT NULL), `default_value` (as the catalog reports it), `description` (the comment) |
 | `primary_key` | The primary key of a table. At most one row per table. | `system`, `path`, `fields` in key order | |
 | `foreign_key` | One constraint. | `system`, `path` and `fields` of the referencing dataset, `target_path` and `target_fields` of the referenced dataset, both lists in key order | `name` (the constraint name) |
 | `index` | One index of a table. At most one row per name of a table. | `system`, `path`, `name`, `fields` in index order, `unique` (true or false) | |
@@ -741,7 +750,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | System, codebase declaration | `dataatlas_system`, `dataatlas_codebase`. `part_of` is the relationship `dataatlas_system_parts`. A relational system is `rdbms_instance` (section 15.1.2). |
 | Namespace declaration | `dataatlas_namespace`, with `level`. The first namespace of a relational system is `rdbms_db`. |
 | Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. A dataset of a relational system is `rdbms_table`. |
-| Field declaration | `dataatlas_field`, with `data_type`. A field of a relational system is `rdbms_column`. |
+| Field declaration | `dataatlas_field`, with `data_type`, `is_nullable` and `default_value`. A field of a relational system is `rdbms_column`, with `data_type`, `isNullable` and `default_value`. |
 | System kind | `kind` and `product` of a `dataatlas_system`. Another kind is the custom attribute `kind`, and the attribute `kind` stays empty. A relational system takes the relational types instead, with the product as `rdbms_type` (section 15.1.2). |
 | Owner | `owner`, an attribute of `Asset`, on the system, dataset or codebase. |
 | Primary key | On a table, `isPrimaryKey` of its columns and the custom attribute `primary_key` of the table. Elsewhere, `dataatlas_primary_key`. |
@@ -799,7 +808,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_codebase` | `Infrastructure` | none |
 | `dataatlas_namespace` | `Infrastructure` | `level` |
 | `dataatlas_dataset` | `DataSet` | none |
-| `dataatlas_field` | `DataSet` | `data_type` |
+| `dataatlas_field` | `DataSet` | `data_type`, `is_nullable`, `default_value` |
 | `dataatlas_derivation` | `Process` | `transformation` (a known transformation), `expression` |
 | `dataatlas_join` | `Referenceable` | `cardinality` (required) |
 | `dataatlas_formula` | `Referenceable` | `expression` (required) |
@@ -825,7 +834,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 6. The service type of each custom type is `data_atlas`. Its version is `1.0` when it was added. Each change of a type raises its version.
 7. An end that a system, a dataset or a field can take accepts the relational types too. `dataatlas_system_parts` has `Asset` at both ends. `dataatlas_process_home` has `Asset` at end 1. The field ends of `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_join_left`, `dataatlas_join_right` and `dataatlas_formula_inputs` are `DataSet`.
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
-9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional. `dataatlas_gap` has the version `1.2`: its subject became an element of any kind.
+9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional. `dataatlas_field` has the version `1.1`: it gained `is_nullable` and `default_value`. `dataatlas_gap` has the version `1.2`: its subject became an element of any kind.
 10. Atlas has two roots of entity types: the glossary types descend from `__internal`, every other type from `Referenceable`. So each link from an open statement entity to a thing has two types: `dataatlas_open_field_value_element` and `dataatlas_open_field_value_glossary_element`, `dataatlas_open_relation_subject` and `dataatlas_open_relation_glossary_subject`, `dataatlas_open_relation_other` and `dataatlas_open_relation_glossary_other`. A thing that is a glossary, a category or a term takes the glossary type.
 11. End 1 of each open link type is the open statement entity, of cardinality single. End 2 is the thing, of cardinality set: `openFieldValues`, `openRelations` or `openRelatedFrom`.
 12. The value of an open field value and the description of an open relation are not indexed, so that no index puts a length limit on them.
@@ -900,7 +909,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     2. For meaning: `document`, `transcript`, `catalog`, `code`. A document records what people mean.
 7. A report comes before every kind in both orders. A kind that an order does not name comes after each kind that it names: a rendering, and a kind that the code does not know. Kinds that an order does not name are equal.
 8. The kind of a passage is the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind.
-9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type, a concept declaration without a definition and a name. A concept declaration with only one of them agrees with a declaration that gives the other.
+9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type, a nullability and a default value, a concept declaration without a definition and a name. A concept declaration with only one of them agrees with a declaration that gives the other.
 10. One pure function orders the claims of a single-valued field, the claim of the selected value first: by the single-value choice, or for the role and the authority of a person by the order of section 8.4. A lookup and the export both use it with the same claims, so they give the same answer.
 9. The single-valued fields and their source order:
 
@@ -908,7 +917,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 |---|---|---|
 | `partOf` of a system | System declaration | structure |
 | `level` of a namespace | Namespace declaration | structure |
-| `data_type` of a field | Field declaration | structure |
+| `data_type`, `isNullable` or `is_nullable`, `default_value` of a field | Field declaration | structure |
 | `transformation`, `expression` of a derivation | Derivation | structure |
 | `cardinality` of a join | Relationship | structure |
 | `longDescription`, `name` of a term | Concept declaration | meaning |
