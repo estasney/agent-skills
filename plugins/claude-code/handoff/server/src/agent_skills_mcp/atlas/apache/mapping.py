@@ -58,7 +58,7 @@ from agent_skills_mcp.atlas.precedence import (
     SingleValuedField,
     Step,
     in_field_order,
-    single_valued_field,
+    single_valued_fields,
 )
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
@@ -328,7 +328,7 @@ class Shape:
 
     nodes: tuple[NodeSpec, ...] = ()
     links: tuple[Link, ...] = ()
-    slot: Slot | None = None
+    slots: tuple[Slot, ...] = ()
     names: tuple[tuple[Node, str], ...] = ()
     supports: tuple[Node, ...] = ()
     sets: tuple[tuple[Node, str, bool], ...] = ()
@@ -347,9 +347,11 @@ def in_slot_order[T](competing: Sequence[tuple[Candidate, T]]) -> tuple[SingleVa
     The single-valued field that the claims of one slot give a value, and the claims in the order of that field,
     by the one function that the lookup also uses.
     """
-    field = single_valued_field(competing[0][0].stored.claim.statement)
-    if field is None:
+    fields = single_valued_fields(competing[0][0].stored.claim.statement)
+    if not fields:
         raise ValueError(f"the claim {competing[0][0].stored.claim.id} gives no single-valued field a value")
+    # Every field of one statement has the same source order and choice, so any of them orders the slot.
+    field = fields[0]
     by_claim = {candidate.stored.claim.id: (candidate, value) for candidate, value in competing}
     ordered = in_field_order((candidate.support for candidate, _ in competing), field)
     return field, [by_claim[support.claim.id] for support in ordered]
@@ -606,39 +608,46 @@ def container_link(ref: NamedRef, placement: Placement) -> Link | None:
             assert_never(ref)
 
 
-def declaration_slot(statement: Declaration, node: Node, placement: Placement) -> Slot | None:
+def declaration_slots(statement: Declaration, node: Node, placement: Placement) -> tuple[Slot, ...]:
+    """
+    One slot for each single-valued field that the declaration gives a value. A declaration that gives none has
+    no slot. The name and the definition of a concept are two slots.
+    """
     match statement:
         case SystemDeclaration(part_of=SystemRef() as part_of) if key_of(part_of) in placement.present:
             part = Link(CustomRelation.system_parts, placement.node(part_of), node)
-            return Slot(node, (("partOf", part),))
+            return (Slot(node, (("partOf", part),)),)
         case NamespaceDeclaration(level=str() as level) if node.type_name is RdbmsEntity.database:
-            return Slot(node, (("level", Custom(level)),))
+            return (Slot(node, (("level", Custom(level)),)),)
         case NamespaceDeclaration(level=str() as level):
-            return Slot(node, (("level", level),))
+            return (Slot(node, (("level", level),)),)
         case FieldDeclaration(data_type=data_type, nullable=nullable, default_value=default_value) if (
             data_type is not None or nullable is not None or default_value is not None
         ):
             null_attribute = "isNullable" if node.type_name is RdbmsEntity.column else "is_nullable"
-            return Slot(node, (("data_type", data_type), (null_attribute, nullable), ("default_value", default_value)))
+            return (
+                Slot(node, (("data_type", data_type), (null_attribute, nullable), ("default_value", default_value))),
+            )
         case ConceptDeclaration(definition=definition, name=name):
-            return Slot(node, (("longDescription", definition), ("name", name)))
+            given = (("longDescription", definition), ("name", name))
+            return tuple(Slot(node, ((attribute, value),)) for attribute, value in given if value is not None)
         case RuleDeclaration(description=description, expression=expression):
-            return Slot(node, (("description", description), ("expression", expression)))
+            return (Slot(node, (("description", description), ("expression", expression))),)
         case GlossaryDeclaration(name=name):
-            return Slot(node, (("name", name),))
+            return (Slot(node, (("name", name),)),)
         case CategoryDeclaration(name=name, parent=parent):
             held_by = (
                 Link(StandardRelation.category_hierarchy, placement.node(parent), node)
                 if parent is not None and key_of(parent) in placement.present
                 else None
             )
-            return Slot(node, (("name", name), ("parentCategory", held_by)))
+            return (Slot(node, (("name", name), ("parentCategory", held_by))),)
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
-            return None
+            return ()
         case PersonDeclaration(name=name) | OpenDeclaration(name=name):
-            return Slot(node, (("name", name),))
+            return (Slot(node, (("name", name),)),)
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration() | ClassificationDeclaration():
-            return None
+            return ()
         case _:
             raise TypeError(f"no declaration rule for {type(statement).__name__}")
 
@@ -676,7 +685,7 @@ def derivation_shape(statement: Derivation, placement: Placement) -> Shape:
             Link(StandardRelation.process_outputs, doer, target),
             *done_by,
         ),
-        slot=Slot(doer, (("transformation", transformation), ("expression", statement.expression))),
+        slots=(Slot(doer, (("transformation", transformation), ("expression", statement.expression))),),
         supports=(doer,),
     )
 
@@ -855,7 +864,7 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
         keyed = set(statement.fields)
         columns = placement.fields.get(key_of(dataset), ())
         return Shape(
-            slot=Slot(held, (("primary_key", field_names(statement.fields)),)),
+            slots=(Slot(held, (("primary_key", field_names(statement.fields)),)),),
             supports=(held,),
             sets=tuple((placement.node(column), "isPrimaryKey", column in keyed) for column in columns),
         )
@@ -866,7 +875,7 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
             Link(CustomRelation.dataset_primary_key, held, key),
             *positioned_links(CustomRelation.primary_key_fields, key, statement.fields, placement),
         ),
-        slot=Slot(key, (("fields", field_names(statement.fields)),)),
+        slots=(Slot(key, (("fields", field_names(statement.fields)),)),),
         supports=(key,),
     )
 
@@ -917,7 +926,7 @@ def foreign_key_shape(statement: ForeignKey, placement: Placement) -> Shape:
     return Shape(
         nodes=(NodeSpec(key, custom=custom),),
         links=links,
-        slot=Slot(key, ((name_attribute, statement.name),)),
+        slots=(Slot(key, ((name_attribute, statement.name),)),),
         supports=(key,),
     )
 
@@ -944,7 +953,7 @@ def index_shape(statement: DatasetIndex, placement: Placement) -> Shape:
     return Shape(
         nodes=(NodeSpec(index, attributes=(("name", statement.name),)),),
         links=links,
-        slot=Slot(index, ((unique, statement.unique), ("fields", field_names(statement.fields)))),
+        slots=(Slot(index, ((unique, statement.unique), ("fields", field_names(statement.fields)))),),
         supports=(index,),
     )
 
@@ -992,19 +1001,19 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
     match statement:
         case ClassificationDeclaration(ref=ref, name=name, description=description):
             definition = Definition(classification_type_name(ref))
-            return Shape(slot=Slot(definition, (("name", name), ("description", description))))
+            return Shape(slots=(Slot(definition, (("name", name), ("description", description))),))
         case Declaration():
             spec = declaration_spec(statement.ref, placement)
             return Shape(
                 nodes=(spec,),
-                slot=declaration_slot(statement, spec.node, placement),
+                slots=declaration_slots(statement, spec.node, placement),
                 supports=(spec.node,),
             )
         case Name(subject=subject, name=name):
             return Shape(names=((placement.node(subject), name),), supports=(placement.node(subject),))
         case Description(subject=subject, text=text):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, ((described_attribute(subject), text),)), supports=(node,))
+            return Shape(slots=(Slot(node, ((described_attribute(subject), text),)),), supports=(node,))
         case Derivation():
             return derivation_shape(statement, placement)
         case Access():
@@ -1013,22 +1022,22 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             term, held = placement.node(concept), placement.node(asset)
             link = Link(StandardRelation.semantic_assignment, term, held)
             slot = Slot(link, (("description", match.value), ("expression", restriction)))
-            return Shape(links=(link,), slot=slot, supports=(term, held))
+            return Shape(links=(link,), slots=(slot,), supports=(term, held))
         case ConceptRelation():
             return concept_relation_shape(statement, placement)
         case ConceptGlossary(concept=concept, glossary=glossary):
             term = placement.node(concept)
             anchor = Link(StandardRelation.term_anchor, placement.node(glossary), term)
-            return Shape(slot=Slot(term, (("anchor", anchor),)), supports=(term,))
+            return Shape(slots=(Slot(term, (("anchor", anchor),)),), supports=(term,))
         case ConceptCategory(concept=concept, category=category):
             term, group = placement.node(concept), placement.node(category)
             return Shape(links=(Link(StandardRelation.term_categorization, group, term),), supports=(term, group))
         case Abbreviation(concept=concept, text=text):
             term = placement.node(concept)
-            return Shape(slot=Slot(term, (("abbreviation", text),)), supports=(term,))
+            return Shape(slots=(Slot(term, (("abbreviation", text),)),), supports=(term,))
         case Usage(concept=concept, text=text):
             term = placement.node(concept)
-            return Shape(slot=Slot(term, (("usage", text),)), supports=(term,))
+            return Shape(slots=(Slot(term, (("usage", text),)),), supports=(term,))
         case KindOfSystem(subject=system, system_kind=system_kind, product=product):
             node = placement.node(system)
             match system_kind:
@@ -1042,16 +1051,16 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 values: SlotValues = (("kind", Custom(system_kind.value)), ("rdbms_type", product))
             else:
                 values = (("kind", kind), ("product", product))
-            return Shape(slot=Slot(node, values), supports=(node,))
+            return Shape(slots=(Slot(node, values),), supports=(node,))
         case Owner(subject=subject, text=text):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, (("owner", text),)), supports=(node,))
+            return Shape(slots=(Slot(node, (("owner", text),)),), supports=(node,))
         case PersonRole(subject=subject, role=role):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, (("role", role),)), supports=(node,))
+            return Shape(slots=(Slot(node, (("role", role),)),), supports=(node,))
         case Authority(subject=subject, authority=authority):
             node = placement.node(subject)
-            return Shape(slot=Slot(node, (("authority", authority.value),)), supports=(node,))
+            return Shape(slots=(Slot(node, (("authority", authority.value),)),), supports=(node,))
         case PrimaryKey():
             return primary_key_shape(statement, placement)
         case ForeignKey():
@@ -1061,7 +1070,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
         case ClassificationAssignment(classification=classification, target=target, propagate=propagate):
             node = placement.node(target)
             tag = Tag(node, classification_type_name(classification))
-            return Shape(slot=Slot(tag, (("propagate", propagate),)), supports=(node,))
+            return Shape(slots=(Slot(tag, (("propagate", propagate),)),), supports=(node,))
         case Join(left=left, right=right, cardinality=cardinality):
             left_keys, right_keys = [key_of(ref) for ref in left], [key_of(ref) for ref in right]
             sides = f"{key_of(left[0].container)}={key_of(right[0].container)}"
@@ -1071,7 +1080,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 *positioned_links(CustomRelation.join_right, join, right, placement),
             )
             slot = Slot(join, (("cardinality", cardinality.value),))
-            return Shape(nodes=(NodeSpec(join),), links=fields, slot=slot, supports=(join,))
+            return Shape(nodes=(NodeSpec(join),), links=fields, slots=(slot,), supports=(join,))
         case RuleScope(rule=rule, scope=scope, status=status, having_field=having_field):
             having = "" if having_field is None else f"#{having_field}"
             scoped = Node(CustomEntity.rule_scope, f"rule_scope:{key_of(rule)}@{key_of(scope)}{having}")
@@ -1082,7 +1091,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                     Link(CustomRelation.rule_scopes, placement.node(rule), scoped),
                     Link(CustomRelation.rule_scope_target, placement.node(scope), scoped),
                 ),
-                slot=Slot(scoped, (("status", status.value),)),
+                slots=(Slot(scoped, (("status", status.value),)),),
                 supports=(scoped,),
             )
         case Formula(concept=concept, expression=expression, inputs=inputs):
@@ -1116,7 +1125,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                     CustomRelation.open_field_value_element,
                     CustomRelation.open_field_value_glossary_element,
                 ),
-                slot=Slot(held, (("value", value),)),
+                slots=(Slot(held, (("value", value),)),),
                 supports=(held,),
             )
         case OpenRelation(subject=subject, relation=relation, other=other, description=description):
@@ -1140,7 +1149,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                         CustomRelation.open_relation_glossary_other,
                     ),
                 ),
-                slot=Slot(related, (("description", description),)),
+                slots=(Slot(related, (("description", description),)),),
                 supports=(related,),
             )
         case _:
@@ -1707,8 +1716,8 @@ def resolve_slots(
     """
     slots: defaultdict[tuple[Target, tuple[str, ...]], list[tuple[Candidate, Slot]]] = defaultdict(list)
     for item, shape in shaped:
-        if shape.slot is not None:
-            slots[shape.slot.target, tuple(name for name, _ in shape.slot.values)].append((item, shape.slot))
+        for slot in shape.slots:
+            slots[slot.target, tuple(name for name, _ in slot.values)].append((item, slot))
     resolved: defaultdict[Target, list[tuple[Resolved, tuple[Candidate, ...]]]] = defaultdict(list)
     for (target, _), competing in slots.items():
         field, ordered = in_slot_order(competing)
@@ -1839,11 +1848,16 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     ]
     placed = place(candidates, snapshot.default_glossaries)
     resolved = resolve_slots(placed.shaped)
+    # A claim with several slots stays in the export while one of its values is selected or agrees.
+    agreeing_claims = {
+        item.stored.claim.id for outcomes in resolved.values() for _, agreeing in outcomes for item in agreeing
+    }
     in_conflict: dict[ClaimId, ConflictCause] = {
         claim: cause
         for outcomes in resolved.values()
         for outcome, _ in outcomes
         for claim, cause in outcome.conflicted.items()
+        if claim not in agreeing_claims
     }
     placement = placed.placement
     terms = term_claims(placed.shaped, in_conflict.keys(), placement)

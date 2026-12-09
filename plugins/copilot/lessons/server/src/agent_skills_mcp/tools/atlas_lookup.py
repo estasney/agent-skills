@@ -36,7 +36,7 @@ from agent_skills_mcp.atlas.index import (
     unrecognized_about,
     upstream_of,
 )
-from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
@@ -74,6 +74,7 @@ from agent_skills_mcp.atlas.statements import (
     Cardinality,
     ClassificationAssignment,
     ConceptCategory,
+    ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     ConceptRelationKind,
@@ -132,6 +133,19 @@ class Stated:
 
     found: Found
     detail: str
+    field: SingleValuedField | None
+    """The single-valued field whose value the fact is, as the export selects one value. None: the fact adds."""
+
+
+def sole_field(statement: AnyStatement) -> SingleValuedField | None:
+    """The single-valued field of a statement that gives at most one. A statement that gives several is split."""
+    match single_valued_fields(statement):
+        case ():
+            return None
+        case (field,):
+            return field
+        case fields:
+            raise ValueError(f"a {statement.kind} statement gives {len(fields)} fields a value: state one per line")
 
 
 @dataclass(frozen=True)
@@ -194,11 +208,28 @@ def group_lines(stated: Iterable[tuple[str, Stated]]) -> list[Line]:
 def facts(found: Iterable[tuple[str, Found]]) -> list[Line]:
     """One line per prefix and fact, in the order of the first claim of each, with every claim that states it."""
 
-    def stated(prefix: str, item: Found) -> tuple[str, Stated]:
-        fact, detail = fact_and_detail(item.claim.statement)
-        return f"{prefix}{fact}", Stated(found=item, detail=detail)
+    def stated(prefix: str, item: Found) -> list[tuple[str, Stated]]:
+        statement = item.claim.statement
+        match statement:
+            case ConceptDeclaration(ref=ref, name=name, definition=definition) if (
+                name is not None or definition is not None
+            ):
+                # The name and the definition are two fields, each selected on its own, as in the export.
+                facets = (
+                    (f"declared {key_of(ref)} named {name!r}", name is not None),
+                    (f"declared {key_of(ref)}: {definition}", definition is not None),
+                )
+                fields = iter(single_valued_fields(statement))
+                return [
+                    (f"{prefix}{fact}", Stated(found=item, detail="", field=next(fields)))
+                    for fact, given in facets
+                    if given
+                ]
+            case _:
+                fact, detail = fact_and_detail(statement)
+                return [(f"{prefix}{fact}", Stated(found=item, detail=detail, field=sole_field(statement)))]
 
-    return group_lines(stated(prefix, item) for prefix, item in found)
+    return group_lines(line for prefix, item in found for line in stated(prefix, item))
 
 
 def plain(texts: Iterable[str]) -> list[Line]:
@@ -230,7 +261,7 @@ def by_precedence(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) ->
     """
     places: defaultdict[SingleValuedField, list[int]] = defaultdict(list)
     for place, line in enumerate(lines):
-        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        field = line.stated[0].field if line.stated else None
         if field is not None:
             places[field].append(place)
     ordered = list(lines)
@@ -254,7 +285,7 @@ def bounded_in_order(lines: Sequence[Line], supports: Mapping[ClaimId, Support],
     seen: set[SingleValuedField] = set()
     selected: set[int] = set()
     for place, line in enumerate(ordered):
-        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        field = line.stated[0].field if line.stated else None
         if field is not None and field not in seen:
             seen.add(field)
             selected.add(place)
@@ -713,7 +744,10 @@ def build_relation_lines(index: Connection, key: str, relations: Sequence[tuple[
         stored = f" ({counts.get(subject, 0)} assets store {subject})" if subject in narrower else ""
         return f"  {describe(relation)}{stored}"
 
-    return group_lines((describe_relation(relation), Stated(found=found, detail="")) for found, relation in relations)
+    return group_lines(
+        (describe_relation(relation), Stated(found=found, detail="", field=sole_field(relation)))
+        for found, relation in relations
+    )
 
 
 def describe_meaning(meaning: Meaning, data_types: Mapping[str, tuple[str, ...]]) -> str:
@@ -776,7 +810,7 @@ def build_required_rule_lines(index: Connection, datasets: Sequence[str]) -> tup
                         group_lines(
                             (
                                 f"  {dataset} requires {in_force.rule}{bracketed(expression)}",
-                                Stated(found=found, detail=""),
+                                Stated(found=found, detail="", field=sole_field(found.claim.statement)),
                             )
                             for found, expression in declared
                         )
@@ -825,7 +859,9 @@ def join_lines(prefix: str, found: Iterable[Found]) -> list[Line]:
         pairs = frozenset(
             tuple(sorted((key_of(left), key_of(right)))) for left, right in zip(joined.left, joined.right, strict=True)
         )
-        lines.setdefault(pairs, (f"{prefix}{describe_join(joined)}", []))[1].append(Stated(found=item, detail=detail))
+        lines.setdefault(pairs, (f"{prefix}{describe_join(joined)}", []))[1].append(
+            Stated(found=item, detail=detail, field=sole_field(item.claim.statement))
+        )
     return [Line(text=text, stated=tuple(stated)) for text, stated in lines.values()]
 
 
@@ -889,7 +925,9 @@ def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) ->
     )
     data_types = read_field_data_types(index, (key_of(meaning.asset) for _, meaning in claims.meanings))
     stored = [(describe_meaning(meaning, data_types), found, meaning) for found, meaning in claims.meanings]
-    stored_lines = group_lines((text, Stated(found=found, detail="")) for text, found, _ in stored)
+    stored_lines = group_lines(
+        (text, Stated(found=found, detail="", field=sole_field(meaning))) for text, found, meaning in stored
+    )
     shown = {line.text for line in stored_lines[: settings.listed_assets]}
     datasets = list(
         dict.fromkeys(
@@ -901,7 +939,12 @@ def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) ->
     )
     rules, holding = build_required_rule_lines(index, datasets)
     gaps = [found for found in read_meaning_gaps(index, datasets) if found.state.in_force]
+    defined = any(
+        isinstance(found.claim.statement, ConceptDeclaration) and found.claim.statement.definition is not None
+        for found in claims.declarations
+    )
     not_known = [
+        *plain([] if defined else ["  no definition"]),
         *plain(["  no field or dataset stores this concept"] if not claims.meanings else []),
         *plain(["  no formula"] if not claims.formulas else []),
         *facts(("  ", found) for found in gaps),

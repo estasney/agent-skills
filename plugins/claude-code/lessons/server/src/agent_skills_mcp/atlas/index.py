@@ -39,7 +39,7 @@ from agent_skills_mcp.atlas.claims import (
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
-from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
     build_category_parents_select,
@@ -919,7 +919,7 @@ def data_types_in_order(
             match found.claim.statement:
                 case FieldDeclaration(data_type=str() as data_type) as statement:
                     typed[found.claim.id] = data_type
-                    field = single_valued_field(statement)
+                    (field,) = single_valued_fields(statement)
                 case (
                     Declaration()
                     | Name()

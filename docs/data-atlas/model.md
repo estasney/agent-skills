@@ -918,7 +918,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     2. For meaning: `document`, `transcript`, `catalog`, `code`. A document records what people mean.
 7. A report comes before every kind in both orders. A kind that an order does not name comes after each kind that it names: a rendering, and a kind that the code does not know. Kinds that an order does not name are equal.
 8. The kind of a passage is the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind.
-9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type, a nullability and a default value, a concept declaration without a definition and a name. A concept declaration with only one of them agrees with a declaration that gives the other.
+9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type, a nullability and a default value, a concept declaration without a definition and a name. A declaration that gives no single-valued field a value has no slot in the export, so it never stops an export. The name and the definition of a concept are two single-valued fields: a concept declaration competes only for the one it gives a value, and a claim that loses one field stays in the export while its other value is selected or agrees. A lookup shows the name and the definition of each concept declaration on two lines, each in the order of its own field, and says `no definition` when no declaration gives one.
 10. One pure function orders the claims of a single-valued field, the claim of the selected value first: by the single-value choice, or for the role and the authority of a person by the order of section 8.4. A lookup and the export both use it with the same claims, so they give the same answer.
 9. The single-valued fields and their source order:
 
@@ -929,7 +929,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | `data_type`, `isNullable` or `is_nullable`, `default_value` of a field | Field declaration | structure |
 | `transformation`, `expression` of a derivation | Derivation | structure |
 | `cardinality` of a join | Relationship | structure |
-| `longDescription`, `name` of a term | Concept declaration | meaning |
+| `longDescription` of a term | Concept declaration | meaning |
+| `name` of a term | Concept declaration | meaning |
 | `name` of a glossary | Glossary declaration | meaning |
 | `name`, `parentCategory` of a category | Category declaration | meaning |
 | `anchor` of a term | Concept glossary | meaning |

@@ -69,8 +69,8 @@ def test_a_concept_named_with_blanks_and_without_a_definition_is_recorded_and_ke
     )
 
     assert declared == "Recorded 1 claims."
-    assert "declared concept:order-value named 'Order Value': definition not known" in about
-    assert "definition not known" in concept
+    assert "declared concept:order-value named 'Order Value' | " in about
+    assert "  no definition" in concept.splitlines()
     assert "concept:order-value: definition not known" in tracked
     assert "concept:order-value | Order Value" in things
 
