@@ -95,7 +95,7 @@ The order is: add the repo, summarize its files, settle the concepts and the set
    2. Nothing relates: say so in one line.
    3. Tell the user in one line how many documents relate, with a few of them, and that extracting them again for the concept costs one small model pass on each, then one review. Wait for the go.
    4. Call `atlas_relink` with the concept key and the documents. It opens only their units again, in a batch named after the concept key.
-   5. Run extractors on that batch, then Review, as in steps 6 and 7 of `build.md`. Report as in step 9 of `build.md`.
+   5. Run extractors on that batch, then Review, as in steps 6 and 7 of `build.md`. Report as in step 10 of `build.md`.
 
 ## Connections
 
@@ -103,7 +103,7 @@ Code often shows which source a statement runs on only by the connection it uses
 
 1. Call `atlas_tracked`: it lists the sources with their scopes and the mapped connections. No tracked repo: stop here.
 2. Find how the code names its connections. From the file summaries (`atlas_file_summaries`), or from the chosen files when the repo has no summaries, read the files that define, configure or hand out connections, and a few files that run statements, to see the identifier they use: spell each identifier as the files that run statements spell it. Follow each identifier to its definition and take from it the system and the names that start its dataset paths, as many levels as the definition shows. A value that comes from the environment or a secret: never read or ask for the value, it is not known from code.
-3. A connection that reaches a source that is not tracked: leave it unmapped and go on. Never map it to another source, and do not wait for the user. Its statements get a gap with cause `unknown_connection`, which the build reports at its end (`build.md`, step 10): name the source there and offer to track it.
+3. A connection that reaches a source that is not tracked: leave it unmapped and go on. Never map it to another source, and do not wait for the user. Its statements get a gap with cause `unknown_connection`, which the build reports at its end (`build.md`, step 11): name the source there and offer to track it.
 4. What the code does not show stays open: map the connection with what the code shows and leave the scope out. Do not wait for the user. Put one numbered line for each open connection, with what you know, in the report at the end of the build: "1. `<identifier>` reaches the source erp. Which parts of it?" The user can answer "all" or "not sure" at any time.
 5. Call `atlas_map_connections` with one entry for each identifier: `system` the source's key, `scope` the names, outermost first, and `note` the file and line or the user's words. When two tracked repos use one identifier for different sources or scopes, make one call for each of those repos with `repo` the repo's key and that repo's entries: such a connection holds only in that repo's files. An identifier that every repo uses for the same thing needs no `repo`. A repo whose statements name no connection, such as the SQL files of a database project, runs them on one system: state it at tracking with one entry without `identifier`, `system` that source's key, and `repo` the repo's key. Every task of the repo shows it, and the workers take it for each statement that names no connection. Call `atlas_track_source` with `scopes` for each source: the parts in use that the code and the user named. Do not ask first: both only record.
 6. Tell the user in one or two sentences what each connection reaches and which are open.

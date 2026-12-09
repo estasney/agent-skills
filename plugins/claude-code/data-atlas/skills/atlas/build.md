@@ -24,8 +24,13 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
 8. Give fields a meaning. Skip this step when `atlas_tracked` lists no concept.
    1. Call `atlas_add_datasets` for each tracked system.
    2. Repeat steps 5 to 7.
-9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims. When a task failed, offer to retry the failed tasks (see Failed tasks).
-10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Name each source that a connection reaches and that is not tracked, and offer to track it, and give the open questions of Connections step 4. Resolve them as in Connections, steps 2 to 5, once the user answers. If `atlas_map_connections` says that units wait to be extracted again, run this build once more: it reads only those units.
+9. Infer. No part of it waits for the user.
+   1. Call `atlas_infer`. It states the joins that field names and primary keys show, without a model.
+   2. Call `atlas_add_datasets` for each tracked system.
+   3. Call `atlas_plan_inference`. It plans one infer task for each dataset rendering, in one batch for each namespace.
+   4. Run reasoners for each open infer batch (see Subagents), until no infer batch is open.
+10. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims. When a task failed, offer to retry the failed tasks (see Failed tasks).
+11. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Name each source that a connection reaches and that is not tracked, and offer to track it, and give the open questions of Connections step 4. Resolve them as in Connections, steps 2 to 5, once the user answers. If `atlas_map_connections` says that units wait to be extracted again, run this build once more: it reads only those units.
 
 A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
 
@@ -42,13 +47,14 @@ You decide the batches and the slices.
 
 ## Subagents
 
-Start a subagent with the Agent tool. The extractor is `data-atlas:atlas-extractor`. The verifier is `data-atlas:atlas-verifier`.
+Start a subagent with the Agent tool. The extractor is `data-atlas:atlas-extractor`. The verifier is `data-atlas:atlas-verifier`. The reasoner is `data-atlas:atlas-reasoner`.
 
-1. The prompt of a subagent holds only the project id, the task kind, the model name and one open batch. The extractor's model name is `haiku`. The verifier's model name is `opus`.
+1. The prompt of a subagent holds only the project id, the task kind, the model name and one open batch. The extractor's model name is `haiku`. The verifier's model name is `opus`. The reasoner's model name is `sonnet`, and its task kind is always `infer`.
 2. A worker pulls the tasks of its batch until none is left. The build does not depend on how many run at once: start as many as the harness allows, one is enough. Each time a worker finishes, call `atlas_progress` and start a worker for the next open batch that no worker holds. Stop when no batch of the kind is open.
 3. A subagent's final message is one line of counts. Do not ask for more. Take the state of the atlas from `atlas_progress`.
 4. Claimed or judging tasks left after every worker finished were abandoned. Tell the user. Start a worker for that batch after the `lease` time.
-5. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 6). A task that fails again, or a failed review task, stays failed until the user asks for a retry (see Failed tasks).
+5. The verifier never reviews an inferred claim. An inferred claim rests on other claims, and it leaves force when one of them does.
+6. A submission keeps its good findings. A refusal of the others uses one attempt. After the attempt limit the task is done if it kept any finding, and fails if not. A failed extract task gets one retry by the verifier (step 6). A task that fails again, or a failed review task, stays failed until the user asks for a retry (see Failed tasks).
 
 ## Failed tasks
 
@@ -56,7 +62,7 @@ A failed task keeps the claims of the work that finished. Never call `atlas_rese
 
 1. To show why a task failed, select its refusals with `atlas_query`: `select attempt, worker_model, problems from refusal where task = :task order by id` with `parameters` `{"task": <task id>}`. Each refused submission has one row.
 2. Only when the user asks for a retry, or agrees to one, call `atlas_requeue_failed`. Pass `tasks` to retry only some. The tasks wait again in their batches with fresh attempts and the verifier's retry.
-3. Then do steps 6 and 7 again, and report as in step 9.
+3. Then do steps 6 and 7 again, and report as in step 10.
 
 ## Decisions
 
