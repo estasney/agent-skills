@@ -1,3 +1,4 @@
+import difflib
 import json
 from collections.abc import Callable, Iterable
 from textwrap import shorten
@@ -6,7 +7,7 @@ from typing import get_args, get_origin
 from fastmcp.tools import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
 from mcp.types import TextContent
-from pydantic import BaseModel, TypeAdapter
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 
 def row_model(return_type: object) -> type[BaseModel]:
@@ -112,14 +113,47 @@ class RecordsTool(TextTool):
 class LenientTool(FunctionTool):
     """
     A tool of a worker. An argument that the tool does not take is not a refusal: the tool runs without it, and the
-    first text of its result ends with a note for each such argument that says that it was ignored.
+    first text of its result ends with a note for each such argument. The note names the argument that the tool
+    takes in its place when one is missing and its name is close. A list or a mapping sent as a JSON string is read
+    as the list or the mapping.
     """
 
+    def parameter_types(self) -> dict[str, object]:
+        """The JSON schema type of each argument that the tool takes, by name."""
+        properties = TypeAdapter(dict[str, dict[str, object]]).validate_python(self.parameters.get("properties", {}))
+        return {name: schema.get("type") for name, schema in properties.items()}
+
+    def decoded(self, name: str, value: object) -> object:
+        """The value, or the list or mapping that a JSON string holds where the argument takes one."""
+        match self.parameter_types().get(name), value:
+            case ("array" | "object") as kind, str() as text:
+                adapter = TypeAdapter[object](list[object] if kind == "array" else dict[str, object])
+                try:
+                    return adapter.validate_json(text)
+                except ValidationError:
+                    return value
+            case _:
+                return value
+
+    def ignored_note(self, name: str, missing: list[str]) -> str:
+        """The note on an argument that the tool does not take."""
+        match difflib.get_close_matches(name, missing, n=1):
+            case [known]:
+                return f"note: {name} is not an argument of {self.name}, so it was ignored: use {known}."
+            case _:
+                return f"note: {name} is not an argument of {self.name}, so it was ignored."
+
     async def run(self, arguments: dict[str, object]) -> ToolResult:
-        taken = TypeAdapter(dict[str, object]).validate_python(self.parameters.get("properties", {}))
-        ignored = sorted(name for name in arguments if name not in taken)
-        result = await self.run_taken({name: value for name, value in arguments.items() if name in taken})
-        notes = [f"note: {name} is not an argument of {self.name}, so it was ignored." for name in ignored]
+        taken = self.parameter_types()
+        missing = [
+            name
+            for name in TypeAdapter(list[str]).validate_python(self.parameters.get("required", []))
+            if name not in arguments
+        ]
+        notes = [self.ignored_note(name, missing) for name in sorted(arguments) if name not in taken]
+        result = await self.run_taken(
+            {name: self.decoded(name, value) for name, value in arguments.items() if name in taken}
+        )
         match result.content:
             case [TextContent(text=text) as first, *rest] if notes:
                 return ToolResult(

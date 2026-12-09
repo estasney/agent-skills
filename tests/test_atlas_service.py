@@ -277,12 +277,11 @@ def test_import_keeps_the_rows_and_definitions_and_plans_their_extraction(
     result = service.import_catalog(shop_rows(), now())
     task = claimed(service, TaskKind.extract, extractor())
 
-    assert result == CatalogImported(claims=7, definitions=1, gone=0)
+    assert result == CatalogImported(claims=6, definitions=1, gone=0)
     assert stored_text(service, "catalog/shop/rows.jsonl") == shop_rows()
     assert stored_text(service, definition_document()) == "select id\nfrom crm.customer\nwhere deleted_at is null\n"
     claims = claims_by(service, "catalog-import")
-    assert len(claims) == 7
-    assert claims[-1].statement == parse({"kind": "namespace", "ref": "namespace:shop/crm"})
+    assert len(claims) == 6
     assert all(claim.producer == Script(kind="script", name="catalog-import") for claim in claims)
     readings = readings_by(service, "catalog-import")
     assert [(reading.document, reading.revision) for reading in readings] == [
@@ -305,7 +304,7 @@ def test_second_import_of_the_same_file_adds_nothing(tmp_path: Path, atlas_datab
     again = service.import_catalog(shop_rows(), now() + timedelta(days=1))
 
     assert again == CatalogImported(claims=0, definitions=1, gone=0)
-    assert len(claims_by(service, "catalog-import")) == 7
+    assert len(claims_by(service, "catalog-import")) == 6
     assert len(readings_by(service, "catalog-import")) == 2
 
 
@@ -340,7 +339,7 @@ def test_catalog_imported_as_a_then_b_then_a(tmp_path: Path, atlas_databases: At
     assert not definition_after_b
     assert back_to_a == CatalogImported(claims=0, definitions=1, gone=0)
     assert State.stale not in after_a.values()
-    assert len(claims_by(service, "catalog-import")) == 7
+    assert len(claims_by(service, "catalog-import")) == 6
 
 
 def test_catalog_without_one_column_makes_only_the_claims_of_that_column_stale(
@@ -364,7 +363,7 @@ def test_catalog_without_one_column_makes_only_the_claims_of_that_column_stale(
         parse({"kind": "field", "ref": field("shop", "crm", "customer", "deleted_at")})
     ]
     reading = readings_by(service, "catalog-import")[-1]
-    assert (reading.document, len(reading.kept)) == ("catalog/shop/rows.jsonl", 6)
+    assert (reading.document, len(reading.kept)) == ("catalog/shop/rows.jsonl", 5)
 
 
 def test_import_for_an_undeclared_system_is_refused(tmp_path: Path, atlas_databases: Atlases) -> None:
@@ -416,8 +415,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
     deleted.
     Act: add the notes alone, then the SQL files alone.
     Assert: the call for the notes leaves the SQL file's claim as it was; the call for the SQL files counts the
-    file as gone, reads it at the revision of the empty text, and its claim is stale, with the declaration of the
-    namespace on the path of its dataset, which rests on the same passage.
+    file as gone, reads it at the revision of the empty text, and its claim is stale.
     """
     service = declared_atlas(tmp_path / "atlas", atlas_databases)
     root = tmp_path / "etl"
@@ -436,7 +434,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
 
     assert notes == SourcesAdded(files=1, not_text=0, unreadable=0, gone=0)
     assert sql == SourcesAdded(files=0, not_text=0, unreadable=0, gone=1)
-    assert (after_notes, after_sql) == (0, 2)
+    assert (after_notes, after_sql) == (0, 1)
     readings = readings_by(service, "add-sources")
     assert (readings[-1].document, readings[-1].revision) == ("codebase:etl/load.sql", document_revision(""))
 
@@ -743,7 +741,7 @@ def test_datasets_are_rendered_with_their_fields(tmp_path: Path, atlas_databases
         case Assignment(task=task, declared=declared, datasets=datasets, left_out=left_out):
             assert (task.unit.document, task.about) == ("dataset:shop/crm/active_customer",) * 2
             assert task.unit.lines == ("dataset:shop/crm/active_customer", "field:shop/crm/active_customer/id")
-            assert declared == ("namespace:shop/crm", "system:shop", "codebase:etl", "concept:customer")
+            assert declared == ("system:shop", "codebase:etl", "concept:customer")
             assert datasets == ()
             assert left_out == 0
         case None:
@@ -839,8 +837,6 @@ class LoadClaims:
     scope: Claim
     id: Claim
     customer: Claim
-    namespace: Claim
-    """The declaration of the namespace crm on the path of the field id, on the passage of that field."""
 
 
 def sourced_atlas(tmp_path: Path, databases: Atlases) -> tuple[AtlasService, LoadClaims]:
@@ -850,8 +846,8 @@ def sourced_atlas(tmp_path: Path, databases: Atlases) -> tuple[AtlasService, Loa
     (tmp_path / "etl/load.sql").write_text(load_sql("select id"), encoding="utf-8")
     service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now())
     extracted(service, load_findings())
-    rule_claim, scope, id_claim, customer, namespace = claims_by(service, "atlas-extractor")
-    return service, LoadClaims(rule=rule_claim, scope=scope, id=id_claim, customer=customer, namespace=namespace)
+    rule_claim, scope, id_claim, customer = claims_by(service, "atlas-extractor")
+    return service, LoadClaims(rule=rule_claim, scope=scope, id=id_claim, customer=customer)
 
 
 def line_two_changed(service: AtlasService, tmp_path: Path) -> SourcesAdded | Refused:
@@ -878,9 +874,8 @@ def test_changed_line_makes_only_its_claim_stale(tmp_path: Path, atlas_databases
     """
     Arrange: a source file with one claim on each of three lines, each upheld by a verifier that reproduced it.
     Act: change line 2 and add the file again.
-    Assert: the claim on line 2 is stale, with the declaration of the namespace on its path, which rests on the same
-    passage; the claims on lines 1 and 3 keep their state, their verdicts and their rows in the statement tables;
-    the reading keeps them; progress counts them as upheld; one task is planned.
+    Assert: the claim on line 2 is stale; the claims on lines 1 and 3 keep their state, their verdicts and their
+    rows in the statement tables; the reading keeps them; progress counts them as upheld; one task is planned.
     """
     service, claims = sourced_atlas(tmp_path, atlas_databases)
     service.plan_reviews()
@@ -896,14 +891,12 @@ def test_changed_line_makes_only_its_claim_stale(tmp_path: Path, atlas_databases
     assert states[claims.id.id] is State.stale
     assert {states[claim.id] for claim in (claims.rule, claims.scope, claims.customer)} == {State.upheld}
     assert len(verdicts_by(service, "atlas-verifier")) == 4
-    assert things_after == [
-        thing for thing in things_before if thing[0] not in {"field:shop/crm/customer/id", "namespace:shop/crm"}
-    ]
+    assert things_after == [thing for thing in things_before if thing[0] != "field:shop/crm/customer/id"]
     assert scopes_after == scopes_before == [claims.scope.id]
     reading = readings_by(service, "add-sources")[-1]
     assert set(reading.kept) == {claims.rule.id, claims.scope.id, claims.customer.id}
     counted = service.progress().claims
-    assert (counted[State.upheld], counted[State.stale]) == (3, 2)
+    assert (counted[State.upheld], counted[State.stale]) == (3, 1)
 
 
 def test_required_rule_stays_in_force_after_an_unrelated_edit(tmp_path: Path, atlas_databases: Atlases) -> None:
@@ -970,8 +963,7 @@ def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
     """
     Arrange: a source file with claims, whose line 2 changed and which was added again.
     Act: extract the new revision with the statements of the kept claims and one new statement.
-    Assert: only the new statement becomes a claim, with the declaration of the namespace on its path, whose claim
-    rested on the old line 2.
+    Assert: only the new statement becomes a claim.
     """
     service, _ = sourced_atlas(tmp_path, atlas_databases)
     line_two_changed(service, tmp_path)
@@ -982,12 +974,9 @@ def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
         task.lease, [*load_findings()[:2], finding(customer_id, 2, "customer_id"), load_findings()[3]], now()
     )
 
-    assert result == Extracted(claims=2)
+    assert result == Extracted(claims=1)
     written = claims_by(service, "atlas-extractor")
-    assert [claim.statement for claim in written[5:]] == [
-        parse(customer_id),
-        parse({"kind": "namespace", "ref": "namespace:shop/crm"}),
-    ]
+    assert [claim.statement for claim in written[4:]] == [parse(customer_id)]
 
 
 def test_review_after_a_refresh_upholds_a_kept_claim(tmp_path: Path, atlas_databases: Atlases) -> None:
@@ -995,8 +984,7 @@ def test_review_after_a_refresh_upholds_a_kept_claim(tmp_path: Path, atlas_datab
     Arrange: a source file with unverified claims, whose line 2 changed, added again and extracted again.
     Act: plan reviews, and the verifier reproduces the declaration of customer in the new revision.
     Assert: one review is planned, on the new revision; the kept claim on customer is upheld, and the other kept
-    claims go to judgment; the stale claim takes no part. The declaration of customer declares again the namespace
-    on its path, whose claim rested on the old line 2.
+    claims go to judgment; the stale claim takes no part.
     """
     service, claims = sourced_atlas(tmp_path, atlas_databases)
     line_two_changed(service, tmp_path)
@@ -1011,9 +999,7 @@ def test_review_after_a_refresh_upholds_a_kept_claim(tmp_path: Path, atlas_datab
     match reviewed:
         case Reviewed(comparison=comparison):
             assert [verdict.claim for verdict in comparison.upheld] == [claims.customer.id]
-            assert [claim.statement for claim in comparison.new_claims] == [
-                parse({"kind": "namespace", "ref": "namespace:shop/crm"})
-            ]
+            assert comparison.new_claims == ()
             assert {claim.id for claim in comparison.to_judge} == {claims.rule.id, claims.scope.id}
         case other:
             pytest.fail(f"expected a review, got {other}")
@@ -1046,12 +1032,7 @@ def test_verifier_does_not_uphold_its_own_claim_in_a_second_lease(tmp_path: Path
     match reviewed:
         case Reviewed(comparison=comparison):
             assert (comparison.upheld, comparison.new_claims) == ((), ())
-            assert {claim.id for claim in comparison.to_judge} == {
-                claims.rule.id,
-                claims.scope.id,
-                claims.id.id,
-                claims.namespace.id,
-            }
+            assert {claim.id for claim in comparison.to_judge} == {claims.rule.id, claims.scope.id, claims.id.id}
         case other:
             pytest.fail(f"expected a review, got {other}")
     verdicts = verdicts_by(service, "atlas-verifier")
@@ -1199,9 +1180,7 @@ def test_returning_revision_keeps_one_claim_per_statement(tmp_path: Path, atlas_
     service, claims = sourced_atlas(tmp_path, atlas_databases)
     line_two_changed(service, tmp_path)
     extracted(service, [finding(id_declaration(), 3, "from crm.customer")])
-    second = next(
-        claim for claim in reversed(claims_by(service, "atlas-extractor")) if claim.statement == claims.id.statement
-    )
+    second = claims_by(service, "atlas-extractor")[-1]
 
     (tmp_path / "etl/load.sql").write_text(load_sql("select id"), encoding="utf-8")
     service.add_sources(etl(), tmp_path / "etl", ["*.sql"], now() + timedelta(hours=2))
@@ -1412,8 +1391,7 @@ def test_kept_claim_is_judged_only_in_the_unit_it_belongs_to(tmp_path: Path, atl
     service.add_sources(etl(), root, ["*.sql"], now() + timedelta(hours=1))
     extracted(service, [])
     extracted(service, [finding(customer_declaration(), 45, "line 45")])
-    # The declaration of customer declares the namespace crm on its path, on the same passage.
-    kept, own, crm = claims_by(service, "atlas-extractor")
+    kept, own = claims_by(service, "atlas-extractor")
 
     service.plan_reviews()
     judged: dict[int, set[str]] = {}
@@ -1425,7 +1403,7 @@ def test_kept_claim_is_judged_only_in_the_unit_it_belongs_to(tmp_path: Path, atl
             case other:
                 pytest.fail(f"expected a review, got {other}")
 
-    assert judged == {1: {kept.id}, 41: {own.id, crm.id}}
+    assert judged == {1: {kept.id}, 41: {own.id}}
 
 
 def test_map_lists_what_agents_extract(tmp_path: Path, atlas_databases: Atlases) -> None:
@@ -1798,7 +1776,7 @@ def test_reset_deletes_tasks_worker_claims_and_summaries_and_keeps_declarations(
 
     result = service.reset_build()
 
-    assert result == BuildReset(tasks=2, claims=5, verdicts=4, summaries=1)
+    assert result == BuildReset(tasks=2, claims=4, verdicts=4, summaries=1)
     assert claims_by(service, "atlas-extractor") == []
     assert verdicts_by(service, "atlas-verifier") == []
     with service.writer.connect() as connection:

@@ -247,7 +247,7 @@ def test_use_case_fact_fits_the_domain_model(payload: Payload) -> None:
         ),
         pytest.param(
             {"kind": "name", "subject": system("system:crm"), "name": "CRM"},
-            "must be the name alone, without the prefix 'system:', such as crm",
+            "must be the name alone, without the prefix 'system:'",
             id="a key where the name of a system is required",
         ),
     ],
@@ -346,7 +346,7 @@ def test_statement_about_an_undeclared_thing_is_reported() -> None:
         parse({"kind": "field", "ref": field("crm", "public", "customer", "customer_id")}),
         parse({"kind": "concept", "ref": concept("customer"), "definition": "A party that buys from the company."}),
     ]
-    declared = {"system:crm", "dataset:crm/public/customer"}
+    declared = {"dataset:crm/public/customer"}
 
     assert undeclared([meaning], declared) == ["concept:customer", "field:crm/public/customer/customer_id"]
     assert undeclared([meaning, *declarations], declared) == []
@@ -354,14 +354,13 @@ def test_statement_about_an_undeclared_thing_is_reported() -> None:
 
 def test_declaration_needs_its_container() -> None:
     """
-    Arrange: the declaration of a field in an atlas that has not declared the field's system.
+    Arrange: the declaration of a field in an atlas that has not declared the field's dataset.
     Act: list what is undeclared.
-    Assert: the system is reported, so no thing enters the atlas without its system; the dataset and the namespace
-    on the path of the field are declared with it.
+    Assert: the dataset is reported, so no thing enters the atlas without the things that contain it.
     """
     declaration = parse({"kind": "field", "ref": field("crm", "public", "customer", "email")})
 
-    assert undeclared([declaration], set()) == ["system:crm"]
+    assert undeclared([declaration], set()) == ["dataset:crm/public/customer"]
 
 
 def test_claim_id_is_the_same_when_an_optional_field_is_absent() -> None:
@@ -727,7 +726,7 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         pytest.param(
             TypeAdapter[AnyRef](Ref).validate_python,
             "Dataset:crm/customer",
-            "dataset is a known kind: use its key dataset:",
+            "must be dataset:<system>/<name>/...: the kind is written in lower case; the corrected key is dataset:crm/customer",
             id="an open kind that is a known kind",
         ),
         pytest.param(

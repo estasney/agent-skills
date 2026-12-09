@@ -164,7 +164,9 @@ def refusal_result(
         case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left):
             head = (
                 f"Accepted {accepted} findings and refused the findings below. The task is still open: it is done "
-                f"only when you submit the refused findings again, corrected, and only them. Attempts left: {left}."
+                "when you submit again, with the corrected findings, or with an empty list when none is left. Submit "
+                "a finding that you cannot correct as a gap or in an open form. Attempts left: "
+                f"{left}."
             )
         case WrongTask():
             return ToolResult(content=wrong_task_text(outcome), is_error=True)
@@ -350,16 +352,16 @@ def findings_result(
 ) -> ToolResult:
     """`notes`: lines after the result, such as a known kind close to the kind of an open element."""
     match outcome:
-        case Extracted(claims=claims, dropped=dropped):
+        case Extracted(claims=claims, dropped=dropped, notes=stored):
             return ToolResult(
-                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *notes))
+                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *stored, *notes))
             )
-        case Reviewed(comparison=comparison, dropped=dropped):
+        case Reviewed(comparison=comparison, dropped=dropped, notes=stored):
             head = (
                 f"{dropped_text(dropped)}Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
             )
             if not comparison.to_judge:
-                return ToolResult(content="\n".join((f"{head} Task done.", *notes)))
+                return ToolResult(content="\n".join((f"{head} Task done.", *stored, *notes)))
             new = (
                 ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
                 if comparison.new_claims
@@ -371,12 +373,13 @@ def findings_result(
                         f"{head} Judge each claim below:",
                         *(judging_line(claim) for claim in comparison.to_judge),
                         *new,
+                        *stored,
                         *notes,
                     )
                 )
             )
-        case FindingsRefused():
-            return refusal_result(outcome, limit, notes)
+        case FindingsRefused(notes=stored):
+            return refusal_result(outcome, limit, (*stored, *notes))
         case Refusal() | WrongTask() | EndedLease():
             return refusal_result(outcome, limit)
         case _:
@@ -419,10 +422,37 @@ def refuse_arguments(
     return findings_result(outcome, limit, ())
 
 
-class SubmissionTool(LenientTool):
+def argument_problems(error: ValidationError) -> tuple[str, ...]:
+    """One short line per problem of arguments that do not parse."""
+    match error.__cause__:
+        case PydanticValidationError() as cause:
+            return validation_problems(cause)
+        case _:
+            raise error
+
+
+class SubmissionTool(FunctionTool):
     """
-    A submission whose arguments do not parse never reaches the function. This tool still answers with one short
-    line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
+    A person's submission whose arguments do not parse never reaches the function. This tool still answers with one
+    short line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
+    """
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        try:
+            return await super().run(arguments)
+        except ValidationError as error:
+            problems = argument_problems(error)
+        with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            return await asyncio.to_thread(
+                refuse_arguments, arguments, problems, settings, writer, index, inferences=False
+            )
+
+
+class WorkerSubmissionTool(LenientTool):
+    """
+    A worker's submission whose arguments do not parse never reaches the function. This tool still answers with
+    one short line per problem. A call whose list is missing or is not a list fails before a finding is read, and
+    costs no attempt. Any other refusal costs an attempt on the task when the call names a task id that parses.
     """
 
     takes_inferences: ClassVar[bool] = False
@@ -432,12 +462,11 @@ class SubmissionTool(LenientTool):
         try:
             return await super().run_taken(arguments)
         except ValidationError as error:
-            match error.__cause__:
-                case PydanticValidationError() as cause:
-                    problems = validation_problems(cause)
-                case _:
-                    raise
+            problems = argument_problems(error)
+        lists = [name for name, kind in self.parameter_types().items() if kind == "array"]
         with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            if any(not isinstance(arguments.get(name), list) for name in lists):
+                return refused(problems, settings.atlas.listed_problems)
             return await asyncio.to_thread(
                 refuse_arguments,
                 arguments,
@@ -449,7 +478,7 @@ class SubmissionTool(LenientTool):
             )
 
 
-class InferenceSubmissionTool(SubmissionTool):
+class InferenceSubmissionTool(WorkerSubmissionTool):
     """A submission of inferred findings, refused per finding as the other submissions are."""
 
     takes_inferences: ClassVar[bool] = True
@@ -1053,7 +1082,7 @@ def atlas_claim_task(
     return ToolResult(content=assignment_text(assignment, settings.atlas.listed_open_names))
 
 
-@SubmissionTool.from_function
+@WorkerSubmissionTool.from_function
 def atlas_submit_findings(
     project: ProjectId,
     task_id: SubmittedTaskId,
@@ -1080,7 +1109,7 @@ def atlas_submit_findings(
     )
 
 
-@SubmissionTool.from_function
+@WorkerSubmissionTool.from_function
 def atlas_submit_judgments(
     project: ProjectId,
     task_id: SubmittedTaskId,

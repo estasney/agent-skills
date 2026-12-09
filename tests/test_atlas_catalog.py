@@ -201,6 +201,11 @@ def test_same_file_content_gives_the_same_claim_ids_and_a_new_revision_new_ones(
             id="a foreign key whose sides differ in length",
         ),
         pytest.param(
+            {"kind": "field", "system": "shop", "path": ["crm", "branch"], "field": "region"},
+            "line 3: dataset:shop/crm/branch is not declared",
+            id="a column of a table that no row declares",
+        ),
+        pytest.param(
             {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "region"},
             "line 3: field:shop/crm/store/region is also declared on line 2",
             id="a column listed twice",

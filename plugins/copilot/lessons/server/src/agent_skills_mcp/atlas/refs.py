@@ -89,16 +89,19 @@ def bare_name(value: str, info: ValidationInfo) -> BareName:
     """
     A name that a key holds whole, taken as written and put in its key form (`bare_name_form`), so that "Single
     Row", "single_row" and "single-row" are one name. A stored name is read as written. Only a name that holds no
-    character that is not blank, or that starts with the prefix of a known kind, is refused.
+    character but blanks, '-', '_' and ':', or that the caller writes with the prefix of a known kind, a colon and no
+    blank after it, is refused. A key form holds no ':', so a printed key never meets that check.
     """
     if isinstance(info.context, StoredRecord):
         return BareName(value)
     form = bare_name_form(value)
     if not form:
-        raise ValueError("must hold a character that is not blank")
+        raise ValueError(
+            "holds nothing once blanks, '-', '_' and ':' are dropped: write a name with a letter or a digit"
+        )
     prefix, colon, rest = value.strip().partition(":")
     if colon and rest[:1].strip() and prefix.casefold() in known_key_forms() and bare_name_form(rest):
-        raise ValueError(f"must be the name alone, without the prefix '{prefix}:', such as {bare_name_form(rest)}")
+        raise ValueError(f"must be the name alone, without the prefix '{prefix}:'")
     return BareName(form)
 
 
@@ -536,23 +539,34 @@ def key_of(ref: Ref) -> str:
 
 def corrected_key(key: str) -> str:
     """
-    The key that the server makes of a key whose names break only the written form: each name without blanks at its
-    ends, each escape in upper case, each other '%' written '%25', and no empty name. A key without a colon stays.
+    The key that the server makes of a key that breaks only the written form: the kind and the kind of a home in
+    lower case, the prefix of a known kind dropped from the first name, each name without blanks at its ends, each
+    escape in upper case, each other '%' written '%25', no empty name, and the names of a kind that holds one name
+    joined with '%2F'. A key without a colon stays.
     """
 
-    def fixed(names: list[str]) -> str:
+    def fixed(names: list[str]) -> list[str]:
         decoded = (re.sub("%25|%2[Ff]", lambda escape: "%" if escape.group() == "%25" else "/", name) for name in names)
-        return "/".join(escaped_name(name.strip()) for name in decoded if name.strip())
+        return [escaped_name(name.strip()) for name in decoded if name.strip()]
 
-    kind, colon, body = key.partition(":")
+    def unprefixed(body: str) -> str:
+        prefix, colon, rest = body.partition(":")
+        return rest if colon and prefix.strip().casefold() in known_key_forms() else body
+
+    written_kind, colon, body = key.partition(":")
+    kind = written_kind.strip().casefold() if written_kind.strip().casefold() in known_key_forms() else written_kind
     match kind:
         case _ if not colon:
             return key
         case "process":
             home, separator, path = body.partition("/")
-            return f"process:{home}{separator}{fixed(path.split('/'))}" if separator else key
+            home_kind, home_colon, home_name = home.partition(":")
+            written_home = f"{home_kind.strip().casefold()}{home_colon}{home_name}"
+            return f"process:{written_home}{separator}{'/'.join(fixed(path.split('/')))}" if separator else key
+        case "system" | "codebase" | "rule" | "glossary" | "classification":
+            return f"{kind}:{'%2F'.join(fixed(unprefixed(body).split('/')))}"
         case _:
-            return f"{kind}:{fixed(body.split('/'))}"
+            return f"{kind}:{'/'.join(fixed(unprefixed(body).split('/')))}"
 
 
 def parse_key(key: str) -> AnyRef:
@@ -573,6 +587,15 @@ def parse_key(key: str) -> AnyRef:
         raise ValueError(f"{error}; the corrected key is {corrected}") from error
 
 
+def problem_words(kind: str, message: str) -> str:
+    """The problem of a name of a key in words: a name that is empty or blank, else the message of the reference."""
+    match kind:
+        case "string_too_short" | "too_short":
+            return "a name is empty: write a name with a letter or a digit"
+        case _:
+            return message.removeprefix("Value error, ")
+
+
 def built[R: KeyedRef](ref_type: type[R], kind: str, fields: dict[str, object]) -> R:
     """
     The reference of the names of a key. A problem of a name is the problem that the same reference written as an
@@ -582,7 +605,7 @@ def built[R: KeyedRef](ref_type: type[R], kind: str, fields: dict[str, object]) 
         return ref_type.model_validate({"kind": kind, **fields})
     except ValidationError as error:
         problems = (
-            f"{'.'.join(str(part) for part in detail['loc'])} {str(detail['msg']).removeprefix('Value error, ')}"
+            f"{'.'.join(str(part) for part in detail['loc'])} {problem_words(detail['type'], str(detail['msg']))}"
             for detail in error.errors()
         )
         raise ValueError(f"must be {ref_type.key_form}, {ref_type.key_words}: {'; '.join(problems)}") from error
@@ -600,8 +623,17 @@ def exact_ref(key: str) -> AnyRef:
         as the object form drops them, and the reference itself refuses an empty name, so both forms give one message.
         """
         parts = [part.strip() for part in text.split("/")]
+        match most:
+            case 1 if len(parts) > 1:
+                count = ("it holds one name: write '/' inside the name as '%2F'",)
+            case int() if len(parts) > most:
+                count = (f"it holds at most {most} names: write '/' inside a name as '%2F'",)
+            case _ if len(parts) < least:
+                count = (f"it needs {least} names or more",)
+            case _:
+                count = ()
         problems = [
-            *(() if least <= len(parts) <= (most or len(parts)) else (f"it holds {len(parts)} names",)),
+            *count,
             *(
                 ("'%' stands outside an escape: write '%' as '%25' and '/' inside a name as '%2F'",)
                 if any(re.fullmatch("([^%]|%2[5F])*", part) is None for part in parts)
@@ -619,6 +651,8 @@ def exact_ref(key: str) -> AnyRef:
                 "must be a key: a kind, ':' and a name, such as dataset:<system>/<name>/... or, for an element of a "
                 f"kind that no known kind fits, {OpenRef.key_form}"
             )
+        case _ if kind != kind.casefold() and kind.casefold() in known_key_forms():
+            raise ValueError(f"must be {known_key_forms()[kind.casefold()]}: the kind is written in lower case")
         case "system":
             (system,) = names(SystemRef, body, 1, 1)
             return built(SystemRef, kind, {"system": system})
@@ -635,10 +669,19 @@ def exact_ref(key: str) -> AnyRef:
             system, *path, field = names(FieldRef, body, 3)
             return built(FieldRef, kind, {"system": system, "path": path, "field": field})
         case "process":
-            home_key, _, path = body.partition("/")
+            home_key, separator, path = body.partition("/")
             match home_key.partition(":"):
-                case ("system" | "codebase", ":", _):
+                case ("system" | "codebase", ":", _) if separator:
                     home = exact_ref(home_key)
+                case ("system" | "codebase", ":", _):
+                    raise ValueError(
+                        f"must be {ProcessRef.key_form}, {ProcessRef.key_words}: it needs a name after its home"
+                    )
+                case (home_kind, ":", _) if home_kind.casefold() in ("system", "codebase"):
+                    raise ValueError(
+                        f"must be {ProcessRef.key_form}, {ProcessRef.key_words}: the kind of its home is written in "
+                        "lower case"
+                    )
                 case _:
                     raise ValueError(f"must be {ProcessRef.key_form}, {ProcessRef.key_words}")
             return built(ProcessRef, kind, {"home": home, "path": names(ProcessRef, path, 1)})

@@ -141,7 +141,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
 
     assert declared == "Recorded 2 claims."
     assert imported == (
-        "Imported 6 new claims and 1 definitions. 0 definitions are gone. Call atlas_map, then atlas_plan."
+        "Imported 5 new claims and 1 definitions. 0 definitions are gone. Call atlas_map, then atlas_plan."
     )
     assert added == "Read 1 files and skipped 0 that are not text. 0 files are gone. Call atlas_map, then atlas_plan."
     assert listed == (
@@ -154,12 +154,13 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "1: select id\n"
         "2: from crm.customer\n"
         "3: where deleted_at is null\n"
-        "declared: namespace:shop/crm codebase:etl system:shop\n"
+        "declared: codebase:etl system:shop\n"
         "dataset:shop/crm/customer fields deleted_at, id"
     )
     assert numbered_lines(unparsed) == [
-        "Accepted 0 findings and refused the findings below. The task is still open: it is done only when you submit "
-        "the refused findings again, corrected, and only them. Attempts left: 2.",
+        "Accepted 0 findings and refused the findings below. The task is still open: it is done when you submit "
+        "again, with the corrected findings, or with an empty list when none is left. Submit a finding that you "
+        "cannot correct as a gap or in an open form. Attempts left: 2.",
         "- findings.0.statement.derivation.transformation: Value error, must be a known name or another name in "
         "plain words, at most 120 characters",
     ]
@@ -179,11 +180,11 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "extract: done 1, pending 1",
         "review: done 1",
         "infer: none",
-        "claims: unverified 9, upheld 2, rejected 0, contested 0, stale 0",
+        "claims: unverified 8, upheld 2, rejected 0, contested 0, stale 0",
         "open extract batch all: 1",
     ]
     assert len(records_by(tmp_path, orm.Claim, "claude")) == 2
-    assert len(records_by(tmp_path, orm.Claim, "catalog-import")) == 6
+    assert len(records_by(tmp_path, orm.Claim, "catalog-import")) == 5
     assert not rows.exists()
     extracted = [TypeAdapter(Claim).validate_json(line) for line in records_by(tmp_path, orm.Claim, "atlas-extractor")]
     assert [claim.producer.name for claim in extracted] == ["atlas-extractor", "atlas-extractor"]
@@ -583,8 +584,9 @@ def test_finding_that_parses_beside_one_that_does_not_is_accepted(tmp_path: Path
 
     lines = numbered_lines(text)
     assert lines[0] == (
-        "Accepted 1 findings and refused the findings below. The task is still open: it is done only when you submit "
-        "the refused findings again, corrected, and only them. Attempts left: 2."
+        "Accepted 1 findings and refused the findings below. The task is still open: it is done when you submit "
+        "again, with the corrected findings, or with an empty list when none is left. Submit a finding that you "
+        "cannot correct as a gap or in an open form. Attempts left: 2."
     )
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement"]
     assert again == "Accepted 0 claims. Task done."
@@ -667,3 +669,62 @@ def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and
     assert judged == (
         "Recorded 1 verdicts. Task done.\nnote: comment is not an argument of atlas_submit_judgments, so it was ignored."
     )
+
+
+def test_a_call_that_fails_before_a_finding_is_read_costs_no_attempt(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
+    Act: submit the findings under a misnamed argument, without them, and as a text that is not a list, as many
+    times as the task has attempts; then submit them as a JSON string.
+    Assert: each failed call is refused, names `findings` where the name is close, and costs no attempt; the JSON
+    string is read as the list and closes the task.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
+    task = {
+        **base,
+        "task_id": task_id_of(
+            call_tool(
+                "atlas_claim_task",
+                {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"},
+            )
+        ),
+    }
+    findings = [finding(identity(), 1, "select id"), finding(soft_delete_filter(), 3, "deleted_at is null")]
+
+    misnamed = refusal(call_tool, "atlas_submit_findings", {**task, "finding": findings})
+    missing = refusal(call_tool, "atlas_submit_findings", task)
+    not_a_list = refusal(call_tool, "atlas_submit_findings", {**task, "findings": "select id"})
+    as_json = call_tool("atlas_submit_findings", {**task, "findings": json.dumps(findings)})
+
+    assert misnamed.splitlines()[0] == "Refused:"
+    assert misnamed.splitlines()[-1] == (
+        "note: finding is not an argument of atlas_submit_findings, so it was ignored: use findings."
+    )
+    assert missing.splitlines()[0] == "Refused:"
+    assert not_a_list.splitlines()[0] == "Refused:"
+    assert as_json == "Accepted 2 claims. Task done."
+
+
+def test_a_person_submission_refuses_an_argument_that_it_does_not_take(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported.
+    Act: record a person's verdicts with an argument that the tool does not take.
+    Assert: the call is refused and names the argument.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
+
+    answer = refusal(
+        call_tool,
+        "atlas_record_verdicts",
+        {
+            **base,
+            "judgments": [{"outcome": "upheld", "claim": "c-0000000000000000", "method": "stated"}],
+            "person": "jane-doe",
+            "comment": "looks right",
+        },
+    )
+
+    assert answer.splitlines()[0] == "Refused:"
+    assert answer.splitlines()[-1] == "- comment: Unexpected keyword argument"

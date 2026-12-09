@@ -26,9 +26,10 @@ ClaimId = NewType("ClaimId", str)
 def bare_name_form(text: str) -> str:
     """
     The key form of a name that a key holds whole, such as the name of a system, a rule or a concept: the one form
-    of a name with `-` in place of `_`. Letters, digits and other characters of any script stay.
+    of a name, with ':' taken as a blank and `-` in place of `_`. Letters, digits and other characters of any script
+    stay. A key form holds no ':', so no name in it reads as the prefix of a kind.
     """
-    return name_form(text).replace("_", "-")
+    return name_form(text.replace(":", " ")).replace("_", "-")
 
 
 def parse_bare_name(value: str) -> BareName:

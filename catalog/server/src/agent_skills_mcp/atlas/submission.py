@@ -1,3 +1,4 @@
+import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
@@ -5,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Annotated, Self, assert_never
 
-from pydantic import AwareDatetime, Field, PositiveInt, model_validator
+from pydantic import AwareDatetime, Field, JsonValue, PositiveInt, TypeAdapter, model_validator
 
 from agent_skills_mcp.atlas.base import AtlasRecord, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
@@ -61,9 +62,10 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     Usage,
     declared_by,
-    declared_with,
     mentioned_by,
     undeclared,
+    with_declared_homes,
+    with_refs_renamed,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
@@ -152,6 +154,8 @@ class Checked:
     problems: tuple[str, ...]
     connections: tuple[tuple[str, ...], ...] = ()
     """For each claim, the connection identifiers that its finding named."""
+    notes: tuple[str, ...] = ()
+    """What the boundary changed in the findings, such as the key that it stored."""
 
 
 @dataclass(frozen=True)
@@ -175,6 +179,8 @@ class Grounding:
     """Held scopes on the targets of `dataset_flows`."""
     glossaries: GlossaryGrounding
     """Category parents, and the glossaries of the concepts that the findings name."""
+    repo_system: SystemRef | None = None
+    """The system that the statements of the unit's repo run on when they name no connection. None: not mapped."""
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
@@ -191,7 +197,9 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
 
 def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[Problem]:
     """Suggest same-name things."""
-    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_with(finding.statement)}
+    known = declared | {
+        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
+    }
     mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in findings.items():
         for key in undeclared([finding.statement], known):
@@ -219,10 +227,12 @@ def dependency_problems(
     findings: Mapping[int, Finding], refused: Mapping[int, Finding], declared: AbstractSet[str]
 ) -> list[Problem]:
     """Mentions of things that only refused findings declare."""
-    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_with(finding.statement)}
+    known = declared | {
+        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
+    }
     declarers: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in refused.items():
-        for ref in declared_with(finding.statement):
+        if (ref := declared_by(finding.statement)) is not None:
             declarers[key_of(ref)].append(position)
     return [
         Problem(
@@ -363,8 +373,55 @@ def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding
     return problems
 
 
+def routine_homes(
+    findings: Mapping[int, Finding], document: str, repo_system: SystemRef | None
+) -> tuple[Mapping[int, Finding], tuple[str, ...]]:
+    """
+    A SQL file defines no function or class in code: a process below its path, with the codebase as home, is a
+    routine that the file creates in a database. When the repo has a system, each such process and each mention of
+    it gets the system as home and its qualified name, split at the dots, as path, with a note that gives the key
+    that was stored. Without a system, the findings stay as written.
+    """
+    if repo_system is None or PurePosixPath(document).suffix.casefold() != ".sql":
+        return findings, ()
+    moved: dict[str, tuple[ProcessRef, ProcessRef]] = {}
+    for finding in findings.values():
+        match finding.statement:
+            case ProcessDeclaration(ref=ProcessRef(home=CodebaseRef() as home) as ref) if document.startswith(
+                f"{key_of(home)}/"
+            ):
+                expected = tuple(document.removeprefix(f"{key_of(home)}/").split("/"))
+                routine = ref.path[len(expected) :]
+                if ref.path[: len(expected)] == expected and routine:
+                    path = tuple(part for name in routine for part in name.split(".") if part.strip())
+                    moved[key_of(ref)] = (ref, ProcessRef(kind="process", home=repo_system, path=path))
+            case _:
+                pass
+    if not moved:
+        return findings, ()
+    stored = {
+        json.dumps(old.model_dump(mode="json"), sort_keys=True): new.model_dump(mode="json")
+        for old, new in moved.values()
+    }
+
+    def renamed(fields: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        new = stored.get(json.dumps(fields, sort_keys=True))
+        return fields if new is None else TypeAdapter(dict[str, JsonValue]).validate_python(new)
+
+    return (
+        {
+            position: finding.model_copy(update={"statement": with_refs_renamed(finding.statement, renamed)})
+            for position, finding in findings.items()
+        },
+        tuple(
+            f"note: {key} is a routine that the SQL file creates in a database, so it was stored as {key_of(new)}."
+            for key, (_, new) in moved.items()
+        ),
+    )
+
+
 def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[Problem]:
-    """Process names start with file path. A routine that a SQL file creates has the system as home."""
+    """Process names start with file path."""
     problems: list[Problem] = []
     for position, finding in findings.items():
         if not isinstance(finding.statement, ProcessDeclaration):
@@ -380,17 +437,7 @@ def process_path_problems(findings: Mapping[int, Finding], document: str) -> lis
         if not document.startswith(prefix):
             continue
         expected = tuple(document.removeprefix(prefix).split("/"))
-        routine = ref.path[len(expected) :]
-        if ref.path[: len(expected)] == expected and routine and PurePosixPath(document).suffix.casefold() == ".sql":
-            problems.append(
-                Problem(
-                    (position,),
-                    f"{key_of(ref)} names a routine that the SQL file creates in a database, and a SQL file defines "
-                    "no function or class in code: write the routine with the system as home and its qualified name "
-                    "as the file writes it, split at the dots, as path: process:system:<system>/<schema>/<routine>",
-                )
-            )
-        elif ref.path[: len(expected)] != expected:
+        if ref.path[: len(expected)] != expected:
             problems.append(
                 Problem(
                     (position,),
@@ -426,7 +473,15 @@ def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, groundi
 def accept_extraction(
     findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Checked:
-    """Refuse findings with problems and those that need them. Accept the rest."""
+    """
+    Refuse findings with problems and those that need them. Accept the rest. Each finding names its systems and
+    codebases as the atlas declares them.
+    """
+    homed = {
+        position: finding.model_copy(update={"statement": with_declared_homes(finding.statement, grounding.declared)})
+        for position, finding in findings.items()
+    }
+    findings, notes = routine_homes(homed, unit.document, grounding.repo_system)
     problems = boundary_problems(findings, unit, grounding)
     refused = {position for problem in problems for position in problem.positions}
     while True:
@@ -459,4 +514,5 @@ def accept_extraction(
         refused=tuple(sorted(refused)),
         problems=tuple(problem.line for problem in problems),
         connections=tuple(finding.connections for finding in kept.values()),
+        notes=notes,
     )

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
@@ -40,11 +40,12 @@ from agent_skills_mcp.atlas.refs import (
     ScopeRef,
     SystemRef,
     container_of,
+    escaped_name,
     key_of,
     known_kind_hint,
-    name_of,
     unescaped_name,
 )
+from agent_skills_mcp.models.base import parse_slug
 
 
 @dataclass(frozen=True)
@@ -811,26 +812,21 @@ def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
     )
 
 
-type NameKept = SystemDeclaration | CodebaseDeclaration | ConceptDeclaration | RuleDeclaration
-
-
-def written_name(declaration: NameKept) -> str:
-    """The name as the declaration writes it: its name, else the name of its key."""
-    return name_of(declaration.ref) if declaration.name is None else declaration.name
-
-
 def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
     """
-    A note for each declaration whose key already holds another written name: two names with one key form are one
-    element.
+    A note for each declaration that writes a name when its key already holds another name that somebody wrote: two
+    names with one key form are one element. A declaration that writes no name gets none, and one pair of names
+    gets one note.
     """
-    return tuple(
+    notes = (
         f"note: {key} already holds the written name {', '.join(repr(name) for name in others)}; this declaration "
-        f"writes {written_name(statement)!r}. Both are one {statement.kind} under the one key."
+        f"writes {statement.name!r}. Both are one {statement.kind} under the one key."
         for statement in statements
         if isinstance(statement, NameKeptDeclaration)
-        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {written_name(statement)}))
+        and statement.name is not None
+        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {statement.name}))
     )
+    return tuple(dict.fromkeys(notes))
 
 
 def declared_by(statement: AnyStatement) -> Ref | None:
@@ -868,75 +864,66 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             assert_never(statement)
 
 
-def path_containers(ref: AnyRef) -> tuple[NamespaceRef | DatasetRef, ...]:
+def declared_home_name(kind: str, name: str, declared: AbstractSet[str]) -> str:
     """
-    The containers on the path of an element, outermost first: the namespace that each start of the path of a
-    namespace, a dataset or a field names, and the dataset of a field. The system is not on the path.
+    The name of a system or a codebase as the atlas declares it. A store made before names were taken as written
+    keys a system or a codebase by the slug of its name. When the key of the name is not declared and the key of
+    its slug is, the slug is the name.
     """
-    match ref:
-        case NamespaceRef() | DatasetRef():
-            dataset: tuple[DatasetRef, ...] = ()
-        case FieldRef():
-            dataset = (ref.container,)
-        case (
-            SystemRef()
-            | CodebaseRef()
-            | ProcessRef()
-            | ConceptRef()
-            | RuleRef()
-            | GlossaryRef()
-            | CategoryRef()
-            | ClassificationRef()
-            | PersonRef()
-            | OpenRef()
-        ):
-            return ()
-        case _:
-            assert_never(ref)
-    spaces = ref.path[:-1]
-    namespaces = tuple(
-        NamespaceRef(kind="namespace", system=ref.system, path=spaces[:end]) for end in range(1, len(spaces) + 1)
-    )
-    return (*namespaces, *dataset)
+    if f"{kind}:{escaped_name(name)}" in declared:
+        return name
+    try:
+        slug = parse_slug(name)
+    except ValueError:
+        return name
+    return slug if f"{kind}:{slug}" in declared else name
 
 
-def container_declaration(ref: NamespaceRef | DatasetRef) -> NamespaceDeclaration | DatasetDeclaration:
-    """The declaration of a container on the path of a declared element, which rests on the evidence of that one."""
-    match ref:
-        case NamespaceRef():
-            return NamespaceDeclaration(kind="namespace", ref=ref)
-        case DatasetRef():
-            return DatasetDeclaration(kind="dataset", ref=ref)
-        case _:
-            assert_never(ref)
+def with_refs_renamed[S: AtlasRecord](
+    statement: S, renamed: Callable[[dict[str, JsonValue]], dict[str, JsonValue]]
+) -> S:
+    """
+    The statement with each reference in it, innermost first, as `renamed` gives it from its object form. A
+    statement whose references all stay is the statement itself.
+    """
+
+    def walked(value: JsonValue) -> JsonValue:
+        match value:
+            case dict():
+                return renamed({name: walked(item) for name, item in value.items()})
+            case list():
+                return [walked(item) for item in value]
+            case _:
+                return value
+
+    dumped: JsonValue = statement.model_dump(mode="json")
+    changed = walked(dumped)
+    return statement if changed == dumped else type(statement).model_validate(changed, context=StoredRecord())
 
 
-def container_declarations(statement: AnyStatement) -> tuple[NamespaceDeclaration | DatasetDeclaration, ...]:
-    """The declarations that a declaration makes with it: one of each container on the path of its thing."""
-    ref = declared_by(statement)
-    return () if ref is None else tuple(container_declaration(container) for container in path_containers(ref))
+def with_declared_homes[S: AtlasRecord](statement: S, declared: AbstractSet[str]) -> S:
+    """
+    The statement, with each system and codebase that it names keyed as the atlas declares it (`declared_home_name`).
+    This is the one place where a name of a system or a codebase meets the declared keys.
+    """
 
+    def renamed(fields: dict[str, JsonValue]) -> dict[str, JsonValue]:
+        match fields:
+            case {"kind": "system" | "namespace" | "dataset" | "field", "system": str() as system}:
+                return fields | {"system": declared_home_name("system", system, declared)}
+            case {"kind": "codebase", "codebase": str() as codebase}:
+                return fields | {"codebase": declared_home_name("codebase", codebase, declared)}
+            case _:
+                return fields
 
-def declared_with(statement: AnyStatement) -> tuple[Ref, ...]:
-    """The thing that a statement declares and each container on its path: a declaration declares them too."""
-    ref = declared_by(statement)
-    return () if ref is None else (ref, *path_containers(ref))
+    return with_refs_renamed(statement, renamed)
 
 
 def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -> list[str]:
-    """
-    Declared nowhere: what a statement mentions, and what the declarations of the containers on its path mention,
-    such as the system of a field whose dataset is declared with it.
-    """
+    """Declared nowhere."""
     batch = list(statements)
-    known = declared | {key_of(ref) for statement in batch for ref in declared_with(statement)}
-    mentioned = (
-        ref
-        for statement in batch
-        for declaration in (statement, *container_declarations(statement))
-        for ref in mentioned_by(declaration)
-    )
-    return sorted({key for ref in mentioned if (key := key_of(ref)) not in known})
+    known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
+    return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
 
 
 def comparison_key(statement: AnyStatement) -> str:

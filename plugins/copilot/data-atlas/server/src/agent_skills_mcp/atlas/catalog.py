@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationErr
 
 from agent_skills_mcp.atlas.base import AtlasRecord, BareName, Names, Text
 from agent_skills_mcp.atlas.boundary import Refused, validation_problems
-from agent_skills_mcp.atlas.claims import Claim, Passage, Script, with_path_containers
+from agent_skills_mcp.atlas.claims import Claim, Passage, Script
 from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, KeyName, NamedRef, ProcessRef, SystemRef, key_of
 from agent_skills_mcp.atlas.statements import (
     AnyStatement,
@@ -24,7 +24,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     SystemKindName,
     declared_by,
-    declared_with,
+    declared_home_name,
     key_fields_problem,
     undeclared,
 )
@@ -379,7 +379,15 @@ def quote_of(text: str, members: tuple[str, ...]) -> str:
 def import_rows(
     rows: Sequence[NumberedRow], file: RowsFile, declared: AbstractSet[str], producer: Script, recorded: AwareDatetime
 ) -> Imported | Refused:
-    """Rows to claims."""
+    """Rows to claims. A row names its system as the atlas declares it (`declared_home_name`)."""
+    rows = [
+        NumberedRow(
+            numbered.line,
+            numbered.text,
+            numbered.row.model_copy(update={"system": declared_home_name("system", numbered.row.system, declared)}),
+        )
+        for numbered in rows
+    ]
     system = key_of(file.system)
     problems = [] if system in declared else [f"{system} is not declared"]
     problems.extend(
@@ -410,13 +418,7 @@ def import_rows(
                 problems.append(f"line {numbered.line}: {key} is also declared on line {first_lines[key]}")
             else:
                 first_lines[key] = numbered.line
-    containers = {
-        key_of(ref)
-        for _, row_statements in statements
-        for row_statement in row_statements
-        for ref in declared_with(row_statement.statement)
-    }
-    known = declared | first_lines.keys() | containers | {system}
+    known = declared | first_lines.keys() | {system}
     problems.extend(
         f"line {numbered.line}: {key} is not declared"
         for numbered, row_statements in statements
@@ -425,25 +427,22 @@ def import_rows(
     if problems:
         return Refused(tuple(problems))
     return Imported(
-        claims=with_path_containers(
-            (
-                Claim.record(
-                    row_statement.statement,
-                    Passage(
-                        kind="passage",
-                        document=file.document,
-                        revision=file.revision,
-                        first_line=numbered.line,
-                        last_line=numbered.line,
-                        quote=quote_of(numbered.text, (*identifying_members(numbered.row), *row_statement.members)),
-                    ),
-                    producer,
-                    recorded,
-                )
-                for numbered, row_statements in statements
-                for row_statement in row_statements
-            ),
-            declared,
+        claims=tuple(
+            Claim.record(
+                row_statement.statement,
+                Passage(
+                    kind="passage",
+                    document=file.document,
+                    revision=file.revision,
+                    first_line=numbered.line,
+                    last_line=numbered.line,
+                    quote=quote_of(numbered.text, (*identifying_members(numbered.row), *row_statement.members)),
+                ),
+                producer,
+                recorded,
+            )
+            for numbered, row_statements in statements
+            for row_statement in row_statements
         ),
         definitions=tuple(definition for numbered in rows if (definition := definition_of(numbered.row)) is not None),
     )

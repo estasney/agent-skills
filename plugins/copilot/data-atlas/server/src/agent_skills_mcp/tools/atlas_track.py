@@ -203,8 +203,6 @@ def describe_patterns(item: TrackedItem) -> str:
     match item:
         case TrackedItem(root=Path(), patterns=None):
             return ", no files chosen"
-        case TrackedItem(kind=SourceKind.catalog, catalog_path=None):
-            return ", no rows file: the sources that name it state its facts"
         case _:
             return ""
 
@@ -944,7 +942,7 @@ def atlas_tracked(
     """
     List what the atlas tracks, from the database alone: each repository and source with its path, state
     (tracked: nothing read yet, waiting: read, with lines that wait to be extracted, building: open tasks,
-    built: each read line extracted, or a system without a rows file) and owner if any, the declared concepts with their
+    built: each read line extracted, no rows file: a system whose facts only the sources that name it state) and owner if any, the declared concepts with their
     definitions, and the claim counts by state. A source shows the parts of it in use, if set. Then each mapped
     connection: an identifier in code, the repo that uses it unless every repo does, and the start of the key of
     each dataset it reaches.

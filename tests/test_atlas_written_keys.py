@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from agent_skills_mcp.atlas.refs import ClassificationRef, Ref, key_of, parse_ke
 from tests.atlas_db import locate_project
 from tests.conftest import ToolCaller
 from tests.test_atlas_concept_names import declare_concept
+from tests.test_atlas_open_lists import exported_entities
 
 
 @pytest.mark.parametrize(
@@ -73,7 +75,7 @@ def test_a_key_and_its_object_are_refused_with_one_message(key: str, written_obj
     object_message = str(as_object.value.errors()[0]["msg"]).removeprefix("Value error, ")
 
     assert key_message.startswith(f"Value error, must be {key.split(':', maxsplit=1)[0]}:<")
-    assert key_message.endswith(object_message)
+    assert f": {written_object['kind']} {object_message}" in key_message
 
 
 @pytest.mark.parametrize(
@@ -127,24 +129,6 @@ def test_a_rule_keeps_its_written_name_and_a_second_written_name_gets_a_note(
     assert "named 'chk_SampleVersion_Cardinality'" in about
 
 
-def test_a_declared_field_declares_its_dataset_and_namespaces(tmp_path: Path, call_tool: ToolCaller) -> None:
-    """
-    Arrange: a declared system.
-    Act: declare a field whose dataset and namespace the atlas does not hold, then look up its containers.
-    Assert: the declaration is recorded, and the dataset and the namespace are declared on the same evidence.
-    """
-    project = locate_project(call_tool, tmp_path)
-    declare_concept(call_tool, project, {"kind": "system", "ref": "system:wwi"})
-
-    declared = declare_concept(call_tool, project, {"kind": "field", "ref": "field:wwi/Integration/Orders/OrderID"})
-    namespace = call_tool("atlas_about", {"key": "namespace:wwi/Integration"})
-    dataset = call_tool("atlas_about", {"key": "dataset:wwi/Integration/Orders"})
-
-    assert declared.startswith("Recorded 3 claims.")
-    assert "declared namespace:wwi/Integration" in namespace
-    assert "declared dataset:wwi/Integration/Orders" in dataset
-
-
 def test_classifications_written_with_other_characters_get_apart_atlas_type_names() -> None:
     """
     Arrange: classification keys written with a dot, a letter of another script and blanks.
@@ -161,3 +145,152 @@ def test_classifications_written_with_other_characters_get_apart_atlas_type_name
         "dataatlas_classification_gr.f6.sse",
         "dataatlas_classification_pii_2e_data",
     ]
+
+
+def test_a_note_on_a_second_written_name_needs_two_names_that_somebody_wrote(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a system declared by its key form, and a concept declared as 'Maße'.
+    Act: declare the system as 'WideWorldImporters'; then, in one call, declare 'Masse' twice with two definitions.
+    Assert: the system gets no note, since nobody wrote another name; the concept gets one note for the pair.
+    """
+    project = locate_project(call_tool, tmp_path)
+    declare_concept(call_tool, project, {"kind": "system", "ref": "system:wideworldimporters"})
+    declare_concept(call_tool, project, {"kind": "concept", "ref": "concept:Maße", "definition": "Dimensions."})
+
+    system = declare_concept(call_tool, project, {"kind": "system", "ref": "system:WideWorldImporters"})
+    concept = call_tool(
+        "atlas_declare",
+        {
+            "project": project,
+            "statements": [
+                {"kind": "concept", "ref": "concept:Masse", "definition": "Mass."},
+                {"kind": "concept", "ref": "concept:Masse", "definition": "Weight."},
+            ],
+            "origin": "user",
+            "content": "Masse is mass.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+
+    assert "note:" not in system
+    assert [line for line in concept.splitlines() if line.startswith("note:")] == [
+        "note: concept:masse already holds the written name 'Maße'; this declaration writes 'Masse'. Both are one "
+        "concept under the one key."
+    ]
+
+
+def test_the_export_names_a_system_a_codebase_and_a_rule_as_written(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a system, a codebase and a rule, each declared by a name that differs from its key form.
+    Act: export the atlas.
+    Assert: each entity has the written name as its name, and its key as its qualified name.
+    """
+    project = locate_project(call_tool, tmp_path)
+    declare_concept(call_tool, project, {"kind": "system", "ref": "system:Sales DB"})
+    declare_concept(call_tool, project, {"kind": "codebase", "ref": "codebase:Billing_Jobs"})
+    declare_rule(call_tool, project, "rule:CK_Orders_Amount")
+
+    entities = exported_entities(call_tool, tmp_path / "atlas.zip").values()
+    names = {
+        entity.attributes.get("qualifiedName"): entity.attributes.get("name")
+        for entity in entities
+        if str(entity.attributes.get("qualifiedName", "")).startswith(("system:", "codebase:", "rule:"))
+    }
+
+    assert names == {
+        "system:sales-db": "Sales DB",
+        "codebase:billing-jobs": "Billing_Jobs",
+        "rule:ck-orders-amount": "CK_Orders_Amount",
+    }
+
+
+def import_rows_of(call_tool: ToolCaller, project: str, path: Path, system: str) -> str:
+    path.write_text(
+        json.dumps({"kind": "dataset", "system": system, "path": ["dbo", "Orders"]}) + "\n", encoding="utf-8"
+    )
+    return call_tool("atlas_import_catalog", {"project": project, "rows_file": str(path)})
+
+
+def test_a_tracked_source_takes_its_name_as_written(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas.
+    Act: track the source 'Sales.DB' and import a rows file that names it as written.
+    Assert: the key is the key form of the written name, the written name is kept, and the import is accepted.
+    """
+    project = locate_project(call_tool, tmp_path)
+
+    tracked = call_tool("atlas_track_source", {"project": project, "name": "Sales.DB"})
+    imported = import_rows_of(call_tool, project, tmp_path / "rows.jsonl", "Sales.DB")
+    about = call_tool("atlas_about", {"key": "system:sales.db"})
+
+    assert tracked.startswith("Tracked system:sales.db")
+    assert imported.startswith("Imported 1 new claims")
+    assert "named 'Sales.DB'" in about
+
+
+def test_a_name_whose_earlier_key_is_declared_takes_that_key(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas that declares system:sales-db, the key that an earlier version made of 'Sales.DB'.
+    Act: track 'Sales.DB', import a rows file that names it, and declare a dataset of 'Sales.DB'.
+    Assert: each takes system:sales-db, and no system:sales.db is declared.
+    """
+    project = locate_project(call_tool, tmp_path)
+    declare_concept(call_tool, project, {"kind": "system", "ref": "system:sales-db"})
+
+    tracked = call_tool("atlas_track_source", {"project": project, "name": "Sales.DB"})
+    imported = import_rows_of(call_tool, project, tmp_path / "rows.jsonl", "Sales.DB")
+    declared = declare_concept(call_tool, project, {"kind": "dataset", "ref": "dataset:Sales.DB/dbo/Customers"})
+    systems = call_tool(
+        "atlas_query", {"sql": "select key from thing where kind = :kind", "parameters": {"kind": "system"}}
+    )
+    datasets = call_tool(
+        "atlas_query", {"sql": "select key from thing where kind = :kind", "parameters": {"kind": "dataset"}}
+    )
+
+    assert tracked.startswith("Tracked system:sales-db")
+    assert imported.startswith("Imported 1 new claims")
+    assert declared == "Recorded 1 claims."
+    assert "system:sales.db" not in systems
+    assert "dataset:sales-db/dbo/Orders" in datasets
+    assert "dataset:sales-db/dbo/Customers" in datasets
+
+
+@pytest.mark.parametrize(
+    ("key", "problem"),
+    [
+        pytest.param("rule:---", "write a name with a letter or a digit", id="a name that folds to nothing"),
+        pytest.param("rule:___", "write a name with a letter or a digit", id="underscores alone"),
+        pytest.param("rule:a/b", "write '/' inside the name as '%2F'; the corrected key is rule:a%2Fb", id="a rule"),
+        pytest.param("system:a/b", "the corrected key is system:a%2Fb", id="a system"),
+        pytest.param("glossary:a/b", "the corrected key is glossary:a%2Fb", id="a glossary"),
+        pytest.param("dataset:wwi", "it needs 2 names or more", id="a dataset without a name"),
+        pytest.param("SYSTEM:wwi", "the kind is written in lower case; the corrected key is system:wwi", id="a kind"),
+        pytest.param(
+            "process:System:wwi/x",
+            "the kind of its home is written in lower case; the corrected key is process:system:wwi/x",
+            id="the kind of a home",
+        ),
+        pytest.param("process:system:wwi", "it needs a name after its home", id="a process without a name"),
+        pytest.param(
+            "dataset:system:wwi/Sales/Orders",
+            "the corrected key is dataset:wwi/Sales/Orders",
+            id="a key inside a key",
+        ),
+    ],
+)
+def test_a_refused_key_states_the_form_in_words_and_the_corrected_key(key: str, problem: str) -> None:
+    """
+    Arrange: a key that a worker wrote in a form that the server cannot read.
+    Act: read it.
+    Assert: the refusal states the key form, says what breaks it in words, gives the corrected key where the
+    server can make one, and holds no message of the parsing library.
+    """
+    with pytest.raises(ValueError) as refused:
+        parse_key(key)
+
+    assert str(refused.value).startswith("must be ")
+    assert problem in str(refused.value)
+    assert "should have" not in str(refused.value)

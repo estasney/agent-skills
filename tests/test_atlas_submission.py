@@ -7,7 +7,8 @@ from pydantic import TypeAdapter, ValidationError
 from agent_skills_mcp.atlas.boundary import validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Passage
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
-from agent_skills_mcp.atlas.statements import RuleScope
+from agent_skills_mcp.atlas.refs import SystemRef, key_of
+from agent_skills_mcp.atlas.statements import ProcessDeclaration, RuleScope
 from agent_skills_mcp.atlas.submission import (
     Checked,
     Extraction,
@@ -481,43 +482,34 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
 
 
 @pytest.mark.parametrize(
-    ("declared_process", "problems"),
+    ("repo_system", "stored", "notes"),
     [
         pytest.param(
-            process_declared(system("dw"), "Integration", "GenerateDateDimensionColumns"),
-            (),
-            id="routine in the database",
-        ),
-        pytest.param(
-            process_declared({"kind": "codebase", "codebase": "dw"}, "Functions", "GenerateDateDimensionColumns.sql"),
-            (),
-            id="file that runs as a whole",
-        ),
-        pytest.param(
-            process_declared(
-                {"kind": "codebase", "codebase": "dw"},
-                "Functions",
-                "GenerateDateDimensionColumns.sql",
-                "GenerateDateDimensionColumns",
-            ),
+            SystemRef.model_validate({"kind": "system", "system": "dw"}),
+            "process:system:dw/Integration/GenerateDateDimensionColumns",
             (
-                "findings.0: process:codebase:dw/Functions/GenerateDateDimensionColumns.sql/"
-                "GenerateDateDimensionColumns names a routine that the SQL file creates in a database, and a SQL file "
-                "defines no function or class in code: write the routine with the system as home and its qualified "
-                "name as the file writes it, split at the dots, as path: process:system:<system>/<schema>/<routine>",
+                "note: process:codebase:dw/Functions/GenerateDateDimensionColumns.sql/Integration."
+                "GenerateDateDimensionColumns is a routine that the SQL file creates in a database, so it was stored "
+                "as process:system:dw/Integration/GenerateDateDimensionColumns.",
             ),
-            id="routine under the file",
+            id="a repo with a system",
+        ),
+        pytest.param(
+            None,
+            "process:codebase:dw/Functions/GenerateDateDimensionColumns.sql/Integration.GenerateDateDimensionColumns",
+            (),
+            id="a repo without a system",
         ),
     ],
 )
-def test_a_routine_that_a_sql_file_creates_has_the_system_as_home(
-    declared_process: Payload, problems: tuple[str, ...]
+def test_a_routine_that_a_sql_file_creates_is_stored_in_the_system_of_its_repo(
+    repo_system: SystemRef | None, stored: str, notes: tuple[str, ...]
 ) -> None:
     """
-    Arrange: a unit of a SQL file of the codebase dw that creates a function.
-    Act: submit the declaration of a process.
-    Assert: the routine with the system as home and the file as a whole are accepted; the routine below the file is
-    refused with the form to write.
+    Arrange: a unit of a SQL file of the codebase dw that creates a function, and the system of the repo or none.
+    Act: submit the declaration of the function below the file's path, with the codebase as home.
+    Assert: nothing is refused; with a system, the claim has the system as home and the qualified name split at the
+    dots as path, and a note gives the key; without one, the claim is as written.
     """
     unit = SourceUnit(
         document="codebase:dw/Functions/GenerateDateDimensionColumns.sql",
@@ -525,9 +517,15 @@ def test_a_routine_that_a_sql_file_creates_has_the_system_as_home(
         first_line=1,
         lines=("def load_customers():",),
     )
+    declared = process_declared(
+        {"kind": "codebase", "codebase": "dw"},
+        "Functions",
+        "GenerateDateDimensionColumns.sql",
+        "Integration.GenerateDateDimensionColumns",
+    )
 
     result = accept_extraction(
-        by_position([declared_process]),
+        by_position([declared]),
         unit,
         Grounding(
             declared={"codebase:dw", "system:dw"},
@@ -535,12 +533,17 @@ def test_a_routine_that_a_sql_file_creates_has_the_system_as_home(
             rules_in_scope={},
             held_scopes=(),
             glossaries=no_glossaries(),
+            repo_system=repo_system,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
     )
 
-    assert problems_of(result) == problems
+    assert problems_of(result) == ()
+    assert [
+        key_of(claim.statement.ref) for claim in result.claims if isinstance(claim.statement, ProcessDeclaration)
+    ] == [stored]
+    assert result.notes == notes
 
 
 def rule_declared(name: str, expression: str) -> Payload:
