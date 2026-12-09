@@ -53,6 +53,7 @@ from agent_skills_mcp.atlas.service import (
     Refusal,
     Relinked,
     Reviewed,
+    SetHeld,
     SourcesAdded,
     WrongTask,
 )
@@ -484,7 +485,7 @@ def hold_arguments(
     outcome = service.hold(call.task_id, parsed, unparsed, unparsable, datetime.now(UTC))
     follow(index, service)
     match outcome:
-        case FindingsHeld(task=ClaimedTask(), accepted=accepted, notes=stored):
+        case FindingsHeld(accepted=accepted, notes=stored):
             return ToolResult(
                 content="\n".join(
                     (
@@ -496,21 +497,62 @@ def hold_arguments(
                     )
                 )
             )
-        case FindingsHeld():
-            return ToolResult(
-                content="\n".join(
-                    (
-                        "The task is still open, and this call used no attempt. No judgment was recorded: the "
-                        "judgments of a task are recorded as one complete set.",
-                        *notes,
-                        "Submit one judgment for each listed claim in judgments.",
-                    )
-                )
-            )
+        case SetHeld() as held:
+            return set_held_result(held, notes)
         case Extracted() | Reviewed() | FindingsRefused() | WrongTask() | EndedLease():
             return noted(findings_result(outcome, limit, ()), notes)
         case _:
             assert_never(outcome)
+
+
+def hold_inferences(
+    arguments: Mapping[str, object],
+    notes: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
+) -> ToolResult:
+    """
+    The answer to an inference submission that gave an argument that the tool does not take, with content: the call
+    records nothing and the task stays open (`AtlasService.hold_inferences`).
+    """
+    limit = settings.atlas.listed_problems
+    try:
+        call = HeldCall.model_validate({name: arguments[name] for name in ("project", "task_id") if name in arguments})
+    except PydanticValidationError as error:
+        return noted(refused(validation_problems(error), limit), notes)
+    match opened_service(call.project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    outcome = service.hold_inferences(call.task_id)
+    follow(index, service)
+    match outcome:
+        case SetHeld() as held:
+            return set_held_result(held, notes)
+        case WrongTask() | EndedLease():
+            return noted(findings_result(outcome, limit, ()), notes)
+        case _:
+            assert_never(outcome)
+
+
+def set_held_result(held: SetHeld, notes: tuple[str, ...]) -> ToolResult:
+    """The answer to a call that recorded nothing because its task takes one complete set."""
+    match held.task:
+        case JudgingTask():
+            recorded = "No judgment was recorded: the judgments of a task are recorded as one complete set."
+            submit = "Submit one judgment for each listed claim in judgments."
+        case ClaimedTask():
+            recorded = "No finding was recorded: the findings of an infer task are recorded as one complete set."
+            submit = "Submit all findings in findings, or submit an empty findings list to end the task."
+        case _ as unreachable:
+            assert_never(unreachable)
+    return ToolResult(
+        content="\n".join((f"The task is still open, and this call used no attempt. {recorded}", *notes, submit))
+    )
 
 
 class HeldCall(Model):
@@ -523,8 +565,9 @@ class HeldCall(Model):
 class WorkerSubmissionTool(LenientTool):
     """
     A worker's submission. An argument that the tool does not take and that holds a list or an object with content
-    keeps the task open: the findings that parse are stored, the call costs no attempt, and the answer says what to
-    submit (`hold_arguments`). A submission whose arguments do not parse never reaches the function; this tool still
+    keeps the task open: the call costs no attempt, and the answer says what to submit. An extract or review task
+    stores the findings that parse (`hold_arguments`). A judging or infer task takes one complete set, so the call
+    records nothing (`hold_inferences`, `set_held_result`). A submission whose arguments do not parse never reaches the function; this tool still
     answers with one short line per problem. A call whose list is missing or is not a list fails before a finding is
     read, and costs no attempt. Any other refusal costs an attempt on the task when the call names a task id that
     parses.
@@ -535,12 +578,11 @@ class WorkerSubmissionTool(LenientTool):
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         ignored = self.ignored(arguments)
-        if self.takes_inferences or not ignored.hold_content:
+        if not ignored.hold_content:
             return await super().run(arguments)
+        hold = hold_inferences if self.takes_inferences else hold_arguments
         with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
-            return await asyncio.to_thread(
-                hold_arguments, self.taken(arguments), ignored.notes, settings, writer, index
-            )
+            return await asyncio.to_thread(hold, self.taken(arguments), ignored.notes, settings, writer, index)
 
     async def run_taken(self, arguments: dict[str, object]) -> ToolResult:
         try:

@@ -341,14 +341,24 @@ class StoredFindings:
 @dataclass(frozen=True)
 class FindingsHeld:
     """
-    An argument that the tool does not take held content, so the task stays open and the call used no attempt. The
-    accepted findings entered the atlas. A judging task holds no finding.
+    An argument that the tool does not take held content, so the extract or review task stays open and the call used
+    no attempt. The accepted findings entered the atlas.
     """
 
-    task: ClaimedTask | JudgingTask
+    task: ClaimedTask
     accepted: int
     notes: tuple[str, ...]
     """What the boundary changed in the accepted findings."""
+
+
+@dataclass(frozen=True)
+class SetHeld:
+    """
+    An argument that the tool does not take held content, so the task stays open and the call used no attempt. The
+    task takes its judgments or its inferred findings as one complete set, so the call recorded nothing.
+    """
+
+    task: ClaimedTask | JudgingTask
 
 
 @dataclass(frozen=True)
@@ -2431,16 +2441,18 @@ class AtlasService:
         unparsed: tuple[str, ...],
         unparsable: int,
         now: AwareDatetime,
-    ) -> FindingsHeld | Extracted | Reviewed | FindingsRefused | WrongTask | EndedLease:
+    ) -> FindingsHeld | SetHeld | Extracted | Reviewed | FindingsRefused | WrongTask | EndedLease:
         """
         Takes the findings that parse of a call that gave an argument that the tool does not take, with content. The
         argument costs no attempt and the lease stays as it is. Without a problem, the task stays open. A refused
-        finding costs an attempt, as in each other submission. `unparsed`: the problems of the findings that do not
-        parse, `unparsable` of them.
+        finding costs an attempt, as in each other submission. A judging task records nothing and stays open.
+        `unparsed`: the problems of the findings that do not parse, `unparsable` of them.
         """
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
+                case ClaimedTask(kind=TaskKind.infer) as task:
+                    return WrongTask(lease, task)
                 case ClaimedTask() as task:
                     stored = self.store_findings(connection, task, parsed, now)
                     if unparsed or stored.checked.problems:
@@ -2448,10 +2460,34 @@ class AtlasService:
                     tasks.keep(task, stored.checked.claims)
                     return FindingsHeld(task, len(stored.checked.claims), stored.checked.notes)
                 case JudgingTask() as task:
-                    return FindingsHeld(task, 0, ())
+                    return SetHeld(task)
                 case EndedLease() as ended:
                     return ended
                 case PendingTask() | DoneTask() | FailedTask() | SupersededTask() | None as other:
+                    return WrongTask(lease, other)
+                case _ as unreachable:
+                    assert_never(unreachable)
+
+    def hold_inferences(self, lease: LeaseId) -> SetHeld | WrongTask | EndedLease:
+        """
+        A call of an infer task that gave an argument that the tool does not take, with content. The findings of an
+        infer task are one complete set, so the call records nothing, costs no attempt, and leaves the lease as it is.
+        """
+        with self.writer.begin() as connection:
+            match task_of_lease(self.ledger.transaction(connection), lease):
+                case ClaimedTask(kind=TaskKind.infer) as task:
+                    return SetHeld(task)
+                case EndedLease() as ended:
+                    return ended
+                case (
+                    PendingTask()
+                    | ClaimedTask()
+                    | JudgingTask()
+                    | DoneTask()
+                    | FailedTask()
+                    | SupersededTask()
+                    | None as other
+                ):
                     return WrongTask(lease, other)
                 case _ as unreachable:
                     assert_never(unreachable)
