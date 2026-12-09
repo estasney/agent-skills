@@ -49,6 +49,8 @@ The text the user wrote with the request, if any.
 | Find concepts that are the same under other names ("are any concepts duplicates?") | Match concepts, below, without `proposals`. |
 | Contested claims, or the user decides a claim | Decisions in `build.md`. |
 | Export to Apache Atlas, or what the atlas lacks for it | `atlas_export` with an absolute file path in a folder that exists. Show its lines. For what is missing, `atlas_export_gaps`; read every page. |
+| Copy or back up the atlas ("save a copy of the atlas") | `atlas_copy` with an absolute path of a new file in a folder that exists, outside every tracked source. Show its line. |
+| Where the atlas is stored, or to keep it elsewhere | The store is one SQLite file. The user setting `atlas_store` in the settings file that `get_settings` names gives its absolute path; it takes effect at the next start. A path inside a tracked source is refused. |
 | A question about data, SQL from the atlas | Read `answer.md` in this skill's directory and follow it. |
 
 ## Repos

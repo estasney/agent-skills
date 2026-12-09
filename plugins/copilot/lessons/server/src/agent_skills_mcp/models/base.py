@@ -22,6 +22,12 @@ def parse_project_name(project_dir: str) -> ProjectName:
     return ProjectName(name)
 
 
+def parse_absolute_path(path: Path) -> Path:
+    if not path.is_absolute():
+        raise ValueError("must be an absolute path")
+    return path
+
+
 def parse_slug(text: str) -> Slug:
     slug = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
     if not slug:
@@ -46,3 +52,6 @@ HandoffSlug = Annotated[
 ]
 
 SavedHandoffName = Annotated[HandoffName, AfterValidator(parse_handoff_name)]
+
+
+AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]

@@ -3,7 +3,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
@@ -14,11 +14,12 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Engine, create_engine, event, inspect, text
+from sqlalchemy import URL, Connection, Engine, create_engine, delete, event, insert, inspect, text
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import ConnectionPoolEntry, NullPool
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.index import index_tables
 
 type Authorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
@@ -192,12 +193,19 @@ def stored_schema(path: Path) -> StoredSchema:
     )
 
 
+def write_schema_description(connection: Connection) -> None:
+    """Replace the description of the schema in the store with the one of `orm.py`."""
+    connection.execute(delete(orm.SchemaDescription))
+    connection.execute(insert(orm.SchemaDescription), [asdict(line) for line in orm.describe_schema()])
+
+
 def upgrade(engine: Engine) -> None:
-    """Migrate once."""
+    """Migrate once, then describe the head schema in the same transaction."""
     config = migration_config()
     with engine.begin() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "head")
+        write_schema_description(connection)
 
 
 @contextmanager

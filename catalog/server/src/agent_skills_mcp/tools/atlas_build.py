@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, ClassVar, assert_never
 
 from fastmcp.exceptions import ValidationError
@@ -58,9 +59,11 @@ from agent_skills_mcp.atlas.service import (
     WrongTask,
 )
 from agent_skills_mcp.atlas.statements import NameKeptDeclaration, kind_notes, written_name_notes
+from agent_skills_mcp.atlas.store import checkpoint, unfinished_checkpoint_line
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
+    GetStorePathDep,
     GetThingIndexDep,
     GetWriterDep,
     borrow_server_settings,
@@ -68,7 +71,6 @@ from agent_skills_mcp.deps import (
     borrow_writer,
 )
 from agent_skills_mcp.models.atlas import (
-    AbsolutePath,
     AgentName,
     FailedTaskId,
     GlobPattern,
@@ -76,7 +78,7 @@ from agent_skills_mcp.models.atlas import (
     ProjectId,
     SubmittedTaskId,
 )
-from agent_skills_mcp.models.base import Model, parse_slug
+from agent_skills_mcp.models.base import AbsolutePath, Model, parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import LenientTool, noted, plain_tool
@@ -1185,18 +1187,24 @@ def atlas_progress(
     project: ProjectId,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     Return the task counts by kind and state, the open batches, the batches whose failed extract tasks the
-    verifier can retry, the failed tasks with their last problems, and claim counts by state.
+    verifier can retry, the failed tasks with their last problems, and claim counts by state. With no open task,
+    the run has ended: truncates the write-ahead log of the store, and says so when another connection held it.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
-            return ToolResult(content=progress_text(service.progress(), settings.atlas.listed_problems))
+            pass
         case _ as unreachable:
             assert_never(unreachable)
+    text = progress_text(service.progress(), settings.atlas.listed_problems)
+    if service.build_running() or checkpoint(store):
+        return ToolResult(content=text)
+    return ToolResult(content="\n".join((text, unfinished_checkpoint_line(store))))
 
 
 @plain_tool

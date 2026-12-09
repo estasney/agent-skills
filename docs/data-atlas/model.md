@@ -443,7 +443,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 10. `atlas_untrack` removes the coverage of the source in the project. `atlas_coverage` and the gap report list only the parts of sources that are tracked now.
 
 ## 9. Database
-1. The database file is `<data_dir>/atlas.sqlite`. It holds three groups of tables:
+1. The database file is the store (section 9.2). It holds three groups of tables:
     1. The records: `project`, `default_glossary`, `document`, `claim`, `reading`, `kept` and `verdict`.
     2. The index: `mention`, one table per statement type, and the state column of `claim`. A build tool keeps it current in the transaction that adds the records. A declaration adds a row of `thing`. A glossary declaration also adds a row of `glossary`, and a category declaration a row of `category`. The other new statements have the tables `concept_glossary`, `concept_category`, `abbreviation` and `usage`.
     3. A classification declaration adds a row of `thing` and a row of `classification`. The statements of section 4.3 have the tables `system_kind`, `owner`, `primary_key`, `foreign_key`, `dataset_index` and `classification_assignment`.
@@ -461,7 +461,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 6. The view `rule_in_scope` is created in a migration. Python code refers to it through a table object in a separate metadata, so Alembic does not compare it.
 7. WAL. Writer immediate. Reader read-only snapshot. Agent SQL time and size bound.
 8. The server's lifespan holds the engines. It disposes them at the end. An engine whose migration failed is disposed, and the next open migrates again.
-9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns.
+9. Programs can read the database with any SQLite client. The records hold each claim and verdict as JSON in `record`, beside plain columns. The table `schema_description` says in words what each table, view and column holds (section 9.3).
 10. Migration 0013 adds the tables of section 4.3 and their indexes. It moves no row and changes no row. Two migrations of one store give equal stores. It has no downgrade.
 11. Migration 0014 adds the kind of each document revision and each tracked source, the readers of each reading, the path of a tracked source, and the tables `coverage`, `person`, `person_role`, `authority` and `turn`. It gives each earlier row its value by the rules of sections 7.2 and 8.2, and leaves every other value as it was. The new tables start empty. Two migrations of one store give equal stores. It has no downgrade.
 12. A migration runs with foreign keys on. Migration 0014 adds the columns `kind` of `document` and `readers` of `reading` with the empty text as a default, gives each row its value, and then builds each of the two tables again without the default, under deferred foreign keys. The schema of a migrated store then equals the schema of `orm.py` for those tables.
@@ -470,12 +470,37 @@ One database holds the atlas of every project. Systems and datasets are shared b
 15. Migration 0017 adds the tables `rests_on` and `inference_mark` and their indexes. It moves no row and changes no row. The new tables start empty. It has no downgrade.
 16. Migration 0018 adds the column `reasoner` of `task`, the reasoner version that planned an infer task, and the table `inferred_in` with its index. It moves no row and changes no row. The column of each earlier task is empty and the table starts empty. It has no downgrade.
 17. Migration 0020 changes one comment only: an input of a formula can be an open element. It moves no row and changes no row.
+18. Migration 0021 adds the table `schema_description`. It moves no row and changes no row. Its downgrade drops the table.
+19. The default of `task.retries` is 0 in the store and in `orm.py` alike. Migration 0003 gave each store the default 0, so no store holds another default. The schema of a migrated store equals the schema that `orm.py` creates, column defaults included.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
 2. A build tool reads files, such as sources, before its transaction starts.
 3. A lookup tool reads in a transaction of the reader engine. The read holds no write lock.
 4. Claims are added first, then verdicts, then readings. A claim whose id the database holds is skipped.
+
+### 9.2 The store file
+1. The store is one SQLite file. It depends on no repository and on no skill.
+2. Its default location is `atlas.sqlite` in the data directory of the user. The user setting `atlas_store` in `settings.yaml` of the data directory names another location, as an absolute path. A change of it takes effect when the server starts again.
+3. A store never lies inside a tracked source, so that no build reads it as part of a source. A tracked source here is the directory of a tracked repo, or the file or folder of a tracked document source or transcript, of any project, after links are resolved.
+4. When the server opens a store that lies inside a source that the store tracks, each tool that uses the store refuses. The refusal names the location and the key and path of the source. `get_settings` still answers.
+5. Tracking a repo, a document source or a transcript whose directory or file is or holds the store is refused with the same words. It names the location of the store and the path of the source.
+6. A path of a copy or of an export inside a tracked source is refused with the same words.
+7. These checks read the tracked sources through a read-only connection, so that no check waits for a writer.
+8. The end of a run is an `atlas_progress` call that finds no open task. The build's report step makes this call after the last write of the build. A call before a build also finds no open task; a checkpoint then does no harm.
+9. At the end of a run and before each export, the server runs a truncating checkpoint of the write-ahead log. It waits one second at most for other connections. When a reader or a writer still holds the log, the tool does not fail: its answer ends with a line that says that the log is not truncated. The store loses nothing: the log holds the rest.
+10. `atlas_copy` writes the whole store as one SQLite file at an absolute path that the user gives. It runs `VACUUM INTO` in one read transaction, so the copy is the store at one moment while other connections write. The copy is in rollback journal mode: one file, without a log.
+11. `atlas_copy` refuses a path at which a file exists, and names the path. It never replaces a file.
+12. The answer of `atlas_copy` names the file, its size in bytes and its count of claims.
+13. Any SQLite client opens a copy and reads each record. The server opens a copy as a store.
+14. The search index is a cache outside the store (section 14.2). A copy holds no search index. A server that opens a copy compares the stamp of its index with the copy and builds the index again from the copy when they differ.
+
+### 9.3 Schema version and description
+1. The schema version is the revision in the table `alembic_version`. Alembic writes it. No other number states it.
+2. The table `schema_description` holds one row for each table and view of the store, with the empty text as the column, and one row for each of their columns. Each row says in plain words what the table, view or column holds. `alembic_version` and the view `rule_in_scope` are described too.
+3. The comments of `orm.py` are the one source of the description. Each table, view and column has a comment there. A test fails when one has none.
+4. Each migration run ends by writing the description of the head schema from those comments, in the transaction of the migration. A store at the head holds the description of its version.
+5. A change of a table, a column or a comment in `orm.py` needs a migration, so that each store that opens gets the new words. A migration for a comment alone holds no operation: SQLite keeps no comment.
 
 ## 10. Units and tasks
 1. A unit is a window of numbered lines of one document at one revision.
@@ -531,7 +556,7 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 
 ### 10.3 Settings
 
-The defaults are in `AtlasSettings` in `settings.py`.
+The defaults are in `AtlasSettings` in `settings.py`. The location of the store is the user setting `atlas_store` (section 9.2).
 
 | Setting | Meaning |
 |---|---|
@@ -675,11 +700,11 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 
 | Tool | Caller | Purpose |
 |---|---|---|
-| `atlas_track_repo` | atlas skill | Declare and track a codebase by its directory (section 8.1). Reads no file content. Without patterns, returns the layout. |
+| `atlas_track_repo` | atlas skill | Declare and track a codebase by its directory (section 8.1). Reads no file content. Without patterns, returns the layout. Refuses a directory that holds the store (section 9.2). |
 | `atlas_repo_files` | atlas skill | The layout of a tracked repo by file suffix and folder, and its patterns. Reads no file content. |
 | `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file and the parts in use. Reads no file. |
-| `atlas_track_documents` | atlas skill | Track a file or a folder of written text outside every repo as a document source, with its kind (section 8.3). Reads no file. |
-| `atlas_track_transcript` | atlas skill | Track a transcript, store it now with its labels and turns, and record the person, role and authority that the user gives for each label (section 8.4). |
+| `atlas_track_documents` | atlas skill | Track a file or a folder of written text outside every repo as a document source, with its kind (section 8.3). Reads no file. Refuses a folder that holds the store. |
+| `atlas_track_transcript` | atlas skill | Track a transcript, store it now with its labels and turns, and record the person, role and authority that the user gives for each label (section 8.4). Refuses the file of the store. |
 | `atlas_coverage` | atlas skill | The parts of each tracked source at its latest read, by status, with counts first, paged (section 8.5). Writes nothing. |
 | `atlas_map_connections` | atlas skill | Record which system and scope each connection identifier in code reaches, for every repo or for one, and the system of a repo for units that name no connection. |
 | `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
@@ -697,7 +722,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
 | `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
 | `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision and the current reasoner version, one batch per namespace (section 19.4). |
-| `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
+| `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. With no open task it ends the run: a truncating checkpoint (section 9.2). |
 | `atlas_record_verdicts` | atlas skill | Record a person's verdicts on claims. |
 | `atlas_claim_task` | extractor, verifier, reasoner | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. A worker that holds a claimed task of the batch gets that task again (section 10.2, item 14). |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
@@ -711,7 +736,8 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_concept` | atlas skill | What a query about one concept needs, in one result (section 14.1). |
 | `atlas_query` | atlas skill | One select statement on the index tables and the view, the glossary tables and the tables of section 4.3 included, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
 | `atlas_schema` | atlas skill | The index tables and the view, the tables of section 4.3 included, with their comments. |
-| `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path, and the statements not exported beside it (section 15). Returns counts. Reads the atlas only. |
+| `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path outside every tracked source, and the statements not exported beside it (section 15). Returns counts. Runs a truncating checkpoint first (section 9.2) and changes no record. |
+| `atlas_copy` | atlas skill | Write the whole store as one SQLite file at an absolute path outside every tracked source where no file is. Returns the file, its size and its count of claims (section 9.2). Changes no record. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7), with the claims that this version does not recognize. Writes nothing. |
 
 1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, or the method, the reason and the support of each claim that an inference rests on, the speakers of a transcript passage with their role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
@@ -782,11 +808,12 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 22. A relationship is stated only when the unit names both datasets and the paired fields. A name that hints at another table, such as an index or a column named after a foreign key, is not a relationship.
 23. Each schema that the code creates is a namespace, also a schema that holds no object. The skill records it as a part in use of its source.
 24. A repo without a README gets its description from what its files show: its folders, the kinds of its files and the files that its folder names point to. The description then cites the repo path and the files read. The skill asks the owner only when the files show nothing.
+25. An ask to copy or back up the atlas goes to `atlas_copy`. An ask where the atlas is stored, or to keep it elsewhere, is answered with the user setting `atlas_store` (section 9.2).
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
 
-1. The export reads the atlas only. The same atlas gives the same output, byte for byte.
+1. The export changes no record. Its checkpoint (section 9.2) only moves the write-ahead log into the store file. The same atlas gives the same output, byte for byte.
 2. The package holds the Atlas model files of the release unchanged, with their license and notice: the base model, the glossary model and the relational model. The export validates against them. It needs no Atlas server and no network.
 3. Each kind of statement has an Atlas type. The lack of a type is never a reason to leave a statement out.
 4. The export uses a standard Atlas type where one exists. Each custom type starts with `dataatlas_`. Custom types are in the type definition file of the archive and in this section.

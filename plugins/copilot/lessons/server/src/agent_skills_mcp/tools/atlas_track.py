@@ -49,9 +49,11 @@ from agent_skills_mcp.atlas.service import (
 )
 from agent_skills_mcp.atlas.sources import SourceKind, SourceKindName
 from agent_skills_mcp.atlas.statements import AuthorityLevel
+from agent_skills_mcp.atlas.store import inside_source_text
 from agent_skills_mcp.atlas.tracking import FileCount, MappedConnection, TrackedItem, join_names
-from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
-from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile, ThingKey
+from agent_skills_mcp.deps import GetServerSettingsDep, GetStorePathDep, GetThingIndexDep, GetWriterDep
+from agent_skills_mcp.models.atlas import ProjectId, RepoFile, ThingKey
+from agent_skills_mcp.models.base import AbsolutePath
 from agent_skills_mcp.settings import ResultLimit, ResultUnit, ServerSettings
 from agent_skills_mcp.text_tools import LenientTool, plain_tool
 from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
@@ -361,6 +363,13 @@ def select_items(service: AtlasService, keys: list[str] | None, limit: int) -> l
             return items
 
 
+def holding_store_refusal(source: Path, store: Path) -> ToolResult | None:
+    """The refusal of a source to track whose directory or file is or holds the store. None: it does not hold it."""
+    if not store.resolve().is_relative_to(source.resolve()):
+        return None
+    return ToolResult(content=inside_source_text(store, f"at {source}, which this call would track"), is_error=True)
+
+
 @plain_tool
 def atlas_track_repo(
     project: ProjectId,
@@ -378,12 +387,16 @@ def atlas_track_repo(
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     Track a repository: declare it as a codebase and record its directory and the files to read. Reads no file
     content and starts no build. Again for a tracked repository: updates its directory, and its files and owner
-    when given. Without files, returns the file paths of the repo to choose them from.
+    when given. Without files, returns the file paths of the repo to choose them from. Refuses a directory that
+    holds the atlas store.
     """
+    if (refusal := holding_store_refusal(path, store)) is not None:
+        return refusal
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
@@ -660,13 +673,16 @@ def atlas_track_documents(
     owner: Owner = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     Track a file or a folder of written text, such as notes or a wiki export, that no tracked repository holds,
     as a document source. A build reads each text file of it, outside test, vendored, generated, build, dot and
     ignored folders, as documents with line numbers. Reads no file now and starts no build. Again for a tracked
-    source: updates its path, kind and owner.
+    source: updates its path, kind and owner. Refuses a folder that holds the atlas store.
     """
+    if (refusal := holding_store_refusal(path, store)) is not None:
+        return refusal
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
@@ -719,14 +735,17 @@ def atlas_track_transcript(
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     Track a transcript and store it now with its speaker labels and its turns. A label is a name of at most six
     words before a colon, after an optional time; it may be in square brackets, have a note in parentheses after
     it, or be bold with its colon. A labelled line starts a turn of its person, and the lines after it without a
     label belong to that turn. Its lines wait to be extracted like any document. Again for a tracked transcript:
-    reads the file again.
+    reads the file again. Refuses the file of the atlas store.
     """
+    if (refusal := holding_store_refusal(path, store)) is not None:
+        return refusal
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
