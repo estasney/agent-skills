@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 
@@ -23,13 +23,14 @@ from agent_skills_mcp.atlas.claims import (
     Report,
     Script,
     State,
+    StoredVerdict,
     Upheld,
 )
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.precedence import Precedence
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, Standing, Stated, StoredTurn
 from agent_skills_mcp.atlas.statements import AuthorityLevel
-from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Speaker, support_of
+from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, HeldClaim, Speaker, Support, supports_of
 from agent_skills_mcp.settings import AtlasSettings
 from agent_skills_mcp.tools.atlas_lookup import by_precedence, facts
 from tests.atlas_db import Atlases, add_cited_revisions, build_test_project, fill
@@ -38,6 +39,18 @@ from tests.atlas_units import read_by_extractor
 from tests.conftest import ToolCaller
 from tests.test_atlas_export import entity
 from tests.test_atlas_lookup_tools import call_with_settings, claims_of, lines_with, recorded, reported
+
+
+def support_of(
+    claim: Claim,
+    state: State,
+    verdicts: Sequence[StoredVerdict],
+    kinds: Mapping[DocumentRevision, str],
+    turns: Sequence[StoredTurn],
+    standing: Mapping[str, Standing],
+) -> Support:
+    """The support of one claim that rests on no other claim."""
+    return supports_of({claim.id: HeldClaim(claim, state, tuple(verdicts))}, kinds, turns, standing)[claim.id]
 
 
 def described(text: str, minutes: int) -> Claim:

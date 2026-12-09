@@ -33,6 +33,7 @@ from agent_skills_mcp.atlas.claims import (
     StoredVerdict,
     UnrecognizedClaim,
     Upheld,
+    basis_of,
     stored_claim,
     stored_verdict,
 )
@@ -103,7 +104,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
 )
 from agent_skills_mcp.atlas.submission import RuleExpression
-from agent_skills_mcp.atlas.support import Support, support_of
+from agent_skills_mcp.atlas.support import HeldClaim, Support, supports_of
 from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, ReaderVersion, Window
 
 
@@ -1193,11 +1194,14 @@ def dataset_keys(connection: Connection, system_key: str) -> list[str]:
 
 
 def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
-    """Skip own rendering claims."""
+    """
+    What sources write of the dataset: the claims that cite its own rendering and the inferred claims are left
+    out, so that a rendering never turns an inference into a passage.
+    """
     declared = select(orm.Thing.key).where(orm.Thing.key == key, orm.Thing.kind == "dataset")
     if connection.scalar(declared) is None:
         raise LookupError(f"{key} is not a declared dataset")
-    not_from_rendering = orm.Claim.document.is_distinct_from(key)
+    written_elsewhere = orm.Claim.document.is_distinct_from(key) & (orm.Claim.evidence_kind != "inference")
     fields_of_dataset = select(orm.Thing.key).where(orm.Thing.container == key)
     declarations = connection.execute(
         select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.data_type"))
@@ -1209,7 +1213,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
             orm.Thing.kind == "field",
             orm.Claim.kind == "field",
             orm.Claim.state.in_(State.in_force_values),
-            not_from_rendering,
+            written_elsewhere,
         )
         .order_by(orm.Thing.key, orm.Claim.recorded, orm.Claim.id)
     )
@@ -1220,7 +1224,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
     for subject, name in connection.execute(
         select(orm.Name.subject, orm.Name.name)
         .join(orm.Claim, orm.Claim.id == orm.Name.claim)
-        .where(not_from_rendering, or_(orm.Name.subject == key, orm.Name.subject.in_(fields_of_dataset)))
+        .where(written_elsewhere, or_(orm.Name.subject == key, orm.Name.subject.in_(fields_of_dataset)))
         .order_by(orm.Name.subject, orm.Name.name)
     ):
         names[subject].append(name)
@@ -1229,7 +1233,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         select(orm.Description.subject, orm.Description.text)
         .join(orm.Claim, orm.Claim.id == orm.Description.claim)
         .where(
-            not_from_rendering,
+            written_elsewhere,
             or_(orm.Description.subject == key, orm.Description.subject.in_(fields_of_dataset)),
         )
         .order_by(orm.Description.subject, orm.Description.text)
@@ -1241,7 +1245,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         .join(orm.Claim, orm.Claim.id == orm.Access.claim)
         .where(
             orm.Access.mode == AccessMode.write,
-            not_from_rendering,
+            written_elsewhere,
             or_(orm.Access.asset == key, orm.Access.asset.in_(fields_of_dataset)),
         )
         .order_by(orm.Access.process)
@@ -1250,7 +1254,7 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
         select(orm.Derivation.source, orm.Derivation.transformation, orm.Derivation.expression)
         .distinct()
         .join(orm.Claim, orm.Claim.id == orm.Derivation.claim)
-        .where(orm.Derivation.target == key, not_from_rendering)
+        .where(orm.Derivation.target == key, written_elsewhere)
         .order_by(orm.Derivation.source, orm.Derivation.transformation, orm.Derivation.expression)
     )
     return DescribedDataset(
@@ -1280,9 +1284,18 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
 def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimId, Support]:
     """
     By claim id, the support of each claim: its evidence with the kind of the cited revision and the persons who
-    speak in its lines, its verdicts in the order the atlas recorded them, and its state.
+    speak in its lines, its verdicts in the order the atlas recorded them, and its state. An inferred claim also
+    gets the support of each claim that it rests on, read from the store.
     """
-    held = {item.claim.id: item for item in found}
+    asked = {item.claim.id: item for item in found}
+    held: dict[ClaimId, Found] = dict(asked)
+    looked_up: set[str] = set(held)
+    wanted = {rested for item in held.values() for rested in basis_of(item.claim.evidence)} - looked_up
+    while wanted:
+        looked_up |= wanted
+        more = claims_with_ids(connection, wanted)
+        held.update({ClaimId(claim_id): item for claim_id, item in more.items()})
+        wanted = {rested for item in more.values() for rested in basis_of(item.claim.evidence)} - looked_up
     ids = sorted(held)
     verdicts: defaultdict[str, list[StoredVerdict]] = defaultdict(list)
     for claim_id, record in connection.execute(
@@ -1319,10 +1332,13 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
             )
         )
     )
-    return {
-        claim: support_of(item.claim, item.state, verdicts[claim], kinds, turns, standing)
-        for claim, item in held.items()
-    }
+    supports = supports_of(
+        {claim_id: HeldClaim(item.claim, item.state, tuple(verdicts[claim_id])) for claim_id, item in held.items()},
+        kinds,
+        turns,
+        standing,
+    )
+    return {claim_id: supports[claim_id] for claim_id in asked}
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:

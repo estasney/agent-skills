@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import assert_never
 
 from agent_skills_mcp.atlas.agent_sql import QueryResult, SqlValue, TableDescription
-from agent_skills_mcp.atlas.claims import Claim, Passage, Report
+from agent_skills_mcp.atlas.claims import Claim, Inference, Passage, Report
 from agent_skills_mcp.atlas.datasets import DescribedDataset
 from agent_skills_mcp.atlas.refs import FieldRef, key_of
 from agent_skills_mcp.atlas.statements import (
@@ -164,6 +164,8 @@ def cite(claim: Claim) -> str:
             return f"{passage.document}@{passage.revision}#L{passage.first_line}-L{passage.last_line}"
         case Report() as report:
             return f"reported by {one_line(report.origin)}"
+        case Inference(method=method, rests_on=rests_on):
+            return f"inferred by {method.value} from {', '.join(rests_on)}"
         case _:
             assert_never(claim.evidence)
 

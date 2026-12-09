@@ -54,7 +54,7 @@ from agent_skills_mcp.atlas.statements import (
     SystemDeclaration,
     Usage,
 )
-from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Support
+from agent_skills_mcp.atlas.support import CitedInference, CitedPassage, CitedReport, Support
 
 
 class Step(StrEnum):
@@ -91,7 +91,7 @@ class Precedence:
         A person upholds a claim when the latest verdict of a person upholds it. A stale claim does not pass the
         person step: a verdict on a text that has changed no longer holds. Evidence that is not a transcript
         passage, and each line of a passage that no person speaks, count as authority unknown. A passage takes the
-        lowest authority among its lines.
+        lowest authority among its lines. An inference comes after every source kind of the order.
         """
         if support.state is State.rejected:
             raise ValueError(f"the rejected claim {support.claim.id} does not compete for a value")
@@ -119,6 +119,9 @@ class Precedence:
                 ]
             case CitedReport():
                 place = SourcePlace.of(None, order)
+                levels = [AuthorityLevel.unknown]
+            case CitedInference():
+                place = SourcePlace(after_report=True, inferred=True, unnamed=True, position=None)
                 levels = [AuthorityLevel.unknown]
             case _:
                 assert_never(support.evidence)

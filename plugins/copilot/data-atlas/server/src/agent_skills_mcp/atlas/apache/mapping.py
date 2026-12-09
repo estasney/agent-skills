@@ -43,6 +43,7 @@ from agent_skills_mcp.atlas.base import ClaimId, OtherName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
+    Inference,
     Passage,
     Person,
     Report,
@@ -137,7 +138,7 @@ from agent_skills_mcp.atlas.statements import (
     mentioned_by,
 )
 from agent_skills_mcp.atlas.statements import Relationship as Join
-from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Support, support_of
+from agent_skills_mcp.atlas.support import CitedInference, CitedPassage, CitedReport, HeldClaim, Support, supports_of
 
 
 @dataclass(frozen=True)
@@ -530,6 +531,8 @@ def citation(claim: Claim) -> str:
             return f"{document}@{revision}#L{first}-L{last}"
         case Report(origin=origin):
             return f"report of {origin}"
+        case Inference(method=method, rests_on=rests_on):
+            return f"inference by {method.value} from {', '.join(rests_on)}"
         case _:
             assert_never(claim.evidence)
 
@@ -540,6 +543,8 @@ def evidence_text(claim: Claim) -> str:
             return quote
         case Report(content=content):
             return content
+        case Inference(reason=reason):
+            return reason
         case _:
             assert_never(claim.evidence)
 
@@ -1228,6 +1233,8 @@ def evidence_spec(candidate: Candidate) -> NodeSpec:
             )
         case Report() as report:
             cited = (("origin", report.origin), ("content", report.content))
+        case Inference() as inference:
+            cited = (("method", inference.method.value), ("reason", inference.reason))
         case _:
             assert_never(claim.evidence)
     statement = json.dumps(claim.statement.model_dump(mode="json", exclude_defaults=True), sort_keys=True)
@@ -1242,14 +1249,19 @@ def evidence_spec(candidate: Candidate) -> NodeSpec:
     )
 
 
-def evidence_numbers(claim: Claim) -> dict[str, AttributeValue]:
-    """The attributes of an evidence entity that are numbers: the lines of a passage and the time of the claim."""
+def evidence_values(claim: Claim) -> dict[str, AttributeValue]:
+    """
+    The attributes of an evidence entity that are not text: the lines of a passage, the ids of the claims that an
+    inference rests on, and the time of the claim.
+    """
     recorded = int(claim.recorded.timestamp() * 1000)
     match claim.evidence:
         case Passage(first_line=first, last_line=last):
             return {"first_line": first, "last_line": last, "recorded": recorded}
         case Report():
             return {"recorded": recorded}
+        case Inference(rests_on=rests_on):
+            return {"rests_on": list(rests_on), "recorded": recorded}
         case _:
             assert_never(claim.evidence)
 
@@ -1284,7 +1296,7 @@ class Collected:
         evidence = evidence_spec(candidate)
         self.specs[evidence.node] = evidence
         self.declared_by[evidence.node].append(candidate)
-        self.attributes[evidence.node].update(evidence_numbers(claim))
+        self.attributes[evidence.node].update(evidence_values(claim))
         for supported in shape.supports:
             self.links[Link(support_relation(supported.type_name), supported, evidence.node)].append(candidate)
         match candidate.support.evidence:
@@ -1294,7 +1306,7 @@ class Collected:
                 self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(candidate)
                 for speaker in speakers:
                     self.speakers[evidence.node].append(Node(CustomEntity.person, speaker.person))
-            case CitedReport():
+            case CitedReport() | CitedInference():
                 pass
             case _:
                 assert_never(candidate.support.evidence)
@@ -1841,10 +1853,14 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     ordered = sorted(snapshot.claims, key=lambda stored: stored.claim.id)
     rejected = [stored for stored in ordered if stored.state is State.rejected]
     standing = standings(stored.claim for stored in ordered if stored.state.in_force)
+    supports = supports_of(
+        {stored.claim.id: HeldClaim(stored.claim, stored.state, stored.verdicts) for stored in ordered},
+        kinds,
+        snapshot.turns,
+        standing,
+    )
     candidates = [
-        Candidate(stored, support_of(stored.claim, stored.state, stored.verdicts, kinds, snapshot.turns, standing))
-        for stored in ordered
-        if stored.state is not State.rejected
+        Candidate(stored, supports[stored.claim.id]) for stored in ordered if stored.state is not State.rejected
     ]
     placed = place(candidates, snapshot.default_glossaries)
     resolved = resolve_slots(placed.shaped)

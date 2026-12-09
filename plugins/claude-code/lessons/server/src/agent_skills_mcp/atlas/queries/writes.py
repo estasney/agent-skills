@@ -6,7 +6,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import OtherName
-from agent_skills_mcp.atlas.claims import Claim, Passage, Report
+from agent_skills_mcp.atlas.claims import Claim, Inference, Passage, Report
 from agent_skills_mcp.atlas.refs import SystemRef, container_of, key_of, name_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -74,7 +74,7 @@ def build_claim_insert(project: str, claim: Claim) -> Insert:
     match claim.evidence:
         case Passage(document=document, revision=revision, first_line=first_line, last_line=last_line):
             pass
-        case Report():
+        case Report() | Inference():
             document, revision, first_line, last_line = None, None, None, None
         case _:
             assert_never(claim.evidence)

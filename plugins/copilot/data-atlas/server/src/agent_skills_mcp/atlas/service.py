@@ -25,6 +25,7 @@ from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
     Found,
+    Inference,
     Passage,
     Person,
     Reading,
@@ -1939,8 +1940,8 @@ class AtlasService:
                 match claim.evidence:
                     case Passage() as passage:
                         pass
-                    case Report():
-                        raise ValueError(f"{claim.id} has a report, but only passage claims are reviewed")
+                    case Report() | Inference():
+                        raise ValueError(f"{claim.id} has no passage, but only passage claims are reviewed")
                     case _:
                         assert_never(claim.evidence)
                 if passage.document not in read:
