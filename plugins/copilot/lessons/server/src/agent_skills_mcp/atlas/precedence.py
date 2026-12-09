@@ -63,6 +63,8 @@ class Step(StrEnum):
 
     person = "person"
     """A claim that a person stated or upheld comes first."""
+    decision = "decision"
+    """Of two claims that a person stated or upheld, the later decision comes first."""
     state = "state"
     """The state, in the order upheld, unverified, contested, stale."""
     source = "source"
@@ -80,6 +82,7 @@ class Precedence:
     """What the single-value choice reads of one claim that is not rejected, for one source order."""
 
     by_person: bool
+    decided: datetime | None
     state: State
     source: SourcePlace
     authority: AuthorityLevel
@@ -90,21 +93,23 @@ class Precedence:
     def of(cls, support: Support, order: SourceOrder) -> Self:
         """
         A person upholds a claim when the latest verdict of a person upholds it. A stale claim does not pass the
-        person step: a verdict on a text that has changed no longer holds. Evidence that is not a transcript
+        person step: a verdict on a text that has changed no longer holds. The decision of a claim that passes the
+        person step is the later of the time of the claim, when a person stated it, and the time of the latest
+        verdict of a person that upholds it. A claim that does not pass the person step has no decision. Evidence that is not a transcript
         passage, and each line of a passage that no person speaks, count as authority unknown. A passage takes the
         lowest authority among its lines. An inference comes after every source kind of the order.
         """
         if support.state is State.rejected:
             raise ValueError(f"the rejected claim {support.claim.id} does not compete for a value")
-        upheld_by_a_person = False
+        upheld_at: datetime | None = None
         for verdict in support.verdicts:
             match verdict.producer:
                 case Person():
                     match verdict:
-                        case Upheld():
-                            upheld_by_a_person = True
+                        case Upheld(recorded=recorded):
+                            upheld_at = recorded
                         case Rejected():
-                            upheld_by_a_person = False
+                            upheld_at = None
                         case _:
                             assert_never(verdict)
                 case Script() | Agent():
@@ -126,8 +131,12 @@ class Precedence:
                 levels = [AuthorityLevel.unknown]
             case _:
                 assert_never(support.evidence)
+        stated_at = support.claim.recorded if stated_by_a_person(support.claim) else None
+        decisions = [moment for moment in (stated_at, upheld_at) if moment is not None]
+        by_person = support.state is not State.stale and bool(decisions)
         return cls(
-            by_person=support.state is not State.stale and (stated_by_a_person(support.claim) or upheld_by_a_person),
+            by_person=by_person,
+            decided=max(decisions) if by_person else None,
             state=support.state,
             source=place,
             authority=max(levels, key=AuthorityLevel.precedence.index),
@@ -136,10 +145,14 @@ class Precedence:
         )
 
     @property
-    def steps(self) -> tuple[bool, int, SourcePlace, int, datetime, str]:
-        """One value for each step, in the order of `Step`. The claim with the smaller values comes first."""
+    def steps(self) -> tuple[bool, float, int, SourcePlace, int, datetime, str]:
+        """
+        One value for each step, in the order of `Step`. The claim with the smaller values comes first. A later
+        decision gives a smaller value; every claim without a decision gives the same value.
+        """
         return (
             not self.by_person,
+            0.0 if self.decided is None else -self.decided.timestamp(),
             State.precedence.index(self.state),
             self.source,
             AuthorityLevel.precedence.index(self.authority),

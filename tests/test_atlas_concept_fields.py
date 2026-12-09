@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from tests.atlas_db import locate_project
@@ -32,7 +33,8 @@ def test_the_name_and_the_definition_of_a_concept_are_selected_apart(tmp_path: P
     """
     Arrange: a concept declared as 'Order Value' without a definition, then as 'order_value' with a definition.
     Act: look the concept up and export the atlas.
-    Assert: both show the older name and the one definition; the export drops neither claim.
+    Assert: both show the later name of the user and the one definition; the export keeps the older name in names
+    and lists the claim that gives only that name as a conflict decided at the step decision.
     """
     project = locate_project(call_tool, tmp_path)
     declare_concept(call_tool, project, {"kind": "concept", "ref": "concept:Order Value"})
@@ -46,12 +48,17 @@ def test_the_name_and_the_definition_of_a_concept_are_selected_apart(tmp_path: P
     facts = [line.split(" | ")[0] for line in about]
     names = [fact for fact in facts if fact.startswith("declared concept:order-value named")]
 
-    assert names[0] == "declared concept:order-value named 'Order Value'"
+    assert names[0] == "declared concept:order-value named 'order_value'"
     assert "declared concept:order-value: Sum of lines." in facts
-    assert [(term.attributes.get("name"), term.attributes.get("longDescription")) for term in terms] == [
-        ("Order Value", "Sum of lines.")
-    ]
-    assert "concept" not in not_exported
+    assert [
+        (term.attributes.get("name"), term.attributes.get("longDescription"), term.custom_attributes.get("names"))
+        for term in terms
+    ] == [("order_value", "Sum of lines.", '["Order Value"]')]
+    assert [
+        (entry["kind"], entry["reason"], entry["step"])
+        for entry in map(json.loads, not_exported.splitlines())
+        if entry["kind"] == "concept"
+    ] == [("concept", "conflict", "decision")]
 
 
 def test_a_second_written_name_of_one_key_gets_a_note(tmp_path: Path, call_tool: ToolCaller) -> None:

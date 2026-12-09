@@ -589,6 +589,56 @@ def test_a_claim_that_a_person_upheld_comes_before_a_claim_that_a_verifier_uphel
     assert causes(export) == {by_verifier.id: Chosen(by_person.id, Step.person)}
 
 
+def upheld_by_a_person(claim: Claim, minutes: int) -> Upheld:
+    person = Person(kind="person", name="ann")
+    return Upheld(outcome="upheld", claim=claim.id, producer=person, recorded=moment(minutes), method=Method.stated)
+
+
+def test_a_claim_that_a_person_upholds_after_stating_another_value_is_selected() -> None:
+    """
+    Arrange: the user states a description of a dataset; later the user upholds the description of a source.
+    Act: export.
+    Assert: the upheld description is the value; the stated one is in conflict, decided by the decision step.
+    """
+    subject = dataset("crm", "public", "customer")
+    by_user = from_user({"kind": "description", "subject": subject, "text": "The user's words."})
+    from_code = read_in({"kind": "description", "subject": subject, "text": "From code."}, "etl/copy.py")
+
+    export = exported(
+        *(held(claim) for claim in shop()),
+        held(by_user),
+        held(from_code, State.upheld, [upheld_by_a_person(from_code, 5)]),
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "From code."
+    assert causes(export) == {by_user.id: Chosen(from_code.id, Step.decision)}
+
+
+def test_a_value_that_a_person_states_after_upholding_another_is_selected() -> None:
+    """
+    Arrange: the user upholds the description of a source; later the user states another description.
+    Act: export.
+    Assert: the stated description is the value; the upheld one is in conflict, decided by the decision step.
+    """
+    subject = dataset("crm", "public", "customer")
+    from_code = read_in({"kind": "description", "subject": subject, "text": "From code."}, "etl/copy.py")
+    by_user = Claim.record(
+        parse({"kind": "description", "subject": subject, "text": "The user's words."}),
+        Report(kind="report", origin="user", content="the user said so"),
+        extractor(),
+        moment(5),
+    )
+
+    export = exported(
+        *(held(claim) for claim in shop()),
+        held(from_code, State.upheld, [upheld_by_a_person(from_code, 1)]),
+        held(by_user),
+    )
+
+    assert entity(export, "dataset:crm/public/customer").attributes["description"] == "The user's words."
+    assert causes(export) == {from_code.id: Chosen(by_user.id, Step.decision)}
+
+
 def test_an_upheld_claim_comes_before_an_earlier_unverified_claim() -> None:
     """
     Arrange: two descriptions of a dataset in one code file by agents: an unverified one, and a later one that a

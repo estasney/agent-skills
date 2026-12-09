@@ -293,7 +293,7 @@ def test_the_export_holds_each_open_form_and_passes_validation(tmp_path: Path, c
     Arrange: an atlas that took open forms through atlas_declare and atlas_submit_findings.
     Act: export it, which validates the archive.
     Assert: the archive passes validation; an open element is the open element entity with its kind name and its
-    names, an open field value is an open field value entity linked to its element, and an open relation is an open
+    name, and no other names, an open field value is an open field value entity linked to its element, and an open relation is an open
     relation entity with its kind name and description, linked to both ends.
     """
     open_forms_atlas(tmp_path, call_tool)
@@ -303,7 +303,8 @@ def test_the_export_holds_each_open_form_and_passes_validation(tmp_path: Path, c
     product = entities[PRODUCT]
     product_text = product.model_dump_json(by_alias=True)
     assert '"typeName":"dataatlas_open_element"' in product_text
-    assert (product.attributes["kind"], product.custom_attributes["names"]) == ("data_product", '["Customer 360"]')
+    assert (product.attributes["kind"], product.attributes["name"]) == ("data_product", "Customer 360")
+    assert "names" not in product.custom_attributes
     assert entities[f"open_field:{CUSTOMER}#refresh_schedule"].attributes["value"] == "daily"
     assert entities[f"open_field:{PRODUCT}#owner_team"].attributes["value"] == "growth"
     assert entities[f"open_field:{ACTIVE}#row_filter"].attributes["value"] == "deleted_at is null"
