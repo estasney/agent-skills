@@ -452,8 +452,9 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
     claim whose state this code does not know keeps it.
 
     An inferred claim is stale while a claim that it rests on is not in force, and while its latest inference mark
-    withdraws it unless a person's latest verdict upholds it: its state follows its basis. When a claim enters or leaves force, the state of each claim that
-    rests on it is computed again. Returns the ids of those claims whose state changed.
+    withdraws it unless a person's latest verdict upholds it: its state follows its basis. When a claim enters or
+    leaves force, the state of each claim that rests on it is computed again. Returns the ids of those claims whose
+    state changed.
     """
     kind, record, old, document, revision, project, evidence_kind = connection.execute(
         select(
