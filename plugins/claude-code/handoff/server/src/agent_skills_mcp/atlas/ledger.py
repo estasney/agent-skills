@@ -193,6 +193,8 @@ class Unplanned:
     lines: tuple[str, ...]
     planned: frozenset[int]
     """Line numbers in extract tasks that are not superseded."""
+    read: datetime
+    """The earliest recorded reading of the document at the revision."""
 
     @property
     def waiting(self) -> tuple[int, ...]:
@@ -571,18 +573,30 @@ def below(document: InstrumentedAttribute[str], folders: Sequence[str]) -> Colum
     return or_(false(), *(func.substr(document, 1, len(folder) + 1) == f"{folder}/" for folder in folders))
 
 
-def build_agent_documents_select(excluded_folders: Sequence[str]) -> Select[str, str, str, str]:
-    """Latest revisions that an agent reads, outside the excluded folders."""
+def build_agent_documents_select(excluded_folders: Sequence[str]) -> Select[str, str, str, str, str]:
+    """
+    Latest revisions that an agent reads, outside the excluded folders, with the earliest reading of each revision.
+    Oldest reading first, then by document.
+    """
     latest = latest_revisions()
+    first_read = (
+        select(orm.Reading.document, orm.Reading.revision, func.min(orm.Reading.recorded).label("read"))
+        .group_by(orm.Reading.document, orm.Reading.revision)
+        .subquery()
+    )
     return (
-        select(orm.Document.document, orm.Document.revision, orm.Document.about, orm.Document.text)
+        select(orm.Document.document, orm.Document.revision, orm.Document.about, orm.Document.text, first_read.c.read)
         .join(latest, (latest.c.document == orm.Document.document) & (latest.c.revision == orm.Document.revision))
+        .join(
+            first_read,
+            (first_read.c.document == orm.Document.document) & (first_read.c.revision == orm.Document.revision),
+        )
         .where(
             orm.Document.reader == Reader.agent,
             orm.Document.text != "",
             ~below(orm.Document.document, excluded_folders),
         )
-        .order_by(orm.Document.document)
+        .order_by(first_read.c.read, orm.Document.document)
     )
 
 
@@ -765,13 +779,20 @@ class LedgerTransaction:
         return count
 
     def unplanned(self, excluded_folders: Sequence[str]) -> list[Unplanned]:
-        """Documents with waiting lines, outside the excluded folders."""
+        """Documents with waiting lines, outside the excluded folders, the oldest reading first, then by document."""
         planned: defaultdict[str, set[int]] = defaultdict(set)
         for document, first_line, last_line in self.connection.execute(build_planned_lines_select()):
             planned[document].update(range(first_line, last_line + 1))
         found = (
-            Unplanned(document, revision, about, tuple(numbered_lines(text)), frozenset(planned[document]))
-            for document, revision, about, text in self.connection.execute(
+            Unplanned(
+                document,
+                revision,
+                about,
+                tuple(numbered_lines(text)),
+                frozenset(planned[document]),
+                datetime.fromisoformat(read),
+            )
+            for document, revision, about, text, read in self.connection.execute(
                 build_agent_documents_select(excluded_folders)
             )
         )
@@ -780,6 +801,14 @@ class LedgerTransaction:
     def has_open_tasks(self) -> bool:
         """Pending, claimed or judging."""
         return bool(self.connection.scalar(select(select(orm.Task.id).where(open_state()).exists())))
+
+    def has_open_extracts(self) -> bool:
+        """Extract tasks that are pending, claimed or judging."""
+        return bool(
+            self.connection.scalar(
+                select(select(orm.Task.id).where(orm.Task.kind == TaskKind.extract, open_state()).exists())
+            )
+        )
 
     def has_open_tasks_below(self, folders: Sequence[str]) -> bool:
         """Open tasks on documents in the folders."""

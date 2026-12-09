@@ -62,10 +62,30 @@ def slice_problems(document: Unplanned, slices: Sequence[Slice]) -> list[str]:
     return problems
 
 
+def within_budget(unplanned: Sequence[Unplanned], budget: int | None) -> int:
+    """
+    The count of leading documents within the budget: every document without a budget, else the longest prefix
+    whose waiting lines are at most the budget, and at least one document when there is one.
+    """
+    if budget is None:
+        return len(unplanned)
+    lines = 0
+    for count, document in enumerate(unplanned):
+        lines += len(document.waiting)
+        if lines > budget:
+            return max(count, 1)
+    return len(unplanned)
+
+
 def plan_problems(
-    batches: Sequence[Batch], unplanned: Mapping[str, Unplanned], open_batches: Iterable[str]
+    batches: Sequence[Batch],
+    unplanned: Mapping[str, Unplanned],
+    open_batches: Iterable[str],
+    *,
+    budget: int | None,
+    extract_open: bool,
 ) -> list[str]:
-    """Empty when the plan is good."""
+    """Empty when the plan is good. With a budget, one plan holds the whole run: at most the budget, or one document."""
     names = [batch.name for batch in batches]
     problems = [f"batch {name} is named twice" for name in sorted({name for name in names if names.count(name) > 1})]
     still_open = set(open_batches)
@@ -80,4 +100,14 @@ def plan_problems(
                 problems.append(f"{document} is not waiting for a plan: call atlas_map")
             case Unplanned() as found:
                 problems.extend(slice_problems(found, slices))
-    return problems
+    if problems or budget is None:
+        return problems
+    if extract_open:
+        return ["a budget is set and extract tasks are open: with a budget, one call of atlas_plan plans the whole run"]
+    lines = sum(len(unplanned[document].waiting) for document in by_document)
+    if len(by_document) > 1 and lines > budget:
+        return [
+            f"the plan holds {lines} lines: the budget of one run is {budget} lines. "
+            "Plan only the documents that atlas_map lists within the budget"
+        ]
+    return []

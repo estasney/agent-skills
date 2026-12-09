@@ -571,6 +571,11 @@ One database holds the atlas of every project. Systems and datasets are shared b
     4. For a unit of a repo whose system is mapped (section 8.1, item 8): the start of the key of each dataset that a statement reaches when it names no connection. Then the connections that hold for the repo and the scopes of each system.
     5. The names of the open forms that the store holds, so that an agent reuses them (section 4.7): each open element kind name, open relation kind and open field name with its count of claims in force, most used first, then by form and name. It lists at most `listed_open_names`, then one line with the count of the others and the name of the gap report, which lists them all. The claims in force give the names, not the thing rows.
     6. For an infer task: the claims in force about the dataset and its fields, each with its id and its statement, an inferred one marked `(inferred)`, each process that writes the dataset or a field of it with each access claim in force of that process, and the datasets where the upstream trace of the dataset stops, with the declared fields that no derivation gives when a derivation gives some, and the mark `has its own task` on another dataset that has an infer task (section 19.4). For a dataset of a group of merges, each part covers each member of the group and the fields of each member (section 19.4, item 3).
+10. Budget of a run. The setting `run_budget_lines` is the most lines of source text that the extract tasks of one run hold. Without it a run has no limit. No step asks the user.
+    1. The lines of a document are its waiting lines: its non-blank lines in no extract task. A plan covers each waiting line of each document that it names, so the lines of a plan are the sum of the waiting lines of those documents.
+    2. With a budget, one call of `atlas_plan` plans the whole run. A second call is refused while an extract task is open.
+    3. A plan is within the budget when its lines are at most the budget, or when it names one document only. A document larger than the budget is still read, alone.
+    4. `atlas_map` lists the waiting documents by the earliest reading of the revision that waits, then by document name. This order holds with and without a budget. So a document that an earlier run left out comes before a document that was read later. With a budget, `atlas_map` lists the leading documents that fit the budget, at least one, then a budget line with their counts of documents and lines, then the documents over the budget, which wait for the next run.
 
 ### 10.1 Task states
 
@@ -624,6 +629,7 @@ The defaults are in `AtlasSettings` in `settings.py`. The location of the store 
 | `query_line_width` | The most characters of one row of an agent's SQL result before the row is cut. |
 | `query_time` | The longest run of one SQL statement from an agent. |
 | `search_time` | The longest wait for the search index, in `atlas_find` or after a build tool. |
+| `run_budget_lines` | The most lines of source text that the extract tasks of one run hold. Unset: a run has no limit (section 10, item 10). |
 
 ## 11. Boundaries
 Each boundary parses its input and checks it before a record is written. One problem refuses the whole input, apart from the findings of an extraction (section 11.4). A refusal lists every problem, each with its position. All problems come back in one pass.
@@ -771,8 +777,8 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
 | `atlas_infer` | atlas skill | State the joins that field names, indexes named as foreign keys and primary keys show, without a model (section 19.3). Then state the joins that fields of the same name take, and withdraw each inferred gap whose subject is no longer where a trace stops. Then state each path container that no claim in force declares (section 19.5). Returns the counts of new joins, of earlier joins that still follow and of those that no longer follow, the count of inferred gaps that no longer follow, and the containers that it stated. The answer says to call it before the reasoners, after `atlas_add_datasets` for each system and before `atlas_plan_inference`. It also says to call it again after the reasoners until it states nothing new. |
-| `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about. |
-| `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
+| `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about, the oldest reading first. With a budget, a budget line separates the documents of this run from the documents over the budget (section 10, item 10). |
+| `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). With a budget, one call plans the whole run, within the budget or of one document (section 10, item 10). |
 | `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
 | `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision and the current reasoner version, one batch per namespace (section 19.4). |
 | `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. With no open task it ends the run: a truncating checkpoint (section 9.2). |
@@ -1279,6 +1285,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches. A field merged into a field of a dataset of another group counts for the group of its own container only. A merged dataset can still have its own infer task. Its context is then the context of its group.
 52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
 53. A merge that an exact rule or a person states can join two concepts that a concept relation in force links, and the export then writes a relation of the term with itself.
+54. The store holds no record of a run. The budget holds for one call of `atlas_plan`. A second plan after the extract tasks of the earlier plan are done starts a new budget. `atlas_relink` opens tasks outside the budget.
 
 ## 18. Concepts and modules
 
