@@ -61,11 +61,13 @@ class ReaderName(StrEnum):
     catalog_import: the script that turns a catalog rows file into claims.
     extractor: the prompt of the agent that extracts the claims of a unit.
     transcript_parser: the script that replaces the speaker labels of a transcript with roles.
+    reasoner: the prompt of the agent that infers statements about a dataset from the claims about it.
     """
 
     catalog_import = "catalog-import"
     extractor = "atlas-extractor"
     transcript_parser = "transcript-parser"
+    reasoner = "atlas-reasoner"
 
 
 class ReaderVersion(Model):

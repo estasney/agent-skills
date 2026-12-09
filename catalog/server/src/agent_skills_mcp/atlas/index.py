@@ -39,7 +39,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
-from agent_skills_mcp.atlas.inference import KeyNameFacts
+from agent_skills_mcp.atlas.inference import InferenceContext, KeyNameFacts, trace_stops
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -69,7 +69,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     utc_text,
 )
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
-from agent_skills_mcp.atlas.sources import DocumentRevision, StoredTurn, standings
+from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -901,6 +901,41 @@ def documents_below(connection: Connection, home_key: str) -> list[SeenDocument]
     prefix = f"{home_key}/"
     # substr, not like: like ignores case and reads % and _ as patterns.
     return read_seen(connection, func.substr(orm.Reading.document, 1, len(prefix)) == prefix)
+
+
+def seen_renderings(connection: Connection) -> list[SeenDocument]:
+    """The dataset renderings at the revisions of their latest readings."""
+    renderings = select(orm.Document.document).where(orm.Document.kind == SourceKind.rendering)
+    return [
+        seen
+        for seen in read_seen(connection, orm.Reading.document.in_(renderings))
+        if seen.kind == SourceKind.rendering
+    ]
+
+
+def inference_context(connection: Connection, dataset_key: str) -> InferenceContext:
+    """The claims in force about the dataset or one of its fields, oldest first, and where its upstream trace stops."""
+    fields = list(
+        connection.scalars(
+            select(orm.Thing.key)
+            .where(orm.Thing.container == dataset_key, orm.Thing.kind == "field")
+            .order_by(orm.Thing.key)
+        )
+    )
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .where(
+            orm.Claim.state.in_(State.in_force_values),
+            orm.Claim.id.in_(select(orm.Mention.claim).where(orm.Mention.key.in_([dataset_key, *fields]))),
+        )
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    )
+    derivations = [
+        found.claim.statement
+        for found in upstream_of(connection, [dataset_key, *fields])
+        if isinstance(found.claim.statement, Derivation)
+    ]
+    return InferenceContext(facts=tuple(read_found(rows)), trace_stops=tuple(trace_stops(dataset_key, derivations)))
 
 
 def seen_document(connection: Connection, document: str) -> SeenDocument | None:

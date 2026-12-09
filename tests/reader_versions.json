@@ -19,6 +19,16 @@
     {
       "digest": "ece3191268ab8c1da5b371bedcaf93f9bb646c9e0c8182a611084c629a171757",
       "version": 5
+    },
+    {
+      "digest": "07eea5ea7701d4096cb3257f9d8d7680e8826d6b6f7ca643b6e5ec769b36669e",
+      "version": 6
+    }
+  ],
+  "atlas-reasoner": [
+    {
+      "digest": "f8b5937a3bef8c294697044313c1bf98034bc9ef0ab5219f8b4cab3ef3a9bcdc",
+      "version": 1
     }
   ],
   "catalog-import": [
@@ -33,6 +43,10 @@
     {
       "digest": "0dcc16ee67f62c2c86ce1be8720ef69ba566d167ba1f6d3eb0e42da1b49f0b10",
       "version": 3
+    },
+    {
+      "digest": "12ce3b606480b6d3c5a2b047a7d189f0506bdb9670bbd6c97fe22c80f083bb4a",
+      "version": 4
     }
   ],
   "transcript-parser": [
@@ -55,6 +69,10 @@
     {
       "digest": "c64f88f30c8fa890c057805c48437026984e788e30aad218cbb9723b11b703e1",
       "version": 5
+    },
+    {
+      "digest": "d564baedaa63087a2f680d83d9885cc1f773d5db9e0aaaf219ad616cbef50488",
+      "version": 6
     }
   ]
 }

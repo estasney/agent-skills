@@ -653,11 +653,12 @@ def test_a_reader_version_names_the_digest_of_its_files() -> None:
     """
     history = json.loads((Path(__file__).parent / "reader_versions.json").read_text(encoding="utf-8"))
     server = Path(__file__).parent.parent / "catalog" / "server" / "src" / "agent_skills_mcp" / "atlas"
-    extractor = Path(__file__).parent.parent / "catalog" / "agents" / "atlas-extractor.md.j2"
+    agents = Path(__file__).parent.parent / "catalog" / "agents"
     files = {
         ReaderName.catalog_import: (server / "catalog.py", server / "units.py"),
-        ReaderName.extractor: (extractor, server / "units.py"),
+        ReaderName.extractor: (agents / "atlas-extractor.md.j2", server / "units.py"),
         ReaderName.transcript_parser: (server / "transcripts.py", server / "units.py"),
+        ReaderName.reasoner: (agents / "atlas-reasoner.md.j2", server / "units.py"),
     }
     current = ReaderVersions()
 

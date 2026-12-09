@@ -1,24 +1,44 @@
 """
-The exact inference: joins that the names of fields and the primary keys of their system show. It reads claims
-in force and states claims; it never reads a file and never asks a model, so one set of claims gives one result.
+Inference. The exact inference states the joins that the names of fields and the primary keys of their system
+show: it reads claims in force and states claims, never reads a file and never asks a model, so one set of claims
+gives one result. The reasoned inference takes what an agent infers from the claims about a dataset: each
+statement rests on claims in force.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
-from agent_skills_mcp.atlas.base import name_form
-from agent_skills_mcp.atlas.claims import Claim, Found, Inference, InferenceMethod, Producer
+from agent_skills_mcp.atlas.base import AtlasRecord, ParsedClaimId, Text, name_form
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Found,
+    Inference,
+    InferenceMethod,
+    InferenceMethodName,
+    Producer,
+    State,
+)
 from agent_skills_mcp.atlas.refs import FieldRef, key_of
 from agent_skills_mcp.atlas.statements import (
+    Access,
     Cardinality,
+    Derivation,
+    Description,
     FieldDeclaration,
     ForeignKey,
+    Gap,
+    Meaning,
+    Name,
+    OpenRelation,
     PrimaryKey,
     Relationship,
 )
+from agent_skills_mcp.atlas.submission import Checked, Problem, dataset_of
 
 
 class TypeFamily(StrEnum):
@@ -230,3 +250,89 @@ def key_name_joins(facts: KeyNameFacts, producer: Producer, now: AwareDatetime) 
             )
             claims.append(Claim.record(statement, evidence, producer, now))
     return claims
+
+
+# What a reasoner can state: names, descriptions, sources, read and write processes, meanings, joins, gaps and
+# relations that no known statement fits. It declares nothing.
+type InferredStatement = Annotated[
+    Name | Description | Derivation | Access | Meaning | Relationship | Gap | OpenRelation,
+    Field(discriminator="kind"),
+]
+
+
+class InferredFinding(AtlasRecord):
+    """A statement and the claims in force that show it."""
+
+    statement: InferredStatement
+    rests_on: tuple[ParsedClaimId, ...] = Field(
+        min_length=1, description="The ids of the claims that show the statement, each once."
+    )
+    method: InferenceMethodName = Field(description="names_and_use, source_trace, or another method in a few words.")
+    reason: Text = Field(description="In a few plain words, why these claims show the statement.")
+
+
+def basis_problems(finding: InferredFinding, states: Mapping[str, State]) -> list[str]:
+    """Each claim that the finding names and that the atlas does not hold, or holds out of force."""
+    problems: list[str] = []
+    for claim_id in dict.fromkeys(finding.rests_on):
+        state = states.get(claim_id)
+        if state is None:
+            problems.append(f"claim {claim_id} does not exist")
+        elif not state.in_force:
+            problems.append(f"claim {claim_id} is {state}, not in force")
+    return problems
+
+
+def accept_inferences(
+    findings: Mapping[int, InferredFinding], states: Mapping[str, State], producer: Agent, recorded: AwareDatetime
+) -> Checked:
+    """
+    Refuse each finding that names a claim that the atlas does not hold or holds out of force, and say which.
+    Accept the rest as inferred claims. `states`: the state of each held claim that a finding names.
+    """
+    problems = [
+        Problem((position,), problem)
+        for position, finding in findings.items()
+        for problem in basis_problems(finding, states)
+    ]
+    refused = {position for problem in problems for position in problem.positions}
+    return Checked(
+        claims=tuple(
+            Claim.record(
+                finding.statement,
+                Inference(
+                    kind="inference",
+                    rests_on=tuple(sorted(set(finding.rests_on))),
+                    method=finding.method,
+                    reason=finding.reason,
+                ),
+                producer,
+                recorded,
+            )
+            for position, finding in findings.items()
+            if position not in refused
+        ),
+        refused=tuple(sorted(refused)),
+        problems=tuple(problem.line for problem in problems),
+    )
+
+
+@dataclass(frozen=True)
+class InferenceContext:
+    """What an infer task gives besides its rendering."""
+
+    facts: tuple[Found, ...]
+    """The claims in force about the dataset or one of its fields, oldest first."""
+    trace_stops: tuple[str, ...]
+    """The keys where the upstream trace of the dataset stops."""
+
+
+def trace_stops(dataset: str, derivations: Iterable[Derivation]) -> list[str]:
+    """
+    The keys where the upstream trace of the dataset stops: the dataset and each dataset upstream of it, by
+    `derivations`, whose own data and the data of whose fields no derivation in `derivations` gives.
+    """
+    found = list(derivations)
+    fed = {key_of(dataset_of(derivation.target)) for derivation in found}
+    upstream = {key_of(dataset_of(derivation.source)) for derivation in found}
+    return sorted(key for key in {dataset, *upstream} if key not in fed)

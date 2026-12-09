@@ -61,8 +61,14 @@ type Task = PendingTask | ClaimedTask | JudgingTask | DoneTask | FailedTask | Su
 
 
 class TaskKind(StrEnum):
+    """
+    extract: an agent states what a unit of source shows. review: another agent checks those claims. infer: an
+    agent states what the claims about a rendered dataset show, each statement resting on claims in force.
+    """
+
     extract = "extract"
     review = "review"
+    infer = "infer"
 
 
 class TaskState(StrEnum):
@@ -359,11 +365,12 @@ def reopened_if_superseded(statement: Insert) -> Insert:
     )
 
 
-def insert_extract(planned: PlannedUnit) -> Insert:
+def insert_task(planned: PlannedUnit, kind: TaskKind) -> Insert:
+    """A pending task of the kind on the planned unit, or the superseded one pending again."""
     unit = planned.unit
     return reopened_if_superseded(
         insert(orm.Task).values(
-            kind=TaskKind.extract,
+            kind=kind,
             document=unit.document,
             revision=unit.revision,
             first_line=unit.first_line,
@@ -449,6 +456,8 @@ def claimable_task(kind: TaskKind, batch: str, worker: Agent, expired: datetime)
             conditions = [or_(open_task, and_(retryable(), orm.Task.worker_name != worker.name))]
         case TaskKind.review:
             conditions = [open_task, ~extracted_by(worker)]
+        case TaskKind.infer:
+            conditions = [open_task]
         case _:
             assert_never(kind)
     return (
@@ -690,7 +699,14 @@ class LedgerTransaction:
 
     def plan_extracts(self, planned: Iterable[PlannedUnit]) -> int:
         """Count of new and reopened tasks."""
-        return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
+        return sum(self.connection.execute(insert_task(item, TaskKind.extract)).rowcount for item in planned)
+
+    def plan_inferences(self, planned: Iterable[PlannedUnit]) -> int:
+        """
+        An infer task on each planned unit that has none, or whose task a newer reading ended. Count of new and
+        reopened tasks.
+        """
+        return sum(self.connection.execute(insert_task(item, TaskKind.infer)).rowcount for item in planned)
 
     def unplanned(self, excluded_folders: Sequence[str]) -> list[Unplanned]:
         """Documents with waiting lines, outside the excluded folders."""

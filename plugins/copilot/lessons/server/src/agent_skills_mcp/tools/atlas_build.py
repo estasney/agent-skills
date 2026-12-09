@@ -13,9 +13,10 @@ from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
-from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, State
+from agent_skills_mcp.atlas.claims import Agent, Claim, Inference, Person, Report, State
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset
+from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -34,7 +35,7 @@ from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
-from agent_skills_mcp.atlas.render import bracketed
+from agent_skills_mcp.atlas.render import bracketed, describe
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
 from agent_skills_mcp.atlas.search import Stamp, ThingIndex, ThingKind, find_keys
 from agent_skills_mcp.atlas.service import (
@@ -129,8 +130,10 @@ def wrong_task_text(wrong: WrongTask) -> str:
             return f"No task {wrong.lease}."
         case PendingTask():
             return f"Task {wrong.lease} is not claimed. Call atlas_claim_task."
+        case ClaimedTask(kind=TaskKind.infer):
+            return f"Task {wrong.lease} is an infer task. Call atlas_submit_inferences."
         case ClaimedTask():
-            return f"Task {wrong.lease} waits for findings, not judgments."
+            return f"Task {wrong.lease} waits for findings. Call atlas_submit_findings."
         case JudgingTask():
             return (
                 f"Task {wrong.lease} already has your findings and takes no more. Call atlas_submit_judgments with "
@@ -248,7 +251,21 @@ def assignment_text(assignment: Assignment, limit: int) -> str:
             *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
             *connection_lines(assignment),
             *open_names_text(assignment.open_names, limit),
+            *(() if assignment.inference is None else inference_lines(assignment.inference)),
         )
+    )
+
+
+def inference_lines(context: InferenceContext) -> tuple[str, ...]:
+    """The claims in force that an inferred statement can rest on, each with its id, and where the trace stops."""
+    return (
+        "claims in force about the dataset and its fields:",
+        *(
+            f"{found.claim.id} {describe(found.claim.statement)}"
+            f"{' (inferred)' if isinstance(found.claim.evidence, Inference) else ''}"
+            for found in context.facts
+        ),
+        f"upstream trace stops at: {', '.join(context.trace_stops)}",
     )
 
 
@@ -877,6 +894,58 @@ def atlas_plan_reviews(
 
 
 @plain_tool
+def atlas_plan_inference(
+    project: ProjectId,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+) -> ToolResult:
+    """
+    Plan an infer task for each dataset rendering that has none at its latest revision. The datasets of one
+    namespace, or of one system outside namespaces, form one batch, named after it. Returns the counts.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    planned = service.plan_inference()
+    return ToolResult(
+        content=f"Planned {planned.tasks} infer tasks in {planned.batches} batches. Run an atlas-reasoner for each "
+        "open infer batch that atlas_progress lists."
+    )
+
+
+@plain_tool
+def atlas_submit_inferences(
+    project: ProjectId,
+    task_id: SubmittedTaskId,
+    findings: Annotated[
+        list[InferredFinding],
+        Field(description="Each statement that the claims in force show, with the ids of those claims."),
+    ],
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    Submit the inferences of a claimed infer task. A finding that names a claim that the atlas does not hold, or
+    holds out of force, is refused with the claim it names. Returns the accepted count and the problems.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    outcome = service.submit_inferences(task_id, findings, datetime.now(UTC))
+    follow(index, service)
+    return findings_result(outcome, settings.atlas.listed_problems, ())
+
+
+@plain_tool
 def atlas_progress(
     project: ProjectId,
     settings: ServerSettings = GetServerSettingsDep,
@@ -913,7 +982,9 @@ def atlas_claim_task(
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the
     rules in force for it. Then the system of the unit's repo, if set, which a statement that names no connection
     runs on, the mapped connections, each an identifier that code uses for a connection and the start of the key
-    of each dataset it reaches, and the parts of each system in use. Or says that your batch is done.
+    of each dataset it reaches, and the parts of each system in use. An infer task then lists the claims in force
+    about the dataset and its fields, each with its id and `(inferred)` for an inferred one, and the keys where the
+    dataset's upstream trace stops. Or says that your batch is done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -1094,10 +1165,12 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_map,
     atlas_plan,
     atlas_plan_reviews,
+    atlas_plan_inference,
     atlas_progress,
     atlas_claim_task,
     atlas_submit_findings,
     atlas_submit_judgments,
+    atlas_submit_inferences,
     atlas_record_verdicts,
     atlas_requeue_failed,
     atlas_reset,

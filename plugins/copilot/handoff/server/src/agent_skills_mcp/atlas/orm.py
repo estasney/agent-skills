@@ -707,7 +707,7 @@ class Task(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text, comment="'extract' or 'review'.")
+    kind: Mapped[str] = mapped_column(Text, comment="'extract', 'review' or 'infer'.")
     document: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
     first_line: Mapped[int] = mapped_column(Integer)

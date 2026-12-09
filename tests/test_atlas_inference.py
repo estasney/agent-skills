@@ -27,15 +27,22 @@ from agent_skills_mcp.atlas.claims import (
     basis_of,
 )
 from agent_skills_mcp.atlas.index import add_records, describe_dataset, mark_inferences, remove_extracted_claims
-from agent_skills_mcp.atlas.inference import KeyNameFacts, key_name_joins
+from agent_skills_mcp.atlas.inference import (
+    InferredFinding,
+    KeyNameFacts,
+    accept_inferences,
+    key_name_joins,
+    trace_stops,
+)
 from agent_skills_mcp.atlas.precedence import Precedence, Step
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder
-from agent_skills_mcp.atlas.statements import Cardinality, Relationship
+from agent_skills_mcp.atlas.statements import Cardinality, Derivation, Relationship
 from agent_skills_mcp.atlas.support import CitedInference, HeldClaim, Support, UnreadBasis, supports_of
 from tests.atlas_db import Atlases, build_test_project, fill
 from tests.atlas_payloads import Payload, dataset, field, parse, system
 from tests.conftest import ToolCaller
+from tests.test_atlas_build_tools import refusal, task_id_of
 from tests.test_atlas_export import entity, exported, held, registry
 from tests.test_atlas_lookup_tools import claims_of, lines_with, recorded
 
@@ -653,3 +660,130 @@ def test_a_second_run_adds_nothing_and_a_run_withdraws_a_join_that_no_longer_fol
     assert second.startswith("Stated 0 new inferred joins. 1 earlier ones still follow and 0 no longer follow.")
     assert third.startswith("Stated 0 new inferred joins. 0 earlier ones still follow and 1 no longer follow.")
     assert state == ["stale"]
+
+
+def description_finding(text: str, rests_on: Sequence[str]) -> dict[str, object]:
+    return {
+        "statement": description_of_orders(text),
+        "rests_on": list(rests_on),
+        "method": "names_and_use",
+        "reason": "the fields show it",
+    }
+
+
+def test_an_inferred_finding_is_refused_only_for_a_claim_that_is_missing_or_out_of_force() -> None:
+    """
+    Arrange: three findings: one resting on a claim in force, one on a claim that the atlas does not hold, and one
+    on a stale claim.
+    Act: accept them.
+    Assert: the first becomes an inferred claim of the reasoner; each other one is refused, naming its claim.
+    """
+    shop = shop_claims()
+    missing = ClaimId("c-ffffffffffffffff")
+    findings = {
+        position: InferredFinding.model_validate(description_finding(text, rests_on))
+        for position, (text, rests_on) in enumerate(
+            [("Orders.", [shop[3].id]), ("Orders of shops.", [missing]), ("Orders of people.", [shop[4].id])]
+        )
+    }
+    reasoner = Agent(kind="agent", name="atlas-reasoner", model="mid")
+
+    checked = accept_inferences(findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, reasoner, recorded())
+
+    assert [basis_of(claim.evidence) for claim in checked.claims] == [(shop[3].id,)]
+    assert checked.refused == (1, 2)
+    assert checked.problems == (
+        f"findings.1: claim {missing} does not exist",
+        f"findings.2: claim {shop[4].id} is stale, not in force",
+    )
+
+
+def test_the_upstream_trace_stops_at_each_dataset_that_no_derivation_feeds() -> None:
+    """
+    Arrange: orders without a derivation, and orders that a staging table feeds field by field.
+    Act: find where the trace of orders stops.
+    Assert: at orders itself, then at the staging table.
+    """
+    staged = Derivation.model_validate(
+        {
+            "kind": "derivation",
+            "target": field("shop", "orders", "customer_id"),
+            "source": field("shop", "orders_staging", "customer_id"),
+            "transformation": "identity",
+        }
+    )
+
+    assert trace_stops("dataset:shop/orders", []) == ["dataset:shop/orders"]
+    assert trace_stops("dataset:shop/orders", [staged]) == ["dataset:shop/orders_staging"]
+
+
+def test_a_reasoner_infers_from_the_claims_of_a_rendered_dataset_and_a_plan_names_each_rendering_once(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop in the atlas, rendered.
+    Act: plan inference twice; claim the infer tasks of customers and of orders; submit a finding on the field declaration and one
+    on a missing claim; submit nothing more; submit findings to the done task.
+    Assert: one batch for the system with a task per dataset, and none the second time; the task lists the claims
+    in force with their ids and where the trace stops; the first submission keeps one finding and names the
+    missing claim; the second ends the task; the lookup shows the inferred description.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+
+    first_plan = call_tool("atlas_plan_inference", base)
+    second_plan = call_tool("atlas_plan_inference", base)
+    arguments = {**base, "kind": "infer", "batch": "system:shop", "agent": "atlas-reasoner", "model": "mid"}
+    customers = call_tool("atlas_claim_task", arguments)
+    claimed = call_tool("atlas_claim_task", arguments)
+    task = task_id_of(claimed)
+    missing = "c-ffffffffffffffff"
+    refused = refusal(
+        call_tool,
+        "atlas_submit_inferences",
+        {
+            **base,
+            "task_id": task,
+            "findings": [
+                description_finding("One row per order.", [shop[3].id]),
+                description_finding("Orders of shops.", [missing]),
+            ],
+        },
+    )
+    done = call_tool("atlas_submit_inferences", {**base, "task_id": task, "findings": []})
+    about = call_tool("atlas_about", {"key": "dataset:shop/orders"})
+
+    assert first_plan.startswith("Planned 2 infer tasks in 1 batches.")
+    assert second_plan.startswith("Planned 0 infer tasks in 0 batches.")
+    assert customers.splitlines()[0].endswith(": dataset:shop/customers")
+    assert claimed.splitlines()[0] == f"task {task}: dataset:shop/orders"
+    assert f"{shop[3].id} declared field:shop/orders/customer_id (int)" in claimed.splitlines()
+    assert claimed.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
+    assert refused.startswith("Accepted 1 findings and refused the findings below.")
+    assert f"findings.1: claim {missing} does not exist" in refused
+    assert done.startswith("Accepted 0 claims.")
+    assert "dataset:shop/orders: One row per order. | " in about
+
+
+def test_an_infer_task_takes_no_findings_and_an_extract_task_takes_no_inferences(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop in the atlas, rendered, with its infer tasks planned.
+    Act: claim an infer task and submit findings to it.
+    Assert: the tool names the tool that the task takes.
+    """
+    fill(data_dir, claims=shop_claims())
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+    call_tool("atlas_plan_inference", base)
+    claimed = call_tool(
+        "atlas_claim_task",
+        {**base, "kind": "infer", "batch": "system:shop", "agent": "atlas-reasoner", "model": "mid"},
+    )
+
+    answer = refusal(call_tool, "atlas_submit_findings", {**base, "task_id": task_id_of(claimed), "findings": []})
+
+    assert answer == f"Task {task_id_of(claimed)} is an infer task. Call atlas_submit_inferences."
