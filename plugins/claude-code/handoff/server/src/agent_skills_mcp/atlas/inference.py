@@ -693,6 +693,8 @@ def method_problem(finding: InferredFinding) -> str | None:
             return f"the method {finding.method} is for the containers that the atlas states: name another"
         case InferenceMethod.same_name:
             return f"the method {finding.method} is for the joins that atlas_infer states: name another"
+        case InferenceMethod.same_concept_name | InferenceMethod.same_person_name | InferenceMethod.same_key_path:
+            return f"the method {finding.method} is for the merges that atlas_infer states: name another"
         case InferenceMethod() | OtherName():
             return None
         case _ as unreachable:

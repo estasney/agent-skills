@@ -79,6 +79,7 @@ from agent_skills_mcp.atlas.index import (
     kept_claims,
     latest_revision,
     mentions_system,
+    merge_facts,
     missing_containers,
     open_names_held,
     processes_and_rules_declared_by,
@@ -127,6 +128,7 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     Unplanned,
 )
+from agent_skills_mcp.atlas.merge_rules import same_as_by_rules
 from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
@@ -287,6 +289,8 @@ class Inferred:
 
     joins: RunCounts
     """The counts of the inferred joins."""
+    merges: RunCounts
+    """The counts of the merges that exact rules show."""
     gaps_withdrawn: int
     """Inferred gaps whose subject is no longer where a trace stops."""
     containers: tuple[str, ...]
@@ -2030,20 +2034,25 @@ class AtlasService:
     def infer(self, now: AwareDatetime) -> Inferred:
         """
         State the joins that the names of fields, the indexes named as foreign keys and the primary keys show. Then,
-        with those joins stored, state the joins that fields of the same name take (`same_name_joins`). A claim
-        that an earlier run stated and that follows again is restated; one that no longer follows, while its basis
+        with those joins stored, state the joins that fields of the same name take (`same_name_joins`). State the
+        merges that exact rules show (`same_as_by_rules`). A claim that an earlier run stated and that follows again
+        is restated; one that no longer follows, while its basis
         is in force, is withdrawn. Withdraw each inferred gap whose subject is no longer where a trace stops. Then
         state each container on the key path of an element in force that no claim in force declares. A path
         container claim is never withdrawn here.
         """
         script = Script(kind="script", name="infer")
         same_name = Script(kind="script", name="same-name")
+        same_as = Script(kind="script", name="same-as")
         with self.writer.begin() as connection:
             by_keys = self.state_run(
                 connection, script, exact_joins(exact_facts(connection, self.project), script, now)
             )
             by_names = self.state_run(
                 connection, same_name, same_name_joins(exact_facts(connection, self.project), same_name, now)
+            )
+            merges = self.state_run(
+                connection, same_as, same_as_by_rules(merge_facts(connection, self.project), same_as, now)
             )
             gaps = inferred_gaps_off_the_trace(connection, self.project)
             self.add(connection, withdrawn=gaps)
@@ -2060,7 +2069,7 @@ class AtlasService:
             restated=by_keys.restated + by_names.restated,
             withdrawn=by_keys.withdrawn + by_names.withdrawn,
         )
-        return Inferred(joins=joins, gaps_withdrawn=len(gaps), containers=tuple(containers))
+        return Inferred(joins=joins, merges=merges, gaps_withdrawn=len(gaps), containers=tuple(containers))
 
     def state_run(self, connection: Connection, script: Script, derived: Sequence[Claim]) -> RunCounts:
         """

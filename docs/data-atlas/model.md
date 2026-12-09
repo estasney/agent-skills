@@ -271,6 +271,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 14. A merge of a container does not merge the things inside it. A field of a merged dataset keeps its key and its dataset. A merge of two such fields is a same-as statement of its own.
 15. One pure function chooses the kept element of each group from the same-as statements in force and what it reads of their elements. The lookups and the export use it. The export reads the same facts from the claims in force (section 15.1, item 6).
 16. The gap report names each cycle of merges (section 15.7).
+17. `atlas_infer` states the merges that exact rules show (section 19.7).
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -1248,6 +1249,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Read the store for the export, write the archive | `atlas/apache/store.py` |
 | Groups of keys that pairs lead from each one to each other one: cycles of derivations and of homes | `atlas/cycles.py` |
 | The kept element of each group of merges | `atlas/merges.py` |
+| The merges that exact rules show | `atlas/merge_rules.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py` |
 
 ## 19. Inference
@@ -1255,7 +1257,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 
 ### 19.1 Inference evidence
 1. Inference evidence holds the ids of the claims that the statement rests on, at least one, each once. They are stored in id order, so one set of claims gives one claim id.
-2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, `same_name`, or another name in its form. Only the atlas states a claim of the method `path_container` (section 19.5) or `same_name` (section 19.3).
+2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, `same_name`, `same_concept_name`, `same_person_name`, `same_key_path`, or another name in its form. Only the atlas states a claim of the method `path_container` (section 19.5), `same_name` (section 19.3), `same_concept_name`, `same_person_name` or `same_key_path` (section 19.7).
 3. It holds a reason: a few plain words on why the claims show the statement.
 4. A statement of any kind can have inference evidence.
 5. The support of an inferred claim lists its method, its reason and the support of each claim that it rests on, in claim id order. It holds no number.
@@ -1335,7 +1337,7 @@ An inferred claim states what other claims show. It never cites a source of its 
     5. The list of causes is open. When no cause of the list fits, the reasoner writes the cause in a few plain words, in lower case, with `_` between the words. The atlas stores the cause in that form. It never leaves a stop without the mark `has its own task` without a source or a gap.
 14. It states a join that the claims miss: a field whose name holds a role and the name of another dataset, or a field that holds the key of another dataset without its name, such as the person who last edited a record, by `names_and_use`. Before the submission, it checks each field of the task that has no join against this step. It also states a meaning of a dataset or field.
 15. It never states a fact without a claim to rest on.
-16. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts. A finding of the method `path_container` or `same_name` is refused: only the atlas states it (sections 19.5 and 19.3).
+16. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts. A finding of the method `path_container`, `same_name`, `same_concept_name`, `same_person_name` or `same_key_path` is refused: only the atlas states it (sections 19.5, 19.3 and 19.7).
 17. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5). A finding whose statement equals the statement of a claim that a run of an infer task of the same dataset stated, on an equal set of claims, restates that claim. No new claim is added, and the earlier claim keeps its id, its method and its reason. A statement on another set of claims is a new claim.
 18. `atlas_submit_findings` refuses an infer task, and `atlas_submit_inferences` refuses every other task.
 19. One inferred gap holds for each subject and cause. A gap finding whose subject and cause equal those of an inferred gap in force adds no claim, whatever its basis. It restates that gap, and the run records the gap as one that it stated. The same holds for a second such finding of one submission. The answer counts it with the findings that the store holds already. Of two gap findings of one submission with one subject and cause, the first adds the claim. The answer counts the second with the findings that the store holds already. A gap from a source does not count here.
@@ -1355,7 +1357,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 12. In each source order, a path container claim comes after every source claim, as each inferred claim does. A later source declaration of the container wins by that order. The lookup shows the source declaration first.
 13. Two runs over the same sources, in the same order, give equal claims: the witness, the reason and the id are equal.
 14. A path container claim of a project rests only on a claim of that project. A declaration in force of another project counts as a claim that declares the container.
-15. No run withdraws a path container claim. An infer task does not: the claim is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not: it withdraws only the claims of the scripts `infer` and `same-name`, and inferred gaps (section 19.3).
+15. No run withdraws a path container claim. An infer task does not: the claim is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not: it withdraws only the claims of the scripts `infer`, `same-name` and `same-as`, and inferred gaps (sections 19.3 and 19.7).
 16. The result of the submission holds one note that names each container that the submission stated (section 11.4, item 11).
 17. A reset of the build removes a path container claim with the element claim that it rests on (section 19.2, item 11).
 18. `atlas_declare` and the catalog import state no path container themselves. `atlas_infer` states the path containers of their elements as of each other element in force, such as the namespace of a dataset that a rows file declares.
@@ -1367,3 +1369,22 @@ An inferred claim states what other claims show. It never cites a source of its 
 3. A cycle is a group of things that the derivations lead from each one to each other one, through the source and the target of each derivation.
 4. `atlas_upstream` and `atlas_downstream` name each cycle of the derivations of the trace once, with the keys of its things in order. The gap report of the export names each cycle of the derivations in force once (section 15.7).
 5. A cycle gives no conflict record.
+
+### 19.7 Merges by exact rules
+1. `atlas_infer` states the merges that exact rules show, after the joins. Each is a same-as claim (section 4.9). Its producer is the script `same-as`. It rests on the declarations and the name statements that show it.
+2. Two concepts of one glossary merge when a name of one equals a name of the other in key form. The method is `same_concept_name`.
+3. The names of a concept are the name as written of each of its declarations in force, the name of its key and the name of each name statement in force about it. An abbreviation is not such a name: one abbreviation can name several concepts.
+4. The glossaries of a concept are those that its glossary statements in force name. A concept without one is in the default glossary of its project.
+5. Two persons merge when a name of one equals a name of the other after case, punctuation and blanks are removed. The method is `same_person_name`.
+6. The names of a person are the name of each of its declarations in force and the name of each name statement in force about it.
+7. An open element merges into a known element when its kind name is a known word for the kind of that element and its name is the key path of that element. The method is `same_key_path`.
+8. The known words are `table` and `view` for a dataset, `column` for a field and `schema` for a namespace. The list is open to addition.
+9. The name of an open element gives its key path: its parts between `/`. The key path of a namespace or a dataset is its system and each name of its path. The key path of a field adds its own name. The two paths are compared part by part in key form.
+10. Only one known element may have the key path. When two have it, the open element merges into neither.
+11. A merge of a concept or a person goes from the larger key to the smaller key. A merge by key path goes from the open element to the known element. The direction does not decide the kept element (section 4.9, item 8).
+12. A merge by a name rests on the earliest declaration in force of each element and on the earliest claim that gives each element the shared name. A merge by key path rests on the earliest declaration in force of each element.
+13. The reason names the two keys and the shared name or the key path.
+14. A pair of elements that a rejected same-as statement names, in either direction, gets no merge. A rejected merge is never stated again.
+15. A pair that two names show gets one merge, by the smallest name in key form. Of several elements that share one name, each merges into the one with the smallest key.
+16. A merge of an earlier run that the run derives again is restated. One that it no longer derives, while its basis is in force, is withdrawn (section 19.3, item 19). One store gives one result.
+17. The answer of `atlas_infer` counts the merges apart from the joins.

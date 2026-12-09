@@ -55,6 +55,7 @@ from agent_skills_mcp.atlas.inference import (
     writers,
 )
 from agent_skills_mcp.atlas.ledger import TaskKind, TaskState
+from agent_skills_mcp.atlas.merge_rules import MergeFacts
 from agent_skills_mcp.atlas.merges import MergedElement, Merges, MergeStatement, resolve_merges
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import Precedence, SingleValuedField, in_field_order, single_valued_fields
@@ -1444,6 +1445,40 @@ def exact_facts(connection: Connection, project: str) -> ExactFacts:
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
         indexes=[held for held in found if held.claim.statement.kind == "index"],
         rejected_joins=read_found(rejected),
+    )
+
+
+def merge_facts(connection: Connection, project: str) -> MergeFacts:
+    """
+    What the exact merge rules read: the declarations in force of the elements that they compare, the name
+    statements in force about concepts and persons, the glossary statements in force, the default glossary and the
+    rejected same-as statements, and the rejected concept relations among which `merge_ends` finds the same-as ones.
+    """
+
+    def claims_of(*conditions: ColumnElement[bool]) -> list[Claim]:
+        rows = connection.execute(
+            select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+            .where(orm.Claim.project == project, *conditions)
+            .order_by(orm.Claim.recorded, orm.Claim.id)
+        )
+        return [found.claim for found in read_found(rows)]
+
+    in_force = orm.Claim.state.in_(State.in_force_values)
+    naming = select(orm.Name.claim).where(
+        or_(orm.Name.subject.startswith("concept:"), orm.Name.subject.startswith("person:"))
+    )
+    return MergeFacts(
+        declarations=claims_of(
+            orm.Claim.kind.in_(("concept", "person", "namespace", "dataset", "field", "open_element")), in_force
+        ),
+        names=claims_of(orm.Claim.kind == "name", in_force, orm.Claim.id.in_(naming)),
+        glossaries=claims_of(orm.Claim.kind == "concept_glossary", in_force),
+        default_glossary=connection.execute(
+            select(orm.DefaultGlossary.glossary).where(orm.DefaultGlossary.project == project)
+        ).scalar_one(),
+        rejected=claims_of(
+            orm.Claim.kind.in_(("same_as", "concept_relation")), orm.Claim.state == State.rejected.value
+        ),
     )
 
 
