@@ -105,7 +105,6 @@ from agent_skills_mcp.atlas.inference import (
     accept_inferences,
     container_claim,
     exact_joins,
-    gap_identity,
     same_name_joins,
     stated_containers,
 )
@@ -286,12 +285,8 @@ class RunCounts:
 class Inferred:
     """What one run of the exact inference changed."""
 
-    added: int
-    """New inferred joins."""
-    restated: int
-    """Inferred joins that it states again."""
-    withdrawn: int
-    """Inferred joins that no longer follow."""
+    joins: RunCounts
+    """The counts of the inferred joins."""
     gaps_withdrawn: int
     """Inferred gaps whose subject is no longer where a trace stops."""
     containers: tuple[str, ...]
@@ -2060,22 +2055,25 @@ class AtlasService:
             }
             self.add(connection, claims=list(stated.values()))
             containers = list(stated)
-        return Inferred(
+        joins = RunCounts(
             added=by_keys.added + by_names.added,
             restated=by_keys.restated + by_names.restated,
             withdrawn=by_keys.withdrawn + by_names.withdrawn,
-            gaps_withdrawn=len(gaps),
-            containers=tuple(containers),
         )
+        return Inferred(joins=joins, gaps_withdrawn=len(gaps), containers=tuple(containers))
 
     def state_run(self, connection: Connection, script: Script, derived: Sequence[Claim]) -> RunCounts:
         """
         Store the claims that a run of the script derived. A claim of an earlier run of the script that the run
-        derives again is restated. One that it no longer derives, while its basis is in force, is withdrawn.
+        derives again is restated, unless a person rejected it: a claim that a run withdrew comes back so. One in
+        force that the run no longer derives, while its basis is in force, is withdrawn. A claim out of force is not
+        withdrawn again, so a later run neither counts nor marks it.
         """
         held = inferred_on_basis_in_force(connection, self.project, script.name)
+        states = basis_states(connection, self.project, held)
         derived_ids = {claim.id for claim in derived}
-        restated, withdrawn = sorted(held & derived_ids), sorted(held - derived_ids)
+        restated = sorted(claim for claim in held & derived_ids if states.get(claim) is not State.rejected)
+        withdrawn = sorted(claim for claim in held - derived_ids if claim in states and states[claim].in_force)
         stored = held_claim_ids(connection, derived_ids)
         new_claims = [claim for claim in derived if claim.id not in stored]
         self.add(connection, claims=new_claims, restated=restated, withdrawn=withdrawn)
@@ -2542,34 +2540,32 @@ class AtlasService:
                 case _ as unreachable:
                     assert_never(unreachable)
             named = {claim_id for finding in findings.values() for claim_id in finding.rests_on}
-            gap_subjects = {
-                identity[0]
-                for finding in findings.values()
-                if (identity := gap_identity(finding.statement)) is not None
-            }
             checked = accept_inferences(
                 findings,
                 basis_states(connection, self.project, named),
                 stated_by_infer_runs(connection, task.about),
-                inferred_gaps_about(connection, self.project, gap_subjects),
+                inferred_gaps_about(connection, self.project, [finding.statement for finding in findings.values()]),
                 task.worker,
                 now,
             )
             held = held_claim_ids(connection, [claim.id for claim in checked.claims])
-            new_claims = [claim for claim in checked.claims if claim.id not in held]
+            # Two findings can give one claim, such as two equal gaps: the claim is new once, and each other finding
+            # that gives it counts with the findings that the store holds already.
+            new_claims = list({claim.id: claim for claim in checked.claims if claim.id not in held}.values())
+            held_findings = len(checked.claims) - len(new_claims)
             self.add(connection, claims=new_claims, restated=sorted(held))
             record_inferred_in(connection, lease, task.about, [claim.id for claim in checked.claims])
             problems = (*unparsed, *checked.problems)
             accepted = (*task.accepted, *checked.claims)
             if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
-                return self.refuse_findings(tasks, task, problems, checked.claims, (), len(held))
+                return self.refuse_findings(tasks, task, problems, checked.claims, (), held_findings)
             dropped = len(checked.refused) + unparsable if problems else 0
             tasks.complete(
                 task, (f"{dropped} findings were dropped when the attempts ran out", *problems) if problems else ()
             )
             self.add(connection, withdrawn=replaced_inferences(connection, lease, task.about))
             self.ended = True
-            return Extracted(claims=len(new_claims), held=len(held), dropped=dropped)
+            return Extracted(claims=len(new_claims), held=held_findings, dropped=dropped)
 
     def plan_inference(self) -> Planned:
         """

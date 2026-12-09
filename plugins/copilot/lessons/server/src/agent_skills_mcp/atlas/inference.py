@@ -245,18 +245,51 @@ def source_joins(joins: Iterable[Found]) -> list[Relationship | ForeignKey]:
     return stated
 
 
+@dataclass(frozen=True)
+class JoinSides:
+    """The two sides of a join or a foreign key."""
+
+    many: tuple[FieldRef, ...]
+    """The side that refers to the other: its fields hold the values of the fields of the one side."""
+    one: tuple[FieldRef, ...]
+    """The side that the many side refers to."""
+
+
+def join_sides(join: Relationship | ForeignKey) -> JoinSides:
+    """
+    The many side and the one side of a join or a foreign key. The many side is the left of a many-to-one or a
+    one-to-one join, the right of a one-to-many join, both sides of a many-to-many join, which has no one side, and
+    the fields of a foreign key.
+    """
+    match join:
+        case ForeignKey(fields=fields, references=references):
+            return JoinSides(fields, references)
+        case Relationship(left=left, right=right, cardinality=cardinality):
+            match cardinality:
+                case Cardinality.many_to_one | Cardinality.one_to_one:
+                    return JoinSides(left, right)
+                case Cardinality.one_to_many:
+                    return JoinSides(right, left)
+                case Cardinality.many_to_many:
+                    return JoinSides((*left, *right), ())
+                case _:
+                    assert_never(cardinality)
+        case _:
+            assert_never(join)
+
+
+def join_pairs(join: Relationship | ForeignKey) -> list[frozenset[str]]:
+    """The field pairs of a join or a foreign key, each without an order."""
+    match join:
+        case Relationship(left=first, right=second) | ForeignKey(fields=first, references=second):
+            return [frozenset({key_of(one), key_of(other)}) for one, other in zip(first, second, strict=True)]
+        case _:
+            assert_never(join)
+
+
 def stated_pairs(joins: Iterable[Found]) -> frozenset[frozenset[str]]:
     """The field pairs of the single-pair joins and foreign keys that a source states, not an inference."""
-    pairs: set[frozenset[str]] = set()
-    for join in source_joins(joins):
-        match join:
-            case Relationship(left=(left,), right=(right,)) | ForeignKey(fields=(left,), references=(right,)):
-                pairs.add(frozenset({key_of(left), key_of(right)}))
-            case Relationship() | ForeignKey():
-                pass
-            case _:
-                assert_never(join)
-    return frozenset(pairs)
+    return frozenset(pair for join in source_joins(joins) if len(pairs := join_pairs(join)) == 1 for pair in pairs)
 
 
 def data_type_of(declaration: Claim | None) -> str | None:
@@ -396,17 +429,6 @@ def key_name_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) ->
     return claims
 
 
-def left_fields(join: Relationship | ForeignKey) -> tuple[FieldRef, ...]:
-    """The fields of the side of a join or a foreign key that refers to the other side."""
-    match join:
-        case Relationship(left=left):
-            return left
-        case ForeignKey(fields=fields):
-            return fields
-        case _:
-            assert_never(join)
-
-
 def fk_indexes(indexes: Iterable[Found]) -> dict[str, tuple[Claim, str]]:
     """
     By field key, the earliest index claim on that field alone whose name starts with the word `fk`, with the
@@ -429,16 +451,16 @@ def index_name_joins(
 ) -> list[Claim]:
     """
     For each field that is the single field of an index whose name starts with the word `fk`, that is not among
-    `joined`, and that no join or foreign key that a source states holds on its left side: a many-to-one join to
-    the single-field primary key of the one other dataset of its system whose name words the field's name holds,
-    when both data types, if known, are of one family. Of several such datasets, the one with the most name words
-    wins; a tie states no join. No join is stated on a pair that a single-pair join or foreign key of a source
-    holds, in either order (`stated_pairs`). A field takes its earliest index of that name. Each claim rests on the
-    index, the field's declaration, the primary key and the key field's declaration.
+    `joined`, and that no join or foreign key that a source states holds on its many side (`join_sides`): a
+    many-to-one join to the single-field primary key of the one other dataset of its system whose name words the
+    field's name holds, when both data types, if known, are of one family. Of several such datasets, the one with
+    the most name words wins; a tie states no join. No join is stated on a pair that a single-pair join or foreign
+    key of a source holds, in either order (`stated_pairs`). A field takes its earliest index of that name. Each
+    claim rests on the index, the field's declaration, the primary key and the key field's declaration.
     """
     declarations = earliest_declarations(facts.declarations)
     targets = key_targets(facts.primary_keys)
-    blocked = {*joined, *(key_of(field) for join in source_joins(facts.joins) for field in left_fields(join))}
+    blocked = {*joined, *(key_of(field) for join in source_joins(facts.joins) for field in join_sides(join).many)}
     stated = stated_pairs(facts.joins)
     claims: list[Claim] = []
     for field_key, (index, index_name) in sorted(fk_indexes(facts.indexes).items()):
@@ -494,39 +516,6 @@ def exact_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) -> li
     return [*by_key_name, *index_name_joins(facts, joined, producer, now)]
 
 
-def join_sides(join: Relationship | ForeignKey) -> tuple[tuple[FieldRef, ...], tuple[FieldRef, ...]]:
-    """
-    The many side and the one side of a join or a foreign key. A one-to-one join has no many side. A many-to-many
-    join has no one side.
-    """
-    match join:
-        case ForeignKey(fields=fields, references=references):
-            return fields, references
-        case Relationship(left=left, right=right, cardinality=cardinality):
-            match cardinality:
-                case Cardinality.many_to_one:
-                    return left, right
-                case Cardinality.one_to_many:
-                    return right, left
-                case Cardinality.one_to_one:
-                    return (), (*left, *right)
-                case Cardinality.many_to_many:
-                    return (*left, *right), ()
-                case _:
-                    assert_never(cardinality)
-        case _:
-            assert_never(join)
-
-
-def join_pairs(join: Relationship | ForeignKey) -> list[frozenset[str]]:
-    """The field pairs of a join or a foreign key, each without an order."""
-    match join:
-        case Relationship(left=first, right=second) | ForeignKey(fields=first, references=second):
-            return [frozenset({key_of(one), key_of(other)}) for one, other in zip(first, second, strict=True)]
-        case _:
-            assert_never(join)
-
-
 @dataclass(frozen=True)
 class SameNameSupport:
     """A join in force of one pair, from a field of one dataset to a field of another, that a same-name join reads."""
@@ -554,13 +543,18 @@ def held_joins(found: Iterable[Found]) -> list[tuple[Claim, Relationship | Forei
 
 
 def same_name_supports(joins: Iterable[tuple[Claim, Relationship | ForeignKey]]) -> list[SameNameSupport]:
-    """Each join of one pair whose many side and one side are in two datasets, in claim id order."""
+    """Each join of one pair whose many side and one side are in two datasets, by the time recorded, then claim id."""
     supports: list[SameNameSupport] = []
     for claim, join in joins:
-        many, one = join_sides(join)
-        if len(many) == 1 and len(one) == 1 and key_of(many[0].container) != key_of(one[0].container):
-            supports.append(SameNameSupport(claim, many[0], one[0]))
-    return sorted(supports, key=lambda support: support.claim.id)
+        sides = join_sides(join)
+        match sides:
+            case JoinSides(many=(many,), one=(one,)) if key_of(many.container) != key_of(one.container):
+                supports.append(SameNameSupport(claim, many, one))
+            case JoinSides():
+                pass
+            case _:
+                assert_never(sides)
+    return sorted(supports, key=lambda support: (support.claim.recorded, support.claim.id))
 
 
 def data_type_text(declaration: Claim | None) -> str | None:
@@ -571,18 +565,29 @@ def data_type_text(declaration: Claim | None) -> str | None:
 
 def same_name_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
     """
-    For each declared field that no join in force holds on its many side: a many-to-one join to the field that the
-    fields of its name take. The joins in force whose many side is a field of the same name in its key form and of
-    the same data type, in another dataset of its system, must all join one field, from at least two datasets. A
-    join whose two sides are in one dataset is no support. The data types of the field and of the joined field must
+    For each declared field that no join in force holds on either side, and that is not the single field of a
+    primary key in force: a many-to-one join to the field that the fields of its name take. The joins in force
+    whose many side is a field of the same name in its key form and of the same data type, in another dataset of
+    its system, must all join one field, from at least two datasets. A join whose two sides are in one dataset is
+    no support. The data types of the field and of the joined field must
     agree. A join in force on the pair, or one that a person rejected, blocks it. A join of this method is no support
     and blocks nothing, so the rule makes no chain. The claim rests on the declaration of the field and on two
-    supports: of the supports of distinct datasets, the one of each dataset with the smallest claim id, then the two
-    with the smallest claim ids. One store gives one result.
+    supports: of the supports of each dataset, the earliest by the time recorded, then the claim id; of those, the
+    two earliest by the same order. A support that arrives later does not change the basis. One store gives one
+    result.
     """
     declarations = earliest_declarations(facts.declarations)
     joins = held_joins(facts.joins)
-    many_sides = {key_of(field) for _, join in joins for field in join_sides(join)[0]}
+    joined = {key_of(field) for _, join in joins for field in (*join_sides(join).many, *join_sides(join).one)}
+    keys: set[str] = set()
+    for found in facts.primary_keys:
+        match found.claim.statement:
+            case PrimaryKey(fields=(single,)):
+                keys.add(key_of(single))
+            case PrimaryKey():
+                pass
+            case _:
+                raise TypeError(f"{found.claim.id} is a {found.claim.statement.kind}, not a primary key")
     rejected: list[Relationship | ForeignKey] = []
     for found in facts.rejected_joins:
         match found.claim.statement:
@@ -603,7 +608,7 @@ def same_name_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) -
                 pass
             case _:
                 raise TypeError(f"{declaration.id} is a {declaration.statement.kind}, not a field declaration")
-        if field_key in many_sides:
+        if field_key in joined or field_key in keys:
             continue
         name = (field.system, bare_name_form(field.field), data_type_text(declaration))
         supports = [
@@ -623,7 +628,9 @@ def same_name_joins(facts: ExactFacts, producer: Producer, now: AwareDatetime) -
             or not types_agree(declaration, declarations.get(target_key))
         ):
             continue
-        first, second = sorted(first_of_dataset.values(), key=lambda support: support.claim.id)[:2]
+        first, second = sorted(
+            first_of_dataset.values(), key=lambda support: (support.claim.recorded, support.claim.id)
+        )[:2]
         reason = (
             f"{key_of(first.many)} and {key_of(second.many)} have the name and the data type of {field.field} and "
             f"join {target_key}"
@@ -692,24 +699,9 @@ def method_problem(finding: InferredFinding) -> str | None:
             assert_never(unreachable)
 
 
-def gap_identity(statement: InferredStatement) -> tuple[str, str] | None:
-    """The subject key and the cause of a gap that a reasoner states. None: the statement is no gap."""
-    match statement:
-        case Gap(subject=subject, cause=cause):
-            return key_of(subject), cause.value
-        case Name() | Description() | Derivation() | Access() | Meaning() | Relationship() | OpenRelation():
-            return None
-        case _:
-            assert_never(statement)
-
-
-def held_gap_identity(claim: Claim) -> tuple[str, str]:
-    """The subject key and the cause of a gap claim."""
-    match claim.statement:
-        case Gap(subject=subject, cause=cause):
-            return key_of(subject), cause.value
-        case _:
-            raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a gap")
+def gap_identity(gap: Gap) -> tuple[str, str]:
+    """The subject key and the cause of a gap: one inferred gap holds for each."""
+    return key_of(gap.subject), gap.cause.value
 
 
 def accept_inferences(
@@ -751,13 +743,23 @@ def accept_inferences(
                 assert_never(unreachable)
     gaps: dict[tuple[str, str], Claim] = {}
     for claim in sorted(gaps_in_force, key=lambda claim: claim.id):
-        gaps.setdefault(held_gap_identity(claim), claim)
+        match claim.statement:
+            case Gap() as gap:
+                gaps.setdefault(gap_identity(gap), claim)
+            case _:
+                raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a gap")
     accepted: list[Claim] = []
     for position, finding in findings.items():
         if position in refused:
             continue
         rests_on = tuple(sorted(set(finding.rests_on)))
-        identity = gap_identity(finding.statement)
+        match finding.statement:
+            case Gap() as gap:
+                identity = gap_identity(gap)
+            case Name() | Description() | Derivation() | Access() | Meaning() | Relationship() | OpenRelation():
+                identity = None
+            case _:
+                assert_never(finding.statement)
         same = (None if identity is None else gaps.get(identity)) or kept.get(
             (comparison_key(finding.statement), rests_on)
         )
@@ -829,6 +831,8 @@ class InferenceContext:
     """The datasets where the upstream trace of the dataset stops."""
     writers: tuple[Writer, ...]
     """The processes that write the dataset or one of its fields."""
+    own_tasks: frozenset[str]
+    """The datasets where the trace stops, other than the dataset of the task, that have an infer task of their own."""
 
 
 def trace_stops(datasets: Mapping[str, Sequence[str]], derivations: Iterable[Derivation]) -> list[TraceStop]:

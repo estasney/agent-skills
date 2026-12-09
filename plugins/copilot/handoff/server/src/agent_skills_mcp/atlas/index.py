@@ -53,6 +53,7 @@ from agent_skills_mcp.atlas.inference import (
     trace_stops,
     writers,
 )
+from agent_skills_mcp.atlas.ledger import TaskKind, TaskState
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -89,6 +90,7 @@ from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
     AccessMode,
+    AnyStatement,
     Authority,
     ClassificationAssignment,
     ConceptCategory,
@@ -1031,10 +1033,16 @@ def inference_context(connection: Connection, dataset_key: str) -> InferenceCont
         )
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
+    stops = upstream_trace_stops(connection, dataset_key, replaceable)
+    others = sorted({stop.dataset for stop in stops} - {dataset_key})
+    with_tasks = connection.scalars(
+        select(orm.Task.document).distinct().where(orm.Task.kind == TaskKind.infer, orm.Task.document.in_(others))
+    )
     return InferenceContext(
         facts=tuple(found for found in read_found(rows) if found.claim.id not in replaceable),
-        trace_stops=tuple(upstream_trace_stops(connection, dataset_key, replaceable)),
+        trace_stops=tuple(stops),
         writers=tuple(writers_of(connection, [dataset_key, *fields], replaceable)),
+        own_tasks=frozenset(with_tasks),
     )
 
 
@@ -1450,9 +1458,13 @@ def inferred_gaps(connection: Connection, project: str, *conditions: ColumnEleme
     return [found.claim for found in read_found(rows)]
 
 
-def inferred_gaps_about(connection: Connection, project: str, subjects: Iterable[str]) -> list[Claim]:
-    """The inferred gaps in force of the project that mention one of the keys of `subjects`."""
-    mentioning = select(orm.Mention.claim).where(orm.Mention.key.in_(sorted(set(subjects))))
+def inferred_gaps_about(connection: Connection, project: str, statements: Iterable[AnyStatement]) -> list[Claim]:
+    """
+    The inferred gaps in force of the project that mention a thing that one of the statements mentions: those that
+    a gap among the statements can equal.
+    """
+    keys = sorted({key_of(ref) for statement in statements for ref in mentioned_by(statement)})
+    mentioning = select(orm.Mention.claim).where(orm.Mention.key.in_(keys))
     return inferred_gaps(connection, project, orm.Claim.id.in_(mentioning))
 
 
@@ -1495,12 +1507,31 @@ def stated_by_infer_runs(connection: Connection, dataset: str) -> list[Claim]:
 
 
 def replaced_inferences(connection: Connection, lease: int, dataset: str) -> list[str]:
-    """The claims that the run of the lease withdraws: those of `replaceable_by_infer_run` that it did not state."""
+    """
+    The claims that the run of the lease withdraws: those of `replaceable_by_infer_run` that it did not state, and
+    that the latest completed run of no other dataset stated. The latest completed run of a dataset is the lease of
+    its latest done infer task. A claim that the runs of several datasets state is a fact of each of them: the run
+    of one dataset that no longer states it removes only the part of that dataset.
+    """
     stated = select(orm.InferredIn.claim).where(orm.InferredIn.lease == lease)
+    latest_done = (
+        select(func.max(orm.Task.lease))
+        .where(
+            orm.Task.kind == TaskKind.infer,
+            orm.Task.state == TaskState.done,
+            orm.Task.document == orm.InferredIn.dataset,
+        )
+        .scalar_subquery()
+    )
+    held_elsewhere = select(orm.InferredIn.claim).where(
+        orm.InferredIn.dataset != dataset, orm.InferredIn.lease == latest_done
+    )
     replaceable = replaceable_by_infer_run(dataset).subquery()
     return list(
         connection.scalars(
-            select(replaceable.c.claim).where(replaceable.c.claim.not_in(stated)).order_by(replaceable.c.claim)
+            select(replaceable.c.claim)
+            .where(replaceable.c.claim.not_in(stated), replaceable.c.claim.not_in(held_elsewhere))
+            .order_by(replaceable.c.claim)
         )
     )
 

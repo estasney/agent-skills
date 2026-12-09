@@ -707,7 +707,7 @@ def stop_texts(index: Connection, start: Ref, direction: Direction) -> list[str]
     match start:
         case DatasetRef():
             stops = upstream_trace_stops(index, key_of(start), frozenset())
-            return [f"upstream trace stops at: {stops_text(stops)}"] if stops else []
+            return [f"upstream trace stops at: {stops_text(stops, frozenset())}"] if stops else []
         case (
             SystemRef()
             | CodebaseRef()

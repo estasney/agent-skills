@@ -291,7 +291,7 @@ def inference_lines(context: InferenceContext) -> tuple[str, ...]:
         "processes that write the dataset or its fields, each with its access claims in force:",
         *(line for writer in context.writers for line in writer_lines(writer)),
         *(() if context.writers else ("(none)",)),
-        f"upstream trace stops at: {stops_text(context.trace_stops)}"
+        f"upstream trace stops at: {stops_text(context.trace_stops, context.own_tasks)}"
         if context.trace_stops
         else "upstream trace stops at: none; each dataset of the trace is fed",
     )
@@ -916,9 +916,10 @@ def atlas_infer(
         else ""
     )
     return ToolResult(
-        content=f"Stated {result.added} new inferred joins. {result.restated} earlier ones still follow and "
-        f"{result.withdrawn} no longer follow. {result.gaps_withdrawn} inferred gaps no longer follow. {stated}"
-        "Call atlas_add_datasets for each system, then atlas_plan_inference."
+        content=f"Stated {result.joins.added} new inferred joins. {result.joins.restated} earlier ones still follow "
+        f"and {result.joins.withdrawn} no longer follow. {result.gaps_withdrawn} inferred gaps no longer follow. "
+        f"{stated}Before the reasoners, call atlas_add_datasets for each system, then atlas_plan_inference. After "
+        "the reasoners, call atlas_infer again until it states nothing new."
     )
 
 

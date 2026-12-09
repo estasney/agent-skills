@@ -1,12 +1,13 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.claims import Claim, Inference, InferenceMethod
+from agent_skills_mcp.atlas.claims import Agent, Claim, Inference, InferenceMethod, Reason, Rejected
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import Relationship
 from tests.atlas_db import Atlases, build_test_project, fill
@@ -21,11 +22,13 @@ from tests.test_atlas_inference import (
     join_payload,
     person_verdict,
     read_claim,
+    render_orders_again,
     rendered_shop,
     reported_claim,
     states_of,
     submit_inferences,
 )
+from tests.test_atlas_lookup_tools import recorded
 
 
 @dataclass(frozen=True)
@@ -36,14 +39,15 @@ class Crm:
     editors: dict[str, Claim]
 
 
-def crm(*others: str, data_types: Sequence[str] = ()) -> Crm:
+def crm(*others: str, data_types: Sequence[str | None] = ()) -> Crm:
     """
     The crm system: a people dataset with its key person_id and a last_edited_by field, a staff dataset with its key
     staff_id, and each of `others` as a dataset with a last_edited_by field. `data_types`: the data type of the
-    last_edited_by field of people, then of each of `others`; int for each one that it does not give.
+    last_edited_by field of people, then of each of `others`; int for each one that it does not give; None declares
+    the field without a data type.
     """
     names = ["people", *others]
-    types = [*data_types, *["int"] * (len(names) - len(data_types))]
+    types: list[str | None] = [*data_types, *["int"] * (len(names) - len(data_types))]
     claims = [
         reported_claim({"kind": "system", "ref": system("crm")}),
         catalog_claim({"kind": "field", "ref": field("crm", "people", "person_id"), "data_type": "int"}, 1),
@@ -54,9 +58,9 @@ def crm(*others: str, data_types: Sequence[str] = ()) -> Crm:
     ]
     editors: dict[str, Claim] = {}
     for line, (name, data_type) in enumerate(zip(names, types, strict=True), start=3):
-        editors[name] = catalog_claim(
-            {"kind": "field", "ref": field("crm", name, "last_edited_by"), "data_type": data_type}, line * 2 + 1
-        )
+        declared: Payload = {"kind": "field", "ref": field("crm", name, "last_edited_by")}
+        typed: Payload = declared if data_type is None else {**declared, "data_type": data_type}
+        editors[name] = catalog_claim(typed, line * 2 + 1)
         claims.extend([catalog_claim({"kind": "dataset", "ref": dataset("crm", name)}, line * 2), editors[name]])
     return Crm(claims, editors)
 
@@ -443,3 +447,438 @@ def test_a_reasoner_finding_of_the_same_name_method_is_refused(data_dir: Path, c
     )
 
     assert "findings.0: the method same_name is for the joins that atlas_infer states: name another" in answer
+
+
+ORDERS = dataset("shop", "orders")
+
+
+def gap_finding(subject: Payload, rests_on: str) -> dict[str, object]:
+    return {
+        "statement": gap_payload(subject),
+        "rests_on": [rests_on],
+        "method": "source_trace",
+        "reason": "no claim says where the data comes from",
+    }
+
+
+def tasks_by_dataset(call_tool: ToolCaller) -> dict[str, str]:
+    """The claim-task result of the infer task of each dataset of the rendered shop, by the key of its dataset."""
+    claimed = [claim_infer_task(call_tool, "system:shop", model) for model in ("mid", "top")]
+    return {text.splitlines()[0].rsplit(": ", 1)[1]: text for text in claimed}
+
+
+def gap_states(atlas_databases: Atlases, data_dir: Path) -> list[tuple[str, str | None]]:
+    """The id and the state of each gap in the store, in claim id order."""
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        rows = connection.execute(
+            select(orm.Claim.id, orm.Claim.state).where(orm.Claim.kind == "gap").order_by(orm.Claim.id)
+        ).all()
+    return [(claim, state) for claim, state in rows]
+
+
+@pytest.mark.parametrize("first", ["dataset:shop/orders", "dataset:shop/customers"])
+def test_a_gap_that_the_latest_run_of_another_dataset_states_stays_when_a_later_run_does_not_state_it(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases, first: str
+) -> None:
+    """
+    Arrange: the shop, rendered; the infer tasks of orders and of customers each state a gap of orders, one task
+    after the other, in either order, so both runs hold one gap.
+    Act: orders is rendered again; its new task states nothing.
+    Assert: the new task does not list the gap; the gap stays in force, as the latest run of customers states it.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    tasks = tasks_by_dataset(call_tool)
+    rests_on = {"dataset:shop/orders": shop[1].id, "dataset:shop/customers": shop[2].id}
+    for name in [first, *[name for name in tasks if name != first]]:
+        submit_inferences(call_tool, tasks[name], [gap_finding(ORDERS, rests_on[name])])
+    ((gap, _),) = gap_states(atlas_databases, data_dir)
+
+    again = render_orders_again(data_dir, call_tool)
+    submit_inferences(call_tool, again, [])
+
+    assert gap not in again
+    assert gap_states(atlas_databases, data_dir) == [(gap, "unverified")]
+
+
+def test_two_gaps_with_one_subject_and_cause_in_one_submission_add_one_claim(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered, with the infer task of orders claimed.
+    Act: submit two gaps of orders with one cause, on different claims.
+    Assert: the answer counts one new claim and the second finding as held already; the store holds one gap.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    tasks = tasks_by_dataset(call_tool)
+
+    answer = submit_inferences(
+        call_tool, tasks["dataset:shop/orders"], [gap_finding(ORDERS, shop[1].id), gap_finding(ORDERS, shop[3].id)]
+    )
+
+    assert answer.startswith("Accepted 1 new claim and 1 finding that the atlas held already.")
+    assert [state for _, state in gap_states(atlas_databases, data_dir)] == ["unverified"]
+
+
+@pytest.mark.parametrize(("twin", "added"), [("rejected", 1), ("stale", 1), ("upheld", 0)])
+def test_a_gap_adds_a_claim_only_when_its_held_twin_is_out_of_force(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases, twin: str, added: int
+) -> None:
+    """
+    Arrange: the shop, rendered, with an inferred gap of orders that a person rejected, that is stale as a person
+    rejected the inference that it rests on, or that a person upheld.
+    Act: the infer task of orders states a gap with the same subject and cause, on another claim.
+    Assert: a rejected or a stale twin does not hold the gap, so the finding adds a claim; an upheld twin holds it.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    basis = inferred(orders_description(), [shop[1]])
+    held = inferred(gap_payload(ORDERS), [basis], method="source_trace")
+    match twin:
+        case "rejected":
+            verdicts = [person_verdict(held, "rejected", 1)]
+        case "stale":
+            verdicts = [person_verdict(basis, "rejected", 1)]
+        case "upheld":
+            verdicts = [person_verdict(held, "upheld", 1)]
+        case _:
+            raise ValueError(f"no twin {twin}")
+    fill(data_dir, claims=[basis, held], verdicts=verdicts)
+    tasks = tasks_by_dataset(call_tool)
+
+    answer = submit_inferences(call_tool, tasks["dataset:shop/orders"], [gap_finding(ORDERS, shop[3].id)])
+
+    assert answer.startswith(f"Accepted {added} new claim")
+    assert len(gap_states(atlas_databases, data_dir)) == 1 + added
+
+
+def orders_description() -> Payload:
+    return {"kind": "description", "subject": ORDERS, "text": "One record per order."}
+
+
+def test_a_join_that_no_longer_follows_is_counted_and_marked_once(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the crm with orders, invoices and notes, and joins of the reasoner from orders and invoices;
+    atlas_infer has run.
+    Act: a catalog makes the last_edited_by field of notes its primary key; atlas_infer runs twice.
+    Assert: the first of the two runs withdraws the join of notes; the second counts no join that no longer
+    follows and writes no mark.
+    """
+    world = crm("orders", "invoices", "notes")
+    fill(data_dir, claims=[*world.claims, editor_join(world, "orders"), editor_join(world, "invoices")])
+    infer(call_tool)
+    key: Payload = {"kind": "primary_key", "fields": [field("crm", "notes", "last_edited_by")]}
+    fill(data_dir, claims=[catalog_claim(key, 40)])
+
+    second = infer(call_tool)
+    marks = inference_marks(atlas_databases, data_dir)
+    third = infer(call_tool)
+
+    assert second.startswith("Stated 0 new inferred joins. 1 earlier ones still follow and 1 no longer follow.")
+    assert third.startswith("Stated 0 new inferred joins. 1 earlier ones still follow and 0 no longer follow.")
+    assert inference_marks(atlas_databases, data_dir) == marks
+
+
+def inference_marks(atlas_databases: Atlases, data_dir: Path) -> int:
+    """The count of marks of inference runs in the store."""
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        return connection.execute(select(func.count()).select_from(orm.InferenceMark)).scalar_one()
+
+
+def subtype_claims() -> list[Claim]:
+    """
+    The shop with person, employee, customer, product and invoice, each with the primary key id; a foreign key
+    joins the id of employee and the id of customer to the id of person.
+    """
+    names = ["person", "employee", "customer", "product", "invoice"]
+    claims = [reported_claim({"kind": "system", "ref": system("shop")})]
+    for line, name in enumerate(names):
+        claims.extend(
+            [
+                catalog_claim({"kind": "dataset", "ref": dataset("shop", name)}, line * 3 + 1),
+                catalog_claim({"kind": "field", "ref": field("shop", name, "id"), "data_type": "int"}, line * 3 + 2),
+                catalog_claim({"kind": "primary_key", "fields": [field("shop", name, "id")]}, line * 3 + 3),
+            ]
+        )
+    for line, name in enumerate(["employee", "customer"], start=len(names) * 3 + 1):
+        claims.append(
+            catalog_claim(
+                {
+                    "kind": "foreign_key",
+                    "fields": [field("shop", name, "id")],
+                    "references": [field("shop", "person", "id")],
+                },
+                line,
+            )
+        )
+    return claims
+
+
+def test_a_key_field_or_a_field_on_the_one_side_of_a_join_takes_no_join_of_its_name(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: subtype datasets that share the key of person by a foreign key on the field id; product and invoice
+    have a key field id of their own.
+    Act: run atlas_infer.
+    Assert: no field takes a join of its name: the key of person is on the one side of both foreign keys, and
+    each other id is the key of its dataset.
+    """
+    fill(data_dir, claims=subtype_claims())
+
+    infer(call_tool)
+
+    assert same_name_joins_held(atlas_databases, data_dir) == []
+
+
+def test_the_single_field_of_a_primary_key_takes_no_join_of_its_name(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the crm with orders, invoices, notes and editors, whose key is its last_edited_by field, and joins of
+    the reasoner from orders and invoices.
+    Act: run atlas_infer.
+    Assert: notes takes the join of its name; the key field of editors takes none.
+    """
+    world = crm("orders", "invoices", "notes", "editors")
+    key = catalog_claim({"kind": "primary_key", "fields": [field("crm", "editors", "last_edited_by")]}, 40)
+    fill(data_dir, claims=[*world.claims, key, editor_join(world, "orders"), editor_join(world, "invoices")])
+
+    infer(call_tool)
+
+    pairs = [join.pair for join in same_name_joins_held(atlas_databases, data_dir)]
+    assert NOTES in pairs
+    assert not [pair for pair in pairs if pair.startswith("field:crm/editors/")]
+
+
+def editor_foreign_key(name: str) -> Claim:
+    return reported_claim(
+        {
+            "kind": "foreign_key",
+            "fields": [field("crm", name, "last_edited_by")],
+            "references": [field("crm", "people", "person_id")],
+        }
+    )
+
+
+def verifier_rejection(claim: Claim) -> Rejected:
+    return Rejected(
+        outcome="rejected",
+        claim=claim.id,
+        producer=Agent(kind="agent", name="verifier", model="top"),
+        recorded=recorded() + timedelta(minutes=1),
+        reason=Reason.not_stated,
+    )
+
+
+def test_a_foreign_key_supports_a_join_of_a_name(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the crm with orders, invoices and notes, and foreign keys from the last_edited_by fields of orders and
+    invoices to the key of people.
+    Act: run atlas_infer.
+    Assert: notes takes the join of its name, resting on both foreign keys.
+    """
+    world = crm("orders", "invoices", "notes")
+    supports = [editor_foreign_key("orders"), editor_foreign_key("invoices")]
+    fill(data_dir, claims=[*world.claims, *supports])
+
+    infer(call_tool)
+
+    (notes,) = [join for join in same_name_joins_held(atlas_databases, data_dir) if join.pair == NOTES]
+    assert notes.rests_on == frozenset({world.editors["notes"].id, *(claim.id for claim in supports)})
+
+
+@pytest.mark.parametrize(
+    "case", ["a join of several fields", "supports in another system", "a support that a verifier rejected"]
+)
+def test_a_join_of_a_name_needs_two_supports_of_one_pair_in_force_in_the_system_of_the_field(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases, case: str
+) -> None:
+    """
+    Arrange: the crm with orders, invoices and notes, and joins from the last_edited_by fields to the key of
+    people: from orders, and from invoices with a second pair of fields; from the fields of one name in the erp
+    system; from orders and invoices, where a verifier rejected the passage of one.
+    Act: run atlas_infer.
+    Assert: notes takes no join of its name.
+    """
+    world = crm("orders", "invoices", "notes")
+    match case:
+        case "a join of several fields":
+            pairs: Payload = {
+                "kind": "relationship",
+                "left": [field("crm", "invoices", "last_edited_by"), field("crm", "invoices", "edited_on")],
+                "right": [field("crm", "people", "person_id"), field("crm", "people", "edited_on")],
+                "cardinality": "many_to_one",
+            }
+            claims = [editor_join(world, "orders"), reported_claim(pairs)]
+            verdicts: list[Rejected] = []
+        case "supports in another system":
+            claims = [reported_claim({"kind": "system", "ref": system("erp")})]
+            for line, name in enumerate(["orders", "invoices"], start=20):
+                editor = field("erp", name, "last_edited_by")
+                declared = catalog_claim({"kind": "field", "ref": editor, "data_type": "int"}, line * 2 + 1)
+                claims.extend(
+                    [
+                        catalog_claim({"kind": "dataset", "ref": dataset("erp", name)}, line * 2),
+                        declared,
+                        inferred(join_payload(editor, field("crm", "people", "person_id")), [declared]),
+                    ]
+                )
+            verdicts = []
+        case "a support that a verifier rejected":
+            joins = [
+                join_payload(field("crm", name, "last_edited_by"), field("crm", "people", "person_id"))
+                for name in ("orders", "invoices")
+            ]
+            claims = [read_claim(join, "etl/editors.sql", line) for line, join in enumerate(joins, start=1)]
+            verdicts = [verifier_rejection(claims[0])]
+        case _:
+            raise ValueError(f"no case {case}")
+    fill(data_dir, claims=[*world.claims, *claims], verdicts=verdicts)
+
+    infer(call_tool)
+
+    assert same_name_joins_held(atlas_databases, data_dir) == []
+
+
+@pytest.mark.parametrize(
+    ("data_types", "pairs"), [((None, "int", "int", None), []), ((None, None, None, None), [NOTES, PEOPLE])]
+)
+def test_a_field_without_a_data_type_takes_a_join_of_its_name_only_from_fields_without_one(
+    data_dir: Path,
+    call_tool: ToolCaller,
+    atlas_databases: Atlases,
+    data_types: tuple[str | None, ...],
+    pairs: list[str],
+) -> None:
+    """
+    Arrange: the crm with orders, invoices and notes, where notes has a last_edited_by field without a data type,
+    and joins of the reasoner from orders and invoices, whose fields have a data type or none.
+    Act: run atlas_infer.
+    Assert: notes takes the join of its name only when the fields of the supports have no data type either.
+    """
+    world = crm("orders", "invoices", "notes", data_types=data_types)
+    fill(data_dir, claims=[*world.claims, editor_join(world, "orders"), editor_join(world, "invoices")])
+
+    infer(call_tool)
+
+    assert sorted(join.pair for join in same_name_joins_held(atlas_databases, data_dir)) == pairs
+
+
+def stage_claims() -> list[Claim]:
+    """The dw system with a staging table and a source table."""
+    return [
+        reported_claim({"kind": "system", "ref": system("dw")}),
+        catalog_claim({"kind": "dataset", "ref": dataset("dw", "stage")}, 1),
+        catalog_claim({"kind": "dataset", "ref": dataset("dw", "source")}, 2),
+    ]
+
+
+def test_atlas_infer_keeps_an_upheld_gap_and_a_gap_of_another_missing_statement_when_the_trace_moves_on(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a staging table with three inferred gaps: of a missing derivation that a person upheld, of a missing
+    derivation with another cause, and of a missing meaning.
+    Act: a derivation from the source table feeds the staging table; run atlas_infer.
+    Assert: the run withdraws the plain gap of a missing derivation alone; the upheld gap and the gap of a missing
+    meaning stay in force.
+    """
+    declared = stage_claims()
+    stage = dataset("dw", "stage")
+    upheld = inferred(gap_payload(stage), [declared[1]], method="source_trace")
+    plain = inferred(gap_payload(stage, "entered_by_application"), [declared[1]], method="source_trace")
+    meaning = inferred({**gap_payload(stage), "missing": "meaning"}, [declared[1]], method="source_trace")
+    fill(data_dir, claims=[*declared, upheld, plain, meaning], verdicts=[person_verdict(upheld, "upheld", 1)])
+    fill(data_dir, claims=[read_claim(derivation_payload(stage, dataset("dw", "source")), "etl/stage.sql", 1)])
+
+    answer = infer(call_tool)
+
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        states = states_of(connection, upheld, plain, meaning)
+    assert answer.split(". ")[2] == "1 inferred gaps no longer follow"
+    assert states == ["upheld", "stale", "unverified"]
+
+
+def test_a_derivation_out_of_force_does_not_feed_a_dataset(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a staging table with an inferred gap, and a derivation from the source table that a person rejected.
+    Act: run atlas_infer.
+    Assert: the gap stays in force, as the staging table is still a stop.
+    """
+    declared = stage_claims()
+    stage = dataset("dw", "stage")
+    gap = inferred(gap_payload(stage), [declared[1]], method="source_trace")
+    derived = read_claim(derivation_payload(stage, dataset("dw", "source")), "etl/stage.sql", 1)
+    fill(data_dir, claims=[*declared, gap, derived], verdicts=[person_verdict(derived, "rejected", 1)])
+
+    answer = infer(call_tool)
+
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        states = states_of(connection, gap)
+    assert answer.split(". ")[2] == "0 inferred gaps no longer follow"
+    assert states == ["unverified"]
+
+
+def test_a_trace_names_no_cycle_that_it_does_not_reach(data_dir: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: the cycles of derivations, and a dataset f that a dataset g feeds.
+    Act: trace f upstream.
+    Assert: the trace names no cycle.
+    """
+    feed = read_claim(derivation_payload(dataset("dw", "f"), dataset("dw", "g")), "etl/f.sql", 1)
+    declared = [
+        catalog_claim({"kind": "dataset", "ref": dataset("dw", name)}, line) for line, name in [(6, "f"), (7, "g")]
+    ]
+    fill(data_dir, claims=[*cycle_claims(), *declared, feed])
+
+    text = call_tool("atlas_upstream", {"key": "dataset:dw/f"})
+
+    assert "cycle" not in text
+
+
+def test_a_stop_on_another_dataset_carries_the_mark_only_when_that_dataset_has_an_infer_task(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a staging table of dw whose date_key a dimension of dw feeds and whose amount a ledger of erp feeds;
+    dw is rendered and its infer tasks planned; erp is not.
+    Act: claim the infer task of the staging table.
+    Assert: the dimension is a stop with the mark; the ledger is a stop without it.
+    """
+    stage = dataset("dw", "sales_stage")
+    fill(
+        data_dir,
+        claims=[
+            reported_claim({"kind": "system", "ref": system("dw")}),
+            reported_claim({"kind": "system", "ref": system("erp")}),
+            catalog_claim({"kind": "dataset", "ref": stage}, 1),
+            catalog_claim({"kind": "dataset", "ref": dataset("dw", "dates")}, 2),
+            catalog_claim({"kind": "dataset", "ref": dataset("erp", "ledger")}, 3),
+            catalog_claim({"kind": "field", "ref": field("dw", "dates", "date_key"), "data_type": "int"}, 6),
+            catalog_claim({"kind": "field", "ref": field("erp", "ledger", "amount"), "data_type": "int"}, 7),
+            catalog_claim({"kind": "field", "ref": field("dw", "sales_stage", "date_key"), "data_type": "int"}, 4),
+            catalog_claim({"kind": "field", "ref": field("dw", "sales_stage", "amount"), "data_type": "int"}, 5),
+            read_claim(
+                derivation_payload(field("dw", "sales_stage", "date_key"), field("dw", "dates", "date_key")),
+                "etl/load_sales.sql",
+                1,
+            ),
+            read_claim(
+                derivation_payload(field("dw", "sales_stage", "amount"), field("erp", "ledger", "amount")),
+                "etl/load_sales.sql",
+                2,
+            ),
+        ],
+    )
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:dw"})
+    call_tool("atlas_plan_inference", base)
+    claimed = [claim_infer_task(call_tool, "system:dw", model) for model in ("mid", "top")]
+
+    (task,) = [text for text in claimed if text.splitlines()[0].endswith(": dataset:dw/sales_stage")]
+    assert task.splitlines()[-1] == "upstream trace stops at: dataset:dw/dates (has its own task), dataset:erp/ledger"
