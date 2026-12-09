@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.base import (
     bare_name_form,
     terse_schema,
 )
+from agent_skills_mcp.atlas.merge_kinds import KindConflict, kind_conflict
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -44,6 +45,7 @@ from agent_skills_mcp.atlas.refs import (
     container_of,
     key_of,
     known_kind_hint,
+    name_of,
     path_containers,
     unescaped_name,
 )
@@ -98,6 +100,7 @@ type AnyStatement = (
     | Gap
     | OpenFieldValue
     | OpenRelation
+    | SameAs
 )
 type Statement = Annotated[AnyStatement, Field(discriminator="kind")]
 
@@ -162,7 +165,7 @@ class ConceptRelationKind(StrEnum):
     narrower_than: subject is a kind of other.
     valid_value: subject is a value of other.
     attribute_of: subject is a property of other.
-    same_as: one concept, two keys.
+    same_as: subject is merged into other.
     """
 
     related = "related_to"
@@ -730,6 +733,37 @@ class OpenRelation(AtlasRecord):
     description: OptionalCopy = Field(default=None, description="What the source says of the relation.")
 
 
+class SameAs(AtlasRecord):
+    """
+    Merged and kept are one element. Both are of one kind, or one is an open element that stands for the kind of
+    the other. Each statement about the merged element counts for the kept element.
+    """
+
+    kind: Literal["same_as"]
+    merged: Ref
+    kept: Ref
+
+    @model_validator(mode="after")
+    def check_ends(self) -> Self:
+        if self.merged == self.kept:
+            raise ValueError("merged and kept must differ")
+        match kind_conflict((self.merged, self.kept)):
+            case None:
+                return self
+            case KindConflict.two_known_kinds:
+                raise ValueError(
+                    f"a {self.merged.kind} and a {self.kept.kind} are not one element: merge two elements of one "
+                    "kind, or an open element and an element that it stands for"
+                )
+            case KindConflict.known_word_of_another_kind:
+                raise ValueError(
+                    "the kind name of the open element stands for another kind than the other element: use an open "
+                    "element of another kind name, or an element of the kind that it stands for"
+                )
+            case _ as unreachable:
+                assert_never(unreachable)
+
+
 def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
     """Must be declared first."""
     match statement:
@@ -781,6 +815,8 @@ def mentioned_by(statement: AnyStatement) -> tuple[Ref, ...]:
             return (statement.element,)
         case OpenRelation():
             return (statement.subject, statement.other)
+        case SameAs():
+            return (statement.merged, statement.kept)
         case _:
             assert_never(statement)
 
@@ -793,6 +829,36 @@ def named_concepts(statements: Iterable[AnyStatement]) -> set[str]:
         refs = (*mentioned_by(statement), *(() if declared is None else (declared,)))
         named.update(key_of(ref) for ref in refs if isinstance(ref, ConceptRef))
     return named
+
+
+def declared_name(declaration: AnyDeclaration) -> str:
+    """The name of the declared thing: the name as written when the declaration keeps one, else the last name of its key."""
+    match declaration:
+        case (
+            OpenDeclaration(name=written)
+            | ConceptDeclaration(name=str() as written)
+            | SystemDeclaration(name=str() as written)
+            | CodebaseDeclaration(name=str() as written)
+            | RuleDeclaration(name=str() as written)
+        ):
+            return written
+        case (
+            SystemDeclaration()
+            | CodebaseDeclaration()
+            | NamespaceDeclaration()
+            | DatasetDeclaration()
+            | FieldDeclaration()
+            | ProcessDeclaration()
+            | ConceptDeclaration()
+            | RuleDeclaration()
+            | GlossaryDeclaration()
+            | CategoryDeclaration()
+            | ClassificationDeclaration()
+            | PersonDeclaration()
+        ):
+            return name_of(declaration.ref)
+        case _:
+            assert_never(declaration)
 
 
 def declaration_kind(ref: AnyRef) -> str:
@@ -889,6 +955,7 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return None
         case _:

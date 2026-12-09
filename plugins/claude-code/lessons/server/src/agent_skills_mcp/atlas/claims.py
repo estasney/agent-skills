@@ -107,6 +107,11 @@ class InferenceMethod(StrEnum):
     Only the atlas states it.
     same_name: fields of the same name and data type in two other datasets of the system join one field. Only the
     atlas states it.
+    same_concept_name: two concepts of one glossary have a declared name equal in key form. Only the atlas states it.
+    same_person_name: two persons have a declared name equal when case folded, without punctuation, with each run of
+    blanks as one blank. Only the atlas states it.
+    same_key_path: the kind name of an open element names a known kind, and its name is the key path of an element
+    of that kind. Only the atlas states it.
     """
 
     key_name = "key_name"
@@ -116,6 +121,9 @@ class InferenceMethod(StrEnum):
     source_trace = "source_trace"
     path_container = "path_container"
     same_name = "same_name"
+    same_concept_name = "same_concept_name"
+    same_person_name = "same_person_name"
+    same_key_path = "same_key_path"
 
 
 type InferenceMethodName = Annotated[InferenceMethod | OtherName, OpenList(InferenceMethod)]

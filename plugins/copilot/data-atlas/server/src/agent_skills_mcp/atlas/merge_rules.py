@@ -1,0 +1,301 @@
+"""
+The merges that exact rules show. The exact inference step states each as a same-as claim that rests on the
+declarations and the name statements that show it.
+"""
+
+import unicodedata
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from typing import assert_never
+
+from pydantic import AwareDatetime
+
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, bare_name_form
+from agent_skills_mcp.atlas.claims import Claim, Inference, InferenceMethod, Producer
+from agent_skills_mcp.atlas.merge_kinds import merge_kind
+from agent_skills_mcp.atlas.merges import merge_ends
+from agent_skills_mcp.atlas.refs import (
+    CategoryRef,
+    ClassificationRef,
+    CodebaseRef,
+    ConceptRef,
+    DatasetRef,
+    FieldRef,
+    GlossaryRef,
+    NamespaceRef,
+    OpenRef,
+    PersonRef,
+    ProcessRef,
+    Ref,
+    RuleRef,
+    SystemRef,
+    key_of,
+    name_of,
+)
+from agent_skills_mcp.atlas.statements import (
+    AnyDeclaration,
+    ConceptDeclaration,
+    ConceptGlossary,
+    Declaration,
+    PersonDeclaration,
+    SameAs,
+    declared_name,
+)
+
+
+@dataclass(frozen=True)
+class MergeFacts:
+    """The claims that the exact merge rules read."""
+
+    declarations: Sequence[Claim]
+    """Declarations in force of concepts, persons, namespaces, datasets, fields and open elements."""
+    glossaries: Sequence[Claim]
+    """Glossary statements in force of concepts."""
+    default_glossary: str
+    """The glossary of a concept without a glossary statement."""
+    rejected: Sequence[Claim]
+    """Same-as statements that are rejected."""
+
+
+@dataclass(frozen=True)
+class NameShown:
+    """One name of a declared element in the form that a rule compares, within a scope, with the claim that gives it."""
+
+    key: str
+    scope: str
+    """The glossary of a concept. Persons share one scope."""
+    form: str
+    claim: Claim
+
+
+@dataclass(frozen=True)
+class MergeCandidate:
+    """A merge that a rule shows, with the claims that show it."""
+
+    merged: Ref
+    kept: Ref
+    rests_on: tuple[ClaimId, ...]
+    method: InferenceMethod
+    reason: str
+
+
+def person_name_match_form(text: str) -> str:
+    """A name of a person, case folded, without punctuation, with each run of blanks as one blank."""
+    folded = unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
+    return " ".join("".join(char for char in folded if not unicodedata.category(char).startswith("P")).split())
+
+
+@dataclass(frozen=True)
+class Declared:
+    """A declared element: its earliest declaration in force, and each claim in force that declares it."""
+
+    first: AnyDeclaration
+    claims: tuple[Claim, ...]
+
+    @property
+    def basis(self) -> ClaimId:
+        """The earliest claim that declares the element, by the time recorded, then the claim id."""
+        return self.claims[0].id
+
+
+def declarations_by_key(facts: MergeFacts) -> dict[str, Declared]:
+    declarations: dict[str, list[tuple[AnyDeclaration, Claim]]] = {}
+    for claim in sorted(facts.declarations, key=lambda claim: (claim.recorded, claim.id)):
+        match claim.statement:
+            case Declaration() as declaration:
+                declarations.setdefault(key_of(declaration.ref), []).append((declaration, claim))
+            case AtlasRecord():
+                raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a declaration")
+            case _ as unreachable:
+                assert_never(unreachable)
+    return {
+        key: Declared(first=found[0][0], claims=tuple(claim for _, claim in found))
+        for key, found in declarations.items()
+    }
+
+
+def concept_glossaries(facts: MergeFacts) -> dict[str, frozenset[str]]:
+    """The glossaries of each concept: those that its glossary statements name, else the default glossary."""
+    glossaries: dict[str, set[str]] = {}
+    for claim in facts.glossaries:
+        match claim.statement:
+            case ConceptGlossary(concept=concept, glossary=glossary):
+                glossaries.setdefault(key_of(concept), set()).add(key_of(glossary))
+            case AtlasRecord():
+                raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a glossary statement")
+            case _ as unreachable:
+                assert_never(unreachable)
+    return {key: frozenset(found) for key, found in glossaries.items()}
+
+
+def names_shown(facts: MergeFacts, declared: Mapping[str, Declared]) -> tuple[list[NameShown], list[NameShown]]:
+    """
+    The names that the rules read, from the declarations in force only: of a concept its name as written and the
+    name of its key, in key form, in each glossary of the concept; of a person its name, in the form that
+    `person_name_match_form` gives. A name statement shows nothing: it does not say whether a name is the name of
+    the element, or an acronym, a synonym or an abbreviation of it.
+    """
+    glossaries = concept_glossaries(facts)
+    concepts: list[NameShown] = []
+    persons: list[NameShown] = []
+    for key, element in declared.items():
+        for claim in element.claims:
+            match claim.statement:
+                case ConceptDeclaration() as declaration:
+                    concepts.extend(
+                        NameShown(key, glossary, bare_name_form(text), claim)
+                        for glossary in sorted(glossaries.get(key, {facts.default_glossary}))
+                        for text in (declared_name(declaration), name_of(declaration.ref))
+                    )
+                case PersonDeclaration(name=name):
+                    persons.append(NameShown(key, "", person_name_match_form(name), claim))
+                case Declaration():
+                    pass
+                case AtlasRecord():
+                    raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a declaration")
+                case _ as unreachable:
+                    assert_never(unreachable)
+    return concepts, persons
+
+
+def name_matches(
+    shown: Iterable[NameShown],
+    declared: Mapping[str, Declared],
+    method: InferenceMethod,
+) -> Iterator[MergeCandidate]:
+    """
+    For each scope and form that two or more elements share, each element merged into the one of the smallest key.
+    Each element shows the form by its earliest claim that gives it.
+    """
+    holders: dict[tuple[str, str], dict[str, NameShown]] = {}
+    for item in sorted(shown, key=lambda item: (item.claim.recorded, item.claim.id)):
+        if item.form:
+            holders.setdefault((item.scope, item.form), {}).setdefault(item.key, item)
+    for scope, form in sorted(holders):
+        by_key = holders[(scope, form)]
+        kept, *merged_keys = sorted(by_key)
+        for merged in merged_keys:
+            in_scope = f" in {scope}" if scope else ""
+            yield MergeCandidate(
+                merged=declared[merged].first.ref,
+                kept=declared[kept].first.ref,
+                rests_on=tuple(
+                    dict.fromkeys(
+                        (
+                            declared[merged].basis,
+                            by_key[merged].claim.id,
+                            declared[kept].basis,
+                            by_key[kept].claim.id,
+                        )
+                    )
+                ),
+                method=method,
+                reason=f"{merged} and {kept} have the name {form}{in_scope}",
+            )
+
+
+@dataclass(frozen=True)
+class KeyPath:
+    """The kind that an element is or stands for, and its key path in key form: its system, then each name of its path."""
+
+    kind: str
+    path: tuple[str, ...]
+
+
+def key_path(ref: Ref) -> KeyPath | None:
+    """
+    The key path of a namespace, a dataset, a field, or an open element whose kind name is a known word: the parts of
+    its name between '/'. None: the rule of key paths does not read the element.
+    """
+    match ref:
+        case NamespaceRef(system=system, path=path) | DatasetRef(system=system, path=path):
+            names: tuple[str, ...] = (system, *path)
+        case FieldRef(system=system, path=path, field=field):
+            names = (system, *path, field)
+        case OpenRef(name=name):
+            kind = merge_kind(ref).kind
+            return None if kind is None else KeyPath(kind, tuple(bare_name_form(part) for part in name.split("/")))
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+        ):
+            return None
+        case _ as unreachable:
+            assert_never(unreachable)
+    return KeyPath(ref.kind, tuple(bare_name_form(part) for part in names))
+
+
+def key_path_matches(declared: Mapping[str, Declared]) -> Iterator[MergeCandidate]:
+    """Each open element whose kind name and key path name exactly one declared known element, merged into it."""
+    known: dict[KeyPath, list[str]] = {}
+    open_elements: list[tuple[str, KeyPath]] = []
+    for key in sorted(declared):
+        ref = declared[key].first.ref
+        match ref, key_path(ref):
+            case _, None:
+                pass
+            case OpenRef(), KeyPath() as path:
+                open_elements.append((key, path))
+            case _, KeyPath() as path:
+                known.setdefault(path, []).append(key)
+            case _ as unreachable:
+                assert_never(unreachable)
+    for key, path in open_elements:
+        holders = known.get(path, [])
+        if len(holders) != 1:
+            continue
+        kept = holders[0]
+        yield MergeCandidate(
+            merged=declared[key].first.ref,
+            kept=declared[kept].first.ref,
+            rests_on=(declared[key].basis, declared[kept].basis),
+            method=InferenceMethod.same_key_path,
+            reason=f"the kind name of {key} stands for a {path.kind} and its name is the key path of {kept}",
+        )
+
+
+def same_as_by_rules(facts: MergeFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
+    """
+    The same-as claims that the exact rules show: two concepts of one glossary with a declared name equal in key
+    form, two persons with a declared name equal by `person_name_match_form`, and an open element whose kind name is a known
+    word and whose name is the key path of a known element of that kind. A pair that a rejected same-as statement
+    names is not stated. A pair that two rules or two forms show is stated once, by the first rule and the smallest
+    form. One store gives one result.
+    """
+    declared = declarations_by_key(facts)
+    rejected: set[frozenset[str]] = set()
+    for claim in facts.rejected:
+        ends = merge_ends(claim.statement)
+        if ends is not None:
+            rejected.add(frozenset(key_of(ref) for ref in ends))
+    concepts, persons = names_shown(facts, declared)
+    chosen: dict[frozenset[str], MergeCandidate] = {}
+    for candidate in (
+        *name_matches(concepts, declared, InferenceMethod.same_concept_name),
+        *name_matches(persons, declared, InferenceMethod.same_person_name),
+        *key_path_matches(declared),
+    ):
+        pair = frozenset((key_of(candidate.merged), key_of(candidate.kept)))
+        if pair not in rejected:
+            chosen.setdefault(pair, candidate)
+    return [
+        Claim.record(
+            SameAs(kind="same_as", merged=candidate.merged, kept=candidate.kept),
+            Inference(
+                kind="inference",
+                rests_on=candidate.rests_on,
+                method=candidate.method,
+                reason=candidate.reason,
+            ),
+            producer,
+            now,
+        )
+        for candidate in chosen.values()
+    ]

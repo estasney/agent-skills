@@ -329,7 +329,7 @@ def test_an_inferred_gap_leaves_force_when_its_subject_is_no_longer_a_stop_and_a
     with atlas_databases.open(data_dir).reader.connect() as connection:
         states = states_of(connection, *gaps, stated)
 
-    assert [answer.split(". ")[2] for answer in answers] == [
+    assert [answer.split(". ")[4] for answer in answers] == [
         f"{count} inferred gaps no longer follow" for count in (0, 1, 2, 0)
     ]
     assert states == ["stale", "stale", "stale", "unverified"]
@@ -798,7 +798,7 @@ def test_atlas_infer_keeps_an_upheld_gap_and_a_gap_of_another_missing_statement_
 
     with atlas_databases.open(data_dir).reader.connect() as connection:
         states = states_of(connection, upheld, plain, meaning)
-    assert answer.split(". ")[2] == "1 inferred gaps no longer follow"
+    assert answer.split(". ")[4] == "1 inferred gaps no longer follow"
     assert states == ["upheld", "stale", "unverified"]
 
 
@@ -820,7 +820,7 @@ def test_a_derivation_out_of_force_does_not_feed_a_dataset(
 
     with atlas_databases.open(data_dir).reader.connect() as connection:
         states = states_of(connection, gap)
-    assert answer.split(". ")[2] == "0 inferred gaps no longer follow"
+    assert answer.split(". ")[4] == "0 inferred gaps no longer follow"
     assert states == ["unverified"]
 
 

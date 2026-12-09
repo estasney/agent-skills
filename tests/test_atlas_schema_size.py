@@ -70,7 +70,8 @@ def task_id_of(claimed: str) -> int:
         # name a concept without a definition and in their own spelling.
         # Grew by the nullability and the default value of a field.
         # Grew by the home of an open element and by an open element as an input of a formula.
-        pytest.param("atlas_declare", 14_063, id="declarations"),
+        # Grew by the same-as statement, which merges one element into another, and by the sentence that names it.
+        pytest.param("atlas_declare", 14_643, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),

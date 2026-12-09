@@ -80,6 +80,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
 )
@@ -320,6 +321,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | OpenDeclaration()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:

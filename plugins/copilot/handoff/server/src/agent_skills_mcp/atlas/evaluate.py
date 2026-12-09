@@ -54,6 +54,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleScope,
     RuleStatus,
+    SameAs,
     Usage,
 )
 from agent_skills_mcp.models.base import Model
@@ -131,6 +132,7 @@ def find_expected_key(statement: AnyStatement) -> str | None:
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return None
         case _:

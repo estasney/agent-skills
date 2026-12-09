@@ -8,7 +8,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from typing import Literal, assert_never
@@ -39,21 +39,33 @@ from agent_skills_mcp.atlas.apache.instances import (
     TermRelationshipStatus,
 )
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypesDef
-from agent_skills_mcp.atlas.base import ClaimId, OtherName
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, OtherName
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
     Inference,
     Passage,
     Person,
+    Rejected,
     Report,
     Script,
     State,
     StoredVerdict,
     UnrecognizedClaim,
+    UnrecognizedVerdict,
+    Upheld,
 )
 from agent_skills_mcp.atlas.cycles import cycles_of
 from agent_skills_mcp.atlas.glossary import returns_to
+from agent_skills_mcp.atlas.merges import (
+    Blocked,
+    MergeBlock,
+    Merges,
+    RejectedMerge,
+    Undeclared,
+    merge_ends,
+    merges_among,
+)
 from agent_skills_mcp.atlas.precedence import (
     FieldChoice,
     Precedence,
@@ -131,11 +143,14 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     SystemKind,
     Transformation,
     Usage,
     comparison_key,
+    declared_by,
+    declared_name,
     mentioned_by,
 )
 from agent_skills_mcp.atlas.statements import Relationship as Join
@@ -172,6 +187,7 @@ class NotExportedReason(StrEnum):
     """The closed list of reasons that apply to the store today."""
 
     rejected = "rejected"
+    merged = "merged"
     conflict = "conflict"
     container_not_in_force = "container not in force"
     unrecognized = "unrecognized"
@@ -183,7 +199,7 @@ class NotExported:
 
     claim: ClaimId
     kind: str
-    reason: Literal[NotExportedReason.rejected, NotExportedReason.container_not_in_force]
+    reason: Literal[NotExportedReason.rejected, NotExportedReason.merged, NotExportedReason.container_not_in_force]
     missing: tuple[str, ...] = ()
     """For a container not in force, the key of each thing that the statement needs and the export lacks."""
 
@@ -225,7 +241,14 @@ class OtherGlossary:
     glossary: str
 
 
-type ConflictCause = Chosen | Superseded | ParentCycle | OtherGlossary
+@dataclass(frozen=True)
+class MergeWithoutEffect:
+    """A same-as statement in force that joins nothing, with why: the elements that it names stay apart."""
+
+    why: MergeBlock
+
+
+type ConflictCause = Chosen | Superseded | ParentCycle | OtherGlossary | MergeWithoutEffect
 
 
 @dataclass(frozen=True)
@@ -370,6 +393,12 @@ def short_digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def kept_key(ref: AnyRef, kept: Mapping[str, NamedRef]) -> str:
+    """The key of the thing, or of its kept element when it is merged."""
+    key = key_of(ref)
+    return key_of(kept[key]) if key in kept else key
+
+
 @dataclass(frozen=True)
 class Placement:
     """
@@ -382,6 +411,8 @@ class Placement:
     relational: frozenset[str]
     named_foreign_keys: frozenset[str]
     fields: Mapping[str, tuple[FieldRef, ...]]
+    kept: Mapping[str, NamedRef]
+    """By the key of a merged element, its kept element: each statement about it maps onto the kept element."""
 
     def in_relational(self, ref: SystemRef | NamespaceRef | DatasetRef | FieldRef) -> bool:
         return key_of(SystemRef(kind="system", system=ref.system)) in self.relational
@@ -421,8 +452,14 @@ class Placement:
             case _:
                 assert_never(ref)
 
+    def key(self, ref: AnyRef) -> str:
+        """The key of the thing, or of its kept element when it is merged."""
+        return kept_key(ref, self.kept)
+
     def node(self, ref: NamedRef) -> Node:
-        return Node(self.type_of(ref), key_of(ref))
+        """The entity of the thing, or of its kept element when it is merged."""
+        held = self.kept.get(key_of(ref), ref)
+        return Node(self.type_of(held), key_of(held))
 
 
 def described_attribute(ref: NamedRef) -> str:
@@ -552,21 +589,26 @@ def evidence_text(claim: Claim) -> str:
             assert_never(claim.evidence)
 
 
-def present_keys(declared: Mapping[str, NamedRef]) -> frozenset[str]:
+def present_keys(declared: Mapping[str, NamedRef], kept: Mapping[str, NamedRef]) -> frozenset[str]:
     """
     The things that the export holds: each has a declaration that is not rejected, and so has each container of
-    its container chain.
+    its container chain. A merged container stands for its kept element, and the chain goes on from there. A merged
+    element is in the export when its kept element is.
     """
 
     def chain_declared(ref: NamedRef) -> bool:
         container = container_of(ref)
+        walked: set[str] = set()
         while container is not None:
-            if key_of(container) not in declared:
+            held = kept.get(key_of(container), container)
+            if key_of(held) not in declared or key_of(held) in walked:
                 return False
-            container = container_of(container)
+            walked.add(key_of(held))
+            container = container_of(held)
         return True
 
-    return frozenset(key for key, ref in declared.items() if chain_declared(ref))
+    present = frozenset(key for key, ref in declared.items() if chain_declared(ref))
+    return present | {key for key, ref in kept.items() if key_of(ref) in present}
 
 
 def database_of(ref: DatasetRef, placement: Placement) -> NamespaceRef | None:
@@ -697,7 +739,7 @@ def derivation_shape(statement: Derivation, placement: Placement) -> Shape:
     name = f"{name_of(statement.target)} <- {name_of(statement.source)}"
     match statement.process:
         case ProcessRef() as process:
-            doer = Node(CustomEntity.derivation, f"{named}@{key_of(process)}")
+            doer = Node(CustomEntity.derivation, f"{named}@{placement.key(process)}")
             spec = NodeSpec(doer, attributes=(("name", name),))
             done_by: tuple[Link, ...] = (Link(CustomRelation.derivation_process, placement.node(process), doer),)
         case None:
@@ -755,7 +797,9 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
     subject, other = placement.node(statement.subject), placement.node(statement.other)
     first, second = sorted((subject, other))
     match statement.relation:
-        case ConceptRelationKind.same_as | ConceptRelationKind.synonym:
+        case ConceptRelationKind.same_as:
+            return open_relation_shape(statement.subject, statement.relation.value, statement.other, placement)
+        case ConceptRelationKind.synonym:
             link = Link(StandardRelation.synonym, first, second)
         case ConceptRelationKind.related:
             link = Link(StandardRelation.related_term, first, second)
@@ -778,6 +822,37 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
         case _:
             assert_never(statement.relation)
     return Shape(links=(link,), supports=(subject, other))
+
+
+def open_relation_shape(subject: AnyRef, relation: str, other: AnyRef, placement: Placement) -> Shape:
+    """
+    An open relation entity with a link to each end. A same-as statement that is not in force takes this form with
+    the kind `same_as`: Atlas has two roots of entity types, so no one relationship type joins a term to an open
+    element.
+    """
+    subject_key, other_key = placement.key(subject), placement.key(other)
+    related = Node(CustomEntity.open_relation, f"open_relation:{subject_key}#{relation}@{other_key}")
+    attributes = (("kind", relation), ("subject_key", subject_key), ("other_key", other_key))
+    return Shape(
+        nodes=(NodeSpec(related, attributes=attributes),),
+        links=(
+            *element_links(
+                related,
+                subject,
+                placement,
+                CustomRelation.open_relation_subject,
+                CustomRelation.open_relation_glossary_subject,
+            ),
+            *element_links(
+                related,
+                other,
+                placement,
+                CustomRelation.open_relation_other,
+                CustomRelation.open_relation_glossary_other,
+            ),
+        ),
+        supports=(related,),
+    )
 
 
 def gap_links(gap: Node, subject: AnyRef, placement: Placement) -> tuple[Link, ...]:
@@ -897,13 +972,13 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
     held = placement.node(dataset)
     if held.type_name is RdbmsEntity.table:
         keyed = set(statement.fields)
-        columns = placement.fields.get(key_of(dataset), ())
+        columns = placement.fields.get(placement.key(dataset), ())
         return Shape(
             slots=(Slot(held, (("primary_key", field_names(statement.fields)),)),),
             supports=(held,),
             sets=tuple((placement.node(column), "isPrimaryKey", column in keyed) for column in columns),
         )
-    key = Node(CustomEntity.primary_key, f"primary_key:{key_of(dataset)}")
+    key = Node(CustomEntity.primary_key, f"primary_key:{placement.key(dataset)}")
     return Shape(
         nodes=(NodeSpec(key),),
         links=(
@@ -915,10 +990,13 @@ def primary_key_shape(statement: PrimaryKey, placement: Placement) -> Shape:
     )
 
 
-def foreign_key_identity(statement: ForeignKey) -> str:
-    """The qualified name of a foreign key: its dataset and the field lists of both sides. One key per pair of lists."""
-    sides = [[key_of(ref) for ref in statement.fields], [key_of(ref) for ref in statement.references]]
-    return f"foreign_key:{key_of(statement.fields[0].container)}#{short_digest(sides)}"
+def foreign_key_identity(statement: ForeignKey, kept: Mapping[str, NamedRef]) -> str:
+    """
+    The qualified name of a foreign key: its dataset and the field lists of both sides, each key resolved through the
+    merges. One key per pair of lists.
+    """
+    sides = [[kept_key(ref, kept) for ref in statement.fields], [kept_key(ref, kept) for ref in statement.references]]
+    return f"foreign_key:{kept_key(statement.fields[0].container, kept)}#{short_digest(sides)}"
 
 
 def foreign_key_shape(statement: ForeignKey, placement: Placement) -> Shape:
@@ -928,7 +1006,7 @@ def foreign_key_shape(statement: ForeignKey, placement: Placement) -> Shape:
     """
     dataset, referenced = statement.fields[0].container, statement.references[0].container
     held, target = placement.node(dataset), placement.node(referenced)
-    named = foreign_key_identity(statement)
+    named = foreign_key_identity(statement, placement.kept)
     custom = (
         ("fields", field_names(statement.fields).text),
         ("referenced_fields", field_names(statement.references).text),
@@ -970,7 +1048,7 @@ def index_shape(statement: DatasetIndex, placement: Placement) -> Shape:
     """An index of a table is a relational index. Any other index is a custom entity with its fields in order."""
     dataset = statement.fields[0].container
     held = placement.node(dataset)
-    named = f"index:{key_of(dataset)}#{statement.name}"
+    named = f"index:{placement.key(dataset)}#{statement.name}"
     if held.type_name is RdbmsEntity.table:
         index = Node(RdbmsEntity.table_index, named)
         links = (
@@ -1023,6 +1101,7 @@ def needed_by(statement: AnyStatement) -> tuple[Ref, ...]:
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return mentioned_by(statement)
         case _:
@@ -1107,8 +1186,8 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             tag = Tag(node, classification_type_name(classification))
             return Shape(slots=(Slot(tag, (("propagate", propagate),)),), supports=(node,))
         case Join(left=left, right=right, cardinality=cardinality):
-            left_keys, right_keys = [key_of(ref) for ref in left], [key_of(ref) for ref in right]
-            sides = f"{key_of(left[0].container)}={key_of(right[0].container)}"
+            left_keys, right_keys = [placement.key(ref) for ref in left], [placement.key(ref) for ref in right]
+            sides = f"{placement.key(left[0].container)}={placement.key(right[0].container)}"
             join = Node(CustomEntity.dataset_join, f"join:{sides}#{short_digest([left_keys, right_keys])}")
             fields = (
                 *positioned_links(CustomRelation.join_left, join, left, placement),
@@ -1118,7 +1197,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             return Shape(nodes=(NodeSpec(join),), links=fields, slots=(slot,), supports=(join,))
         case RuleScope(rule=rule, scope=scope, status=status, having_field=having_field):
             having = "" if having_field is None else f"#{having_field}"
-            scoped = Node(CustomEntity.rule_scope, f"rule_scope:{key_of(rule)}@{key_of(scope)}{having}")
+            scoped = Node(CustomEntity.rule_scope, f"rule_scope:{placement.key(rule)}@{placement.key(scope)}{having}")
             attributes = () if having_field is None else (("having_field", having_field),)
             return Shape(
                 nodes=(NodeSpec(scoped, attributes=attributes),),
@@ -1130,7 +1209,15 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 supports=(scoped,),
             )
         case Formula(concept=concept, expression=expression, inputs=inputs):
-            formula = Node(CustomEntity.formula, f"formula:{key_of(concept)}#{short_digest(comparison_key(statement))}")
+            resolved = statement.model_copy(
+                update={
+                    "concept": placement.kept.get(key_of(concept), concept),
+                    "inputs": tuple(placement.kept.get(key_of(ref), ref) for ref in inputs),
+                }
+            )
+            formula = Node(
+                CustomEntity.formula, f"formula:{placement.key(concept)}#{short_digest(comparison_key(resolved))}"
+            )
             return Shape(
                 nodes=(NodeSpec(formula, attributes=(("expression", expression),)),),
                 links=(
@@ -1140,7 +1227,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 supports=(formula,),
             )
         case Gap(subject=subject, missing=missing, cause=cause):
-            gap = Node(CustomEntity.gap, f"gap:{key_of(subject)}#{missing.value}/{cause.value}")
+            gap = Node(CustomEntity.gap, f"gap:{placement.key(subject)}#{missing.value}/{cause.value}")
             match cause:
                 case Cause():
                     spec = NodeSpec(gap, attributes=(("missing", missing.value), ("cause", cause.value)))
@@ -1150,9 +1237,10 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                     assert_never(cause)
             return Shape(nodes=(spec,), links=gap_links(gap, subject, placement), supports=(gap,))
         case OpenFieldValue(element=element, field_name=field, value=value):
-            held = Node(CustomEntity.open_field_value, f"open_field:{key_of(element)}#{field}")
+            element_key = placement.key(element)
+            held = Node(CustomEntity.open_field_value, f"open_field:{element_key}#{field}")
             return Shape(
-                nodes=(NodeSpec(held, attributes=(("element_key", key_of(element)), ("field_name", field))),),
+                nodes=(NodeSpec(held, attributes=(("element_key", element_key), ("field_name", field))),),
                 links=element_links(
                     held,
                     element,
@@ -1164,29 +1252,11 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                 supports=(held,),
             )
         case OpenRelation(subject=subject, relation=relation, other=other, description=description):
-            related = Node(CustomEntity.open_relation, f"open_relation:{key_of(subject)}#{relation}@{key_of(other)}")
-            attributes = (("kind", relation), ("subject_key", key_of(subject)), ("other_key", key_of(other)))
-            return Shape(
-                nodes=(NodeSpec(related, attributes=attributes),),
-                links=(
-                    *element_links(
-                        related,
-                        subject,
-                        placement,
-                        CustomRelation.open_relation_subject,
-                        CustomRelation.open_relation_glossary_subject,
-                    ),
-                    *element_links(
-                        related,
-                        other,
-                        placement,
-                        CustomRelation.open_relation_other,
-                        CustomRelation.open_relation_glossary_other,
-                    ),
-                ),
-                slots=(Slot(related, (("description", description),)),),
-                supports=(related,),
-            )
+            shape = open_relation_shape(subject, relation, other, placement)
+            (related,) = shape.nodes
+            return replace(shape, slots=(Slot(related.node, (("description", description),)),))
+        case SameAs(merged=merged, kept=kept):
+            return open_relation_shape(merged, ConceptRelationKind.same_as.value, kept, placement)
         case _:
             assert_never(statement)
 
@@ -1643,13 +1713,16 @@ def closes_cycle(statement: AnyStatement, parents: Mapping[str, frozenset[str]])
             | Gap()
             | OpenFieldValue()
             | OpenRelation()
+            | SameAs()
         ):
             return False
         case _:
             assert_never(statement)
 
 
-def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, GlossaryRef]) -> Placed:
+def place(
+    candidates: Sequence[Candidate], default_glossaries: Mapping[str, GlossaryRef], merged_into: Mapping[str, NamedRef]
+) -> Placed:
     """
     The default glossary of each project is in the export without a claim. A category declaration that closes a
     parent cycle declares nothing. The single-value choice among the kind claims of a system selects its kind, and
@@ -1693,17 +1766,19 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
                 assert_never(item.stored.claim.statement)
-    entities = present_keys(declared)
+    entities = present_keys(declared, merged_into)
     present = entities | classifications
     fields: defaultdict[str, list[FieldRef]] = defaultdict(list)
-    for ref in (declared[key] for key in sorted(entities)):
+    for ref in (declared[key] for key in sorted(entities) if key in declared):
         match ref:
             case FieldRef() as field_ref:
-                fields[key_of(field_ref.container)].append(field_ref)
+                container = merged_into.get(key_of(field_ref.container), field_ref.container)
+                fields[key_of(container)].append(field_ref)
             case (
                 SystemRef()
                 | CodebaseRef()
@@ -1723,7 +1798,9 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
     foreign_key_names: defaultdict[str, list[tuple[Candidate, SlotValues]]] = defaultdict(list)
     for item, foreign_key in foreign_keys:
         if all(key_of(ref) in present for ref in mentioned_by(foreign_key)):
-            foreign_key_names[foreign_key_identity(foreign_key)].append((item, (("name", foreign_key.name),)))
+            foreign_key_names[foreign_key_identity(foreign_key, merged_into)].append(
+                (item, (("name", foreign_key.name),))
+            )
 
     def selected(competing: Sequence[tuple[Candidate, SlotValues]], name: str) -> SlotValue | None:
         field, ordered = in_slot_order(competing)
@@ -1740,6 +1817,7 @@ def place(candidates: Sequence[Candidate], default_glossaries: Mapping[str, Glos
             identity for identity, competing in foreign_key_names.items() if selected(competing, "name") is not None
         ),
         fields={dataset: tuple(held) for dataset, held in fields.items()},
+        kept=merged_into,
     )
     shapes = [(item, shape_of(item.stored.claim.statement, placement)) for item in kept]
     return Placed(
@@ -1845,6 +1923,7 @@ def term_claims(
                 | Gap()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
@@ -1909,6 +1988,81 @@ def default_glossary_specs(default_glossaries: Mapping[str, GlossaryRef], placem
     return specs
 
 
+def rejected_merges(rejected: Iterable[StoredClaim]) -> list[RejectedMerge]:
+    """Each rejected same-as statement, with the time of its latest verdict that rejects it."""
+    merges: list[RejectedMerge] = []
+    for stored in rejected:
+        ends = merge_ends(stored.claim.statement)
+        times: list[datetime] = []
+        for verdict in stored.verdicts:
+            match verdict:
+                case Rejected(recorded=recorded):
+                    times.append(recorded)
+                case Upheld() | UnrecognizedVerdict():
+                    pass
+                case _ as unreachable:
+                    assert_never(unreachable)
+        if ends is not None and times:
+            merges.append(RejectedMerge(pair=frozenset(key_of(ref) for ref in ends), rejected=max(times)))
+    return merges
+
+
+def export_merges(candidates: Sequence[Candidate], rejected: Iterable[StoredClaim]) -> Merges:
+    """The merges of the claims, by the rule that the lookups use."""
+    return merges_among(
+        (
+            (item.stored.claim, Precedence.of(item.support, SourceOrder.meaning))
+            for item in candidates
+            if item.stored.state.in_force
+        ),
+        rejected_merges(rejected),
+    )
+
+
+def kept_elements(candidates: Sequence[Candidate], merges: Merges) -> dict[str, NamedRef]:
+    """By the key of each merged element, its kept element. The rule merges no classification."""
+    refs: dict[str, NamedRef] = {}
+    for item in candidates:
+        match declared_by(item.stored.claim.statement):
+            case ClassificationRef() | None:
+                pass
+            case (
+                SystemRef()
+                | CodebaseRef()
+                | NamespaceRef()
+                | DatasetRef()
+                | FieldRef()
+                | ProcessRef()
+                | ConceptRef()
+                | RuleRef()
+                | GlossaryRef()
+                | CategoryRef()
+                | PersonRef()
+                | OpenRef()
+            ) as ref:
+                refs.setdefault(key_of(ref), ref)
+            case _ as unreachable:
+                assert_never(unreachable)
+    return {merged: refs[into] for merged, into in merges.kept_of.items() if merged in refs and into in refs}
+
+
+def merge_entry(claim: Claim, merges: Merges) -> NotExported | InConflict:
+    """
+    The entry of a same-as statement in force, or of a declaration of a merged element: merged when it joined, a
+    container not in force with the missing elements when it names an element that is not declared, and a conflict
+    with the cause merge without effect when the rule keeps its elements apart.
+    """
+    match merges.not_joined.get(claim.id):
+        case None:
+            return NotExported(claim.id, claim.statement.kind, NotExportedReason.merged)
+        case Undeclared(missing=missing):
+            return NotExported(claim.id, claim.statement.kind, NotExportedReason.container_not_in_force, missing)
+        case Blocked(why=why):
+            return InConflict(claim.id, claim.statement.kind, MergeWithoutEffect(why))
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
 def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     """Map the snapshot of a store to its Atlas export."""
     kinds = {DocumentRevision(document.document, document.revision): document.kind for document in snapshot.documents}
@@ -1924,7 +2078,18 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     candidates = [
         Candidate(stored, supports[stored.claim.id]) for stored in ordered if stored.state is not State.rejected
     ]
-    placed = place(candidates, snapshot.default_glossaries)
+    merges = export_merges(candidates, rejected)
+    kept = kept_elements(candidates, merges)
+    merging = [
+        item
+        for item in candidates
+        if (item.stored.state.in_force and merge_ends(item.stored.claim.statement) is not None)
+        or ((declared := declared_by(item.stored.claim.statement)) is not None and key_of(declared) in kept)
+    ]
+    merging_ids = {item.stored.claim.id for item in merging}
+    placed = place(
+        [item for item in candidates if item.stored.claim.id not in merging_ids], snapshot.default_glossaries, kept
+    )
     resolved = resolve_slots(placed.shaped)
     # A claim with several slots stays in the export while one of its values is selected or agrees.
     agreeing_claims = {
@@ -1970,6 +2135,15 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
                 collected.links[Link(CustomRelation.evidence_speakers, evidence, person)].extend(
                     collected.declared_by[evidence]
                 )
+    for item in merging:
+        match item.stored.claim.statement:
+            case Declaration() as declaration if key_of(declaration.ref) in placement.present:
+                into = placement.kept[key_of(declaration.ref)]
+                collected.names[placement.node(into)].add(declared_name(declaration))
+            case AtlasRecord():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
     for node, spec in default_glossary_specs(snapshot.default_glossaries, placement).items():
         collected.specs.setdefault(node, spec)
     for anchor in anchors.values():
@@ -1981,6 +2155,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     not_exported: list[NotExported | InConflict | NotRecognized] = [
         *(NotRecognized(claim.id, claim.kind, claim.record) for claim in snapshot.unrecognized),
         *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.rejected) for stored in rejected),
+        *(merge_entry(item.stored.claim, merges) for item in merging),
         *(
             NotExported(
                 item.stored.claim.id,

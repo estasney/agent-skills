@@ -44,6 +44,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
 )
@@ -166,6 +167,8 @@ def describe(statement: AnyStatement) -> str:
         case OpenRelation():
             described = "" if statement.description is None else f": {statement.description}"
             text = f"{key_of(statement.subject)} {statement.relation} {key_of(statement.other)}{described}"
+        case SameAs():
+            text = f"{key_of(statement.merged)} is the same as {key_of(statement.kept)}"
         case _:
             assert_never(statement)
     return one_line(text)

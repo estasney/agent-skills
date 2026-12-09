@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.agent_sql import ColumnDescription
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Report
 from agent_skills_mcp.atlas.db import migration_config, time_bound
-from agent_skills_mcp.atlas.index import add_records
+from agent_skills_mcp.atlas.index import add_records, read_merges
 from agent_skills_mcp.atlas.projects import Project, default_glossary_claim
 from tests.atlas_db import Atlases
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, system
@@ -376,7 +376,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0021"
+    assert version == "0022"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -697,7 +697,12 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
     }
     kept = set(before) - {"alembic_version"} - given_columns_later
     assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
-    assert set(after) - set(before) == {*added, orm.EarlierKey.__tablename__, orm.SchemaDescription.__tablename__}
+    assert set(after) - set(before) == {
+        *added,
+        orm.EarlierKey.__tablename__,
+        orm.SchemaDescription.__tablename__,
+        orm.SameAs.__tablename__,
+    }
     assert not [row for table in added for row in after[table]]
     assert sorted(after[orm.EarlierKey.__tablename__]) == sorted(
         (key,) for key, kind, *_ in after[orm.Thing.__tablename__] if kind in bare_name_kinds()
@@ -820,3 +825,29 @@ def test_migration_to_source_kinds_records_the_kind_and_readers_that_the_store_i
     kept = set(before) - {"alembic_version", "document", "reading", "tracked"}
     assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
     assert dump(first / "atlas.sqlite") == dump(second / "atlas.sqlite")
+
+
+def test_a_concept_relation_same_as_of_a_store_at_0021_merges_after_the_migration(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before merges, with two concepts and a concept relation of the kind same_as.
+    Act: open the store, which migrates it to the head, and read its merges.
+    Assert: the subject is merged into the other.
+    """
+    path = atlas_dir(tmp_path)
+    shop = Project(id="shop-0000", origin="example.com/acme/shop")
+    report = Report(kind="report", origin="user", content="The user said so.")
+    payloads: list[Payload] = [
+        {"kind": "concept", "ref": concept("buyer"), "definition": "Who buys."},
+        {"kind": "concept", "ref": concept("customer"), "definition": "A party that buys."},
+        {"kind": "concept_relation", "subject": concept("buyer"), "relation": "same_as", "other": concept("customer")},
+    ]
+    claims = [
+        Claim.record(parse(payload), report, Person(kind="person", name="ann"), datetime(2026, 12, 1, tzinfo=UTC))
+        for payload in payloads
+    ]
+    store_at(path / "atlas.sqlite", "0021", [shop], {shop.id: claims})
+
+    with Atlases() as databases, databases.open(path).reader.connect() as connection:
+        merges = read_merges(connection)
+
+    assert merges.kept_of == {"concept:buyer": "concept:customer"}

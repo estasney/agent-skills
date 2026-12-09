@@ -7,11 +7,12 @@ from typing import assert_never
 
 from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, StandardEntity, StandardRelation, TypeName
 from agent_skills_mcp.atlas.apache.instances import Entity
-from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
+from agent_skills_mcp.atlas.apache.mapping import AtlasExport, NotExportedReason, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
 from agent_skills_mcp.atlas.cycles import cycles_of
+from agent_skills_mcp.atlas.merges import merge_ends
 from agent_skills_mcp.atlas.open_names import OpenNameCount, open_name_counts
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
@@ -49,6 +50,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
 )
@@ -158,6 +160,8 @@ class GapReport:
     """Each cycle that the derivations in force form, as the keys of its things (`cycles_of`)."""
     home_cycles: tuple[tuple[str, ...], ...]
     """Each chain of homes of open elements that returns to its start, as the keys of its elements."""
+    merge_cycles: tuple[tuple[str, ...], ...]
+    """Each group of elements that the same-as statements in force lead from each one to each other one."""
 
 
 @dataclass(frozen=True)
@@ -217,6 +221,7 @@ def trace_claims_in_force(claims: Iterable[StoredClaim]) -> TraceClaims:
                 | OpenDeclaration()
                 | OpenFieldValue()
                 | OpenRelation()
+                | SameAs()
             ):
                 pass
             case _:
@@ -254,6 +259,8 @@ def gap_report(
     unrecognized: Iterable[UnrecognizedClaim],
 ) -> GapReport:
     listed = sorted(failures)
+    # The export lists each same-as statement in force that joined with the reason merged.
+    joined = {entry.claim for entry in export.not_exported if entry.reason is NotExportedReason.merged}
     assigned = [
         relationship
         for relationship in export.relationships
@@ -298,4 +305,11 @@ def gap_report(
             cycles_of((key_of(derivation.source), key_of(derivation.target)) for derivation in traced.derivations)
         ),
         home_cycles=export.home_cycles,
+        merge_cycles=tuple(
+            cycles_of(
+                (key_of(ends[0]), key_of(ends[1]))
+                for stored in claims
+                if stored.claim.id in joined and (ends := merge_ends(stored.claim.statement)) is not None
+            )
+        ),
     )

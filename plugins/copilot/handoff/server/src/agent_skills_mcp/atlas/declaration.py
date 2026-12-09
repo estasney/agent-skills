@@ -38,6 +38,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     RuleDeclaration,
     RuleScope,
+    SameAs,
     SystemDeclaration,
     Usage,
     declared_by,
@@ -75,7 +76,8 @@ type ControlledStatement = Annotated[
     | RuleScope
     | OpenDeclaration
     | OpenFieldValue
-    | OpenRelation,
+    | OpenRelation
+    | SameAs,
     Field(discriminator="kind"),
 ]
 

@@ -751,7 +751,7 @@ def atlas_declare(
     """
     Record statements that a person made: systems, codebases, concepts, glossaries, categories, classifications
     and other declarations, names, descriptions, concept relations, concept glossaries and categories,
-    abbreviations, usages, rule scopes, system kinds, owners, keys, indexes and classification assignments. A concept is in its project's default glossary unless stated; its categories must be in its
+    abbreviations, usages, rule scopes, system kinds, owners, keys, indexes, classification assignments and merges: a `same_as` merges one element into another of its kind, and a lookup by either key answers for the kept one. A concept is in its project's default glossary unless stated; its categories must be in its
     glossary. Write each thing as its key, as the tools print it; in a name, write '%' as %25 and '/' as %2F.
     Records each statement that parses. Returns the count of recorded claims and the problems of the others.
     """
@@ -898,8 +898,12 @@ def atlas_infer(
     a join or foreign key on that pair of fields in either order. A join is stated only when both data types,
     where the inference knows them, are of one family. Then a field that no join holds on its many side takes the
     join that the fields of its name and data type in two or more other datasets of its system take, when they all
-    join one field. Each such join cites the claims that it rests on. A join that an earlier call stated and that
-    no longer follows leaves force. An inferred gap of a missing derivation leaves force when its subject is no
+    join one field. Then states a merge of two concepts of one glossary whose declared names are equal in key form,
+    of two persons whose declared names are equal when case folded, without punctuation and with each run of blanks
+    as one blank, and of an open element named table, view, column or
+    schema into the dataset, field or namespace whose key path its name writes; never a merge that was rejected.
+    Each such join or merge cites the claims that it rests on. One that an earlier call stated and that no longer
+    follows leaves force. An inferred gap of a missing derivation leaves force when its subject is no
     longer where a trace stops. Then states each system, namespace or dataset on the key path of a declared element
     in force that no claim in force declares. Returns the counts and those containers.
     """
@@ -919,7 +923,9 @@ def atlas_infer(
     )
     return ToolResult(
         content=f"Stated {result.joins.added} new inferred joins. {result.joins.restated} earlier ones still follow "
-        f"and {result.joins.withdrawn} no longer follow. {result.gaps_withdrawn} inferred gaps no longer follow. "
+        f"and {result.joins.withdrawn} no longer follow. Stated {result.merges.added} new merges by exact rules. "
+        f"{result.merges.restated} earlier ones still follow and {result.merges.withdrawn} no longer follow. "
+        f"{result.gaps_withdrawn} inferred gaps no longer follow. "
         f"{stated}Before the reasoners, call atlas_add_datasets for each system, then atlas_plan_inference. After "
         "the reasoners, call atlas_infer again until it states nothing new."
     )

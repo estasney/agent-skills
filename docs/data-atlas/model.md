@@ -91,6 +91,7 @@ A statement can mention only declared things. A declaration needs its container 
 | Open element declaration | A thing of a kind that no known kind fits exists (section 4.7), with an optional home. | none | What exists that the model has no type for. |
 | Open field value | The value of a field of a thing of any kind, by a field name that no statement holds. | none | A fact of a thing that the model has no field for. |
 | Open relation | One thing relates to another thing or to itself by a kind that no statement fits, with an optional description. | none | How two things relate when the model has no relation for it. |
+| Same as | Two elements are one element: the merged element and the kept element (section 4.9). | none | Which keys and names are one thing. |
 
 Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value. Another transformation is not known to supply the value: the column `direct` of its row is 0.
 
@@ -108,10 +109,10 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 | parent concept | `narrower_than` | The subject is a kind of the other. | The other is the parent concept. |
 | valid value | `valid_value` | The subject is one of the values that the other can take. | The subject is the valid value. |
 | attribute | `attribute_of` | The subject is a property of the other. | The subject is the attribute. |
-| same as | `same_as` | The two keys name one concept. | none |
+| same as | `same_as` | The subject is merged into the other: a merge (section 4.9). | The other is kept. |
 
 1. The values `related_to`, `narrower_than` and `attribute_of` are the values of the earlier kinds. A stored claim keeps its value and its meaning.
-2. A same-as relation is a relation like the others. It does not merge the two concepts.
+2. A concept relation `same_as` is a same-as statement from the subject to the other (section 4.9). A stored claim keeps its kind.
 3. Another kind reads the same way: the subject relates to the other by the kind as written.
 
 ### 4.2 Glossaries, categories and terms
@@ -247,6 +248,37 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 5. The lookup shows them after the data type: `null` or `not null`, then `default` and the value.
 6. The export writes them as `isNullable` and `default_value` of an `rdbms_column`, and as `is_nullable` and `default_value` of a `dataatlas_field`.
 7. A catalog rows file gives them in a field row (section 11.2.1). The catalog import has version 3 since the rows file can give them.
+
+### 4.9 Merges
+1. A same-as statement merges two elements into one. It goes from the merged element to the kept element. No record is edited: the lookups and the export resolve each key through the merges when they read the store.
+2. One rule of kinds decides which elements can be one element. Two elements of two known kinds can never be one. An open element whose kind name is a known word (section 19.7, item 8) can be one with an element of the kind that the word stands for, and with an open element. An open element of another kind name can be one with an element of any kind: a person can say that a `table_type` is a dataset.
+3. A same-as statement whose two elements break the rule of kinds, or that names one element twice, does not parse. The groups of merges follow the same rule, from the same function.
+4. Each kind of element with a key merges by the same rule: a concept, a person, a system, a dataset, a field and each other kind. A classification is the exception: no merge joins a classification, because the export gives a classification no entity of its own to merge.
+5. Only a same-as statement in force can join. A same-as statement that is rejected or stale joins nothing.
+6. The same-as statements in force join their elements into groups, in the usual order of statements: the single-value choice with the source order for meaning (section 15.4).
+7. A statement joins nothing when it names an element that no declaration in force holds. It joins nothing when it names a classification. It joins nothing when the elements of the two groups that it would join break the rule of kinds. It joins nothing when a rejected merge names one element of each of the two groups.
+8. A rejected merge is a same-as statement whose state is rejected, by a person or by a verifier. It names a pair of elements, in either direction. The pair stays in two groups, also through a third element.
+9. A merge that a person states on the same pair after the rejection joins the pair: the latest statement of a person wins. The time of the rejection is the time of its latest rejecting verdict.
+10. Each group has one kept element. Every other element of the group is merged into it. So a chain of merges leads to one kept element.
+11. The kept element of a group is chosen in this order. The rule is exact: one store gives one result.
+    1. The direction of a merge that a person stated: its merged element is never the kept element, and its kept element comes first.
+    2. A known element before an open element.
+    3. The element with the earliest declaration in force.
+    4. The smallest key.
+12. No count of statements takes part in the choice. A later claim about an element does not move the kept element to another key.
+13. The direction of a same-as statement that no person stated does not decide the kept element.
+14. Two same-as statements of a person can close a cycle. The cycle does not fail. The later statement of the two, by its recorded time, decides the direction. Its elements stay in one group.
+15. The merged element keeps its key in the store. Each element keeps its key after a second run, a change of name and a merge.
+16. Each statement that mentions a merged element counts for the kept element. A lookup by the key of a merged element answers for the kept element. Its first line says that the key is merged and names the kept element.
+17. A lookup by the key of a kept element names the elements merged into it on its first line.
+18. One function shows a merge with its support: after the first line, each same-as claim that joins the group, with its support. `atlas_about`, `atlas_concept`, `atlas_rules`, `atlas_upstream` and `atlas_downstream` show it for a key of a group. `atlas_find` shows it below the line of a merged key that matched.
+    1. `atlas_about` and `atlas_concept` list the claims about each element of the group. They render each element that a statement names by the key of its kept element. A declaration keeps the key that it declares, and a same-as statement keeps both of its ends: each says which key it is about. So equal facts of the group give one line, with each claim that states them.
+    2. Each list names the kept element once: the contents of a system, a namespace or a dataset, and `stored in` of a concept.
+    3. `atlas_rules` lists the rules of each element of the group, and a rule that one element requires is required. `atlas_upstream` and `atlas_downstream` walk from each element of the group, and go on from each element of the group of a thing that they reach. `atlas_find` shows a merged element as its kept element, once, and names the key that matched.
+19. A merge of a container does not merge the things inside it. A field of a merged dataset keeps its key and its dataset. A merge of two such fields is a same-as statement of its own.
+20. One pure function computes the groups, their members, the kept element of each and the statements that join nothing, with why. The lookups and the export use it. The export reads the same facts from the claims (section 15.1, item 6).
+21. The gap report names each cycle of the same-as statements that joined (section 15.7).
+22. `atlas_infer` states the merges that exact rules show (section 19.7).
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -585,7 +617,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 | Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of datasets, fields, processes and rules, and all other statement types. A declaration whose key path holds a container that no claim declares: the atlas states the container (section 19.5). | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing that no declaration of the submission holds on its key path. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). A declaration of a system, codebase, concept, glossary or classification. A concept glossary statement. A category check of section 11.5. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
-| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes and classification assignments, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
+| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes, classification assignments and same-as statements, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
 | Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a second system row, a second primary key of one dataset, a second index of one name on one dataset, a column named twice in one list, a mention of an undeclared thing. Each problem names its line. |
 
@@ -853,7 +885,8 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Access to a dataset | `inputs` (read) or `outputs` (write) of the process. |
 | Access to a field | `dataatlas_process_field_inputs` or `dataatlas_process_field_outputs`. |
 | Meaning | `AtlasGlossarySemanticAssignment`. The match is its `description`. The restriction is its `expression`. It also carries `status`, `source` and `createdBy`. |
-| Concept relation `same_as` or `synonym` | `AtlasGlossarySynonym`, ends in qualified name order. |
+| Concept relation `synonym` | `AtlasGlossarySynonym`, ends in qualified name order. |
+| Same as, and concept relation `same_as` | In force: not exported, with the reason `merged` (section 15.5). Each statement about the merged element maps onto the entity of the kept element. Out of force: `dataatlas_open_relation` with `kind` `same_as`, the merged element as subject and the kept element as other. |
 | Concept relation `related_to` | `AtlasGlossaryRelatedTerm`, ends in qualified name order. |
 | Concept relation `antonym` | `AtlasGlossaryAntonym`, ends in qualified name order. |
 | Concept relation `preferred_term` | `AtlasGlossaryPreferredTerm`. The other concept is end 1, whose `preferredTerms` lists the subject. |
@@ -878,7 +911,16 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 3. Each entity that a claim states carries `state` in its `customAttributes`. It comes from its best declaration, by the single-value choice with the source order for structure. A statement entity and an evidence entity take it from their own claims. A source carries none: no statement states it. A default glossary without a declaration in the export carries none. No custom attribute and no relationship attribute has the key `confidence` or `verification`.
 4. A producer is written by role: `script <name>`, `agent <name>` or `person`. A person's name is never written.
 5. A system whose `part_of` system is not in the export gets no `dataatlas_system_parts`. The claim is still exported.
-6. A same-as relation is exported as a synonym. Merging is not part of the export yet.
+6. The export resolves merges by the rule of the lookups (section 4.9). It chooses the kept element of each group from the claims in force, so the lookups and the export keep one element.
+    1. A same-as statement in force that joined and each declaration that is not rejected of a merged element are not exported, with the reason `merged`. No other claim has that reason.
+    2. A same-as statement in force that names an element that is not declared is not exported, with the reason `container not in force`. Its entry names that element in `missing`.
+    3. A same-as statement in force that joins nothing for another cause is not exported, with the reason `conflict` and the cause `merge without effect` (section 15.5).
+    4. Each other statement about a merged element maps onto the entity of the kept element. A statement that gives a single-valued field of the merged element competes for that field of the kept element: the single-value choice runs over the group.
+    5. Each qualified name and each link resolves its keys through the merges: the entity of a thing, an open field value, a rule scope, a primary key and its column marks, a foreign key, an index, a gap, a formula, a join side, an open relation and the process of a derivation. So two claims that give one fact after a merge give one entity, and each of the two is exported as its support.
+    6. A thing inside a merged element keeps its key. Its container is the entity of the kept element. Its container chain goes on from the kept element. A primary key of a merged table marks the columns of the kept table, its own among them.
+    7. The name of each merged element is a name of the kept element in the custom attribute `names`.
+    8. A same-as statement that is stale is exported as an open relation of the kind `same_as`. Atlas has two roots of entity types, so no one relationship type joins a term to an open element. An entity joins any two.
+    9. A classification has no entity of its own to merge. So the rule of merges joins no classification, in the lookups and in the export alike (section 4.9, item 4).
 7. End 1 of a relationship holds the attribute that the end 1 definition names, and its values are the end 2 entities. The ends of each glossary relation type follow the glossary model file of the release. The validation checks them.
 8. Each term has exactly one `AtlasGlossaryTermAnchor`, and each category exactly one `AtlasGlossaryCategoryAnchor`. A concept glossary statement that names a glossary that is not in the export is not exported, with the reason `container not in force`, and the term takes the default glossary.
 9. A category declaration whose parent chain returns to its own category is not exported, with the reason `conflict`. The chain follows the parents of every category declaration that is not rejected. A category without another declaration is then not in the export, and the statements that need it follow the rule for a thing that is not in the export.
@@ -1039,9 +1081,11 @@ An Atlas entity has no such status. An entity that a claim states carries `state
         2. `standing`: the selected claim, the standing role or authority claim of the person (section 8.4).
         3. `parent cycle`: no claim is selected.
         4. `other glossary`: the glossary of the term. The anchor of a term may come from the default glossary without a claim, so the entry names the glossary and not a claim.
-    3. `container not in force`: the claim mentions a thing that is not in the export. The entry names each such thing in `missing`. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
-    4. `unrecognized`: this version does not recognize the claim (section 5.1).
-3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, or `glossary`, as its cause gives them. An unrecognized claim also has `record`, its stored record as written. A claim whose container is not in force also has `missing`, the keys of the things that the export lacks.
+        5. `merge without effect`: a same-as statement in force joins nothing. The field `why` says why: `two_known_kinds`, `known_word_of_another_kind`, `rejected_merge` or `classifications` (section 4.9, item 7).
+    3. `merged`: a same-as statement in force that joined, or a declaration of a merged element (section 15.1, item 6).
+    4. `container not in force`: the claim mentions a thing that is not in the export. The entry names each such thing in `missing`. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
+    5. `unrecognized`: this version does not recognize the claim (section 5.1).
+3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, `glossary`, or `why`, as its cause gives them. An unrecognized claim also has `record`, its stored record as written. A claim whose container is not in force also has `missing`, the keys of the things that the export lacks.
 
 ### 15.6 Archive and determinism
 1. The archive has the layout of an Atlas export archive: `atlas-export-info.json`, `atlas-export-order.json`, `atlas-typesdef.json`, and one `<guid>.json` per entity.
@@ -1079,6 +1123,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     9. The open names, where the known model has no type: each open element kind name, open relation kind and open field name, with its count of claims in force (section 4.7).
     10. The cycles of derivations: each group of things that the derivations in force lead from each one to each other one, once, with the keys of its things in order (section 19.6).
     11. The chains of homes that return to their start: each group of open elements whose selected homes lead from each one to each other one, once, with the keys of its elements in order. It has its own header. One function finds the groups of this part and of the cycles of derivations (section 4.7, item 32).
+    12. The cycles of merges: each group of elements that the same-as statements that joined lead from merged to kept, from each one to each other one, once, with the keys of its elements in order. A same-as statement that joins nothing is no part of a cycle. The later merge of a person selects one direction (section 4.9, item 14).
 3. The recommended fields:
 
 | Type | Fields |
@@ -1115,7 +1160,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Which filters must a query apply? | Rule scope, propagated as section 13 describes. | `atlas_rules` |
 
 ## 17. Concerns
-1. Names that agents choose can still differ between units. Two units can declare one dataset under two keys. The claim-task result lists declared things whose names occur in the unit. A problem line suggests keys with the same last name. The boundary checks the path of a process in code (section 11.3). No check merges two keys for one thing.
+1. Names that agents choose can still differ between units. Two units can declare one dataset under two keys. The claim-task result lists declared things whose names occur in the unit. A problem line suggests keys with the same last name. The boundary checks the path of a process in code (section 11.3). A same-as statement merges two keys for one thing (section 4.9).
 2. Two agents can still declare two rules for one condition if they spell the expression differently. The boundary compares expressions only after it removes differences of whitespace and letter case.
 3. Claims by a script are never reviewed. The atlas treats them as exact, but they stay unverified.
 4. Claims that a verifier adds stay unverified. A unit gets one review only.
@@ -1165,6 +1210,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 48. The server refuses an inferred finding only for a claim that it names and that is missing or out of force. It does not check that the claims show the statement, or that the things that it mentions are declared.
 49. The plural rule of the exact inference removes only the endings `s`, `es` and `ies`. An irregular plural, such as `people` of `person`, does not match its singular, so such a dataset is no home of its key name.
 50. A claim that rests on an inferred claim of another dataset goes stale when a later run of that dataset no longer states that claim on the same basis. It stays stale until an infer task of its own dataset runs again.
+51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches. The stops of an upstream trace and the inference step read each dataset by its own key. A dataset whose only source is stated on an element merged into it shows as a stop, and an infer task of that dataset does not see that source.
+52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
 
 ## 18. Concepts and modules
 
@@ -1212,6 +1259,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | The names of open forms with their counts | `atlas/open_names.py` |
 | Read the store for the export, write the archive | `atlas/apache/store.py` |
 | Groups of keys that pairs lead from each one to each other one: cycles of derivations and of homes | `atlas/cycles.py` |
+| The kept element of each group of merges | `atlas/merges.py` |
+| The merges that exact rules show | `atlas/merge_rules.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py` |
 
 ## 19. Inference
@@ -1219,7 +1268,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 
 ### 19.1 Inference evidence
 1. Inference evidence holds the ids of the claims that the statement rests on, at least one, each once. They are stored in id order, so one set of claims gives one claim id.
-2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, `same_name`, or another name in its form. Only the atlas states a claim of the method `path_container` (section 19.5) or `same_name` (section 19.3).
+2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, `same_name`, `same_concept_name`, `same_person_name`, `same_key_path`, or another name in its form. Only the atlas states a claim of the method `path_container` (section 19.5), `same_name` (section 19.3), `same_concept_name`, `same_person_name` or `same_key_path` (section 19.7).
 3. It holds a reason: a few plain words on why the claims show the statement.
 4. A statement of any kind can have inference evidence.
 5. The support of an inferred claim lists its method, its reason and the support of each claim that it rests on, in claim id order. It holds no number.
@@ -1299,7 +1348,7 @@ An inferred claim states what other claims show. It never cites a source of its 
     5. The list of causes is open. When no cause of the list fits, the reasoner writes the cause in a few plain words, in lower case, with `_` between the words. The atlas stores the cause in that form. It never leaves a stop without the mark `has its own task` without a source or a gap.
 14. It states a join that the claims miss: a field whose name holds a role and the name of another dataset, or a field that holds the key of another dataset without its name, such as the person who last edited a record, by `names_and_use`. Before the submission, it checks each field of the task that has no join against this step. It also states a meaning of a dataset or field.
 15. It never states a fact without a claim to rest on.
-16. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts. A finding of the method `path_container` or `same_name` is refused: only the atlas states it (sections 19.5 and 19.3).
+16. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts. A finding of the method `path_container`, `same_name`, `same_concept_name`, `same_person_name` or `same_key_path` is refused: only the atlas states it (sections 19.5, 19.3 and 19.7).
 17. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5). A finding whose statement equals the statement of a claim that a run of an infer task of the same dataset stated, on an equal set of claims, restates that claim. No new claim is added, and the earlier claim keeps its id, its method and its reason. A statement on another set of claims is a new claim.
 18. `atlas_submit_findings` refuses an infer task, and `atlas_submit_inferences` refuses every other task.
 19. One inferred gap holds for each subject and cause. A gap finding whose subject and cause equal those of an inferred gap in force adds no claim, whatever its basis. It restates that gap, and the run records the gap as one that it stated. The same holds for a second such finding of one submission. The answer counts it with the findings that the store holds already. Of two gap findings of one submission with one subject and cause, the first adds the claim. The answer counts the second with the findings that the store holds already. A gap from a source does not count here.
@@ -1319,7 +1368,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 12. In each source order, a path container claim comes after every source claim, as each inferred claim does. A later source declaration of the container wins by that order. The lookup shows the source declaration first.
 13. Two runs over the same sources, in the same order, give equal claims: the witness, the reason and the id are equal.
 14. A path container claim of a project rests only on a claim of that project. A declaration in force of another project counts as a claim that declares the container.
-15. No run withdraws a path container claim. An infer task does not: the claim is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not: it withdraws only the claims of the scripts `infer` and `same-name`, and inferred gaps (section 19.3).
+15. No run withdraws a path container claim. An infer task does not: the claim is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not: it withdraws only the claims of the scripts `infer`, `same-name` and `same-as`, and inferred gaps (sections 19.3 and 19.7).
 16. The result of the submission holds one note that names each container that the submission stated (section 11.4, item 11).
 17. A reset of the build removes a path container claim with the element claim that it rests on (section 19.2, item 11).
 18. `atlas_declare` and the catalog import state no path container themselves. `atlas_infer` states the path containers of their elements as of each other element in force, such as the namespace of a dataset that a rows file declares.
@@ -1331,3 +1380,22 @@ An inferred claim states what other claims show. It never cites a source of its 
 3. A cycle is a group of things that the derivations lead from each one to each other one, through the source and the target of each derivation.
 4. `atlas_upstream` and `atlas_downstream` name each cycle of the derivations of the trace once, with the keys of its things in order. The gap report of the export names each cycle of the derivations in force once (section 15.7).
 5. A cycle gives no conflict record.
+
+### 19.7 Merges by exact rules
+1. `atlas_infer` states the merges that exact rules show, after the joins. Each is a same-as claim (section 4.9). Its producer is the script `same-as`. It rests on the declarations that show it.
+2. Two concepts of one glossary merge when a declared name of one equals a declared name of the other in key form. The method is `same_concept_name`.
+3. The declared names of a concept are the name as written of each of its declarations in force and the name of its key. A name statement and an abbreviation are not read. A name statement does not say whether its name is the name of the concept, an acronym, a synonym or an abbreviation, and one acronym can name several concepts. A merge that needs judgement, such as of two synonyms, is for an agent.
+4. The glossaries of a concept are those that its glossary statements in force name. A concept without one is in the default glossary of its project.
+5. Two persons merge when a declared name of one equals a declared name of the other when both are case folded, without punctuation, with each run of blanks as one blank. Blanks stay: `Ed Ward` and `Edward` are two persons. The method is `same_person_name`.
+6. The declared names of a person are the name of each of its declarations in force. A name statement about a person, such as a nickname that two persons share, is not read.
+7. An open element merges into a known element when its kind name is a known word for the kind of that element and its name is the key path of that element. The method is `same_key_path`.
+8. The known words are `table` and `view` for a dataset, `column` for a field and `schema` for a namespace. The list is open to addition. The rule of kinds of merges reads the same list (section 4.9, item 2).
+9. The name of an open element gives its key path: its parts between `/`. The key path of a namespace or a dataset is its system and each name of its path. The key path of a field adds its own name. The two paths are compared part by part in key form.
+10. Only one known element may have the key path. When two have it, the open element merges into neither.
+11. A merge of a concept or a person goes from the larger key to the smaller key. A merge by key path goes from the open element to the known element. The direction does not decide the kept element (section 4.9, item 13).
+12. A merge by a name rests on the earliest declaration in force of each element and on the earliest declaration that gives each element the shared name. A merge by key path rests on the earliest declaration in force of each element.
+13. The reason names the two keys and the shared name or the key path.
+14. A pair of elements that a rejected same-as statement names, in either direction, gets no merge. A rejected merge is never stated again.
+15. A pair that two names show gets one merge, by the smallest name in key form. Of several elements that share one name, each merges into the one with the smallest key.
+16. A merge of an earlier run that the run derives again is restated. One that it no longer derives, while its basis is in force, is withdrawn (section 19.3, item 19). One store gives one result.
+17. The answer of `atlas_infer` counts the merges apart from the joins.

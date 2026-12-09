@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from datetime import datetime
 from itertools import batched
 from typing import assert_never
 
@@ -54,8 +55,18 @@ from agent_skills_mcp.atlas.inference import (
     writers,
 )
 from agent_skills_mcp.atlas.ledger import TaskKind, TaskState
+from agent_skills_mcp.atlas.merge_rules import MergeFacts
+from agent_skills_mcp.atlas.merges import (
+    MergedElement,
+    Merges,
+    MergeStatement,
+    RejectedMerge,
+    merge_ends,
+    no_merges,
+    resolve_merges,
+)
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
-from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
+from agent_skills_mcp.atlas.precedence import Precedence, SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
     build_category_parents_select,
@@ -85,7 +96,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     utc_text,
 )
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, SystemRef, enclosing_of, key_of, stored_ref
-from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, StoredTurn, standings
+from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -96,6 +107,7 @@ from agent_skills_mcp.atlas.statements import (
     ConceptCategory,
     ConceptGlossary,
     ConceptRelation,
+    ConceptRelationKind,
     DatasetIndex,
     Declaration,
     Derivation,
@@ -116,6 +128,7 @@ from agent_skills_mcp.atlas.statements import (
     Relationship,
     RuleScope,
     RuleStatus,
+    SameAs,
     Transformation,
     Usage,
     declaration_kind,
@@ -1250,6 +1263,7 @@ def data_types_in_order(
                     | Gap()
                     | OpenFieldValue()
                     | OpenRelation()
+                    | SameAs()
                 ):
                     pass
                 case _:
@@ -1439,6 +1453,36 @@ def exact_facts(connection: Connection, project: str) -> ExactFacts:
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
         indexes=[held for held in found if held.claim.statement.kind == "index"],
         rejected_joins=read_found(rejected),
+    )
+
+
+def merge_facts(connection: Connection, project: str) -> MergeFacts:
+    """
+    What the exact merge rules read: the declarations in force of the elements that they compare, the glossary
+    statements in force, the default glossary, and the rejected same-as statements and concept relations, among
+    which `merge_ends` finds the merges.
+    """
+
+    def claims_of(*conditions: ColumnElement[bool]) -> list[Claim]:
+        rows = connection.execute(
+            select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+            .where(orm.Claim.project == project, *conditions)
+            .order_by(orm.Claim.recorded, orm.Claim.id)
+        )
+        return [found.claim for found in read_found(rows)]
+
+    in_force = orm.Claim.state.in_(State.in_force_values)
+    return MergeFacts(
+        declarations=claims_of(
+            orm.Claim.kind.in_(("concept", "person", "namespace", "dataset", "field", "open_element")), in_force
+        ),
+        glossaries=claims_of(orm.Claim.kind == "concept_glossary", in_force),
+        default_glossary=connection.execute(
+            select(orm.DefaultGlossary.glossary).where(orm.DefaultGlossary.project == project)
+        ).scalar_one(),
+        rejected=claims_of(
+            orm.Claim.kind.in_(("same_as", "concept_relation")), orm.Claim.state == State.rejected.value
+        ),
     )
 
 
@@ -1848,6 +1892,73 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
         standing,
     )
     return {claim_id: supports[claim_id] for claim_id in asked}
+
+
+def read_merges(connection: Connection) -> Merges:
+    """
+    The merges of the store: each same-as statement in force, and each concept relation of the kind `same_as` in
+    force, which merges its subject into its other, with the rejected merges that keep pairs apart.
+    """
+    same_as = union_all(
+        select(orm.SameAs.claim, orm.SameAs.merged, orm.SameAs.kept),
+        select(orm.ConceptRelation.claim, orm.ConceptRelation.subject, orm.ConceptRelation.other).where(
+            orm.ConceptRelation.relation == ConceptRelationKind.same_as.value
+        ),
+    ).subquery()
+    ends = {claim_id: (merged, kept) for claim_id, merged, kept in connection.execute(select(same_as))}
+    if not ends:
+        return no_merges()
+    found = claims_with_ids(connection, ends)
+    supports = read_supports(connection, found.values())
+    keys = sorted({key for pair in ends.values() for key in pair})
+    in_force = orm.Claim.state.in_(State.in_force_values)
+    declared = dict(
+        connection.execute(
+            select(orm.Thing.key, func.min(orm.Claim.recorded))
+            .join(orm.Mention, orm.Mention.key == orm.Thing.key)
+            .join(orm.Claim, (orm.Claim.id == orm.Mention.claim) & (orm.Claim.kind == orm.Thing.kind))
+            .where(orm.Thing.key.in_(keys), in_force)
+            .group_by(orm.Thing.key)
+        ).all()
+    )
+    elements = {
+        key: MergedElement(ref=stored_ref(key), declared=datetime.fromisoformat(recorded))
+        for key, recorded in declared.items()
+    }
+    statements = [
+        MergeStatement(
+            claim=ClaimId(claim_id),
+            merged=merged,
+            kept=kept,
+            precedence=Precedence.of(supports[ClaimId(claim_id)], SourceOrder.meaning),
+        )
+        for claim_id, (merged, kept) in sorted(ends.items())
+        if ClaimId(claim_id) in supports
+    ]
+    return resolve_merges(statements, elements, read_rejected_merges(connection))
+
+
+def read_rejected_merges(connection: Connection) -> list[RejectedMerge]:
+    """Each rejected same-as statement and concept relation of the kind `same_as`, with its latest verdict."""
+    latest = (
+        select(orm.Verdict.claim, func.max(orm.Verdict.recorded).label("recorded"))
+        .group_by(orm.Verdict.claim)
+        .subquery()
+    )
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state, latest.c.recorded)
+        .join(latest, latest.c.claim == orm.Claim.id)
+        .where(orm.Claim.kind.in_(("same_as", "concept_relation")), orm.Claim.state == State.rejected.value)
+    ).all()
+    rejected_at = {claim_id: recorded for claim_id, _, _, _, recorded in rows}
+    return [
+        RejectedMerge(
+            pair=frozenset(key_of(ref) for ref in ends),
+            rejected=datetime.fromisoformat(rejected_at[found.claim.id]),
+        )
+        for found in read_found((claim_id, kind, record, state) for claim_id, kind, record, state, _ in rows)
+        if (ends := merge_ends(found.claim.statement)) is not None
+    ]
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:
