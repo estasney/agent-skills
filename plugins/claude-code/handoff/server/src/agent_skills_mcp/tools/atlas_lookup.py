@@ -761,7 +761,7 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
         f"derivations form a cycle through: {', '.join(group)}"
         for group in cycles_of((key_of(derivation.source), key_of(derivation.target)) for _, derivation in derivations)
     )
-    stop_lines = plain(stop_texts(index, start, direction))
+    stop_lines = plain(stop_texts(index, start, direction, merges))
     if not step_lines and not gap_lines and not stop_lines:
         return ToolResult(content=f"The atlas holds no {direction} derivation and no gap for {key}.")
     return answer(
@@ -780,10 +780,10 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
     )
 
 
-def stop_texts(index: Connection, start: Ref, direction: Direction) -> list[str]:
+def stop_texts(index: Connection, start: Ref, direction: Direction, merges: Merges) -> list[str]:
     """
-    Upstream, for a dataset: where its upstream trace stops, as an infer task gives it. None downstream or for
-    another kind.
+    Upstream, for a dataset: where the upstream trace of its group of merges stops, as an infer task gives it, each
+    stop named by the kept key of its group. None downstream or for another kind.
     """
     match direction:
         case Direction.upstream:
@@ -794,7 +794,7 @@ def stop_texts(index: Connection, start: Ref, direction: Direction) -> list[str]
             assert_never(direction)
     match start:
         case DatasetRef():
-            stops = upstream_trace_stops(index, key_of(start), frozenset())
+            stops = upstream_trace_stops(index, key_of(start), frozenset(), merges)
             return [f"upstream trace stops at: {stops_text(stops, frozenset())}"] if stops else []
         case (
             SystemRef()

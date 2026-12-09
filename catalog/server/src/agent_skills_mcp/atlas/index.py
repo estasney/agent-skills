@@ -1025,16 +1025,19 @@ def not_upheld_by_a_person(claim: SQLColumnExpression[str]) -> ColumnElement[boo
 
 def inference_context(connection: Connection, dataset_key: str) -> InferenceContext:
     """
-    The claims in force about the dataset or one of its fields, oldest first; the processes that write the dataset
-    or one of its fields, each with its access claims; and where its upstream trace stops. A run of an infer task
-    states the dataset anew: each part is computed as if the claims that its completion can withdraw
-    (`replaceable_by_infer_run`) were not in force.
+    The claims in force about a member of the group of merges of the dataset or one of their fields, oldest first;
+    the processes that write a member of the group or one of their fields, each with its access claims; and where
+    the upstream trace of the group stops. A stop on another group has its own task when an infer task exists for a
+    member of that group. A run of an infer task states the dataset anew: each part is computed as if the claims
+    that its completion can withdraw (`replaceable_by_infer_run`) were not in force.
     """
     replaceable = frozenset(connection.scalars(replaceable_by_infer_run(dataset_key)))
+    merges = read_merges(connection)
+    group = merges.group(dataset_key)
     fields = list(
         connection.scalars(
             select(orm.Thing.key)
-            .where(orm.Thing.container == dataset_key, orm.Thing.kind == "field")
+            .where(orm.Thing.container.in_(group), orm.Thing.kind == "field")
             .order_by(orm.Thing.key)
         )
     )
@@ -1042,46 +1045,66 @@ def inference_context(connection: Connection, dataset_key: str) -> InferenceCont
         select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(
             orm.Claim.state.in_(State.in_force_values),
-            orm.Claim.id.in_(select(orm.Mention.claim).where(orm.Mention.key.in_([dataset_key, *fields]))),
+            orm.Claim.id.in_(select(orm.Mention.claim).where(orm.Mention.key.in_([*group, *fields]))),
         )
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
-    stops = upstream_trace_stops(connection, dataset_key, replaceable)
-    others = sorted({stop.dataset for stop in stops} - {dataset_key})
+    stops = upstream_trace_stops(connection, dataset_key, replaceable, merges)
+    others = sorted({stop.dataset for stop in stops} - {merges.kept(dataset_key)})
     with_tasks = connection.scalars(
-        select(orm.Task.document).distinct().where(orm.Task.kind == TaskKind.infer, orm.Task.document.in_(others))
+        select(orm.Task.document)
+        .distinct()
+        .where(
+            orm.Task.kind == TaskKind.infer,
+            orm.Task.document.in_(sorted({member for other in others for member in merges.group(other)})),
+        )
     )
     return InferenceContext(
         facts=tuple(found for found in read_found(rows) if found.claim.id not in replaceable),
         trace_stops=tuple(stops),
-        writers=tuple(writers_of(connection, [dataset_key, *fields], replaceable)),
-        own_tasks=frozenset(with_tasks),
+        writers=tuple(writers_of(connection, [*group, *fields], replaceable)),
+        own_tasks=frozenset(merges.kept(document) for document in with_tasks),
     )
 
 
-def upstream_trace_stops(connection: Connection, dataset_key: str, left_out: AbstractSet[str]) -> list[TraceStop]:
+def upstream_trace_stops(
+    connection: Connection, dataset_key: str, left_out: AbstractSet[str], merges: Merges
+) -> list[TraceStop]:
     """
-    The datasets where the upstream trace of the dataset stops: the dataset and each declared dataset that the
-    trace reaches (`trace_reach_select`), that the derivations in force do not feed. The derivation claims of
-    `left_out` count as not in force: an infer task leaves out what its completion can withdraw, a lookup nothing.
+    The datasets where the upstream trace of the group of merges of the dataset stops: each member of the group and
+    each declared dataset that the trace reaches (`trace_reach_select`), whose group the derivations in force do not
+    feed. A trace that reaches one member of a group goes on from each member of that group. Each stop is named by
+    the kept key of its group. The derivation claims of `left_out` count as not in force: an infer task leaves out
+    what its completion can withdraw, a lookup nothing.
     """
-    reached = trace_reach_select(dataset_key, left_out)
-    datasets = [
-        dataset_key,
-        *connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "dataset", orm.Thing.key.in_(reached))),
-    ]
-    return unfed_datasets(connection, datasets, left_out)
+    keys = set(merges.group(dataset_key))
+    while True:
+        reached = set(connection.scalars(trace_reach_select(sorted(keys), left_out)))
+        more = {member for key in reached for member in merges.group(key)} - reached
+        if not more:
+            break
+        keys |= more
+    declared = connection.scalars(
+        select(orm.Thing.key).where(orm.Thing.kind == "dataset", orm.Thing.key.in_(sorted(reached)))
+    )
+    datasets = sorted({*merges.group(dataset_key), *declared})
+    return unfed_datasets(connection, datasets, left_out, merges)
 
 
-def unfed_datasets(connection: Connection, datasets: Sequence[str], left_out: AbstractSet[str]) -> list[TraceStop]:
+def unfed_datasets(
+    connection: Connection, datasets: Sequence[str], left_out: AbstractSet[str], merges: Merges
+) -> list[TraceStop]:
     """
-    The datasets among `datasets` that the derivations in force do not feed, each as a stop with the declared
-    fields that no derivation gives when a derivation gives some (`trace_stops`). The derivation claims of
-    `left_out` count as not in force.
+    The groups of merges of `datasets` that the derivations in force do not feed, each as a stop named by its kept
+    key (`trace_stops`). A group is fed when a derivation gives a member of the group, or a field of a member. A
+    field that no merge holds counts for the group of its dataset. The declared fields of a group are the fields of
+    all its members, each as its kept key, each once. A stop lists the declared fields that no derivation gives when
+    a derivation gives some. The derivation claims of `left_out` count as not in force.
     """
+    members = sorted({member for dataset in datasets for member in merges.group(dataset)})
     declared = connection.execute(
         select(orm.Thing.container, orm.Thing.key)
-        .where(orm.Thing.container.in_(datasets), orm.Thing.kind == "field")
+        .where(orm.Thing.container.in_(members), orm.Thing.kind == "field")
         .order_by(orm.Thing.key)
     ).all()
     feeding = read_found(
@@ -1090,7 +1113,7 @@ def unfed_datasets(connection: Connection, datasets: Sequence[str], left_out: Ab
             .join(orm.Derivation, orm.Derivation.claim == orm.Claim.id)
             .join(orm.Thing, orm.Thing.key == orm.Derivation.target, isouter=True)
             .where(
-                orm.Derivation.target.in_(datasets) | orm.Thing.container.in_(datasets),
+                orm.Derivation.target.in_(members) | orm.Thing.container.in_(members),
                 orm.Claim.id.not_in(sorted(left_out)),
             )
             .order_by(orm.Claim.recorded, orm.Claim.id)
@@ -1103,9 +1126,13 @@ def unfed_datasets(connection: Connection, datasets: Sequence[str], left_out: Ab
                 derivations.append(derivation)
             case other:
                 raise TypeError(f"{found.claim.id} is a {other.kind}, not a derivation")
-    return trace_stops(
-        {dataset: [key for container, key in declared if container == dataset] for dataset in datasets}, derivations
-    )
+    fields_by_group = {
+        merges.kept(member): sorted(
+            {merges.kept(key) for container, key in declared if container in merges.group(member)}
+        )
+        for member in members
+    }
+    return trace_stops(fields_by_group, derivations, merges)
 
 
 def writers_of(connection: Connection, assets: Sequence[str], left_out: AbstractSet[str]) -> list[Writer]:
@@ -1515,12 +1542,14 @@ def inferred_gaps_about(connection: Connection, project: str, statements: Iterab
 def inferred_gaps_off_the_trace(connection: Connection, project: str) -> list[str]:
     """
     The ids of the inferred gaps in force of a missing derivation whose subject is no longer where a trace stops,
-    by the rule of the stops of a trace (`unfed_datasets`). A gap that a person upheld last is kept.
+    by the rule of the stops of a trace (`unfed_datasets`). A dataset is such a subject while its group of merges is
+    a stop. A gap that a person upheld last is kept.
     """
     gaps = inferred_gaps(connection, project, not_upheld_by_a_person(orm.Claim.id))
     datasets = sorted({dataset for gap in gaps if (dataset := stop_dataset(gap)) is not None})
-    stops = {stop.dataset: stop for stop in unfed_datasets(connection, datasets, frozenset())}
-    return gaps_off_the_trace(gaps, stops)
+    merges = read_merges(connection)
+    stops = {stop.dataset: stop for stop in unfed_datasets(connection, datasets, frozenset(), merges)}
+    return gaps_off_the_trace(gaps, stops, merges)
 
 
 def basis_states(connection: Connection, project: str, claim_ids: Iterable[str]) -> dict[str, State]:
