@@ -413,3 +413,43 @@ def test_a_finding_of_an_open_kind_close_to_a_known_kind_is_accepted_with_a_note
     lines = accepted.splitlines()
     assert lines[0] == "Accepted 1 claims. Task done."
     assert "the kind rules is close to the known kind rule" in lines[1]
+
+
+def test_a_claimed_task_lists_the_most_used_open_names_with_counts_and_a_bound(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a planned extract task, and three open elements of one kind, each with a value of one shared field,
+    and twelve other fields of one of them: fourteen open names.
+    Act: claim the task.
+    Assert: the result lists the open names with their counts, most used first, up to the bound of ten, then one line
+    with the count left out and the report that lists them all.
+    """
+    base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
+    planned_shop(call_tool, base, tmp_path)
+    elements = ["data_product:a", "data_product:b", "data_product:c"]
+    declare_with(
+        call_tool,
+        base,
+        [
+            *({"kind": "open_element", "ref": element} for element in elements),
+            *(
+                {"kind": "open_field", "element": element, "field_name": "owner team", "value": "x"}
+                for element in elements
+            ),
+            *(
+                {"kind": "open_field", "element": "data_product:a", "field_name": f"f{number:02}", "value": "x"}
+                for number in range(1, 13)
+            ),
+        ],
+    )
+
+    lines = claimed_extract(call_tool, base).splitlines()
+
+    at = lines.index("open names held, most used first:")
+    assert lines[at + 1 : at + 12] == [
+        "  element kind data_product: 3 claims in force",
+        "  field owner_team: 3 claims in force",
+        *(f"  field f{number:02}: 1 claims in force" for number in range(1, 9)),
+        "  4 more open names: atlas_export_gaps lists them all",
+    ]

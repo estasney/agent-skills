@@ -38,6 +38,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
+from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
@@ -65,7 +66,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     statement_inserts,
     utc_text,
 )
-from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, kind_name, parse_key
+from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, enclosing_of, key_of, parse_key
 from agent_skills_mcp.atlas.sources import DocumentRevision, StoredTurn, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -220,35 +221,18 @@ class NamedInText:
     left_out: int
 
 
-@dataclass(frozen=True)
-class OpenNamesHeld:
-    """The names of the open forms that claims in force hold, so that an agent reuses one before it writes another."""
-
-    element_kinds: tuple[str, ...]
-    relations: tuple[str, ...]
-    fields: tuple[str, ...]
-
-
-def open_names_held(connection: Connection) -> OpenNamesHeld:
-    """Each kind name of an open element, each kind name of an open relation and each open field name, in order."""
-    return OpenNamesHeld(
-        element_kinds=tuple(
-            sorted(
-                {
-                    kind_name(parse_key(key))
-                    for key in connection.scalars(
-                        select(orm.Mention.key)
-                        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
-                        .where(orm.Claim.kind == "open_element", orm.Claim.state.in_(State.in_force_values))
-                    )
-                }
-            )
-        ),
-        relations=tuple(
-            connection.scalars(select(orm.OpenRelation.relation).distinct().order_by(orm.OpenRelation.relation))
-        ),
-        fields=tuple(connection.scalars(select(orm.OpenField.field).distinct().order_by(orm.OpenField.field))),
+def open_names_held(connection: Connection) -> list[OpenNameCount]:
+    """
+    Each name of an open form with the count of its claims in force, most used first. The claims give the names, so
+    a thing row that a state change removed takes no name away.
+    """
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(
+            orm.Claim.kind.in_(("open_element", "open_field", "open_relation")),
+            orm.Claim.state.in_(State.in_force_values),
+        )
     )
+    return most_used_first(open_name_counts(found.claim.statement for found in read_found(rows)))
 
 
 def latest_reading(document: str) -> Select[int, str]:

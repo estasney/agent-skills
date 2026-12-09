@@ -50,7 +50,6 @@ from agent_skills_mcp.atlas.coverage import (
 from agent_skills_mcp.atlas.declaration import ControlledStatement, accept_declarations, declared_codebases
 from agent_skills_mcp.atlas.index import (
     NamedDataset,
-    OpenNamesHeld,
     SeenDocument,
     add_documents,
     add_records,
@@ -101,6 +100,7 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     Unplanned,
 )
+from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, PersonRef, SystemRef, key_of, person_name
@@ -247,8 +247,8 @@ class Assignment:
     declared: tuple[str, ...]
     datasets: tuple[NamedDataset, ...]
     left_out: int
-    open_names: OpenNamesHeld
-    """The names of the open forms that the atlas holds."""
+    open_names: tuple[OpenNameCount, ...]
+    """The names of the open forms that the atlas holds, most used first."""
     connections: tuple[MappedConnection, ...] = ()
     scopes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """Each tracked system that has scopes, with them."""
@@ -1863,7 +1863,7 @@ class AtlasService:
             repo = next((item.key for item in tracked if claimed.unit.document.startswith(f"{item.key}/")), None)
             connections = tuple(connections_in(read_connections(connection, self.project), repo).values())
             scopes = tuple((item.key, item.scopes) for item in tracked if item.scopes)
-            open_names = open_names_held(connection)
+            open_names = tuple(open_names_held(connection))
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),

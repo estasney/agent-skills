@@ -27,6 +27,7 @@ from agent_skills_mcp.atlas.ledger import (
     SupersededTask,
     TaskKind,
 )
+from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
@@ -193,7 +194,20 @@ def connection_lines(assignment: Assignment) -> list[str]:
     ]
 
 
-def assignment_text(assignment: Assignment) -> str:
+def open_names_text(counts: Sequence[OpenNameCount], limit: int) -> tuple[str, ...]:
+    """The most used names of open forms, at most `limit`, and the count of the others."""
+    if not counts:
+        return ()
+    left_out = len(counts) - limit
+    return (
+        "open names held, most used first:",
+        *(f"  {count.form} {count.name}: {count.claims} claims in force" for count in counts[:limit]),
+        *((f"  {left_out} more open names: atlas_export_gaps lists them all",) if left_out > 0 else ()),
+    )
+
+
+def assignment_text(assignment: Assignment, limit: int) -> str:
+    """`limit`: the most names of open forms that the text lists."""
     task = assignment.task
     unit = task.unit
     about = "" if task.about == unit.document else f" about {task.about}"
@@ -212,15 +226,7 @@ def assignment_text(assignment: Assignment) -> str:
             ),
             *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
             *connection_lines(assignment),
-            *(
-                f"open {form} held: {', '.join(names)}"
-                for form, names in (
-                    ("element kinds", assignment.open_names.element_kinds),
-                    ("relation kinds", assignment.open_names.relations),
-                    ("field names", assignment.open_names.fields),
-                )
-                if names
-            ),
+            *open_names_text(assignment.open_names, limit),
         )
     )
 
@@ -859,7 +865,7 @@ def atlas_claim_task(
     assignment = service.claim_task(kind, batch, Agent(kind="agent", name=agent, model=model), datetime.now(UTC))
     if assignment is None:
         return ToolResult(content=f"Batch {batch} has no {kind} task left. Stop.")
-    return ToolResult(content=assignment_text(assignment))
+    return ToolResult(content=assignment_text(assignment, settings.atlas.listed_open_names))
 
 
 @SubmissionTool.from_function

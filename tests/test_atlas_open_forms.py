@@ -465,9 +465,15 @@ def test_a_claimed_task_lists_the_open_names_the_store_holds(tmp_path: Path, cal
     claimed = claimed_extract(call_tool, base)
 
     lines = claimed.splitlines()
-    assert "open element kinds held: data_product, report" in lines
-    assert "open relation kinds held: feeds, published_in" in lines
-    assert "open field names held: owner_team, refresh_schedule" in lines
+    at = lines.index("open names held, most used first:")
+    assert lines[at + 1 :] == [
+        "  element kind data_product: 1 claims in force",
+        "  element kind report: 1 claims in force",
+        "  field owner_team: 1 claims in force",
+        "  field refresh_schedule: 1 claims in force",
+        "  relation kind feeds: 1 claims in force",
+        "  relation kind published_in: 1 claims in force",
+    ]
 
 
 def test_an_open_element_takes_a_description_an_owner_and_a_classification(

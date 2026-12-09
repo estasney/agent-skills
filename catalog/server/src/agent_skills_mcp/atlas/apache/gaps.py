@@ -3,7 +3,6 @@
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import assert_never
 
 from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, StandardEntity, StandardRelation, TypeName
@@ -12,6 +11,7 @@ from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
+from agent_skills_mcp.atlas.open_names import OpenNameCount, open_name_counts
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -130,23 +130,6 @@ class UnreadPart:
     reason: SkipReason | FailReason
 
 
-class OpenForm(StrEnum):
-    """The open form that holds a name."""
-
-    element = "element kind"
-    relation = "relation kind"
-    field = "field"
-
-
-@dataclass(frozen=True, order=True)
-class OpenNameCount:
-    """A name of an open form, with the count of its claims in force: a place where the known model has no type."""
-
-    form: OpenForm
-    name: str
-    claims: int
-
-
 @dataclass(frozen=True)
 class GapReport:
     failures: tuple[Failure, ...]
@@ -223,64 +206,6 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
     return sorted(found, key=lambda stored: stored.claim.id)
 
 
-def open_name_counts(claims: Iterable[StoredClaim]) -> list[OpenNameCount]:
-    """
-    Each kind name of an open element, each kind name of an open relation and each field name of an open field
-    value, with the count of its claims in force, by form and name.
-    """
-    counts: Counter[tuple[OpenForm, str]] = Counter()
-    for stored in claims:
-        if not stored.state.in_force:
-            continue
-        match stored.claim.statement:
-            case OpenDeclaration(ref=ref):
-                counts[OpenForm.element, ref.element_kind] += 1
-            case OpenRelation(relation=relation):
-                counts[OpenForm.relation, relation] += 1
-            case OpenFieldValue(field_name=field):
-                counts[OpenForm.field, field] += 1
-            case (
-                SystemDeclaration()
-                | CodebaseDeclaration()
-                | NamespaceDeclaration()
-                | DatasetDeclaration()
-                | FieldDeclaration()
-                | ProcessDeclaration()
-                | ConceptDeclaration()
-                | RuleDeclaration()
-                | GlossaryDeclaration()
-                | CategoryDeclaration()
-                | ClassificationDeclaration()
-                | PersonDeclaration()
-                | KindOfSystem()
-                | Owner()
-                | PersonRole()
-                | Authority()
-                | PrimaryKey()
-                | ForeignKey()
-                | DatasetIndex()
-                | ClassificationAssignment()
-                | Name()
-                | Description()
-                | Derivation()
-                | Access()
-                | Meaning()
-                | ConceptRelation()
-                | ConceptGlossary()
-                | ConceptCategory()
-                | Abbreviation()
-                | Usage()
-                | Join()
-                | RuleScope()
-                | Formula()
-                | Gap()
-            ):
-                pass
-            case _:
-                assert_never(stored.claim.statement)
-    return sorted(OpenNameCount(form, name, count) for (form, name), count in counts.items())
-
-
 def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
     """
     The export writes entities of its own types only, so each type name is one of them. A field that an entity
@@ -347,5 +272,7 @@ def gap_report(
         gaps=tuple(gaps_in_force(claims)),
         unread=tuple(sorted(set(unread))),
         unrecognized=tuple(sorted(unrecognized, key=lambda claim: claim.id)),
-        open_names=tuple(open_name_counts(claims)),
+        open_names=tuple(
+            sorted(open_name_counts(stored.claim.statement for stored in claims if stored.state.in_force))
+        ),
     )
