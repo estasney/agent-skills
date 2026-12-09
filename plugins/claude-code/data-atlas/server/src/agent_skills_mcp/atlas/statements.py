@@ -44,6 +44,7 @@ from agent_skills_mcp.atlas.refs import (
     container_of,
     key_of,
     known_kind_hint,
+    name_of,
     path_containers,
     unescaped_name,
 )
@@ -822,6 +823,36 @@ def named_concepts(statements: Iterable[AnyStatement]) -> set[str]:
         refs = (*mentioned_by(statement), *(() if declared is None else (declared,)))
         named.update(key_of(ref) for ref in refs if isinstance(ref, ConceptRef))
     return named
+
+
+def declared_name(declaration: AnyDeclaration) -> str:
+    """The name of the declared thing: the name as written when the declaration keeps one, else the last name of its key."""
+    match declaration:
+        case (
+            OpenDeclaration(name=written)
+            | ConceptDeclaration(name=str() as written)
+            | SystemDeclaration(name=str() as written)
+            | CodebaseDeclaration(name=str() as written)
+            | RuleDeclaration(name=str() as written)
+        ):
+            return written
+        case (
+            SystemDeclaration()
+            | CodebaseDeclaration()
+            | NamespaceDeclaration()
+            | DatasetDeclaration()
+            | FieldDeclaration()
+            | ProcessDeclaration()
+            | ConceptDeclaration()
+            | RuleDeclaration()
+            | GlossaryDeclaration()
+            | CategoryDeclaration()
+            | ClassificationDeclaration()
+            | PersonDeclaration()
+        ):
+            return name_of(declaration.ref)
+        case _:
+            assert_never(declaration)
 
 
 def declaration_kind(ref: AnyRef) -> str:

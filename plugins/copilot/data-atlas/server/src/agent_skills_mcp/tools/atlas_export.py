@@ -105,6 +105,11 @@ def gap_lines(report: GapReport) -> list[str]:
             "chains of homes that return to their start, each with the keys of its open elements:",
             [f"  {', '.join(cycle)}" for cycle in report.home_cycles],
         ),
+        (
+            "cycles of merges, each with the keys of its elements; the usual order of statements selects one "
+            "direction:",
+            [f"  {', '.join(cycle)}" for cycle in report.merge_cycles],
+        ),
     ]
     lines = [line for header, shown in parts if shown for line in (header, *shown)]
     return lines or [

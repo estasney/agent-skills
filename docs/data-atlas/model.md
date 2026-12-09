@@ -269,7 +269,8 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 12. A lookup by the key of a kept element names the elements merged into it on its first line.
 13. `atlas_about` and `atlas_concept` list the claims about each element of the group. `atlas_rules` lists the rules of each element of the group, and a rule that one element requires is required. `atlas_upstream` and `atlas_downstream` walk from each element of the group, and go on from each element of the group of a thing that they reach. `atlas_find` shows a merged element as its kept element, once, and names the key that matched.
 14. A merge of a container does not merge the things inside it. A field of a merged dataset keeps its key and its dataset. A merge of two such fields is a same-as statement of its own.
-15. One pure function chooses the kept element of each group from the same-as statements in force and what it reads of their elements. The lookups and the export use it.
+15. One pure function chooses the kept element of each group from the same-as statements in force and what it reads of their elements. The lookups and the export use it. The export reads the same facts from the claims in force (section 15.1, item 6).
+16. The gap report names each cycle of merges (section 15.7).
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -876,7 +877,8 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Access to a dataset | `inputs` (read) or `outputs` (write) of the process. |
 | Access to a field | `dataatlas_process_field_inputs` or `dataatlas_process_field_outputs`. |
 | Meaning | `AtlasGlossarySemanticAssignment`. The match is its `description`. The restriction is its `expression`. It also carries `status`, `source` and `createdBy`. |
-| Concept relation `same_as` or `synonym` | `AtlasGlossarySynonym`, ends in qualified name order. |
+| Concept relation `synonym` | `AtlasGlossarySynonym`, ends in qualified name order. |
+| Same as, and concept relation `same_as` | In force: not exported, with the reason `merged` (section 15.5). Each statement about the merged element maps onto the entity of the kept element. Out of force: `dataatlas_open_relation` with `kind` `same_as`, the merged element as subject and the kept element as other. |
 | Concept relation `related_to` | `AtlasGlossaryRelatedTerm`, ends in qualified name order. |
 | Concept relation `antonym` | `AtlasGlossaryAntonym`, ends in qualified name order. |
 | Concept relation `preferred_term` | `AtlasGlossaryPreferredTerm`. The other concept is end 1, whose `preferredTerms` lists the subject. |
@@ -901,7 +903,13 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 3. Each entity that a claim states carries `state` in its `customAttributes`. It comes from its best declaration, by the single-value choice with the source order for structure. A statement entity and an evidence entity take it from their own claims. A source carries none: no statement states it. A default glossary without a declaration in the export carries none. No custom attribute and no relationship attribute has the key `confidence` or `verification`.
 4. A producer is written by role: `script <name>`, `agent <name>` or `person`. A person's name is never written.
 5. A system whose `part_of` system is not in the export gets no `dataatlas_system_parts`. The claim is still exported.
-6. A same-as relation is exported as a synonym. Merging is not part of the export yet.
+6. The export resolves merges by the rule of the lookups (section 4.9). It chooses the kept element of each group from the claims in force, so the lookups and the export keep one element.
+    1. A same-as statement in force and each declaration that is not rejected of a merged element are not exported, with the reason `merged`. No other claim has that reason.
+    2. Each other statement about a merged element maps onto the entity of the kept element. A statement that gives a single-valued field of the merged element competes for that field of the kept element.
+    3. A thing inside a merged element keeps its key. Its container is the entity of the kept element. Its container chain goes on from the kept element.
+    4. The name of each merged element is a name of the kept element in the custom attribute `names`.
+    5. A same-as statement that is stale is exported as an open relation of the kind `same_as`. Atlas has two roots of entity types, so no one relationship type joins a term to an open element. An entity joins any two.
+    6. The export merges no classification: a classification has no entity. A lookup merges it.
 7. End 1 of a relationship holds the attribute that the end 1 definition names, and its values are the end 2 entities. The ends of each glossary relation type follow the glossary model file of the release. The validation checks them.
 8. Each term has exactly one `AtlasGlossaryTermAnchor`, and each category exactly one `AtlasGlossaryCategoryAnchor`. A concept glossary statement that names a glossary that is not in the export is not exported, with the reason `container not in force`, and the term takes the default glossary.
 9. A category declaration whose parent chain returns to its own category is not exported, with the reason `conflict`. The chain follows the parents of every category declaration that is not rejected. A category without another declaration is then not in the export, and the statements that need it follow the rule for a thing that is not in the export.
@@ -1062,8 +1070,9 @@ An Atlas entity has no such status. An entity that a claim states carries `state
         2. `standing`: the selected claim, the standing role or authority claim of the person (section 8.4).
         3. `parent cycle`: no claim is selected.
         4. `other glossary`: the glossary of the term. The anchor of a term may come from the default glossary without a claim, so the entry names the glossary and not a claim.
-    3. `container not in force`: the claim mentions a thing that is not in the export. The entry names each such thing in `missing`. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
-    4. `unrecognized`: this version does not recognize the claim (section 5.1).
+    3. `merged`: a same-as statement in force, or a declaration of a merged element (section 15.1, item 6).
+    4. `container not in force`: the claim mentions a thing that is not in the export. The entry names each such thing in `missing`. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
+    5. `unrecognized`: this version does not recognize the claim (section 5.1).
 3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, or `glossary`, as its cause gives them. An unrecognized claim also has `record`, its stored record as written. A claim whose container is not in force also has `missing`, the keys of the things that the export lacks.
 
 ### 15.6 Archive and determinism
@@ -1102,6 +1111,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     9. The open names, where the known model has no type: each open element kind name, open relation kind and open field name, with its count of claims in force (section 4.7).
     10. The cycles of derivations: each group of things that the derivations in force lead from each one to each other one, once, with the keys of its things in order (section 19.6).
     11. The chains of homes that return to their start: each group of open elements whose selected homes lead from each one to each other one, once, with the keys of its elements in order. It has its own header. One function finds the groups of this part and of the cycles of derivations (section 4.7, item 32).
+    12. The cycles of merges: each group of elements that the same-as statements in force lead from merged to kept, from each one to each other one, once, with the keys of its elements in order. The usual order of statements selects one direction (section 4.9, item 9). The same function finds the groups.
 3. The recommended fields:
 
 | Type | Fields |

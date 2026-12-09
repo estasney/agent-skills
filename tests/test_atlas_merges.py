@@ -1,9 +1,14 @@
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+from agent_skills_mcp.atlas.apache.custom import CustomEntity, CustomRelation
+from agent_skills_mcp.atlas.apache.gaps import gap_report
+from agent_skills_mcp.atlas.apache.mapping import AtlasExport, NotExportedReason, StoredClaim
+from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, validate
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Claim, Person, Reason, Rejected, Report, Script, State
 from agent_skills_mcp.atlas.merges import MergedElement, MergeStatement, resolve_merges
@@ -13,6 +18,7 @@ from agent_skills_mcp.atlas.statements import AuthorityLevel
 from tests.atlas_db import fill
 from tests.atlas_payloads import Payload, concept, dataset, field, parse, rule, rule_scope, system
 from tests.conftest import ToolCaller
+from tests.test_atlas_export import ends, entity, exported, held, reasons, registry, relationships
 
 
 def at(minutes: int) -> datetime:
@@ -206,7 +212,10 @@ def build_merged_atlas() -> list[Claim]:
         stated({"kind": "description", "subject": dataset("dw", "orders"), "text": "One row per order."}),
         stated({"kind": "description", "subject": dataset("dw", "orders"), "text": "Orders of the shop."}, 1),
         stated({"kind": "description", "subject": dataset("dw", "orders_old"), "text": "Orders before 2020."}),
-        *(stated({"kind": "name", "subject": dataset("dw", "orders"), "name": name}) for name in ("order", "sale", "buy")),
+        *(
+            stated({"kind": "name", "subject": dataset("dw", "orders"), "name": name})
+            for name in ("order", "sale", "buy")
+        ),
         stated({"kind": "rule", "ref": rule("live"), "description": "Read live rows only."}),
         stated(rule_scope("live", dataset("dw", "orders_old"), "required")),
         stated(
@@ -371,3 +380,113 @@ def test_each_key_stays_in_the_store_after_a_merge(call_tool: ToolCaller, data_d
     assert "1" in text.splitlines()[0]
     after = call_tool("atlas_about", {"key": "dataset:dw/orders_old"})
     assert after.splitlines()[0].startswith("dataset:dw/orders_old is merged into dataset:dw/orders")
+
+
+def merged_export() -> tuple[AtlasExport, list[StoredClaim]]:
+    """The merged atlas with a field of the merged table, exported."""
+    claims = [
+        held(claim)
+        for claim in [
+            *build_merged_atlas(),
+            stated({"kind": "field", "ref": field("dw", "orders_old", "id"), "data_type": "int"}),
+        ]
+    ]
+    return exported(*claims), claims
+
+
+def test_the_export_writes_one_entity_for_the_kept_element_and_lists_the_merge_as_merged() -> None:
+    """
+    Arrange: orders_old merged into orders, and buyer merged into customer by the user.
+    Act: export.
+    Assert: no entity for orders_old or buyer; the same-as claims and the declarations of the merged elements are
+    not exported with the reason merged, and no other claim has that reason.
+    """
+    export, claims = merged_export()
+
+    names = {str(entity.attributes["qualifiedName"]) for entity in export.entities}
+    assert {"dataset:dw/orders", "concept:customer"} <= names
+    assert not {"dataset:dw/orders_old", "concept:buyer"} & names
+    merged = {claim for claim, reason in reasons(export).items() if reason is NotExportedReason.merged}
+    expected = {
+        stored.claim.id
+        for stored in claims
+        if stored.claim.statement.kind == "same_as"
+        or stored.claim.statement == parse({"kind": "dataset", "ref": dataset("dw", "orders_old")})
+        or (stored.claim.statement.kind == "concept" and "buyer" in str(stored.claim.statement))
+    }
+    assert merged == expected
+
+
+def test_a_statement_about_the_merged_element_is_exported_on_the_kept_element() -> None:
+    """
+    Arrange: a field of orders_old, and a rule scope on orders_old.
+    Act: export and validate.
+    Assert: the field is a column of the orders entity, the name of orders_old is a name of orders, and the export
+    passes validation.
+    """
+    export, _ = merged_export()
+
+    column = entity(export, "field:dw/orders_old/id")
+    assert column.type_name == CustomEntity.field
+    assert ("dataset:dw/orders", "field:dw/orders_old/id") in {
+        ends(link) for link in relationships(export, CustomRelation.dataset_fields)
+    }
+    assert "orders_old" in json.loads(entity(export, "dataset:dw/orders").custom_attributes["names"])
+    assert validate(export.entities, export.relationships, registry(), CustomAttributeLimits()) == ()
+
+
+def test_the_export_keeps_the_element_that_the_lookups_keep() -> None:
+    """
+    Arrange: the merged atlas, where more statements mention orders.
+    Act: export.
+    Assert: the description of orders_old competes with those of orders on the orders entity: one value, and the
+    other descriptions are in conflict.
+    """
+    export, _ = merged_export()
+
+    assert entity(export, "dataset:dw/orders").attributes["description"] == "One row per order."
+    assert sum(reason is NotExportedReason.conflict for reason in reasons(export).values()) == 2
+
+
+def test_a_cycle_of_merges_is_named_in_the_gap_report() -> None:
+    """
+    Arrange: the user merges a into b, and later b into a.
+    Act: export and build the gap report.
+    Assert: the report names the cycle once; the export still holds one term.
+    """
+    claims = [
+        held(claim)
+        for claim in [
+            stated({"kind": "concept", "ref": concept("a")}),
+            stated({"kind": "concept", "ref": concept("b")}),
+            stated(same_as(concept("a"), concept("b")), minutes=1, origin="user"),
+            stated(same_as(concept("b"), concept("a")), minutes=2, origin="user"),
+        ]
+    ]
+    export = exported(*claims)
+
+    report = gap_report(export, (), claims, (), ())
+
+    assert report.merge_cycles == (("concept:a", "concept:b"),)
+    assert [
+        entity.attributes["qualifiedName"] for entity in export.entities if entity.type_name == "AtlasGlossaryTerm"
+    ] == ["concept:b"]
+
+
+def test_a_stale_merge_is_exported_as_a_relation_of_the_kind_same_as() -> None:
+    """
+    Arrange: a same-as claim that is stale.
+    Act: export.
+    Assert: both elements keep their entities, and an open relation of the kind same_as links them.
+    """
+    claims = [
+        held(stated({"kind": "concept", "ref": concept("a")})),
+        held(stated({"kind": "concept", "ref": concept("b")})),
+        held(stated(same_as(concept("a"), concept("b"))), State.stale),
+    ]
+
+    export = exported(*claims)
+
+    relation = entity(export, "open_relation:concept:a#same_as@concept:b")
+    assert relation.attributes["kind"] == "same_as"
+    assert {"concept:a", "concept:b"} <= {str(entity.attributes["qualifiedName"]) for entity in export.entities}

@@ -7,7 +7,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import OtherName
 from agent_skills_mcp.atlas.claims import Claim, Inference, Passage, Report
-from agent_skills_mcp.atlas.refs import Ref, SystemRef, container_of, key_of, name_of
+from agent_skills_mcp.atlas.refs import Ref, SystemRef, container_of, key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -16,9 +16,7 @@ from agent_skills_mcp.atlas.statements import (
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
-    CodebaseDeclaration,
     ConceptCategory,
-    ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetIndex,
@@ -40,13 +38,13 @@ from agent_skills_mcp.atlas.statements import (
     PersonRole,
     PrimaryKey,
     Relationship,
-    RuleDeclaration,
     RuleScope,
     SameAs,
     SystemDeclaration,
     Transformation,
     Usage,
     declaration_kind,
+    declared_name,
 )
 from agent_skills_mcp.atlas.units import DocumentText
 
@@ -110,24 +108,13 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
             container = home
         case _:
             container = container_of(statement.ref)
-    match statement:
-        case (
-            OpenDeclaration(name=written)
-            | ConceptDeclaration(name=str() as written)
-            | SystemDeclaration(name=str() as written)
-            | CodebaseDeclaration(name=str() as written)
-            | RuleDeclaration(name=str() as written)
-        ):
-            name = written
-        case _:
-            name = name_of(statement.ref)
     return (
         sqlite_insert(orm.Thing)
         .values(
             key=key_of(statement.ref),
             kind=declaration_kind(statement.ref),
             container=None if container is None else key_of(container),
-            name=name,
+            name=declared_name(statement),
             claim=claim_id,
         )
         .on_conflict_do_nothing()

@@ -229,7 +229,7 @@ def statements() -> list[Claim]:
             {
                 "kind": "concept_relation",
                 "subject": concept("buyer"),
-                "relation": "same_as",
+                "relation": "synonym",
                 "other": concept("customer"),
             },
             "etl/copy.py",
@@ -516,7 +516,7 @@ def test_the_state_of_a_term_relation_becomes_its_status(state: State, status: s
         State.contested: [upheld(Method.stated), rejection()],
     }.get(state, [])
     relation = read_in(
-        {"kind": "concept_relation", "subject": concept("buyer"), "relation": "same_as", "other": concept("customer")},
+        {"kind": "concept_relation", "subject": concept("buyer"), "relation": "synonym", "other": concept("customer")},
         "etl/copy.py",
     )
 
@@ -1131,7 +1131,7 @@ def test_a_rejected_term_relation_and_assignment_are_listed_and_not_in_the_archi
     Assert: neither relationship nor its claim is in the archive; both claims are listed as rejected.
     """
     relation = read_in(
-        {"kind": "concept_relation", "subject": concept("buyer"), "relation": "same_as", "other": concept("customer")},
+        {"kind": "concept_relation", "subject": concept("buyer"), "relation": "synonym", "other": concept("customer")},
         "etl/copy.py",
     )
     meaning = read_in(
@@ -1247,7 +1247,8 @@ def glossary_statements() -> list[Claim]:
 
 def test_the_export_of_each_glossary_statement_kind_and_relation_kind_passes_validation() -> None:
     """
-    Arrange: the shop, one claim of each statement kind, the glossary statements and one claim of each relation kind.
+    Arrange: the shop, one claim of each statement kind, the glossary statements and one claim of each relation kind
+    but `same_as`, which merges.
     Act: export and validate against the standard and custom types.
     Assert: no failure, and each claim is exported.
     """
@@ -1262,6 +1263,7 @@ def test_the_export_of_each_glossary_statement_kind_and_relation_kind_passes_val
             "etl/glossary.md",
         )
         for kind in ConceptRelationKind
+        if kind is not ConceptRelationKind.same_as
     ]
     claims = [*shop(), *statements(), *glossary_statements(), *relations]
     export = exported(*(held(claim) for claim in claims))
@@ -1345,7 +1347,6 @@ class Ends(StrEnum):
     [
         pytest.param(ConceptRelationKind.related, StandardRelation.related_term, Ends.sorted),
         pytest.param(ConceptRelationKind.synonym, StandardRelation.synonym, Ends.sorted),
-        pytest.param(ConceptRelationKind.same_as, StandardRelation.synonym, Ends.sorted),
         pytest.param(ConceptRelationKind.antonym, StandardRelation.antonym, Ends.sorted),
         pytest.param(ConceptRelationKind.preferred_term, StandardRelation.preferred_term, Ends.other),
         pytest.param(ConceptRelationKind.replacement, StandardRelation.replacement_term, Ends.other),
@@ -1553,7 +1554,8 @@ def test_the_default_glossary_needs_no_claim() -> None:
 
 def test_each_term_and_each_category_has_exactly_one_anchor() -> None:
     """
-    Arrange: the shop, one claim of each statement kind, the glossary statements and one claim of each relation kind.
+    Arrange: the shop, one claim of each statement kind, the glossary statements and one claim of each relation kind
+    but `same_as`, which merges.
     Act: export.
     Assert: each term and each category has exactly one anchor.
     """
@@ -1568,6 +1570,7 @@ def test_each_term_and_each_category_has_exactly_one_anchor() -> None:
             "etl/glossary.md",
         )
         for kind in ConceptRelationKind
+        if kind is not ConceptRelationKind.same_as
     ]
     export = exported(*(held(claim) for claim in [*shop(), *statements(), *glossary_statements(), *relations]))
 
