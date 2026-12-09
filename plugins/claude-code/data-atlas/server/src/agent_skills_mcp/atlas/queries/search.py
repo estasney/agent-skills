@@ -17,10 +17,10 @@ def build_things_select(keys: Sequence[str] | None) -> Select[str, str]:
     return things if keys is None else things.where(orm.Thing.key.in_(keys))
 
 
-def build_claims_in_force_select(keys: Sequence[str] | None) -> Select[str, str]:
+def build_claims_in_force_select(keys: Sequence[str] | None) -> Select[str, str, str, str, str | None]:
     """No keys, every thing. Oldest first."""
     claims = (
-        select(orm.Mention.key, orm.Claim.record)
+        select(orm.Mention.key, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
         .where(orm.Claim.state.in_(State.in_force_values))
         .order_by(orm.Mention.key, orm.Claim.recorded, orm.Claim.id)

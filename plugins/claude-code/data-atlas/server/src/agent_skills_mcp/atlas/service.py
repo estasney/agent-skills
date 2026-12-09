@@ -10,7 +10,7 @@ from typing import assert_never
 from pydantic import AwareDatetime
 from sqlalchemy import Connection, Engine
 
-from agent_skills_mcp.atlas.base import parse_bare_name
+from agent_skills_mcp.atlas.base import OtherName, parse_bare_name
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.catalog import (
     Imported,
@@ -76,6 +76,7 @@ from agent_skills_mcp.atlas.index import (
     seen_document,
     stored_text,
     things_named_in,
+    unrecognized_of_document,
     unverified_by_models,
     write_turns,
 )
@@ -121,7 +122,7 @@ from agent_skills_mcp.atlas.review import (
     record_verdicts,
 )
 from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
-from agent_skills_mcp.atlas.sources import SourceKind, kind_of_repo_file
+from agent_skills_mcp.atlas.sources import SourceKind, SourceKindName, kind_of_repo_file
 from agent_skills_mcp.atlas.statements import (
     Authority,
     AuthorityLevel,
@@ -811,6 +812,7 @@ class AtlasService:
                 source.text,
                 source.readers,
                 claims_of_document(connection, source.document),
+                unrecognized_of_document(connection, source.document),
                 producer,
                 now,
             )
@@ -945,7 +947,7 @@ class AtlasService:
         return system
 
     def track_documents(
-        self, path: Path, name: str | None, kind: str, owner: str | None, now: AwareDatetime
+        self, path: Path, name: str | None, kind: SourceKindName, owner: str | None, now: AwareDatetime
     ) -> str | Refused:
         """
         Track a file or a folder of written text outside every tracked repo as a document source of the kind.
@@ -953,12 +955,13 @@ class AtlasService:
         """
         if not path.exists():
             return Refused((f"{path} is neither a file nor a folder",))
-        if kind in {SourceKind.catalog, SourceKind.transcript, SourceKind.rendering}:
-            return Refused((f"the kind {kind} has a reader of its own: track that source with its own tool",))
-        try:
-            parsed_kind = parse_bare_name(kind)
-        except ValueError:
-            return Refused((f"the kind {kind} is not lowercase words joined by '-'",))
+        match kind:
+            case SourceKind.catalog | SourceKind.transcript | SourceKind.rendering:
+                return Refused((f"the kind {kind.value} has a reader of its own: track that source with its own tool",))
+            case SourceKind.document | SourceKind.code | OtherName():
+                pass
+            case _:
+                assert_never(kind)
         try:
             key = f"documents:{name_directory(path) if name is None else parse_bare_name(parse_slug(name))}"
         except ValueError:
@@ -971,7 +974,7 @@ class AtlasService:
             ]
             if inside:
                 return Refused((f"{path} is inside the tracked repo {inside[0]}: choose its files there",))
-            track(connection, self.project, key, parsed_kind, None, None, None, parse_owner(owner), now, None, path)
+            track(connection, self.project, key, kind.value, None, None, None, parse_owner(owner), now, None, path)
         return key
 
     def track_transcript(
@@ -1904,7 +1907,7 @@ class AtlasService:
                 new_claims = ()
             case _:
                 assert_never(task.kind)
-        accepted = (*task.accepted, *checked.claims)
+        accepted = (*(claim for claim in task.accepted if isinstance(claim, Claim)), *checked.claims)
         if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
             match tasks.refuse(task, problems, checked.claims):
                 case ClaimedTask(attempts=attempts):

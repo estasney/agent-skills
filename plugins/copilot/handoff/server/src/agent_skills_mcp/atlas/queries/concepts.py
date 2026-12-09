@@ -7,10 +7,10 @@ from agent_skills_mcp.atlas.claims import State
 from agent_skills_mcp.atlas.statements import Missing
 
 
-def build_field_declarations_select(keys: Sequence[str]) -> Select[str, str, str | None]:
-    """The declarations of the fields that are not rejected, with their records and states."""
+def build_field_declarations_select(keys: Sequence[str]) -> Select[str, str, str, str, str | None]:
+    """The declarations of the fields that are not rejected, with their ids, kinds, records and states."""
     return (
-        select(orm.Thing.key, orm.Claim.record, orm.Claim.state)
+        select(orm.Thing.key, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .select_from(orm.Thing)
         .join(orm.Mention, orm.Mention.key == orm.Thing.key)
         .join(
@@ -33,7 +33,7 @@ def build_asset_counts_select(concepts: Sequence[str]) -> Select[str, int]:
     )
 
 
-def build_joins_between_select(datasets: Sequence[str]) -> Select[str, str | None]:
+def build_joins_between_select(datasets: Sequence[str]) -> Select[str, str, str, str | None]:
     """The relationship claims and the foreign key claims whose two datasets are both among `datasets`."""
     relationships = select(orm.Relationship.claim).where(
         orm.Relationship.left_dataset.in_(datasets), orm.Relationship.right_dataset.in_(datasets)
@@ -42,16 +42,16 @@ def build_joins_between_select(datasets: Sequence[str]) -> Select[str, str | Non
         orm.ForeignKeyPair.dataset.in_(datasets), orm.ForeignKeyPair.referenced_dataset.in_(datasets)
     )
     return (
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .where(or_(orm.Claim.id.in_(relationships), orm.Claim.id.in_(foreign_keys)))
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
 
 
-def build_meaning_gaps_select(datasets: Sequence[str]) -> Select[str, str | None]:
+def build_meaning_gaps_select(datasets: Sequence[str]) -> Select[str, str, str, str | None]:
     fields = select(orm.Thing.key).where(orm.Thing.container.in_(datasets), orm.Thing.kind == "field")
     return (
-        select(orm.Claim.record, orm.Claim.state)
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
         .join(orm.Gap, orm.Gap.claim == orm.Claim.id)
         .where(orm.Gap.missing == Missing.meaning, or_(orm.Gap.subject.in_(datasets), orm.Gap.subject.in_(fields)))
         .order_by(orm.Claim.recorded, orm.Claim.id)

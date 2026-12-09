@@ -529,7 +529,7 @@ def test_the_gap_report_part_names_each_unread_part_with_its_reason() -> None:
         UnreadPart("codebase:etl", "codebase:etl/blob.sql", CoverageStatus.failed, FailReason.not_text),
     ]
 
-    lines = gap_lines(gap_report(export, (), (), unread))
+    lines = gap_lines(gap_report(export, (), (), unread, ()))
 
     assert lines[-3:] == [
         "source parts not read:",
@@ -622,9 +622,9 @@ def test_a_new_reader_version_reads_its_parts_again_and_an_unchanged_version_doe
     read_all(first)
     plan_all(first)
     states = counts(first)[0]
-    newer_extractor = AtlasService(first.writer, service_settings(), first.project, ReaderVersions(extractor=2))
+    newer_extractor = AtlasService(first.writer, service_settings(), first.project, ReaderVersions(extractor=3))
     newer_import = AtlasService(
-        first.writer, service_settings(), first.project, ReaderVersions(extractor=2, catalog_import=2)
+        first.writer, service_settings(), first.project, ReaderVersions(extractor=3, catalog_import=3)
     )
 
     by_extractor = read_all(newer_extractor)
@@ -675,7 +675,7 @@ def test_a_reader_that_a_kind_gained_after_a_reading_is_due_and_the_parser_keeps
     Assert: the extractor joins at its current version and is due; the parser keeps version 1 and is not due.
     """
     recorded = (ReaderVersion(reader=ReaderName.transcript_parser, version=1),)
-    current = ReaderVersions(transcript_parser=2)
+    current = ReaderVersions(extractor=1, transcript_parser=2)
 
     renewed = current.renewed(SourceKind.transcript, Reader.agent, recorded)
 

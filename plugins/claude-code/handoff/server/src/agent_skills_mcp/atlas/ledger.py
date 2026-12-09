@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import NewType, Protocol, assert_never
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 from sqlalchemy import (
     ColumnElement,
     Connection,
@@ -27,7 +27,7 @@ from sqlalchemy.sql import Subquery
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.base import ClaimId, ParsedClaimId
-from agent_skills_mcp.atlas.claims import Agent, Claim
+from agent_skills_mcp.atlas.claims import Agent, Claim, UnrecognizedFinding, accepted_claim
 from agent_skills_mcp.atlas.units import Reader, SourceUnit, Window, names_identifier, numbered_lines
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -93,7 +93,7 @@ class ClaimedTask:
     worker: Agent
     leased: datetime
     attempts: int
-    accepted: tuple[Claim, ...]
+    accepted: tuple[Claim | UnrecognizedFinding, ...]
     """Claims of findings accepted under earlier refusals."""
 
 
@@ -246,7 +246,7 @@ class TaskRow(BaseModel):
     retries: int
     problems: tuple[str, ...] | None
     to_judge: tuple[ParsedClaimId, ...] | None
-    accepted: tuple[Claim, ...] | None
+    accepted: tuple[dict[str, JsonValue], ...] | None
 
 
 def build_source_unit(document: str, revision: str, first_line: int, last_line: int, text: str) -> SourceUnit:
@@ -271,7 +271,7 @@ def stored_task(row: TaskRow) -> Task:
                 stored_worker(row),
                 stored_lease(row),
                 row.attempts,
-                row.accepted or (),
+                tuple(accepted_claim(entry) for entry in row.accepted or ()),
             )
         case TaskState.judging:
             if row.to_judge is None:
@@ -289,6 +289,17 @@ def stored_task(row: TaskRow) -> Task:
             return SupersededTask(task_id, row.kind, unit)
         case _:
             assert_never(row.state)
+
+
+def accepted_entry(claim: Claim | UnrecognizedFinding) -> dict[str, JsonValue]:
+    """An entry of the claims accepted so far, as the task row stores it. An unrecognized finding stays as stored."""
+    match claim:
+        case Claim():
+            return claim.model_dump(mode="json")
+        case UnrecognizedFinding(record=record):
+            return record
+        case _:
+            assert_never(claim)
 
 
 def stored_worker(row: TaskRow) -> Agent:
@@ -882,7 +893,7 @@ class LedgerTransaction:
         state = TaskState.failed if attempts >= self.settings.max_attempts else held_state(task)
         match task:
             case ClaimedTask():
-                kept = {"accepted": [claim.model_dump(mode="json") for claim in (*task.accepted, *accepted)]}
+                kept = {"accepted": [accepted_entry(claim) for claim in (*task.accepted, *accepted)]}
             case JudgingTask():
                 kept = {}
             case _:

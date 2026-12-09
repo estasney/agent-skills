@@ -174,12 +174,12 @@ def test_use_case_fact_fits_the_domain_model(payload: Payload) -> None:
         ),
         pytest.param(
             {
-                "kind": "derivation",
-                "target": field("dw", "sales", "customers", "region"),
-                "source": field("crm", "public", "customer", "postal_code"),
-                "transformation": "copied with a small change",
+                "kind": "meaning",
+                "asset": field("erp", "main", "clients", "client_no"),
+                "concept": concept("customer"),
+                "match": "roughly the same",
             },
-            "transformation",
+            "match",
             id="free text where a closed list is required",
         ),
         pytest.param(

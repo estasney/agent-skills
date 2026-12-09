@@ -8,7 +8,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
-from pydantic import TypeAdapter
 from sqlalchemy import Connection, Select, func, select, union_all
 
 from agent_skills_mcp.atlas import orm
@@ -20,6 +19,7 @@ from agent_skills_mcp.atlas.apache.mapping import (
     ConflictCause,
     InConflict,
     NotExported,
+    NotRecognized,
     OtherGlossary,
     ParentCycle,
     StoredClaim,
@@ -29,7 +29,7 @@ from agent_skills_mcp.atlas.apache.mapping import (
 )
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure, validate
-from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
+from agent_skills_mcp.atlas.claims import Found, StoredVerdict, UnrecognizedClaim, stored_claim, stored_verdict
 from agent_skills_mcp.atlas.coverage import PartFailed, PartRead, PartSkipped, SourceCoverage, read_coverage, status_of
 from agent_skills_mcp.atlas.refs import GlossaryRef, parse_key
 from agent_skills_mcp.atlas.sources import StoredDocument, StoredTurn
@@ -54,22 +54,27 @@ def latest_record_select() -> Select[str]:
 
 
 def read_snapshot(connection: Connection) -> StoreSnapshot:
-    adapter = TypeAdapter[Upheld | Rejected](Verdict)
-    verdicts: defaultdict[str, list[Upheld | Rejected]] = defaultdict(list)
-    for record in connection.scalars(select(orm.Verdict.record).order_by(orm.Verdict.recorded, orm.Verdict.id)):
-        verdict = adapter.validate_json(record)
-        verdicts[verdict.claim].append(verdict)
-    claims = tuple(
-        StoredClaim(
-            claim=Claim.model_validate_json(record),
-            state=State(state),
-            project=project,
-            verdicts=tuple(verdicts[claim_id]),
+    verdicts: defaultdict[str, list[StoredVerdict]] = defaultdict(list)
+    for claim_id, record in connection.execute(
+        select(orm.Verdict.claim, orm.Verdict.record).order_by(orm.Verdict.recorded, orm.Verdict.id)
+    ):
+        verdicts[claim_id].append(stored_verdict(claim_id, record))
+    claims: list[StoredClaim] = []
+    unrecognized: list[UnrecognizedClaim] = []
+    for claim_id, kind, record, state, project in connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state, orm.Claim.project).order_by(
+            orm.Claim.id
         )
-        for claim_id, record, state, project in connection.execute(
-            select(orm.Claim.id, orm.Claim.record, orm.Claim.state, orm.Claim.project).order_by(orm.Claim.id)
-        )
-    )
+    ):
+        match stored_claim(claim_id, kind, record, state):
+            case Found(claim=claim, state=known):
+                claims.append(
+                    StoredClaim(claim=claim, state=known, project=project, verdicts=tuple(verdicts[claim_id]))
+                )
+            case UnrecognizedClaim() as other:
+                unrecognized.append(other)
+            case _ as unreachable:
+                assert_never(unreachable)
     documents = tuple(
         StoredDocument(document=document, revision=revision, kind=kind)
         for document, revision, kind in connection.execute(
@@ -80,7 +85,8 @@ def read_snapshot(connection: Connection) -> StoreSnapshot:
     )
     latest = connection.scalar(latest_record_select())
     return StoreSnapshot(
-        claims=claims,
+        claims=tuple(claims),
+        unrecognized=tuple(unrecognized),
         documents=documents,
         default_glossaries={
             project: parse_glossary_key(glossary)
@@ -133,7 +139,10 @@ def export_store(connection: Connection, release: AtlasRelease, limits: CustomAt
     failures = validate(export.entities, export.relationships, registry, limits)
     unread = unread_parts(read_coverage(connection, None, None))
     return Exported(
-        export=export, failures=failures, gaps=gap_report(export, failures, snapshot.claims, unread), registry=registry
+        export=export,
+        failures=failures,
+        gaps=gap_report(export, failures, snapshot.claims, unread, snapshot.unrecognized),
+        registry=registry,
     )
 
 
@@ -155,14 +164,19 @@ def cause_fields(cause: ConflictCause) -> dict[str, str]:
             assert_never(cause)
 
 
-def not_exported_line(entry: NotExported | InConflict) -> str:
-    """One JSON line: the claim, its statement kind and the reason, and for a conflict what decided it."""
+def not_exported_line(entry: NotExported | InConflict | NotRecognized) -> str:
+    """
+    One JSON line: the claim, its statement kind and the reason, for a conflict what decided it, and for a claim
+    that this code does not recognize its stored record as written.
+    """
     fields = {"claim": entry.claim, "kind": entry.kind, "reason": entry.reason.value}
     match entry:
         case NotExported():
             pass
         case InConflict(cause=cause):
             fields |= cause_fields(cause)
+        case NotRecognized(record=record):
+            fields |= {"record": record}
         case _:
             assert_never(entry)
     return json.dumps(fields, sort_keys=True) + "\n"

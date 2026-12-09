@@ -39,8 +39,18 @@ from agent_skills_mcp.atlas.apache.instances import (
     TermRelationshipStatus,
 )
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypesDef
-from agent_skills_mcp.atlas.base import ClaimId
-from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, Person, Rejected, Report, Script, State, Upheld
+from agent_skills_mcp.atlas.base import ClaimId, OtherName
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Passage,
+    Person,
+    Report,
+    Script,
+    State,
+    StoredVerdict,
+    UnrecognizedClaim,
+)
 from agent_skills_mcp.atlas.glossary import returns_to
 from agent_skills_mcp.atlas.precedence import (
     FieldChoice,
@@ -83,6 +93,7 @@ from agent_skills_mcp.atlas.statements import (
     AnyStatement,
     Authority,
     CategoryDeclaration,
+    Cause,
     ClassificationAssignment,
     ClassificationDeclaration,
     CodebaseDeclaration,
@@ -114,6 +125,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     SystemDeclaration,
     SystemKind,
+    Transformation,
     Usage,
     comparison_key,
     mentioned_by,
@@ -129,7 +141,7 @@ class StoredClaim:
     claim: Claim
     state: State
     project: str
-    verdicts: tuple[Upheld | Rejected, ...]
+    verdicts: tuple[StoredVerdict, ...]
 
 
 @dataclass(frozen=True)
@@ -144,6 +156,8 @@ class StoreSnapshot:
     """The time of the latest claim, verdict or reading. None for an empty store."""
     turns: tuple[StoredTurn, ...]
     """The turns of each transcript revision."""
+    unrecognized: tuple[UnrecognizedClaim, ...]
+    """The claims that this code does not recognize."""
 
 
 class NotExportedReason(StrEnum):
@@ -152,6 +166,7 @@ class NotExportedReason(StrEnum):
     rejected = "rejected"
     conflict = "conflict"
     container_not_in_force = "container not in force"
+    unrecognized = "unrecognized"
 
 
 @dataclass(frozen=True)
@@ -161,6 +176,16 @@ class NotExported:
     claim: ClaimId
     kind: str
     reason: Literal[NotExportedReason.rejected, NotExportedReason.container_not_in_force]
+
+
+@dataclass(frozen=True)
+class NotRecognized:
+    """A claim that this code does not recognize, with its kind name and its stored record as written."""
+
+    claim: str
+    kind: str
+    record: str
+    reason: Literal[NotExportedReason.unrecognized] = NotExportedReason.unrecognized
 
 
 @dataclass(frozen=True)
@@ -213,7 +238,7 @@ class AtlasExport:
     entities: tuple[Entity, ...]
     relationships: tuple[Relationship, ...]
     exported: tuple[ClaimId, ...]
-    not_exported: tuple[NotExported | InConflict, ...]
+    not_exported: tuple[NotExported | InConflict | NotRecognized, ...]
     info: ExportResult
     types: TypesDef
 
@@ -230,13 +255,15 @@ class Node:
 class Link:
     """
     A relationship of the export. `positions` are the places of a field in one side of a join or in the list of a
-    key or an index, part of its identity; empty for every other relationship.
+    key or an index, part of its identity; empty for every other relationship. `kind` is the kind name of a generic
+    term relation, part of its identity and of its identifier; None for every other relationship.
     """
 
     type_name: RelationName
     end1: Node
     end2: Node
     positions: tuple[int, ...] = ()
+    kind: str | None = None
 
 
 @dataclass(frozen=True, order=True)
@@ -607,6 +634,13 @@ def derivation_shape(statement: Derivation, placement: Placement) -> Shape:
             done_by = ()
         case _:
             assert_never(statement.process)
+    match statement.transformation:
+        case Transformation() as known:
+            transformation: SlotValue = known.value
+        case OtherName(value=other):
+            transformation = Custom(other)
+        case _:
+            assert_never(statement.transformation)
     return Shape(
         nodes=(spec,),
         links=(
@@ -614,7 +648,7 @@ def derivation_shape(statement: Derivation, placement: Placement) -> Shape:
             Link(StandardRelation.process_outputs, doer, target),
             *done_by,
         ),
-        slot=Slot(doer, (("transformation", statement.transformation.value), ("expression", statement.expression))),
+        slot=Slot(doer, (("transformation", transformation), ("expression", statement.expression))),
         supports=(doer,),
     )
 
@@ -643,7 +677,8 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
     Standard glossary relations where the kind fits. A symmetric relation puts its ends in qualified name order.
     A directed relation follows its type definition: end 1 holds the attribute named by end 1, whose values are the
     end 2 terms. So the generic term of an `is a` relation, the term that a preferred or replacement term stands
-    for, a translation and a valid value are at end 1.
+    for, a translation and a valid value are at end 1. Another kind is the generic term relation from the subject,
+    end 1, to the other, which carries the kind as written.
     """
     subject, other = placement.node(statement.subject), placement.node(statement.other)
     first, second = sorted((subject, other))
@@ -666,6 +701,8 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
             link = Link(StandardRelation.valid_value, subject, other)
         case ConceptRelationKind.attribute:
             link = Link(CustomRelation.term_attribute, other, subject)
+        case OtherName(value=kind):
+            link = Link(CustomRelation.term_relation, subject, other, kind=kind)
         case _:
             assert_never(statement.relation)
     return Shape(links=(link,), supports=(subject, other))
@@ -893,13 +930,17 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             return Shape(slot=Slot(term, (("usage", text),)), supports=(term,))
         case KindOfSystem(subject=system, system_kind=system_kind, product=product):
             node = placement.node(system)
+            match system_kind:
+                case SystemKind():
+                    kind: SlotValue = system_kind.value
+                case OtherName(value=other):
+                    kind = Custom(other)
+                case _:
+                    assert_never(system_kind)
             if node.type_name is RdbmsEntity.instance:
-                values: SlotValues = (
-                    ("kind", Custom(system_kind.value)),
-                    ("rdbms_type", product),
-                )
+                values: SlotValues = (("kind", Custom(system_kind.value)), ("rdbms_type", product))
             else:
-                values = (("kind", system_kind.value), ("product", product))
+                values = (("kind", kind), ("product", product))
             return Shape(slot=Slot(node, values), supports=(node,))
         case Owner(subject=subject, text=text):
             node = placement.node(subject)
@@ -955,8 +996,15 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
             )
         case Gap(subject=subject, missing=missing, cause=cause):
             gap = Node(CustomEntity.gap, f"gap:{key_of(subject)}#{missing.value}/{cause.value}")
+            match cause:
+                case Cause():
+                    spec = NodeSpec(gap, attributes=(("missing", missing.value), ("cause", cause.value)))
+                case OtherName(value=other):
+                    spec = NodeSpec(gap, attributes=(("missing", missing.value),), custom=(("cause", other),))
+                case _:
+                    assert_never(cause)
             return Shape(
-                nodes=(NodeSpec(gap, attributes=(("missing", missing.value), ("cause", cause.value))),),
+                nodes=(spec,),
                 links=(Link(CustomRelation.gap_subject, placement.node(subject), gap),),
                 supports=(gap,),
             )
@@ -1098,7 +1146,7 @@ class Collected:
         match candidate.support.evidence:
             case CitedPassage(source=document, kind=kind, speakers=speakers):
                 source = Node(CustomEntity.source, f"source:{document}")
-                self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind))))
+                self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind.value))))
                 self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(candidate)
                 for speaker in speakers:
                     self.speakers[evidence.node].append(Node(CustomEntity.person, speaker.person))
@@ -1258,12 +1306,14 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
             | StandardRelation.is_a
             | StandardRelation.valid_value
             | CustomRelation.term_attribute
+            | CustomRelation.term_relation
         ):
             best = min(supporting, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
             attributes |= {
                 "status": term_relation_status(best.stored.state).value,
                 "source": citation(best.stored.claim),
                 "description": evidence_text(best.stored.claim),
+                **({} if link.kind is None else {"kind": link.kind}),
             }
         case StandardRelation.term_categorization:
             best = min(supporting, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.meaning).steps)
@@ -1328,7 +1378,12 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
             assert_never(link.type_name)
     return Relationship(
         type_name=link.type_name,
-        guid=export_guid(link.type_name, link.end1.qualified_name, link.end2.qualified_name),
+        guid=export_guid(
+            link.type_name,
+            link.end1.qualified_name,
+            link.end2.qualified_name,
+            *(() if link.kind is None else (link.kind,)),
+        ),
         end1=object_id(link.end1),
         end2=object_id(link.end2),
         attributes=dict(sorted(attributes.items())),
@@ -1674,7 +1729,8 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     nodes = sorted(collected.specs, key=lambda node: (creation_tier(node.type_name), node.qualified_name))
     entities = tuple(entity_of(collected.specs[node], collected) for node in nodes)
     relationships = tuple(relationship_of(link, collected) for link in sorted(collected.links))
-    not_exported: list[NotExported | InConflict] = [
+    not_exported: list[NotExported | InConflict | NotRecognized] = [
+        *(NotRecognized(claim.id, claim.kind, claim.record) for claim in snapshot.unrecognized),
         *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.rejected) for stored in rejected),
         *(
             NotExported(

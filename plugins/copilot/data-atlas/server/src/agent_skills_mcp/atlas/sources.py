@@ -4,9 +4,9 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Self, assert_never
+from typing import Annotated, Self, assert_never
 
-from agent_skills_mcp.atlas.base import ClaimId
+from agent_skills_mcp.atlas.base import ClaimId, OpenList, OtherName
 from agent_skills_mcp.atlas.claims import Claim, Passage, Report
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
@@ -54,6 +54,9 @@ class SourceKind(StrEnum):
     document = "document"
     transcript = "transcript"
     rendering = "rendering"
+
+
+type SourceKindName = Annotated[SourceKind | OtherName, OpenList(SourceKind)]
 
 
 class SourceOrder(StrEnum):
@@ -212,13 +215,17 @@ class SourcePlace:
     """The place of a named kind in the order. None for a report and for a kind that the order does not name."""
 
     @classmethod
-    def of(cls, kind: str | None, order: SourceOrder) -> Self:
-        """The place of a source kind in the order. A report has no kind."""
-        if kind is None:
-            return cls(after_report=False, unnamed=False, position=None)
-        if kind in order.kinds:
-            return cls(after_report=True, unnamed=False, position=order.kinds.index(SourceKind(kind)))
-        return cls(after_report=True, unnamed=True, position=None)
+    def of(cls, kind: SourceKindName | None, order: SourceOrder) -> Self:
+        """The place of a source kind in the order. A report has no kind. Another kind comes last."""
+        match kind:
+            case None:
+                return cls(after_report=False, unnamed=False, position=None)
+            case SourceKind() if kind in order.kinds:
+                return cls(after_report=True, unnamed=False, position=order.kinds.index(kind))
+            case SourceKind() | OtherName():
+                return cls(after_report=True, unnamed=True, position=None)
+            case _:
+                assert_never(kind)
 
 
 def kind_of_repo_file(document: str) -> SourceKind:

@@ -70,7 +70,7 @@ from agent_skills_mcp.models.atlas import (
     ProjectId,
     SubmittedTaskId,
 )
-from agent_skills_mcp.models.base import parse_slug
+from agent_skills_mcp.models.base import Model, parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
@@ -249,22 +249,22 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
     )
 
 
-def findings_that_parse(findings: object) -> tuple[dict[int, Finding], int]:
+def items_that_parse[T](items: object, adapter: TypeAdapter[T]) -> tuple[dict[int, T], int]:
     """
-    The findings of a submission that parse on their own, by position, and the count of the others. The validation
+    The items of a list argument that parse on their own, by position, and the count of the others. The validation
     of the whole call already named their problems.
     """
     try:
-        items = TypeAdapter(list[object]).validate_python(findings)
+        listed = TypeAdapter(list[object]).validate_python(items)
     except PydanticValidationError:
         return {}, 0
-    parsed: dict[int, Finding] = {}
-    for position, item in enumerate(items):
+    parsed: dict[int, T] = {}
+    for position, item in enumerate(listed):
         try:
-            parsed[position] = Finding.model_validate(item)
+            parsed[position] = adapter.validate_python(item)
         except PydanticValidationError:
             continue
-    return parsed, len(items) - len(parsed)
+    return parsed, len(listed) - len(parsed)
 
 
 def dropped_text(dropped: int) -> str:
@@ -316,7 +316,7 @@ def refuse_arguments(
         case ToolResult() as refusal:
             return refusal
         case AtlasService() as service:
-            parsed, unparsable = findings_that_parse(arguments.get("findings"))
+            parsed, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(Finding))
             outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
             follow(index, service)
             return findings_result(outcome, limit)
@@ -343,7 +343,93 @@ class SubmissionTool(FunctionTool):
             return await asyncio.to_thread(refuse_arguments, arguments, problems, settings, writer, index)
 
 
-@SubmissionTool.from_function
+class Declarer(Model):
+    """The arguments of a declaration besides its statements."""
+
+    project: ProjectId
+    origin: Text
+    content: Text
+    agent: AgentName
+    model: ModelName
+
+
+def declared_result(
+    declarer: Declarer,
+    statements: Sequence[ControlledStatement],
+    unparsed: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
+) -> ToolResult:
+    """Record the statements that parse. `unparsed`: the problems of the statements that do not."""
+    match opened_service(declarer.project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.declare(
+        statements,
+        Report(kind="report", origin=declarer.origin, content=declarer.content),
+        Agent(kind="agent", name=declarer.agent, model=declarer.model),
+        datetime.now(UTC),
+    )
+    follow(index, service)
+    limit = settings.atlas.listed_problems
+    match result:
+        case Accepted(claims=claims) if unparsed:
+            head = (
+                f"Recorded {len(claims)} claims and refused the statements below. Declare again only the refused "
+                "statements, corrected."
+            )
+            return ToolResult(content="\n".join((head, *problem_lines(unparsed, limit))), is_error=True)
+        case Accepted(claims=claims):
+            return ToolResult(content=f"Recorded {len(claims)} claims.")
+        case Refused(problems=problems):
+            return refused((*unparsed, *problems), limit)
+        case _:
+            assert_never(result)
+
+
+def declare_what_parses(
+    arguments: Mapping[str, object],
+    problems: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
+) -> ToolResult:
+    """Record each statement that parses when the other arguments parse, and list the problems of the others."""
+    try:
+        declarer = Declarer.model_validate({name: arguments.get(name) for name in Declarer.model_fields})
+    except PydanticValidationError:
+        return refused(problems, settings.atlas.listed_problems)
+    parsed, _ = items_that_parse(arguments.get("statements"), TypeAdapter[ControlledStatement](ControlledStatement))
+    if not parsed:
+        return refused(problems, settings.atlas.listed_problems)
+    return declared_result(declarer, list(parsed.values()), problems, settings, writer, index)
+
+
+class DeclarationTool(FunctionTool):
+    """
+    A declaration whose statements do not all parse never reaches the function. This tool still records each
+    statement that parses, and answers with one short line per problem of the others.
+    """
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        try:
+            return await super().run(arguments)
+        except ValidationError as error:
+            match error.__cause__:
+                case PydanticValidationError() as cause:
+                    problems = validation_problems(cause)
+                case _:
+                    raise
+        with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            return await asyncio.to_thread(declare_what_parses, arguments, problems, settings, writer, index)
+
+
+@DeclarationTool.from_function
 def atlas_declare(
     project: ProjectId,
     statements: Annotated[
@@ -363,29 +449,10 @@ def atlas_declare(
     and other declarations, names, descriptions, concept relations, concept glossaries and categories,
     abbreviations, usages, rule scopes, system kinds, owners, keys, indexes and classification assignments. A concept is in its project's default glossary unless stated; its categories must be in its
     glossary. Write each thing as its key, as the tools print it; in a name, write '%' as %25 and '/' as %2F.
-    Returns the count of recorded claims, or the problems.
+    Records each statement that parses. Returns the count of recorded claims and the problems of the others.
     """
-    match opened_service(project, writer, settings.atlas):
-        case ToolResult() as refusal:
-            return refusal
-        case AtlasService() as service:
-            pass
-        case _ as unreachable:
-            assert_never(unreachable)
-    result = service.declare(
-        statements,
-        Report(kind="report", origin=origin, content=content),
-        Agent(kind="agent", name=agent, model=model),
-        datetime.now(UTC),
-    )
-    follow(index, service)
-    match result:
-        case Accepted(claims=claims):
-            return ToolResult(content=f"Recorded {len(claims)} claims.")
-        case Refused(problems=problems):
-            return refused(problems, settings.atlas.listed_problems)
-        case _:
-            assert_never(result)
+    declarer = Declarer(project=project, origin=origin, content=content, agent=agent, model=model)
+    return declared_result(declarer, statements, (), settings, writer, index)
 
 
 @plain_tool

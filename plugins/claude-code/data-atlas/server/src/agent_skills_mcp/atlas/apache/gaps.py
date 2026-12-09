@@ -9,6 +9,7 @@ from agent_skills_mcp.atlas.apache.custom import CustomEntity, RdbmsEntity, Stan
 from agent_skills_mcp.atlas.apache.instances import Entity
 from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
+from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -136,6 +137,8 @@ class GapReport:
     """Each gap statement in force."""
     unread: tuple[UnreadPart, ...]
     """Each part of a tracked source that its latest read did not read."""
+    unrecognized: tuple[UnrecognizedClaim, ...]
+    """Each claim that this code does not recognize, in claim id order."""
 
 
 def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
@@ -188,7 +191,10 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
 
 
 def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
-    """The export writes entities of its own types only, so each type name is one of them."""
+    """
+    The export writes entities of its own types only, so each type name is one of them. A field that an entity
+    holds as a custom attribute, such as another kind of a system, is not lacking.
+    """
     types: dict[str, TypeName] = {str(member): member for member in (*StandardEntity, *CustomEntity, *RdbmsEntity)}
     totals: Counter[TypeName] = Counter()
     lacking: Counter[tuple[TypeName, str]] = Counter()
@@ -196,7 +202,7 @@ def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
         type_name = types[entity.type_name]
         totals[type_name] += 1
         for attribute in recommended_attributes(type_name):
-            if entity.attributes.get(attribute) in (None, ""):
+            if entity.attributes.get(attribute) in (None, "") and attribute not in entity.custom_attributes:
                 lacking[type_name, attribute] += 1
     return sorted(
         Lacking(type_name, attribute, lacking[type_name, attribute], total)
@@ -207,7 +213,11 @@ def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
 
 
 def gap_report(
-    export: AtlasExport, failures: Iterable[Failure], claims: Iterable[StoredClaim], unread: Iterable[UnreadPart]
+    export: AtlasExport,
+    failures: Iterable[Failure],
+    claims: Iterable[StoredClaim],
+    unread: Iterable[UnreadPart],
+    unrecognized: Iterable[UnrecognizedClaim],
 ) -> GapReport:
     listed = sorted(failures)
     assigned = [
@@ -245,4 +255,5 @@ def gap_report(
         ),
         gaps=tuple(gaps_in_force(claims)),
         unread=tuple(sorted(set(unread))),
+        unrecognized=tuple(sorted(unrecognized, key=lambda claim: claim.id)),
     )

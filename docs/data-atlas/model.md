@@ -8,11 +8,11 @@
 5. These questions test the model. The model does not contain a special case for one of them.
 
 ## 2. Principles
-1. The domain model is a set of Pydantic types written by hand. A record that does not parse into these types does not enter the atlas.
+1. The domain model is a set of Pydantic types written by hand. A record that does not parse into these types does not enter the atlas. A stored claim that this version does not parse stays in the store and is read as an unrecognized claim (section 5.1).
 2. Each handoff between two models is an interface with a type. The receiver parses the input. Bad input is refused with a list of problems. Bad input never becomes a record.
-3. An agent never returns free text as a result. A field that needs a judgment is a reference to a declared thing or a member of a closed list.
+3. An agent never returns free text as a result. A field that needs a judgment is a reference to a declared thing or a name of a list (section 4.6).
 4. A field is free text only where it copies the source: a name, a description, a definition, an expression, a data type, a quote.
-5. Closed lists come from standards where one exists: OpenLineage for transformations, SKOS for meaning matches.
+5. Known names come from standards where one exists: OpenLineage for transformations, SKOS for meaning matches.
 6. The atlas gives no score and no level to a claim. It has no measurement for one. A claim has a state that its verdicts and readings decide. A claim is defended by its support: the sources that state it and the verdicts on it (section 15.2). Where one answer must come first, a stated rule of precedence orders the claims (section 15.4).
 7. Records are append-only. A claim is never edited. A verdict, a reading or a new claim follows it.
 8. Scripts do exact work. Agents do only the work that needs reading and judgment.
@@ -48,15 +48,15 @@ The path of a process follows one rule:
 ## 4. Statements
 A statement can mention only declared things. A declaration needs its container to be declared.
 
-| Statement | What it says | Closed lists | Question it answers |
+| Statement | What it says | Lists (section 4.6) | Question it answers |
 |---|---|---|---|
 | Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type. A concept declaration gives its definition. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
 | Name | A name that people or systems use for a thing. | none | Find a thing by another name. |
 | Description | What the source says a thing is. | none | What a thing is. |
-| Derivation | A dataset or field gets data from another, with the process and expression where known. One statement per source. | transformation | Where data comes from. Renames. Partial inputs. Upstream systems. |
+| Derivation | A dataset or field gets data from another, with the process and expression where known. One statement per source. | transformation (open) | Where data comes from. Renames. Partial inputs. Upstream systems. |
 | Access | A process reads or writes a dataset or field. | mode | Which process populates a table. Which columns a service needs. |
 | Meaning | A dataset or field stores a concept. A `narrower` match can give the condition that selects the part. | match | Which columns hold the same data. |
-| Concept relation | One concept relates to another by one kind of section 4.1. | relation | How concepts relate. |
+| Concept relation | One concept relates to another by one kind of section 4.1. | relation (open) | How concepts relate. |
 | Glossary declaration | A glossary exists, with its name. | none | Which vocabularies exist. |
 | Category declaration | A category of the glossary of its key exists, with its name and an optional parent category. | none | How a glossary groups its terms. |
 | Concept glossary | A concept belongs to a glossary. | none | Which vocabulary a concept is in. |
@@ -64,7 +64,7 @@ A statement can mention only declared things. A declaration needs its container 
 | Abbreviation | The short form of a concept's name. | none | What an abbreviation means. |
 | Usage | How a concept is used. | none | How to use a term. |
 | Classification declaration | A classification exists, with its name and description. | none | Which labels exist. |
-| System kind | The kind of a system. | system kind | How a system stores its data. |
+| System kind | The kind of a system. | system kind (open) | How a system stores its data. |
 | Owner | Who owns a system, a dataset or a codebase. | none | Whom to ask about it. |
 | Primary key | The fields of one dataset, in order, that identify a record. | none | How to identify a record. |
 | Foreign key | Fields of one dataset, in order, refer to fields of another dataset, in order. It can give the constraint name. | none | Which records refer to which. |
@@ -73,12 +73,12 @@ A statement can mention only declared things. A declaration needs its container 
 | Relationship | Records of two datasets match on paired fields. | cardinality | How to join. |
 | Rule scope | A rule applies to a system, dataset or field. Status `required`: a reader must apply it. Status `holds`: the data already meets it. A system scope can name a field: the rule then applies only to datasets with a field of that name. | status | Which filters a query must apply. |
 | Formula | A concept is computed by an expression over fields. | none | How a metric is computed. |
-| Gap | A dataset, field or process has a derivation, an access or a meaning that the source does not show, and why. | missing, cause | Where a trace stops. |
+| Gap | A dataset, field or process has a derivation, an access or a meaning that the source does not show, and why. | missing, cause (open) | Where a trace stops. |
 
-Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value.
+Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value. Another transformation is not known to supply the value: the column `direct` of its row is 0.
 
 ### 4.1 Concept relation kinds
-A concept relation reads as a sentence: subject, relation value, other. The value is the stored text. The closed list:
+A concept relation reads as a sentence: subject, relation value, other. The value is the stored text. The list is open (section 4.6). The known kinds:
 
 | Kind | Value | Meaning | Direction |
 |---|---|---|---|
@@ -95,6 +95,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 
 1. The values `related_to`, `narrower_than` and `attribute_of` are the values of the earlier kinds. A stored claim keeps its value and its meaning.
 2. A same-as relation is a relation like the others. It does not merge the two concepts.
+3. Another kind reads the same way: the subject relates to the other by the kind as written.
 
 ### 4.2 Glossaries, categories and terms
 1. A concept is a term. A term belongs to one glossary.
@@ -112,7 +113,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 13. A category declaration mentions its glossary and its parent. Each must be declared first.
 
 ### 4.3 System kinds, owners, keys and classifications
-1. The closed list of system kinds:
+1. The known system kinds. The list is open (section 4.6):
     1. `relational_database`: tables in databases and schemas.
     2. `file_store`: files or objects.
     3. `message_stream`: topics or queues.
@@ -120,7 +121,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
     5. `application`: a program that keeps its own data.
 2. A system has one kind. The kind is a single-valued field with the source order for structure (section 15.4).
 3. An agent states a kind as a finding with a passage. A person and a script state it with a report or a passage.
-4. The catalog import states a kind only from the system row of its rows file. An export query of a relational catalog writes `relational_database` there. No code guesses a kind.
+4. The catalog import states a kind only from the system row of its rows file. An export query of a relational catalog writes `relational_database` there. A rows file can give another kind. No code guesses a kind.
 5. An owner is text copied from the source: a person, a team or any name. It is a single-valued field of a system, a dataset or a codebase, with the source order for structure. An agent, a person and a script can state it.
 6. The `owner` of a tracked thing (section 8.1) is a note of the tracking. It is not an owner statement. The export does not read it.
 7. A primary key, a foreign key and an index each name fields in order. Each list holds at least one field. All fields of one list belong to one dataset. A list names each field once. The two lists of a foreign key have the same length.
@@ -154,6 +155,32 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 6. The user and an agent with evidence state a role.
 7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name.
 
+### 4.6 Open and closed lists
+1. A list of names that describes the world of the organization is open. The open lists: the kind of a system (section 4.3), the kind of a concept relation (section 4.1), the transformation of a derivation (section 4), the cause of a gap, and the kind of a source (section 8.2).
+2. An open list has known names. A known name has its own behaviour in the lookup, the source orders and the export.
+3. Any other name is valid in an open list. The atlas puts it in one form and gives it the generic behaviour of its list.
+4. The level of a namespace is free text that copies the source. It is open already.
+5. A list of names that describes the procedure of the skill is closed: the state, the method of a verdict, the reason of a rejection, the form of evidence, the authority of a person, the reason of a statement not exported, and the reasons of the coverage of a part. These lists are closed too: the access mode, the cardinality of a join, the match of a meaning, the status of a rule scope and the missing statement of a gap.
+6. A closed list accepts only its members.
+7. A name of an open list in an input is any text of at most 120 characters that holds a character that is not blank. Other input is refused with one problem.
+8. A boundary puts a name of an open list in one form:
+    1. The name is put in Unicode normal form NFC and case folded.
+    2. Each run of blanks, `-` and `_` becomes one `_`.
+    3. No `_` stays at the start or the end.
+    4. Letters and digits of any script stay.
+9. "Data Lake", "data-lake" and "DATA_LAKE" all give `data_lake`. A name in another script, such as "データレイク", stays as it is.
+10. When the form of a name equals the form of a known name, the name is that known name. "Relational Database" gives the known `relational_database`. So a store never holds a known name and a spelling of it as two values.
+11. Any other name is another name in its form.
+12. The tool schema of an open list is text of at most 120 characters. Its description lists the known names with their meaning, says that another name in plain words is valid when none fits, and says that a known name that does not fit is never chosen.
+13. The store keeps each name in the form that it was written in. No database constraint limits a column to the known names, so the open lists need no migration.
+14. A name that the store holds is read as written, of any length and any characters. It is the known name that it spells, else another name. This read never puts it in a form, never raises, and never turns the claim into an unrecognized claim. A claim that an older or newer version stored in another spelling keeps that spelling.
+15. The generic behaviour of another name:
+    1. Another transformation is not known to supply the value. The trace and the rule propagation follow it as any derivation.
+    2. Another source kind comes after each kind that the source orders name, equal with every other kind that they do not name (section 15.4).
+    3. The lookup shows another name as stored.
+    4. The export writes another name in a generic form that carries it as stored (section 15.1). The export never fails for another name and never leaves its claim out.
+16. The extractor, the verifier and the atlas skill use a known name when one fits and write another name in plain words when none fits. They never choose a known name that says something else.
+
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
 2. The id of a claim is `c-` and 16 hexadecimal digits of a hash of the statement and the evidence. Fields at their default are not hashed. The producer and the time are not hashed.
@@ -164,6 +191,25 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
     1. A script, with its name.
     2. An agent, with its name and its model.
     3. A person, with their name.
+
+### 5.1 Claims that this version does not recognize
+1. A store can hold a claim that this version does not parse, such as one that a newer version wrote: a statement kind, a reference kind or a name of a closed list that this version does not know, or a record in another form.
+2. A claim whose state is not a state that this version knows is an unrecognized claim too.
+3. Each read of a claim row parses it into a claim with its state, or into an unrecognized claim. An unrecognized claim holds the id, the kind, the stored record and the stored state of its row as written. Reading it never raises.
+4. The state of an unrecognized claim follows its verdicts and the readings of its document, as the state of each other claim. A claim whose state this version does not know keeps that state.
+5. This version never deletes and never writes a row of the statement tables for an unrecognized claim. A row that a newer version wrote for it stays, the `thing` row too. So a thing that a claim in force declares keeps its row.
+6. The reading of a changed document parses the evidence of each unrecognized claim that cites it on its own. When the statement, the evidence and the time parse, the claim follows the keep rule by its quote, as each other claim. Its statement is compared by its kind and its stored statement. When they do not parse, a claim in force is kept and a stale claim stays stale.
+7. A claim accepted for a waiting task that this version does not parse stays in the task as stored. It takes no part in the comparison of a review.
+8. A typed read leaves it out: a trace, the rules, the joins, the search index, the review plan and the statements of a unit.
+9. What this version cannot do with a claim that it does not understand:
+    1. It can add a statement that an unrecognized claim already holds again, under another id.
+    2. The review plan leaves unrecognized claims out.
+    3. The search adds no text for them.
+10. `atlas_about` lists each unrecognized claim that mentions the thing, after the other lines, with its kind, its id, its stored state and its stored record. A thing with only unrecognized claims is not unknown.
+11. The export lists each unrecognized claim as not exported, with the reason `unrecognized`, its kind and its stored record (section 15.5).
+12. The gap report lists each unrecognized claim with its id, its kind and its stored record (section 15.7).
+13. A stored verdict that this version does not parse, such as one with a method or a reason that a newer version wrote, is an unrecognized verdict. It is kept with the claim of its row and its stored record. The support of the claim shows it as stored. It takes no part in the choice of a value. A verdict whose outcome this version does not know takes no part in the state of its claim.
+14. A thing row of a kind or a key that this version does not know gets no entry in the search index, and adds no container to a trace.
 
 ## 6. Verdicts and states
 1. A verdict is a separate record on one claim. It has a producer and a time.
@@ -253,7 +299,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 17. `atlas_track_documents` and `atlas_track_transcript` track sources that are not things: they write no declaration (sections 8.3 and 8.4).
 
 ### 8.2 Source kinds
-1. Each tracked source and each document revision has a kind. The kind is text from an open list. A new kind needs no change to the stored model.
+1. Each tracked source and each document revision has a kind. The kind is a name of an open list (section 4.6). A new kind needs no change to the stored model.
 2. The known kinds: `catalog`, `code`, `document`, `transcript` and `rendering`.
 3. A tracked repo has the kind `code`, a tracked system `catalog`, a document source the kind it was tracked with, a transcript `transcript`.
 4. The kind of a document revision is set once, when a script stores it, and never derived later:
@@ -268,7 +314,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 ### 8.3 Document sources
 1. `atlas_track_documents` takes an absolute path of a file or a folder of written text, an optional name, an optional kind and an optional owner. It reads no file.
 2. The key is `documents:` and the name, or the file or folder name made into a bare name.
-3. The kind is a bare name, `document` when left out. The kinds `catalog`, `transcript` and `rendering` are refused: those sources have readers of their own.
+3. The kind is a known source kind or another name, put in the form of section 4.6, `document` when left out. The kinds `catalog`, `transcript` and `rendering` are refused: those sources have readers of their own.
 4. A path that does not exist is refused. A path inside the root of a tracked repo of the project is refused: its files are read as files of the repo, and a written-text file of a repo keeps the kind `document`.
 5. `atlas_read_tracked` reads a document source: a file, or each file below the folder outside excluded, dot and ignored folders. Each text file becomes a document named by the key, `/` and its path relative to the folder, or the file name. The thing it is about is the key. Its reader is `agent`, so it gets extract tasks by the same path as a file of a repo, with line numbers as locations.
 6. A file that is gone from the source gets a reading of the empty text, as a file of a repo does.
@@ -436,6 +482,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 1. A problem about an undeclared thing suggests up to three declared keys of the same kind with the same last name.
 2. A slug field says in its schema and in its error that it takes the bare name.
 3. Each build tool refuses a project that `atlas_locate` did not add. Each lookup tool refuses an atlas without claims.
+4. `atlas_declare` refuses a statement that does not parse alone. When the other arguments parse, it records each statement that parses and lists the problems of the others, as `atlas_submit_findings` does. A check of the statements that parse still refuses them together.
 
 ### 11.1 Review
 1. A claim belongs to a unit in two cases:
@@ -487,7 +534,7 @@ Each boundary parses its input and checks it before a record is written. One pro
     2. A field list holds fields of more than one dataset.
     3. A field list names a field twice.
     4. The two field lists of a foreign key differ in length.
-    5. A system kind is not in the closed list (section 4.3).
+    5. A name of an open list has no character that is not blank, or is longer than section 4.6 allows. A name of a closed list is not one of its members.
     6. A name or a description is about a classification.
 2. A key, a foreign key or an index that names an undeclared field is refused, as any mention of an undeclared thing.
 3. A classification assignment whose classification is not declared is refused in the same way.
@@ -546,7 +593,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and document source, import the rows file of each tracked system, record the coverage, and read again what a newer reader version reads (section 7.2). |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project and its default glossary when it is new. |
-| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories, classifications and other controlled statements that a person made, with the checks of sections 11.5 and 11.6. |
+| `atlas_declare` | atlas skill | Record systems, codebases, concepts, glossaries, categories, classifications and other controlled statements that a person made, with the checks of sections 11.5 and 11.6. Records each statement that parses and lists the problems of the others (section 11). |
 | `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
@@ -559,7 +606,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
 | `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
-| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. A system shows its kind and owner. An asset or a concept shows its owner and its classifications. A dataset also shows the joins of its fields, its primary key, its indexes, and the foreign keys from it and to it. Each foreign key in force also shows as a join (section 4.4). For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. |
+| `atlas_about` | atlas skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. A system shows its kind and owner. An asset or a concept shows its owner and its classifications. A dataset also shows the joins of its fields, its primary key, its indexes, and the foreign keys from it and to it. Each foreign key in force also shows as a join (section 4.4). For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. Last, each claim about the thing that this version does not recognize (section 5.1). |
 | `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
 | `atlas_downstream` | atlas skill | Derivations in force away from the thing, by step, and the gaps. |
 | `atlas_rules` | atlas skill | The rules in force for a thing, with status, declaration and deciding scopes. |
@@ -567,7 +614,7 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_query` | atlas skill | One select statement on the index tables and the view, the glossary tables and the tables of section 4.3 included, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
 | `atlas_schema` | atlas skill | The index tables and the view, the tables of section 4.3 included, with their comments. |
 | `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path, and the statements not exported beside it (section 15). Returns counts. Reads the atlas only. |
-| `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7). Writes nothing. |
+| `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7), with the claims that this version does not recognize. Writes nothing. |
 
 1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, the speakers of a transcript passage with their role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
@@ -648,7 +695,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Namespace declaration | `dataatlas_namespace`, with `level`. The first namespace of a relational system is `rdbms_db`. |
 | Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. A dataset of a relational system is `rdbms_table`. |
 | Field declaration | `dataatlas_field`, with `data_type`. A field of a relational system is `rdbms_column`. |
-| System kind | `kind` and `product` of a `dataatlas_system`. A relational system takes the relational types instead, with the product as `rdbms_type` (section 15.1.2). |
+| System kind | `kind` and `product` of a `dataatlas_system`. Another kind is the custom attribute `kind`, and the attribute `kind` stays empty. A relational system takes the relational types instead, with the product as `rdbms_type` (section 15.1.2). |
 | Owner | `owner`, an attribute of `Asset`, on the system, dataset or codebase. |
 | Primary key | On a table, `isPrimaryKey` of its columns and the custom attribute `primary_key` of the table. Elsewhere, `dataatlas_primary_key`. |
 | Foreign key | `rdbms_foreign_key` between two tables, else `dataatlas_foreign_key`. |
@@ -659,7 +706,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Rule declaration | `dataatlas_rule`. The description is `description`; the expression is `expression`. |
 | Name | The `customAttributes` key `names` of the entity: a JSON array of the names in sorted order. |
 | Description | `description`. On a term, a glossary or a category, `shortDescription`. On a rule, `userDescription`. |
-| Derivation | `dataatlas_derivation`, a subtype of `Process`, for a dataset or a field at either end. Its `inputs` is the source and its `outputs` the target. It has `transformation` and `expression`. Its qualified name is `derivation:<target key><-<source key>`. |
+| Derivation | `dataatlas_derivation`, a subtype of `Process`, for a dataset or a field at either end. Its `inputs` is the source and its `outputs` the target. It has `transformation` and `expression`. Another transformation is the custom attribute `transformation`, and the attribute `transformation` stays empty. Its qualified name is `derivation:<target key><-<source key>`. |
 | Derivation with a known process | As above. The qualified name ends with `@` and the process key. `dataatlas_derivation_process` links the process to it. The derivation adds no `inputs` or `outputs` to the process: access statements do that. |
 | Derivation without a known process | As above, with the custom attribute `known_process` `false`. |
 | Access to a dataset | `inputs` (read) or `outputs` (write) of the process. |
@@ -674,10 +721,11 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept relation `narrower_than` | `AtlasGlossaryIsARelationship`. The other concept is end 1, the generic term, whose `classifies` lists the subject. |
 | Concept relation `valid_value` | `AtlasGlossaryValidValue`. The subject is end 1, whose `validValuesFor` lists the other concept. |
 | Concept relation `attribute_of` | `dataatlas_term_attribute`. The other concept is end 1. |
+| Concept relation of another kind | `dataatlas_term_relation`, with `kind` the kind as written. The subject is end 1, whose `relatesTo` lists the other concept. The kind is part of the identifier of the relationship, so two kinds between two terms are two relationships. |
 | Relationship | `dataatlas_join`, with `cardinality`. `dataatlas_join_left` and `dataatlas_join_right` link it to each field of a side once, with `positions`: the places of the field in that side, from 1, in ascending order. A field can be at several places of one side. |
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
 | Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
-| Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. |
+| Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. Another cause is the custom attribute `cause`, and the attribute `cause` stays empty. |
 | Claim | `dataatlas_evidence`, qualified name the claim id, linked to each entity that the claim supports: a term by `dataatlas_evidence_supports_term`, a glossary by `dataatlas_evidence_supports_glossary`, a category by `dataatlas_evidence_supports_category`, any other entity by `dataatlas_evidence_supports`. |
 | Document of a passage | `dataatlas_source`, qualified name `source:<document>`, with `kind`, linked to each evidence by `dataatlas_source_evidence`. Its `kind` is the stored kind of the revision that the first exported claim of the document, in claim id order, cites (section 8.2). |
 
@@ -695,17 +743,17 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 
 | Type | Supertype | Attributes |
 |---|---|---|
-| `dataatlas_system` | `Infrastructure` | `kind` |
+| `dataatlas_system` | `Infrastructure` | `kind` (a known kind) |
 | `dataatlas_codebase` | `Infrastructure` | none |
 | `dataatlas_namespace` | `Infrastructure` | `level` |
 | `dataatlas_dataset` | `DataSet` | none |
 | `dataatlas_field` | `DataSet` | `data_type` |
-| `dataatlas_derivation` | `Process` | `transformation` (required), `expression` |
+| `dataatlas_derivation` | `Process` | `transformation` (a known transformation), `expression` |
 | `dataatlas_join` | `Referenceable` | `cardinality` (required) |
 | `dataatlas_formula` | `Referenceable` | `expression` (required) |
 | `dataatlas_rule` | `Asset` | `expression` |
 | `dataatlas_rule_scope` | `Referenceable` | `status` (required), `having_field` |
-| `dataatlas_gap` | `Referenceable` | `missing` (required), `cause` (required) |
+| `dataatlas_gap` | `Referenceable` | `missing` (required), `cause` (a known cause) |
 | `dataatlas_source` | `Asset` | `kind` (required) |
 | `dataatlas_person` | `Asset` | `role`, `authority`; `name` from the declaration, `qualifiedName` the person key |
 | `dataatlas_evidence` | `Referenceable` | `statement` (JSON), `evidence_kind`, `producer`, `recorded` (required); `revision`, `first_line`, `last_line`, `quote`, `origin`, `content` |
@@ -713,15 +761,16 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_foreign_key` | `Referenceable` | `constraint_name` |
 | `dataatlas_index` | `Asset` | `is_unique` (required) |
 
-1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists of the model.
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields` and `dataatlas_evidence_speakers`.
+1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists and the known names of the open lists of the model. An enum attribute of an open list is optional: another name is a custom attribute of the same key (section 4.6).
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields` and `dataatlas_evidence_speakers`.
 7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to each person who speaks in its lines, when the person is in the export.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
-4. `dataatlas_term_attribute` has the attributes of a standard glossary relation.
+4. `dataatlas_term_attribute` has the attributes of a standard glossary relation. `dataatlas_term_relation` has them too, and `kind`, a required string.
 5. `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_primary_key_fields`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_referenced_fields` and `dataatlas_index_fields` have `positions`, an `array<int>`, required.
-6. The service type of each custom type is `data_atlas`. Its version is `1.0`.
+6. The service type of each custom type is `data_atlas`. Its version is `1.0` when it was added. Each change of a type raises its version.
 7. An end that a system, a dataset or a field can take accepts the relational types too. `dataatlas_system_parts` has `Asset` at both ends. `dataatlas_process_home` has `Asset` at end 1. The field ends of `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_join_left`, `dataatlas_join_right` and `dataatlas_formula_inputs` are `DataSet`.
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
+9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional.
 
 #### 15.1.2 Relational systems
 1. The single-value choice among the kind claims of a system that are not rejected selects its kind (section 15.4). A stale claim comes after each claim in force by the state step. A system is relational when the selected kind is `relational_database`.
@@ -834,7 +883,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
         3. `parent cycle`: no claim is selected.
         4. `other glossary`: the glossary of the term. The anchor of a term may come from the default glossary without a claim, so the entry names the glossary and not a claim.
     3. `container not in force`: the claim mentions a thing that is not in the export. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
-3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, or `glossary`, as its cause gives them.
+    4. `unrecognized`: this version does not recognize the claim (section 5.1).
+3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, or `glossary`, as its cause gives them. An unrecognized claim also has `record`, its stored record as written.
 
 ### 15.6 Archive and determinism
 1. The archive has the layout of an Atlas export archive: `atlas-export-info.json`, `atlas-export-order.json`, `atlas-typesdef.json`, and one `<guid>.json` per entity.
@@ -863,11 +913,12 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 2. The gap report lists, in parts:
     1. Each validation failure, with the element and the attribute.
     2. Each missing required field.
-    3. For each recommended field, the count of elements that lack it.
+    3. For each recommended field, the count of elements that lack it. A field that an entity holds as a custom attribute, such as another kind of a system, is not lacking.
     4. The datasets, fields, tables and columns without a term, and the terms without a dataset or field.
     5. The tables of relational systems without a primary key.
     6. The gap statements in force.
     7. The parts of tracked sources that their latest read did not read, each with its source, its status and its reason (section 8.5).
+    8. The claims that this version does not recognize, each with its id, its kind and its stored record (section 5.1).
 3. The recommended fields:
 
 | Type | Fields |
@@ -948,15 +999,17 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 43. The keys of document sources and transcripts are not things. Two projects that track a source under one key share its documents, as no declaration claims the key for one project.
 44. A parse of a transcript cannot tell spoken text that starts like a label from a label. Such a line starts a turn of a person named by its first words.
 45. A folder that the read does not enter is one part. The count of files below it is not known.
+46. Another name of an open list is kept in its form. Two agents can write two names for one kind, such as `data_lake` and `lake`. No check merges them.
+47. A reference key of a kind that this version does not know is refused at each boundary. Only a stored claim with such a key is read, as an unrecognized claim.
 
 ## 18. Concepts and modules
 
 | Concept | Module in `catalog/server/src/agent_skills_mcp/` |
 |---|---|
-| Bare names, claim ids | `atlas/base.py` |
+| Bare names, claim ids, other names of open lists | `atlas/base.py` |
 | Things, references, keys | `atlas/refs.py` |
 | Statements, comparison key | `atlas/statements.py` |
-| Claims, evidence, producers, verdicts, claim states, readings, the quote check of kept claims, the reading of a changed document | `atlas/claims.py` |
+| Claims, evidence, producers, verdicts, claim states, readings, the quote check of kept claims, the reading of a changed document, unrecognized claims | `atlas/claims.py` |
 | Units, windows, revisions, line splitter | `atlas/units.py` |
 | Accepted or refused: the result of a boundary | `atlas/boundary.py` |
 | Extraction boundary, rule check | `atlas/submission.py` |

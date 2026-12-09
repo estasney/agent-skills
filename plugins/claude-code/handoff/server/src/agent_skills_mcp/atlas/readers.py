@@ -22,8 +22,8 @@ class ReaderVersions(Model):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    catalog_import: PositiveInt = 1
-    extractor: PositiveInt = 1
+    catalog_import: PositiveInt = 2
+    extractor: PositiveInt = 2
     transcript_parser: PositiveInt = 2
 
     def current(self, reader: ReaderName) -> ReaderVersion:

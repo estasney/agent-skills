@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.statements import (
     Owner,
     PrimaryKey,
     ProcessDeclaration,
-    SystemKind,
+    SystemKindName,
     declared_by,
     key_fields_problem,
     undeclared,
@@ -45,7 +45,7 @@ class SystemRow(AtlasRecord):
 
     kind: Literal["system"]
     system: ParsedBareName
-    system_kind: SystemKind | None = None
+    system_kind: SystemKindName | None = None
     product: Text | None = Field(default=None, description="The database product, such as PostgreSQL.")
     owner: Text | None = None
 
