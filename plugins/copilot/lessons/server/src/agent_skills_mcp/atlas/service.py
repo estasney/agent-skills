@@ -132,6 +132,7 @@ from agent_skills_mcp.atlas.statements import (
     Authority,
     AuthorityLevel,
     CodebaseDeclaration,
+    ConceptDeclaration,
     Name,
     PersonDeclaration,
     PersonRole,
@@ -940,6 +941,19 @@ class AtlasService:
         """Record each statement, by its position, that has no problem. See `accept_declarations`."""
         with self.writer.begin() as connection:
             return self.declare_in(connection, statements, report, producer, now)
+
+    def concept_written_names(self, keys: Iterable[str]) -> dict[str, frozenset[str]]:
+        """By concept key, the written names of its declarations that are not rejected."""
+        with self.writer.begin() as connection:
+            return {
+                key: frozenset(
+                    statement.written_name
+                    for found in claims_about(connection, key)
+                    if isinstance(statement := found.claim.statement, ConceptDeclaration)
+                    and found.state is not State.rejected
+                )
+                for key in keys
+            }
 
     def declare_in(
         self,

@@ -52,3 +52,21 @@ def test_the_name_and_the_definition_of_a_concept_are_selected_apart(tmp_path: P
         ("Order Value", "Sum of lines.")
     ]
     assert "concept" not in not_exported
+
+
+def test_a_second_written_name_of_one_key_gets_a_note(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a concept declared as 'Maße'.
+    Act: declare 'Masse', which has the same key form.
+    Assert: the first result has no note; the second notes the key and both names.
+    """
+    project = locate_project(call_tool, tmp_path)
+
+    first = declare_concept(call_tool, project, {"kind": "concept", "ref": "concept:Maße", "definition": "Dimensions."})
+    second = declare_concept(call_tool, project, {"kind": "concept", "ref": "concept:Masse", "definition": "Mass."})
+
+    assert (
+        "note: concept:masse already holds the written name 'Maße'; this declaration writes 'Masse'. Both are one "
+        "concept under the one key."
+    ) in second.splitlines()
+    assert "note:" not in first

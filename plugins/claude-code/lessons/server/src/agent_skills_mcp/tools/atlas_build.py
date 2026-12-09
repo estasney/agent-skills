@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
 from typing import Annotated, assert_never
 
@@ -12,7 +13,7 @@ from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
-from agent_skills_mcp.atlas.claims import Agent, Person, Report, State
+from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, State
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset
 from agent_skills_mcp.atlas.ledger import (
@@ -31,7 +32,7 @@ from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
-from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef
+from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
@@ -53,7 +54,7 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
-from agent_skills_mcp.atlas.statements import kind_notes
+from agent_skills_mcp.atlas.statements import ConceptDeclaration, kind_notes, written_name_notes
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
@@ -394,6 +395,12 @@ class Declarer(Model):
     model: ModelName
 
 
+def declared_notes(claims: Sequence[Claim], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
+    """The notes on open kinds close to a known kind and on concept keys that hold another written name."""
+    statements = [claim.statement for claim in claims]
+    return (*kind_notes(statements), *written_name_notes(statements, held))
+
+
 def declared_result(
     declarer: Declarer,
     statements: Mapping[int, ControlledStatement],
@@ -410,6 +417,11 @@ def declared_result(
             pass
         case _ as unreachable:
             assert_never(unreachable)
+    held = service.concept_written_names(
+        sorted(
+            {key_of(statement.ref) for statement in statements.values() if isinstance(statement, ConceptDeclaration)}
+        )
+    )
     result = service.declare(
         statements,
         Report(kind="report", origin=declarer.origin, content=declarer.content),
@@ -424,12 +436,12 @@ def declared_result(
                 f"Recorded {len(claims)} claims and refused the statements below. Declare again only the refused "
                 "statements, corrected."
             )
-            notes = kind_notes(claim.statement for claim in claims)
+            notes = declared_notes(claims, held)
             return ToolResult(
                 content="\n".join((head, *problem_lines((*unparsed, *problems), limit), *notes)), is_error=True
             )
         case Accepted(claims=claims):
-            notes = kind_notes(claim.statement for claim in claims)
+            notes = declared_notes(claims, held)
             return ToolResult(content="\n".join((f"Recorded {len(claims)} claims.", *notes)))
         case Refused(problems=problems):
             return refused((*unparsed, *problems), limit)

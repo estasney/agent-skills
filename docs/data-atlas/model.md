@@ -28,7 +28,7 @@
 6. A tool's input schema shows each reference as one string with a pattern, not as an object.
 7. A key whose kind is not a known kind is the key of an open element: `<kind name>:<name>` (section 4.7). Inside the kind name, `%` is written `%25`, `/` is written `%2F` and `:` is written `%3A`.
 8. A key without a colon is refused. The problem names the key forms.
-9. The name in a concept key is the name of the concept in its key form. A boundary accepts the name as written, with blanks, capitals, `-` and `_`, and puts it in the key form: Unicode normal form NFC, case folded, each run of blanks, `-` and `_` one `-`, none at the ends. Letters, digits and other characters of any script stay. Inside the name, `%` is written `%25` and `/` is written `%2F`. A bare name is in its key form. Only a name that holds no character that is not blank is refused.
+9. The name in a concept key is the name of the concept in its key form. A boundary accepts the name as written, with blanks, capitals, `-` and `_`, and puts it in the key form: Unicode normal form NFC, case folded, each run of blanks, `-` and `_` one `-`, none at the ends. Letters, digits and other characters of any script stay. Inside the name, `%` is written `%25` and `/` is written `%2F`. A bare name is in its key form. Only a name that holds no character that is not blank is refused. Two written names with one key form, such as two spellings that case folding joins, are one concept. The result of `atlas_declare` carries a note when the key already holds another written name: it gives the key and both names.
 10. A stored concept key is read as written.
 
 | Thing | Meaning | Container | Key form |

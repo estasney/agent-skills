@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
@@ -309,6 +309,11 @@ class ConceptDeclaration(Declaration):
         except ValidationError:
             return fields
         return fields if written == form else fields | {"name": written}
+
+    @property
+    def written_name(self) -> str:
+        """The name as the declaration writes it: its name, else the name of its key."""
+        return self.ref.concept if self.name is None else self.name
 
 
 class RuleDeclaration(Declaration):
@@ -795,6 +800,20 @@ def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
         f"note: {key} is an open element: {hint}"
         for key, ref in sorted(named.items())
         if (hint := known_kind_hint(ref)) is not None
+    )
+
+
+def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
+    """
+    A note for each concept declaration whose key already holds another written name: two names with one key
+    form are one concept.
+    """
+    return tuple(
+        f"note: {key} already holds the written name {', '.join(repr(name) for name in others)}; this declaration "
+        f"writes {statement.written_name!r}. Both are one concept under the one key."
+        for statement in statements
+        if isinstance(statement, ConceptDeclaration)
+        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {statement.written_name}))
     )
 
 
