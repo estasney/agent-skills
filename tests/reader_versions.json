@@ -21,6 +21,12 @@
       "version": 5
     }
   ],
+  "atlas-reasoner": [
+    {
+      "digest": "f4d8d0d0a55bba4b6154734a31f26ba0d192d719cf1465210de4cf136cae9679",
+      "version": 1
+    }
+  ],
   "catalog-import": [
     {
       "digest": "6a0614f36645083e4170761a3dadc0387e9f3ea7e5d2f591c5b7af1db7da7aca",

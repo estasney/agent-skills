@@ -111,13 +111,15 @@ class Claim(Readable):
         comment=(
             "unverified, upheld, rejected, contested or stale. Stale: cites a revision other than the latest "
             "reading's, and that reading does not keep it, or the connection map differs from its rows in "
-            "assumption. Rejected is never stale."
+            "assumption, or it is inferred and a claim that it rests on is not in force or its latest inference "
+            "mark withdraws it. Rejected is never stale."
         ),
     )
     producer_kind: Mapped[str] = mapped_column(Text)
     producer_name: Mapped[str] = mapped_column(Text)
     evidence_kind: Mapped[str] = mapped_column(
-        Text, comment="'passage' or 'report'. A report has no document, revision or lines."
+        Text,
+        comment="'passage', 'report' or 'inference'. A report and an inference have no document, revision or lines.",
     )
     document: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[str | None] = mapped_column(Text)
@@ -171,6 +173,68 @@ class Kept(Readable):
 
     reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
+
+
+class RestsOn(Readable):
+    __tablename__ = "rests_on"
+    __table_args__ = (
+        Index("rests_on_basis", "basis"),
+        {
+            "sqlite_strict": True,
+            "comment": "Each claim that an inferred claim rests on. It leaves force when one of them does.",
+        },
+    )
+
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True, comment="The inferred claim.")
+    basis: Mapped[str] = mapped_column(
+        Text, ForeignKey("claim.id"), primary_key=True, comment="A claim that the inferred claim rests on."
+    )
+
+
+class InferenceMark(Base):
+    __tablename__ = "inference_mark"
+    __table_args__ = (
+        Index("inference_mark_claim", "claim", "id"),
+        {
+            "sqlite_strict": True,
+            "comment": (
+                "When an inference run no longer stated an inferred claim and when one stated it again. While its "
+                "latest mark is 'withdrawn', it stays stale."
+            ),
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders the marks of one claim.")
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"))
+    mark: Mapped[str] = mapped_column(
+        Text,
+        comment=("'withdrawn': an inference run no longer states it. 'restated': an inference run stated it again."),
+    )
+
+
+class InferredIn(Base):
+    __tablename__ = "inferred_in"
+    __table_args__ = (
+        Index("inferred_in_dataset", "dataset", "lease"),
+        {
+            "sqlite_strict": True,
+            "comment": (
+                "Each inferred claim that a run of an infer task stated, new or again. A later run of an infer task "
+                "of the dataset withdraws what an earlier run stated and it does not state again."
+            ),
+        },
+    )
+
+    claim: Mapped[str] = mapped_column(
+        Text, ForeignKey("claim.id"), primary_key=True, comment="An inferred claim that the run stated."
+    )
+    lease: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("lease.id"),
+        primary_key=True,
+        comment="The lease of the run. A reopened infer task keeps its id and gets a new lease.",
+    )
+    dataset: Mapped[str] = mapped_column(Text, comment="The key of the dataset of the infer task.")
 
 
 class Verdict(Readable):
@@ -665,7 +729,7 @@ class Task(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text, comment="'extract' or 'review'.")
+    kind: Mapped[str] = mapped_column(Text, comment="'extract', 'review' or 'infer'.")
     document: Mapped[str] = mapped_column(Text)
     revision: Mapped[str] = mapped_column(Text)
     first_line: Mapped[int] = mapped_column(Integer)
@@ -696,6 +760,7 @@ class Task(Base):
         JSON(none_as_null=True),
         comment="Claims of the findings accepted so far. A review compares them once no finding is left to correct.",
     )
+    reasoner: Mapped[int | None] = mapped_column(Integer, comment="The reasoner version that planned an infer task.")
 
 
 class Lease(Base):

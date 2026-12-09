@@ -178,6 +178,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
     assert numbered_lines(progress) == [
         "extract: done 1, pending 1",
         "review: done 1",
+        "infer: none",
         "claims: unverified 8, upheld 2, rejected 0, contested 0, stale 0",
         "open extract batch all: 1",
     ]
@@ -550,6 +551,7 @@ def test_progress_shows_failed_tasks_with_a_retry_apart() -> None:
     assert numbered_lines(progress_text(progress, 20)) == [
         "extract: failed 2",
         "review: none",
+        "infer: none",
         "claims: unverified 0, upheld 0, rejected 0, contested 0, stale 0",
         "retry extract batch etl with the verifier: 1",
         "failed extract task 1 codebase:etl/load.sql L1-L1 (one retry left): findings.0: bad quote",

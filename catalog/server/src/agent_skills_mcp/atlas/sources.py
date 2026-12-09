@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 from typing import Annotated, Self, assert_never
 
 from agent_skills_mcp.atlas.base import ClaimId, OpenList, OtherName
-from agent_skills_mcp.atlas.claims import Claim, Passage, Report
+from agent_skills_mcp.atlas.claims import Claim, Evidence, Inference, Passage, Report
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -113,13 +113,13 @@ class StoredTurn:
     person: str
 
 
-def speakers_in(evidence: Passage | Report, turns: Sequence[StoredTurn]) -> tuple[str, ...]:
+def speakers_in(evidence: Evidence, turns: Sequence[StoredTurn]) -> tuple[str, ...]:
     """
-    The persons who speak in the lines of a passage, in order of their first turn there. A report, a passage of a
-    document without turns and lines before the first turn have none.
+    The persons who speak in the lines of a passage, in order of their first turn there. A report, an inference, a
+    passage of a document without turns and lines before the first turn have none.
     """
     match evidence:
-        case Report():
+        case Report() | Inference():
             return ()
         case Passage(document=document, revision=revision, first_line=first, last_line=last):
             return tuple(
@@ -210,10 +210,12 @@ def standings(claims: Iterable[Claim]) -> dict[str, Standing]:
 class SourcePlace:
     """
     Where the evidence of a claim stands in a source order, earlier first: a report, then the kinds that the order
-    names in its order, then each kind that it does not name. Kinds that the order does not name are equal.
+    names in its order, then each kind that it does not name, then an inference. Kinds that the order does not name
+    are equal. A statement that a source writes comes before one that the atlas infers from it.
     """
 
     after_report: bool
+    inferred: bool
     unnamed: bool
     position: int | None
     """The place of a named kind in the order. None for a report and for a kind that the order does not name."""
@@ -223,11 +225,11 @@ class SourcePlace:
         """The place of a source kind in the order. A report has no kind. Another kind comes last."""
         match kind:
             case None:
-                return cls(after_report=False, unnamed=False, position=None)
+                return cls(after_report=False, inferred=False, unnamed=False, position=None)
             case SourceKind() if kind in order.kinds:
-                return cls(after_report=True, unnamed=False, position=order.kinds.index(kind))
+                return cls(after_report=True, inferred=False, unnamed=False, position=order.kinds.index(kind))
             case SourceKind() | OtherName():
-                return cls(after_report=True, unnamed=True, position=None)
+                return cls(after_report=True, inferred=False, unnamed=True, position=None)
             case _:
                 assert_never(kind)
 

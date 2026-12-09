@@ -15,14 +15,15 @@ from pydantic import (
     PositiveInt,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_validator,
 )
 
-from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, ParsedClaimId, StoredRecord, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, OpenList, OtherName, ParsedClaimId, StoredRecord, Text
 from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key
 from agent_skills_mcp.atlas.units import ReaderVersion, SourceUnit, document_revision
 
-type Evidence = Annotated[Passage | Report, Field(discriminator="kind")]
+type Evidence = Annotated[Passage | Report | Inference, Field(discriminator="kind")]
 type Producer = Annotated[Script | Agent | Person, Field(discriminator="kind")]
 type Verdict = Annotated[Upheld | Rejected, Field(discriminator="outcome")]
 
@@ -91,6 +92,43 @@ class Report(AtlasRecord):
     kind: Literal["report"]
     origin: Text = Field(description="Who or what reported it.")
     content: Text = Field(description="What it reported, in its own words.")
+
+
+class InferenceMethod(StrEnum):
+    """
+    key_name: a field is named as the single field of the primary key of another dataset of its system.
+    key_name_ending: a field name ends with the words of the name of the single field of the primary key of another
+    dataset of its system.
+    names_and_use: the names, the data types, the joins and the use of a thing show the statement.
+    source_trace: processes and documents show where the data of a dataset whose trace stops comes from.
+    """
+
+    key_name = "key_name"
+    key_name_ending = "key_name_ending"
+    names_and_use = "names_and_use"
+    source_trace = "source_trace"
+
+
+type InferenceMethodName = Annotated[InferenceMethod | OtherName, OpenList(InferenceMethod)]
+
+
+class Inference(AtlasRecord):
+    """A statement that other claims show. A verifier checks it by the claims that it rests on."""
+
+    kind: Literal["inference"]
+    rests_on: tuple[ParsedClaimId, ...] = Field(
+        min_length=1, description="The ids of the claims that the statement rests on, each once."
+    )
+    method: InferenceMethodName
+    reason: Text = Field(description="In a few plain words, why these claims show the statement.")
+
+    @field_validator("rests_on", mode="after")
+    @classmethod
+    def in_claim_order(cls, rests_on: tuple[ClaimId, ...]) -> tuple[ClaimId, ...]:
+        """One order for one set of claims, so that one inference has one id."""
+        if len(set(rests_on)) < len(rests_on):
+            raise ValueError("a claim must not repeat in rests_on")
+        return tuple(sorted(rests_on))
 
 
 class Script(AtlasRecord):
@@ -267,7 +305,7 @@ def stated_by_a_person(claim: Claim) -> bool:
     match claim.evidence:
         case Report(origin="user"):
             return True
-        case Report() | Passage():
+        case Report() | Passage() | Inference():
             pass
         case _:
             assert_never(claim.evidence)
@@ -296,11 +334,11 @@ def quote_occurs(quote: str, text: str) -> bool:
 
 
 def quote_held(evidence: Evidence, text: str) -> bool:
-    """A passage whose quote occurs in the text. A report quotes nothing."""
+    """A passage whose quote occurs in the text. A report and an inference quote nothing."""
     match evidence:
         case Passage(quote=quote):
             return quote_occurs(quote, text)
-        case Report():
+        case Report() | Inference():
             return False
         case _:
             assert_never(evidence)
@@ -311,11 +349,22 @@ def claims_quoted_in(text: str, claims: Iterable[Claim]) -> tuple[ClaimId, ...]:
     return tuple(claim.id for claim in claims if quote_held(claim.evidence, text))
 
 
+def basis_of(evidence: Evidence) -> tuple[ClaimId, ...]:
+    """The claims that an inference rests on. A passage and a report rest on no claim."""
+    match evidence:
+        case Inference(rests_on=rests_on):
+            return rests_on
+        case Passage() | Report():
+            return ()
+        case _:
+            assert_never(evidence)
+
+
 def cited_revision(evidence: Evidence) -> str | None:
     match evidence:
         case Passage(revision=revision):
             return revision
-        case Report():
+        case Report() | Inference():
             return None
         case _:
             assert_never(evidence)

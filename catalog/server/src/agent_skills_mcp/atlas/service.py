@@ -25,6 +25,7 @@ from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
     Found,
+    Inference,
     Passage,
     Person,
     Reading,
@@ -55,6 +56,7 @@ from agent_skills_mcp.atlas.index import (
     add_documents,
     add_records,
     assume,
+    basis_states,
     claim_counts,
     claims_about,
     claims_citing,
@@ -67,23 +69,31 @@ from agent_skills_mcp.atlas.index import (
     describe_dataset,
     documents_below,
     held_claim_ids,
+    inference_context,
+    inferred_on_basis_in_force,
     kept_claims,
+    key_name_facts,
     latest_revision,
     mentions_system,
     open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
+    record_inferred_in,
     refresh_assuming,
     remove_extracted_claims,
+    replaced_inferences,
     required_rules,
     rules_in_scope,
     seen_document,
+    seen_renderings,
+    stated_by_infer_runs,
     stored_text,
     things_named_in,
     unrecognized_of_document,
     unverified_by_models,
     write_turns,
 )
+from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding, accept_inferences, key_name_joins
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -106,7 +116,16 @@ from agent_skills_mcp.atlas.ledger import (
 from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
-from agent_skills_mcp.atlas.refs import CodebaseRef, ConceptRef, PersonRef, SystemRef, key_of, person_name
+from agent_skills_mcp.atlas.refs import (
+    CodebaseRef,
+    ConceptRef,
+    DatasetRef,
+    PersonRef,
+    SystemRef,
+    key_of,
+    parse_key,
+    person_name,
+)
 from agent_skills_mcp.atlas.relink import (
     LinkSearch,
     find_link_candidates,
@@ -233,6 +252,18 @@ class DatasetsAdded:
 
 
 @dataclass(frozen=True)
+class Inferred:
+    """What one run of the exact inference changed."""
+
+    added: int
+    """New inferred claims."""
+    restated: int
+    """Inferred claims that it states again."""
+    withdrawn: int
+    """Inferred claims that no longer follow."""
+
+
+@dataclass(frozen=True)
 class Planned:
     tasks: int
     batches: int
@@ -257,6 +288,8 @@ class Assignment:
     connections: tuple[MappedConnection, ...] = ()
     scopes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """Each tracked system that has scopes, with them."""
+    inference: InferenceContext | None = None
+    """For an infer task: the claims that its statements can rest on, and where the upstream trace stops."""
 
 
 @dataclass(frozen=True)
@@ -843,11 +876,13 @@ class AtlasService:
         claims: Iterable[Claim] = (),
         verdicts: Iterable[Upheld | Rejected] = (),
         readings: Iterable[Reading] = (),
+        restated: Iterable[str] = (),
+        withdrawn: Iterable[str] = (),
     ) -> None:
         """Keep stamp and touched keys for the search index."""
         if self.before is None:
             self.before = read_database_stamp(connection)
-        self.touched |= add_records(connection, self.project, claims, verdicts, readings)
+        self.touched |= add_records(connection, self.project, claims, verdicts, readings, restated, withdrawn)
 
     def agent_text(self, document: str, text: str, about: str, kind: str) -> DocumentText:
         """The text of a document whose claims an agent extracts, with the current readers of its kind."""
@@ -1851,6 +1886,22 @@ class AtlasService:
             readings = self.read_documents(connection, tasks, current, seen, script, now)
         return DatasetsAdded(datasets=len(texts), gone=gone_count(readings))
 
+    def infer(self, now: AwareDatetime) -> Inferred:
+        """
+        State the joins that the names of fields and the primary keys show. A claim that an earlier run stated and
+        that follows again is restated; one that no longer follows, while its basis is in force, is withdrawn.
+        """
+        script = Script(kind="script", name="infer")
+        with self.writer.begin() as connection:
+            derived = key_name_joins(key_name_facts(connection, self.project), script, now)
+            held = inferred_on_basis_in_force(connection, self.project, script.name)
+            derived_ids = {claim.id for claim in derived}
+            restated, withdrawn = sorted(held & derived_ids), sorted(held - derived_ids)
+            stored = held_claim_ids(connection, derived_ids)
+            new_claims = [claim for claim in derived if claim.id not in stored]
+            self.add(connection, claims=new_claims, restated=restated, withdrawn=withdrawn)
+        return Inferred(added=len(new_claims), restated=len(restated), withdrawn=len(withdrawn))
+
     def concept_texts(self, concept: ConceptRef) -> tuple[str, ...] | Refused:
         """The concept's names, then its definition: the texts to search for it."""
         key = key_of(concept)
@@ -1939,8 +1990,8 @@ class AtlasService:
                 match claim.evidence:
                     case Passage() as passage:
                         pass
-                    case Report():
-                        raise ValueError(f"{claim.id} has a report, but only passage claims are reviewed")
+                    case Report() | Inference():
+                        raise ValueError(f"{claim.id} has no passage, but only passage claims are reviewed")
                     case _:
                         assert_never(claim.evidence)
                 if passage.document not in read:
@@ -2011,10 +2062,11 @@ class AtlasService:
                     in_unit = processes_and_rules_declared_by(
                         connection, [found.claim.id for found in claims_of_unit(connection, tasks, claimed.unit)]
                     )
-                case TaskKind.extract:
+                case TaskKind.extract | TaskKind.infer:
                     in_unit = []
                 case _:
                     assert_never(claimed.kind)
+            inference = inference_context(connection, claimed.about) if claimed.kind is TaskKind.infer else None
             # A relink batch is named after its concept.
             relinked = [batch] if batch.startswith("concept:") and batch in declared_keys(connection) else []
             in_unit = list(dict.fromkeys([*relinked, *in_unit]))
@@ -2041,6 +2093,7 @@ class AtlasService:
             connections=connections,
             scopes=scopes,
             open_names=open_names,
+            inference=inference,
         )
 
     def submit_findings(
@@ -2050,6 +2103,8 @@ class AtlasService:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
+                case ClaimedTask(kind=TaskKind.infer) as task:
+                    return WrongTask(lease, task)
                 case ClaimedTask() as task:
                     return self.take_findings(connection, tasks, task, dict(enumerate(findings)), (), 0, now)
                 case EndedLease() as ended:
@@ -2083,21 +2138,13 @@ class AtlasService:
                 self.assume_connections(connection, checked, task.unit.document)
             case TaskKind.review:
                 new_claims = ()
+            case TaskKind.infer:
+                raise ValueError(f"task {task.id} is an infer task; it takes inferences, not findings")
             case _:
                 assert_never(task.kind)
         accepted = (*(claim for claim in task.accepted if isinstance(claim, Claim)), *checked.claims)
         if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
-            match tasks.refuse(task, problems, checked.claims):
-                case ClaimedTask(attempts=attempts):
-                    left = self.settings.max_attempts - attempts
-                case FailedTask():
-                    left = 0
-                    self.ended = True
-                case JudgingTask() as other:
-                    raise ValueError(f"task {other.id} was refused findings but reads as judging")
-                case _ as unreachable:
-                    assert_never(unreachable)
-            return FindingsRefused(accepted=len(checked.claims), problems=problems, attempts_left=left)
+            return self.refuse_findings(tasks, task, problems, checked.claims)
         dropped = len(checked.refused) + unparsable if problems else 0
         dropped_lines = (f"{dropped} findings were dropped when the attempts ran out", *problems) if problems else ()
         match task.kind:
@@ -2124,6 +2171,122 @@ class AtlasService:
                 return Reviewed(comparison, dropped=dropped)
             case _:
                 assert_never(task.kind)
+
+    def refuse_findings(
+        self, tasks: LedgerTransaction, task: ClaimedTask, problems: tuple[str, ...], accepted: Sequence[Claim]
+    ) -> FindingsRefused:
+        """Record the refusal and the claims accepted beside it. The last attempt fails the task."""
+        match tasks.refuse(task, problems, accepted):
+            case ClaimedTask(attempts=attempts):
+                left = self.settings.max_attempts - attempts
+            case FailedTask():
+                left = 0
+                self.ended = True
+            case JudgingTask() as other:
+                raise ValueError(f"task {other.id} was refused findings but reads as judging")
+            case _ as unreachable:
+                assert_never(unreachable)
+        return FindingsRefused(accepted=len(accepted), problems=problems, attempts_left=left)
+
+    def submit_inferences(
+        self, lease: LeaseId, findings: Sequence[InferredFinding], now: AwareDatetime
+    ) -> Extracted | FindingsRefused | WrongTask | EndedLease:
+        """
+        Take the inferred findings of an infer task. A finding that names a claim that the project does not hold,
+        or holds out of force, is refused. An accepted finding that the atlas already holds is stated again.
+        """
+        return self.inferences_of_lease(lease, dict(enumerate(findings)), (), 0, now)
+
+    def refuse_inferences(
+        self,
+        lease: LeaseId,
+        problems: tuple[str, ...],
+        parsed: Mapping[int, InferredFinding],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | FindingsRefused | WrongTask | EndedLease:
+        """Arguments that do not parse. Takes the findings that parse. Costs an attempt."""
+        return self.inferences_of_lease(lease, parsed, problems, unparsable, now)
+
+    def inferences_of_lease(
+        self,
+        lease: LeaseId,
+        findings: Mapping[int, InferredFinding],
+        unparsed: tuple[str, ...],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | FindingsRefused | WrongTask | EndedLease:
+        """
+        Keep the good findings of an infer task. A refusal costs an attempt. When the task ends as done, each
+        inferred claim that an earlier infer task of the dataset stated and this task did not state is withdrawn.
+        """
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            match task_of_lease(tasks, lease):
+                case ClaimedTask(kind=TaskKind.infer) as task:
+                    pass
+                case EndedLease() as ended:
+                    return ended
+                case (
+                    PendingTask()
+                    | ClaimedTask()
+                    | JudgingTask()
+                    | DoneTask()
+                    | FailedTask()
+                    | SupersededTask()
+                    | None as other
+                ):
+                    return WrongTask(lease, other)
+                case _ as unreachable:
+                    assert_never(unreachable)
+            named = {claim_id for finding in findings.values() for claim_id in finding.rests_on}
+            checked = accept_inferences(
+                findings,
+                basis_states(connection, self.project, named),
+                stated_by_infer_runs(connection, task.about),
+                task.worker,
+                now,
+            )
+            held = held_claim_ids(connection, [claim.id for claim in checked.claims])
+            new_claims = [claim for claim in checked.claims if claim.id not in held]
+            self.add(connection, claims=new_claims, restated=sorted(held))
+            record_inferred_in(connection, lease, task.about, [claim.id for claim in checked.claims])
+            problems = (*unparsed, *checked.problems)
+            accepted = (*task.accepted, *checked.claims)
+            if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
+                return self.refuse_findings(tasks, task, problems, checked.claims)
+            dropped = len(checked.refused) + unparsable if problems else 0
+            tasks.complete(
+                task, (f"{dropped} findings were dropped when the attempts ran out", *problems) if problems else ()
+            )
+            self.add(connection, withdrawn=replaced_inferences(connection, lease, task.about))
+            self.ended = True
+            return Extracted(claims=len(new_claims), dropped=dropped)
+
+    def plan_inference(self) -> Planned:
+        """
+        An infer task on each dataset rendering at its latest revision that has none, or whose task a newer reading
+        ended. The tasks of the datasets of one namespace, or of one system outside namespaces, form one batch.
+        """
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            batches: dict[str, list[PlannedUnit]] = {}
+            for seen in seen_renderings(connection):
+                match parse_key(seen.document):
+                    case DatasetRef() as dataset:
+                        pass
+                    case _:
+                        raise ValueError(f"the rendering {seen.document} is not of a dataset")
+                namespace = dataset.namespace
+                batch = key_of(dataset.container if namespace is None else namespace)
+                lines = len(stored_text(connection, seen.document, seen.revision).splitlines())
+                planned = batches.setdefault(batch, [])
+                window = Window(seen.document, seen.revision, 1, max(lines, 1))
+                planned.append(PlannedUnit(window, batch, len(planned) + 1))
+            counts = {
+                batch: tasks.plan_inferences(planned, self.readers.reasoner) for batch, planned in batches.items()
+            }
+        return Planned(tasks=sum(counts.values()), batches=sum(1 for count in counts.values() if count))
 
     def submit_judgments(
         self, lease: LeaseId, judgments: Sequence[Judgment], now: AwareDatetime
@@ -2189,6 +2352,8 @@ class AtlasService:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
+                case ClaimedTask(kind=TaskKind.infer) as task:
+                    return WrongTask(lease, task)
                 case ClaimedTask() as task:
                     return self.take_findings(connection, tasks, task, parsed, problems, unparsable, now)
                 case JudgingTask() as task:

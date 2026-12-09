@@ -14,7 +14,7 @@ from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
 from agent_skills_mcp.atlas.base import ClaimId
-from agent_skills_mcp.atlas.claims import Found, Passage, Rejected, Report, State, Upheld
+from agent_skills_mcp.atlas.claims import Found, Inference, Rejected, State, Upheld
 from agent_skills_mcp.atlas.concept_matches import ConceptMatches, Proposal, find_concept_matches
 from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
@@ -102,7 +102,7 @@ from agent_skills_mcp.atlas.statements import (
     Usage,
     declared_by,
 )
-from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Speaker, Support
+from agent_skills_mcp.atlas.support import CitedInference, CitedPassage, CitedReport, Speaker, Support, UnreadBasis
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
@@ -198,10 +198,18 @@ def fact_and_detail(statement: AnyStatement) -> tuple[str, str]:
             assert_never(statement)
 
 
+def written_first[T](items: Iterable[T], found: Callable[[T], Found]) -> list[T]:
+    """The items whose claim a source writes, then those whose claim the atlas inferred, each in their order."""
+    return sorted(items, key=lambda item: isinstance(found(item).claim.evidence, Inference))
+
+
 def group_lines(stated: Iterable[tuple[str, Stated]]) -> list[Line]:
-    """First-claim order."""
+    """
+    First-claim order. A statement that a source writes comes before an inferred one: in a line and among the
+    lines.
+    """
     lines: dict[str, list[Stated]] = {}
-    for text, item in stated:
+    for text, item in written_first(stated, lambda pair: pair[1].found):
         lines.setdefault(text, []).append(item)
     return [Line(text=text, stated=tuple(items)) for text, items in lines.items()]
 
@@ -296,11 +304,25 @@ def bounded_in_order(lines: Sequence[Line], supports: Mapping[ClaimId, Support],
     return [*kept, Line(text=f"({len(ordered) - len(kept)} more lines cut. {narrow})", stated=())]
 
 
+def cited_passages(support: Support) -> list[CitedPassage]:
+    """The passages that a support cites, those of the claims that an inference rests on included."""
+    match support.evidence:
+        case CitedPassage() as passage:
+            return [passage]
+        case CitedReport():
+            return []
+        case CitedInference(rests_on=rests_on):
+            return [passage for basis in rests_on if isinstance(basis, Support) for passage in cited_passages(basis)]
+        case _:
+            assert_never(support.evidence)
+
+
 def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
     """
     Each fact, then the support of each of its claims, separated by semicolons: `id state`, the detail, the
-    citation with the kind of the source and the quote, or the reporter and their words, the speakers of a
-    transcript passage with their role and authority, and each verdict with who gave it and its method or reason.
+    citation with the kind of the source and the quote, or the reporter and their words, or the method and the
+    reason of an inference with each claim that it rests on, the speakers of a transcript passage with their role
+    and authority, and each verdict with who gave it and its method or reason.
     A state that a person's verdict decided is followed by `by person` and the person's name. An unverified state
     is followed by its producer, so that a claim of a verifier stands apart from one of an extractor. The first
     citation of a document gives its revision and later ones leave it out, unless the result cites the document at
@@ -309,13 +331,8 @@ def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
     revisions: defaultdict[str, set[str]] = defaultdict(set)
     for line in lines:
         for stated in line.stated:
-            match stated.found.claim.evidence:
-                case Passage(document=document, revision=revision):
-                    revisions[document].add(revision)
-                case Report():
-                    pass
-                case _:
-                    assert_never(stated.found.claim.evidence)
+            for passage in cited_passages(supports[stated.found.claim.id]):
+                revisions[passage.source].add(passage.revision)
     shown: set[str] = set()
 
     def cited(support: Support) -> str:
@@ -331,8 +348,23 @@ def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
                 return quoted if not said else f"{quoted}, said by {said}"
             case CitedReport(origin=origin, content=content):
                 return f'reported by {one_line(origin)}: "{one_line(content)}"'
+            case CitedInference(method=method, reason=reason, rests_on=rests_on):
+                bases = " and ".join(f"({basis_text(basis)})" for basis in rests_on)
+                return f'inferred by {method.value}: "{one_line(reason)}", resting on {bases}'
             case _:
                 assert_never(support.evidence)
+
+    def basis_text(basis: Support | UnreadBasis) -> str:
+        """A claim that an inference rests on: its id, its state and its citation. A deeper inference cites ids."""
+        match basis:
+            case Support(evidence=CitedInference()):
+                return f"{basis.claim.id} {state_text(basis)}, {cite(basis.claim)}"
+            case Support():
+                return f"{basis.claim.id} {state_text(basis)}, {cited(basis)}"
+            case UnreadBasis(claim=claim):
+                return f"{claim} not read by this version"
+            case _:
+                assert_never(basis)
 
     def spoken(speaker: Speaker) -> str:
         name = speaker.person if speaker.name is None else speaker.name
@@ -843,10 +875,11 @@ def join_lines(prefix: str, found: Iterable[Found]) -> list[Line]:
     """
     One line per set of paired fields, in the order of the first claim, with each relationship and foreign key claim
     that pairs them. A foreign key is a many-to-one join from its fields to the fields that it refers to. Its claim
-    is marked as a foreign key with its constraint name. The line shows the join of its first claim.
+    is marked as a foreign key with its constraint name. The line shows the join of its first claim. A join that a
+    source writes comes before an inferred one.
     """
     lines: dict[frozenset[tuple[str, ...]], tuple[str, list[Stated]]] = {}
-    for item in found:
+    for item in written_first(found, lambda item: item):
         match item.claim.statement:
             case Relationship() as relationship:
                 joined, detail = relationship, ""

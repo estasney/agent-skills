@@ -13,6 +13,7 @@ from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
     Found,
+    Inference,
     Method,
     Passage,
     Person,
@@ -141,7 +142,7 @@ def judging_line(claim: Claim) -> str:
     match claim.evidence:
         case Passage() as passage:
             return f"{new_claim_line(claim)} | L{passage.first_line}-L{passage.last_line} {passage.quote!r}"
-        case Report():
+        case Report() | Inference():
             return f"{new_claim_line(claim)} | {cite(claim)}"
         case _:
             assert_never(claim.evidence)

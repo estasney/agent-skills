@@ -648,26 +648,32 @@ def test_a_reader_version_names_the_digest_of_its_files() -> None:
     """
     Arrange: the digest history of each reader, kept beside this test.
     Act: hash the files of each reader.
-    Assert: the digest of the current version of each reader is the digest of its files, and no two versions of
-    a reader share a digest. A change to a reader thus needs a new version and a new history line.
+    Assert: the digest of the current version of each reader, the reasoner's prompt included, is the digest of its
+    files, and no two versions of a reader share a digest. A change to a reader thus needs a new version and a new
+    history line.
     """
     history = json.loads((Path(__file__).parent / "reader_versions.json").read_text(encoding="utf-8"))
     server = Path(__file__).parent.parent / "catalog" / "server" / "src" / "agent_skills_mcp" / "atlas"
-    extractor = Path(__file__).parent.parent / "catalog" / "agents" / "atlas-extractor.md.j2"
+    agents = Path(__file__).parent.parent / "catalog" / "agents"
     files = {
-        ReaderName.catalog_import: (server / "catalog.py", server / "units.py"),
-        ReaderName.extractor: (extractor, server / "units.py"),
-        ReaderName.transcript_parser: (server / "transcripts.py", server / "units.py"),
+        ReaderName.catalog_import.value: (server / "catalog.py", server / "units.py"),
+        ReaderName.extractor.value: (agents / "atlas-extractor.md.j2", server / "units.py"),
+        ReaderName.transcript_parser.value: (server / "transcripts.py", server / "units.py"),
+        "atlas-reasoner": (agents / "atlas-reasoner.md.j2",),
     }
     current = ReaderVersions()
+    current_versions = {
+        **{reader.value: current.current(reader).version for reader in ReaderName},
+        "atlas-reasoner": current.reasoner,
+    }
 
     digests = {
         reader: hashlib.sha256(b"".join(f"{path.name}\n".encode() + path.read_bytes() for path in paths)).hexdigest()
         for reader, paths in files.items()
     }
-    recorded = {reader: {entry["version"]: entry["digest"] for entry in history[reader.value]} for reader in files}
+    recorded = {reader: {entry["version"]: entry["digest"] for entry in history[reader]} for reader in files}
 
-    assert {reader: recorded[reader][current.current(reader).version] for reader in files} == digests
+    assert {reader: recorded[reader][current_versions[reader]] for reader in files} == digests
     assert all(len(set(versions.values())) == len(versions) for versions in recorded.values())
     assert all(sorted(versions) == list(range(1, len(versions) + 1)) for versions in recorded.values())
 

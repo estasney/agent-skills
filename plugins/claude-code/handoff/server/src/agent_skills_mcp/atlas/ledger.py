@@ -61,8 +61,14 @@ type Task = PendingTask | ClaimedTask | JudgingTask | DoneTask | FailedTask | Su
 
 
 class TaskKind(StrEnum):
+    """
+    extract: an agent states what a unit of source shows. review: another agent checks those claims. infer: an
+    agent states what the claims about a rendered dataset show, each statement resting on claims in force.
+    """
+
     extract = "extract"
     review = "review"
+    infer = "infer"
 
 
 class TaskState(StrEnum):
@@ -352,6 +358,7 @@ def reopened_if_superseded(statement: Insert) -> Insert:
             "problems": None,
             "to_judge": None,
             "accepted": None,
+            "reasoner": statement.excluded.reasoner,
             "batch": statement.excluded.batch,
             "position": statement.excluded.position,
         },
@@ -359,11 +366,16 @@ def reopened_if_superseded(statement: Insert) -> Insert:
     )
 
 
-def insert_extract(planned: PlannedUnit) -> Insert:
+def insert_task(planned: PlannedUnit, kind: TaskKind, reasoner: int | None = None) -> Insert:
+    """
+    A pending task of the kind on the planned unit, or the superseded one pending again. `reasoner`: the reasoner
+    version that plans an infer task.
+    """
     unit = planned.unit
     return reopened_if_superseded(
         insert(orm.Task).values(
-            kind=TaskKind.extract,
+            kind=kind,
+            reasoner=reasoner,
             document=unit.document,
             revision=unit.revision,
             first_line=unit.first_line,
@@ -449,6 +461,8 @@ def claimable_task(kind: TaskKind, batch: str, worker: Agent, expired: datetime)
             conditions = [or_(open_task, and_(retryable(), orm.Task.worker_name != worker.name))]
         case TaskKind.review:
             conditions = [open_task, ~extracted_by(worker)]
+        case TaskKind.infer:
+            conditions = [open_task]
         case _:
             assert_never(kind)
     return (
@@ -690,7 +704,28 @@ class LedgerTransaction:
 
     def plan_extracts(self, planned: Iterable[PlannedUnit]) -> int:
         """Count of new and reopened tasks."""
-        return sum(self.connection.execute(insert_extract(item)).rowcount for item in planned)
+        return sum(self.connection.execute(insert_task(item, TaskKind.extract)).rowcount for item in planned)
+
+    def plan_inferences(self, planned: Iterable[PlannedUnit], reasoner: int) -> int:
+        """
+        An infer task on each planned unit that has none, or whose task a newer reading ended, or whose task another
+        reasoner version planned: that task ends as superseded first. Count of new and reopened tasks.
+        """
+        count = 0
+        for item in planned:
+            self.connection.execute(
+                update(orm.Task)
+                .where(
+                    orm.Task.kind == TaskKind.infer,
+                    orm.Task.document == item.unit.document,
+                    orm.Task.revision == item.unit.revision,
+                    orm.Task.state != TaskState.superseded,
+                    orm.Task.reasoner.is_distinct_from(reasoner),
+                )
+                .values(state=TaskState.superseded, to_judge=None)
+            )
+            count += self.connection.execute(insert_task(item, TaskKind.infer, reasoner)).rowcount
+        return count
 
     def unplanned(self, excluded_folders: Sequence[str]) -> list[Unplanned]:
         """Documents with waiting lines, outside the excluded folders."""
