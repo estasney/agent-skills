@@ -40,6 +40,7 @@ class MappedConnection:
     """An identifier that code uses for a connection, and what it reaches."""
 
     identifier: str
+    """Empty: the system of the repo, which a unit of the repo that names no connection runs its statements on."""
     system: str
     """system:<name>."""
     scope: str | None

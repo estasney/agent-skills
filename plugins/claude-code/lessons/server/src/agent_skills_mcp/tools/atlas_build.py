@@ -173,14 +173,24 @@ def dataset_line(dataset: NamedDataset) -> str:
 
 
 def connection_lines(assignment: Assignment) -> list[str]:
-    """What each connection identifier in code reaches, and the parts of each system in use."""
+    """
+    The system of the repo, which a statement that names no connection runs on, what each connection identifier
+    in code reaches, and the parts of each system in use.
+    """
+    named = [item for item in assignment.connections if item.identifier]
     return [
+        *(
+            "system of the repo, which each statement that names no connection runs on, as the start of the key of "
+            f"each dataset it reaches: {item.reaches}"
+            for item in assignment.connections
+            if not item.identifier
+        ),
         *(
             (
                 "connections, each an identifier in code and the start of the key of each dataset it reaches:",
-                *(f"  {item.identifier} = {item.reaches}" for item in assignment.connections),
+                *(f"  {item.identifier} = {item.reaches}" for item in named),
             )
-            if assignment.connections
+            if named
             else ()
         ),
         *(
@@ -851,9 +861,9 @@ def atlas_claim_task(
     the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
     mention: a line of keys (the systems, codebases and the concepts that the unit names, or every concept for a
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the
-    rules in force for it. Then the mapped connections, each an identifier that code uses for a connection and the
-    start of the key of each dataset it reaches, and the parts of each system in use. Or says that your batch is
-    done.
+    rules in force for it. Then the system of the unit's repo, if set, which a statement that names no connection
+    runs on, the mapped connections, each an identifier that code uses for a connection and the start of the key
+    of each dataset it reaches, and the parts of each system in use. Or says that your batch is done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

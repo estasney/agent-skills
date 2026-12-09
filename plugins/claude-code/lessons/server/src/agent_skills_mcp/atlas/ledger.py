@@ -801,8 +801,10 @@ class LedgerTransaction:
     def reopen_naming(self, changed: Mapping[str, Sequence[str]]) -> tuple[int, int]:
         """
         Extract again the done units, on the latest revisions of their documents, whose lines name one of the
-        identifiers given for the folder that holds the document. Each waits in its own batch, and the done reviews
-        of its document can be planned again. Returns the counts of reopened extract tasks and of their lines.
+        identifiers given for the folder that holds the document. The empty identifier, the system of the repo,
+        reopens every done unit of the folder: a unit that names no connection runs on it. Each waits in its own
+        batch, and the done reviews of its document can be planned again. Returns the counts of reopened extract
+        tasks and of their lines.
         """
         done = self.connection.execute(
             select(orm.Task.id, orm.Task.document, orm.Task.first_line, orm.Task.last_line, orm.Document.text)
@@ -816,7 +818,7 @@ class LedgerTransaction:
             (task, document, last - first + 1)
             for task, document, first, last, text in done
             if any(
-                names_identifier(numbered_lines(text)[first - 1 : last], identifier)
+                not identifier or names_identifier(numbered_lines(text)[first - 1 : last], identifier)
                 for folder, identifiers in changed.items()
                 if document.startswith(f"{folder}/")
                 for identifier in identifiers

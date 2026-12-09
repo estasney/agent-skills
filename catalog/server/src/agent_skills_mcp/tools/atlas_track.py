@@ -164,15 +164,16 @@ type ScopeNames = Annotated[
 class ConnectionMapping(BaseModel):
     """How code names one connection, and what that connection reaches."""
 
+    system: SystemRef
     identifier: Annotated[
-        str,
+        str | None,
         Field(
             min_length=1,
             description="The name that code uses when it opens or picks the connection, spelled as the code that "
-            "runs statements spells it: a variable, an attribute, a setting, a profile, a decorator argument.",
+            "runs statements spells it: a variable, an attribute, a setting, a profile, a decorator argument. Leave "
+            "out, with `repo`, for the system of the repo: the one that a unit naming no connection runs on.",
         ),
-    ]
-    system: SystemRef
+    ] = None
     scope: ScopeNames = []
     note: Annotated[
         str | None,
@@ -187,7 +188,8 @@ def describe_scopes(item: TrackedItem) -> str:
 def describe_connection(item: MappedConnection) -> str:
     note = "" if item.note is None else f" ({item.note})"
     where = "" if item.codebase is None else f" in {item.codebase}"
-    return f"connection {item.identifier}{where} = {item.reaches}{note}"
+    named = f"connection {item.identifier}" if item.identifier else "system of a unit that names no connection"
+    return f"{named}{where} = {item.reaches}{note}"
 
 
 def describe_owner(item: TrackedItem) -> str:
@@ -857,6 +859,13 @@ def atlas_map_connections(
         Field(description="Connections to add, or to replace by identifier. Leave out to list them."),
     ] = None,
     forget: Annotated[list[str] | None, Field(description="Identifiers to forget.")] = None,
+    *,
+    forget_repo_system: Annotated[
+        bool,
+        Field(
+            description="Forget the system of the repo given in `repo`, which a connection without an identifier set."
+        ),
+    ] = False,
     repo: Annotated[
         CodebaseRef | None,
         Field(
@@ -874,7 +883,9 @@ def atlas_map_connections(
     statement to the system it runs on. Code often picks the system only by the connection it uses, and defines
     that connection in another file. Each system must be tracked first. Two repos can use one identifier for
     different systems: a connection mapped with `repo` holds for that repo's files only, and there it replaces
-    the connection of the same identifier that was mapped without `repo`. A unit that was extracted before, and
+    the connection of the same identifier that was mapped without `repo`. A connection without an identifier, with
+    `repo`, is the system of the repo: a unit of the repo that names no connection, such as a SQL file, runs its
+    statements on it, and changing it reopens every extracted unit of the repo. A unit that was extracted before, and
     that names a connection whose system or scope this call adds, changes or forgets for the unit's repo, waits to
     be extracted again; no other unit does. Returns every mapped connection and the count of such units. Reads no
     file and starts no build.
@@ -888,14 +899,15 @@ def atlas_map_connections(
             assert_never(unreachable)
     mapped = [
         MappedConnection(
-            identifier=item.identifier.strip(),
+            identifier="" if item.identifier is None else item.identifier.strip(),
             system=key_of(item.system),
             scope=join_names(item.scope) or None,
             note=(item.note or "").strip() or None,
         )
         for item in connections or ()
     ]
-    outcome = service.map_connections(None if repo is None else key_of(repo), mapped, forget or (), datetime.now(UTC))
+    forgetting = [*(forget or ()), *(("",) if forget_repo_system else ())]
+    outcome = service.map_connections(None if repo is None else key_of(repo), mapped, forgetting, datetime.now(UTC))
     follow(index, service)
     match outcome:
         case Refused(problems=problems):
@@ -904,7 +916,7 @@ def atlas_map_connections(
             return ToolResult(
                 content="\n".join(
                     (
-                        *((f"Forgot {forgotten} connections.",) if forget else ()),
+                        *((f"Forgot {forgotten} connections.",) if forget or forget_repo_system else ()),
                         *(describe_connection(item) for item in listed),
                         *(() if listed else ("No connection is mapped.",)),
                         *(

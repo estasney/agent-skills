@@ -60,6 +60,7 @@ from agent_skills_mcp.atlas.index import (
     claims_citing,
     claims_of_document,
     claims_with_ids,
+    codebase_of,
     codebases_of_others,
     dataset_keys,
     declared_keys,
@@ -68,6 +69,7 @@ from agent_skills_mcp.atlas.index import (
     held_claim_ids,
     kept_claims,
     latest_revision,
+    mentions_system,
     open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
@@ -854,14 +856,27 @@ class AtlasService:
         """
         Record, for each accepted finding, the reach of the connections that it named, on its claim, or else on
         the claims in force of the document that state the same. They were stated again under the current map.
+        A finding that named no connection, and whose claim mentions a thing of the system of the document's repo,
+        took that system: the connection of the empty identifier.
         """
         stored = held_claim_ids(connection, [claim.id for claim in checked.claims])
         held = [found for found in claims_of_document(connection, document) if found.state.in_force]
+        mapped = connections_in(
+            read_connections(connection, self.project), codebase_of(connection, self.project, document)
+        )
+        repo_system = mapped.get("")
         for claim, identifiers in zip(checked.claims, checked.connections, strict=True):
             statement = comparison_key(claim.statement)
             same = [found.claim.id for found in held if comparison_key(found.claim.statement) == statement]
             for claim_id in [claim.id] if claim.id in stored else same:
-                assume(connection, self.project, claim_id, identifiers)
+                taken = (
+                    ("",)
+                    if not identifiers
+                    and repo_system is not None
+                    and mentions_system(connection, claim_id, repo_system.system)
+                    else identifiers
+                )
+                assume(connection, self.project, claim_id, taken)
 
     def refresh_reach(
         self, connection: Connection, changed: Mapping[str, Sequence[str]], outside: Sequence[str]
@@ -1227,7 +1242,8 @@ class AtlasService:
     ) -> ConnectionMap | Refused:
         """
         Add or replace the connections of one repo by identifier, and forget some. None: of every repo of the
-        project. A system must be declared first, and the repo tracked.
+        project. A system must be declared first, and the repo tracked. The empty identifier names the system of
+        the repo, which only one repo has.
         """
         with self.writer.begin() as connection:
             declared = declared_keys(connection)
@@ -1241,6 +1257,11 @@ class AtlasService:
                 *(
                     f"{key} is not declared: track the source first"
                     for key in sorted({item.system for item in mapped if item.system not in declared})
+                ),
+                *(
+                    ("a connection without an identifier is the system of one repo: give the repo",)
+                    if codebase is None and any(not item.identifier for item in mapped)
+                    else ()
                 ),
             )
             if problems:

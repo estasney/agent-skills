@@ -310,6 +310,13 @@ def current_reach(connection: Connection, project: str, codebase: str | None, id
     return Reach(mapped.system, mapped.scope, tuple(scopes or ()))
 
 
+def mentions_system(connection: Connection, claim_id: str, system: str) -> bool:
+    """The claim is about the system or about a thing whose key path starts with the system's name."""
+    name = system.removeprefix("system:")
+    keys = connection.scalars(select(orm.Mention.key).where(orm.Mention.claim == claim_id))
+    return any(key == system or key.partition(":")[2].startswith(f"{name}/") for key in keys)
+
+
 def assumed_reaches(connection: Connection, claim_id: str) -> dict[str, Reach]:
     """By identifier, what the claim took from the connection map."""
     rows = connection.execute(
