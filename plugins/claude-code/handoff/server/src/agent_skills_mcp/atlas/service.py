@@ -66,6 +66,8 @@ from agent_skills_mcp.atlas.index import (
     claims_with_ids,
     codebase_of,
     codebases_of_others,
+    concept_declarations,
+    concept_relations_naming,
     dataset_keys,
     declared_keys,
     describe_dataset,
@@ -82,8 +84,10 @@ from agent_skills_mcp.atlas.index import (
     merge_facts,
     missing_containers,
     open_names_held,
+    person_rejected_relations,
     processes_and_rules_declared_by,
     read_glossary_grounding,
+    read_merges,
     record_inferred_in,
     refresh_assuming,
     remove_extracted_claims,
@@ -128,6 +132,7 @@ from agent_skills_mcp.atlas.ledger import (
     TaskKind,
     Unplanned,
 )
+from agent_skills_mcp.atlas.matching import MatchFacts, MatchJudgment, accept_matches
 from agent_skills_mcp.atlas.merge_rules import same_as_by_rules
 from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
@@ -2648,6 +2653,34 @@ class AtlasService:
             match result:
                 case Judged(verdicts=verdicts):
                     self.add(connection, verdicts=verdicts)
+                case Refused():
+                    pass
+                case _:
+                    assert_never(result)
+        return result
+
+    def record_matches(
+        self, judgments: Sequence[MatchJudgment], producer: Agent, now: AwareDatetime
+    ) -> Accepted | Refused:
+        """
+        The matcher's judgments of pairs of declared concepts, each as an inferred concept relation that rests on
+        the declaration of each concept. One problem refuses the whole input. No infer task states such a claim, so
+        no run withdraws it: its state follows its basis.
+        """
+        keys = sorted({key_of(ref) for judgment in judgments for ref in (judgment.subject, judgment.other)})
+        with self.writer.begin() as connection:
+            merges = read_merges(connection)
+            members = sorted({member for key in keys for member in merges.group(key)})
+            facts = MatchFacts(
+                declarations=concept_declarations(connection, keys),
+                merges=merges,
+                relations=concept_relations_naming(connection, members),
+                rejected=person_rejected_relations(connection, members),
+            )
+            result = accept_matches(judgments, facts, producer, now)
+            match result:
+                case Accepted(claims=claims):
+                    self.add(connection, claims=claims)
                 case Refused():
                     pass
                 case _:

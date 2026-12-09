@@ -55,6 +55,7 @@ from agent_skills_mcp.atlas.inference import (
     writers,
 )
 from agent_skills_mcp.atlas.ledger import TaskKind, TaskState
+from agent_skills_mcp.atlas.matching import DeclaredConcept, HeldRelation, RejectedRelation
 from agent_skills_mcp.atlas.merge_rules import MergeFacts
 from agent_skills_mcp.atlas.merges import (
     MergedElement,
@@ -105,6 +106,7 @@ from agent_skills_mcp.atlas.statements import (
     Authority,
     ClassificationAssignment,
     ConceptCategory,
+    ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     ConceptRelationKind,
@@ -1988,6 +1990,89 @@ def read_rejected_merges(connection: Connection) -> list[RejectedMerge]:
         for found in read_found((claim_id, kind, record, state) for claim_id, kind, record, state, _ in rows)
         if (ends := merge_ends(found.claim.statement)) is not None
     ]
+
+
+def concept_declarations(connection: Connection, keys: Iterable[str]) -> dict[str, list[DeclaredConcept]]:
+    """
+    The concept declaration claims in force of each of the concepts, oldest first. A claim that this code does not
+    recognize is left out.
+    """
+    rows = connection.execute(
+        select(orm.Mention.key, orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+        .where(
+            orm.Mention.key.in_(sorted(set(keys))),
+            orm.Claim.kind == "concept",
+            orm.Claim.state.in_(State.in_force_values),
+        )
+        .order_by(orm.Mention.key, orm.Claim.recorded, orm.Claim.id)
+    )
+    declared: defaultdict[str, list[DeclaredConcept]] = defaultdict(list)
+    for key, claim_id, kind, record, state in rows:
+        match stored_claim(claim_id, kind, record, state):
+            case Found(claim=Claim(statement=ConceptDeclaration(definition=definition), recorded=recorded)):
+                declared[key].append(DeclaredConcept(ClaimId(claim_id), recorded, definition))
+            case Found():
+                raise ValueError(f"the claim {claim_id} of the kind concept holds no concept declaration")
+            case UnrecognizedClaim():
+                continue
+            case _ as unreachable:
+                assert_never(unreachable)
+    return dict(declared)
+
+
+def concept_relations_naming(connection: Connection, keys: Iterable[str]) -> list[HeldRelation]:
+    """The concept relations in force that name one of the concepts, each with its claim and the keys of its ends."""
+    wanted = sorted(set(keys))
+    return [
+        HeldRelation(claim_id, subject, other)
+        for claim_id, subject, other in connection.execute(
+            select(orm.ConceptRelation.claim, orm.ConceptRelation.subject, orm.ConceptRelation.other)
+            .where(or_(orm.ConceptRelation.subject.in_(wanted), orm.ConceptRelation.other.in_(wanted)))
+            .order_by(orm.ConceptRelation.claim)
+        )
+    ]
+
+
+def person_rejected_relations(connection: Connection, keys: Iterable[str]) -> list[RejectedRelation]:
+    """
+    The concept relation and same-as claims that name one of the concepts, are rejected, and whose latest verdict
+    among the verdicts of persons is a rejection: by recorded time, then id, as the state rule orders verdicts. A
+    verdict of an agent or a script is not read. A claim that this code does not recognize is left out.
+    """
+    latest = (
+        select(
+            orm.Verdict.claim,
+            orm.Verdict.outcome,
+            func.row_number()
+            .over(partition_by=orm.Verdict.claim, order_by=(orm.Verdict.recorded.desc(), orm.Verdict.id.desc()))
+            .label("rank"),
+        )
+        .where(orm.Verdict.producer_kind == "person")
+        .subquery()
+    )
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .distinct()
+        .join(orm.Mention, orm.Mention.claim == orm.Claim.id)
+        .join(latest, latest.c.claim == orm.Claim.id)
+        .where(
+            orm.Mention.key.in_(sorted(set(keys))),
+            orm.Claim.kind.in_(("concept_relation", "same_as")),
+            orm.Claim.state == State.rejected.value,
+            latest.c.rank == 1,
+            latest.c.outcome == "rejected",
+        )
+        .order_by(orm.Claim.id)
+    )
+    rejected: list[RejectedRelation] = []
+    for found in read_found(rows):
+        match found.claim.statement:
+            case ConceptRelation() | SameAs() as statement:
+                rejected.append(RejectedRelation(found.claim.id, found.claim.recorded, statement))
+            case _:
+                raise ValueError(f"the claim {found.claim.id} holds no concept relation and no same-as statement")
+    return rejected
 
 
 def claim_counts(connection: Connection) -> dict[State, int]:

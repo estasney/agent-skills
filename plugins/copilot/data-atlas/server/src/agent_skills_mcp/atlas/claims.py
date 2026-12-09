@@ -112,6 +112,7 @@ class InferenceMethod(StrEnum):
     blanks as one blank. Only the atlas states it.
     same_key_path: the kind name of an open element names a known kind, and its name is the key path of an element
     of that kind. Only the atlas states it.
+    concept_match: the definitions of two concepts show how they relate. An agent states it.
     """
 
     key_name = "key_name"
@@ -124,6 +125,7 @@ class InferenceMethod(StrEnum):
     same_concept_name = "same_concept_name"
     same_person_name = "same_person_name"
     same_key_path = "same_key_path"
+    concept_match = "concept_match"
 
 
 type InferenceMethodName = Annotated[InferenceMethod | OtherName, OpenList(InferenceMethod)]

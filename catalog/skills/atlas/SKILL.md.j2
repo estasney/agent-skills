@@ -132,17 +132,12 @@ The user says that the atlas missed X, maybe in a file or area Y. Their word is 
 
 ## Match concepts
 
-Concepts are shared by all repos and sources. Never merge or relate two concepts without the user's answer.
+Concepts are shared by all repos and sources. The matcher records how two declared concepts relate. No step waits for the user.
 
 1. Call `atlas_concept_matches` with each concept as `proposals`, `name` and `definition`. To find duplicates among the declared concepts, such as when the user asks, call it without `proposals`.
-2. No candidate: go on. Else start `{{ subagent | replace("{name}", "atlas-matcher") }}` with {{ subagent_tool }}. Its prompt holds only the tool's output. It runs on a small model: never judge the pairs yourself.
-3. Show the user each pair that is not distinct, as a numbered list in one short message: the two names, both definitions in a few words, and the matcher's answer. Ask the user to answer by number: same, narrower, broader, related or distinct. Pairs that the matcher calls distinct: give only their count. In Concepts, the pairs go into the concept list instead (Concepts step 3).
-4. Record only what the user confirms, with `atlas_declare`:
-   - same, for a proposal: no new concept. A name with `subject` the declared concept and `name` the proposal.
-   - same, for two declared concepts: a concept relation `same_as`.
-   - narrower: a concept relation `narrower_than`, the narrower concept as `subject`. Broader: the same, the other way.
-   - related: a concept relation `related_to`, or `attribute_of` when it is a property of the other.
-   - distinct: nothing.
+2. No candidate: go on. Else start `{{ subagent | replace("{name}", "atlas-matcher") }}` with {{ subagent_tool }}. Its prompt holds the project id, the model name `{{ models.small }}` and the tool's output. It runs on a small model: never judge the pairs yourself.
+3. Tell the user in one short message the counts by answer and each pair that the matcher judged the same. Do not wait for an answer. The user can undo a judgment at any time: reject its claim with `atlas_record_verdicts`. `atlas_concept` shows the claim.
+4. For a proposal that the matcher judges the same as a declared concept, declare no new concept. Record a name with `atlas_declare`: `subject` the declared concept, `name` the proposal, `agent` {{ agent_name }}, `model` your model name, as Introduce a new repo step 4 does it, with `origin` `atlas-matcher` and `content` the matcher's line for the pair. For the other answers of a proposal, record nothing now: once the proposal is a declared concept, the match step of the build (`build.md`, step 9) records the relation.
 
 ## Introduce a new repo
 

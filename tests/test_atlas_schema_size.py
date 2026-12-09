@@ -61,7 +61,8 @@ def task_id_of(claimed: str) -> int:
         # which a routine parameter needs.
         # Grew by the system, codebase, concept, glossary, classification and person declarations and the concept
         # glossary statement, which a build without a person needs.
-        pytest.param("atlas_submit_findings", 17_143, id="findings"),
+        # Grew by the concept relation kind distinct_from, which the matcher states.
+        pytest.param("atlas_submit_findings", 17_198, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
         # then by the classification, system kind with its product, owner, primary key, foreign key, index and
         # classification assignment statements, then by the person, person role and authority statements. Measured
@@ -73,9 +74,11 @@ def task_id_of(claimed: str) -> int:
         # Grew by the nullability and the default value of a field.
         # Grew by the home of an open element and by an open element as an input of a formula.
         # Grew by the same-as statement, which merges one element into another, and by the sentence that names it.
-        pytest.param("atlas_declare", 14_643, id="declarations"),
+        # Grew by the concept relation kind distinct_from.
+        pytest.param("atlas_declare", 14_698, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
+        pytest.param("atlas_submit_matches", 2_200, id="matches"),
         pytest.param("atlas_query", 1_200, id="query"),
     ],
 )
