@@ -20,7 +20,7 @@ An atlas holds cited claims about data. The user speaks plainly and never names 
 3. Before a build, call `atlas_estimate`. Tell the user in one or two plain sentences which repos and how many files you will scan, and which declared concepts you will link them to. Do not show tool lines or give token or cost numbers. Wait for the user's go.
 4. An unclear ask: ask one short question. Never guess a build.
 5. Never ask the user to run a command, edit a file or restart.
-6. Every atlas tool but `atlas_locate` takes `project`: call `atlas_locate` once with your working directory's absolute path, and pass the id to each tool. A tool that reads the whole atlas does not need it, and refuses an id that the atlas does not know. Never ask for the id.
+6. Every atlas tool but `atlas_locate` and `atlas_copy` takes `project`: call `atlas_locate` once with your working directory's absolute path, and pass the id to each tool. A tool that reads the whole atlas does not need it, and refuses an id that the atlas does not know. Never ask for the id.
 7. Never ask who is responsible for a repo or source. Pass `owner`, free text, only when they say it.
 8. `atlas_estimate` or `atlas_read_tracked` names a repo whose files are not chosen: choose them first (Files), then call the tool again.
 9. The user never has to name every concept up front, or get one right the first time. The atlas proposes concepts from the summaries, or from the chosen files when the user named them, and the user can add or change a concept at any time (Concepts).

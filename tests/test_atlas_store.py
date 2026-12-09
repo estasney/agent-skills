@@ -85,6 +85,43 @@ def test_a_migration_run_writes_the_description_of_the_code(tmp_path: Path) -> N
     assert stored == sorted((row.table_name, row.column_name, row.description) for row in orm.describe_schema())
 
 
+def test_an_open_writes_the_description_of_the_code_over_other_words(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the head whose stored description has other words for one column and lacks another row.
+    Act: open it again.
+    Assert: the store holds the description of the code.
+    """
+    with Atlases() as databases:
+        databases.open(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "atlas.sqlite")) as connection, connection:
+        connection.execute("update schema_description set description = 'old words' where table_name = 'claim'")
+        connection.execute("delete from schema_description where table_name = 'task' and column_name = 'retries'")
+
+    with Atlases() as databases, databases.open(tmp_path).writer.begin() as connection:
+        stored = sorted(tuple(row) for row in connection.execute(select(orm.SchemaDescription)))
+
+    assert stored == sorted((row.table_name, row.column_name, row.description) for row in orm.describe_schema())
+
+
+def test_an_open_of_a_store_with_equal_words_writes_nothing(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the head with the description of the code, and a second connection that stays open.
+    Act: open the store again.
+    Assert: the second connection sees no change of the file.
+    """
+    with Atlases() as databases:
+        databases.open(tmp_path)
+    with closing(sqlite3.connect(tmp_path / "atlas.sqlite")) as watcher:
+        (before,) = watcher.execute("pragma data_version").fetchone()
+
+        with Atlases() as databases:
+            databases.open(tmp_path)
+
+        (after,) = watcher.execute("pragma data_version").fetchone()
+
+    assert after == before
+
+
 def test_a_migrated_store_has_the_columns_and_defaults_of_the_code(tmp_path: Path) -> None:
     """
     Arrange: a store that the migrations make, and one that the metadata of the code makes.
@@ -245,6 +282,23 @@ def test_tracking_a_folder_that_holds_the_store_is_refused(
     assert "Nothing is tracked" in call_tool("atlas_tracked", {"project": project})
 
 
+def test_tracking_the_file_of_the_store_as_a_transcript_is_refused(
+    data_dir: Path, tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a project and its store.
+    Act: track the file of the store as a transcript.
+    Assert: the tool refuses with the location of the store, and nothing is tracked.
+    """
+    project = locate_project(call_tool, tmp_path)
+    store = data_dir / "atlas.sqlite"
+
+    refused = refusal(call_tool, "atlas_track_transcript", {"project": project, "path": str(store)})
+
+    assert refused.startswith(f"{store} is inside the source at {store}, which this call would track. ")
+    assert "Nothing is tracked" in call_tool("atlas_tracked", {"project": project})
+
+
 def test_a_store_inside_a_source_that_it_tracks_is_refused(
     data_dir: Path, tmp_path: Path, call_tool: ToolCaller
 ) -> None:
@@ -252,7 +306,8 @@ def test_a_store_inside_a_source_that_it_tracks_is_refused(
     Arrange: a store that tracks a repo, then a setting that puts the store inside that repo, and the store moved
     there.
     Act: call an atlas tool, and get_settings.
-    Assert: the atlas tool refuses with the location and the repo's key and directory; get_settings answers.
+    Assert: the atlas tool refuses with the location and the repo's key and directory, and names the setting, the
+    settings file and that the change takes effect at the next start; get_settings answers.
     """
     repo = tmp_path / "shop"
     repo.mkdir()
@@ -267,6 +322,10 @@ def test_a_store_inside_a_source_that_it_tracks_is_refused(
     settings = call_tool("get_settings", {})
 
     assert refused.startswith(f"{store} is inside the source codebase:shop at {repo}. ")
+    assert refused.endswith(
+        f"To use a store elsewhere, name its absolute path in the user setting atlas_store in "
+        f"{data_dir / 'settings.yaml'}. The change takes effect at the next start of the server."
+    )
     assert f"atlas_store: {store}" in settings
 
 

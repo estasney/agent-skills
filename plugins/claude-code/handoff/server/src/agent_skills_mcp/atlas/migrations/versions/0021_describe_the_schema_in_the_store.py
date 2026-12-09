@@ -2,7 +2,7 @@
 
 Revision ID: 0021
 Revises: 0020
-Create Date: 2026-12-09 20:00:00
+Create Date: 2026-12-09 15:00:00
 
 """
 
@@ -19,7 +19,7 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """
-    A new table only, which the server fills from the comments of the code after each migration run. No row moves.
+    A new table only, which the server fills from the comments of the code when it opens a store. No row moves.
     The new comments of the other tables need no change of a stored table: SQLite keeps no comment. The default of
     `task.retries` stays: each store holds the default 0 that revision 0003 gave it, and the code now states it too.
     """

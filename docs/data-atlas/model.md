@@ -483,7 +483,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 1. The store is one SQLite file. It depends on no repository and on no skill.
 2. Its default location is `atlas.sqlite` in the data directory of the user. The user setting `atlas_store` in `settings.yaml` of the data directory names another location, as an absolute path. A change of it takes effect when the server starts again.
 3. A store never lies inside a tracked source, so that no build reads it as part of a source. A tracked source here is the directory of a tracked repo, or the file or folder of a tracked document source or transcript, of any project, after links are resolved.
-4. When the server opens a store that lies inside a source that the store tracks, each tool that uses the store refuses. The refusal names the location and the key and path of the source. `get_settings` still answers.
+4. When the server opens a store that lies inside a source that the store tracks, each tool that uses the store refuses. The refusal names the location and the key and path of the source. It names the remedy: the user setting `atlas_store` in the settings file, with the path of that file, and that the change takes effect at the next start. `get_settings` still answers.
 5. Tracking a repo, a document source or a transcript whose directory or file is or holds the store is refused with the same words. It names the location of the store and the path of the source.
 6. A path of a copy or of an export inside a tracked source is refused with the same words.
 7. These checks read the tracked sources through a read-only connection, so that no check waits for a writer.
@@ -493,14 +493,14 @@ One database holds the atlas of every project. Systems and datasets are shared b
 11. `atlas_copy` refuses a path at which a file exists, and names the path. It never replaces a file.
 12. The answer of `atlas_copy` names the file, its size in bytes and its count of claims.
 13. Any SQLite client opens a copy and reads each record. The server opens a copy as a store.
-14. The search index is a cache outside the store (section 14.2). A copy holds no search index. A server that opens a copy compares the stamp of its index with the copy and builds the index again from the copy when they differ.
+14. A copy holds every table of the store file: the records, the index, the ledger, the tracking, the coverage, the persons and turns, the inferences and the open forms of section 9.1. Only the index for search by meaning (section 14.2) is outside the store and outside a copy; a server that opens a copy builds it again from the copy when its stamp differs.
 
 ### 9.3 Schema version and description
 1. The schema version is the revision in the table `alembic_version`. Alembic writes it. No other number states it.
 2. The table `schema_description` holds one row for each table and view of the store, with the empty text as the column, and one row for each of their columns. Each row says in plain words what the table, view or column holds. `alembic_version` and the view `rule_in_scope` are described too.
 3. The comments of `orm.py` are the one source of the description. Each table, view and column has a comment there. A test fails when one has none.
-4. Each migration run ends by writing the description of the head schema from those comments, in the transaction of the migration. A store at the head holds the description of its version.
-5. A change of a table, a column or a comment in `orm.py` needs a migration, so that each store that opens gets the new words. A migration for a comment alone holds no operation: SQLite keeps no comment.
+4. When the server opens a store, after the migration step, it compares the stored description with the description of the code through a read-only connection. It writes the description only when they differ. An open of a store with equal words writes nothing.
+5. A change of a comment needs no migration: the next open writes the new words. A change of a table or a column still needs a migration, by the repository rule.
 
 ## 10. Units and tasks
 1. A unit is a window of numbered lines of one document at one revision.
@@ -696,7 +696,7 @@ The controlled declarations boundary and the extraction boundary check categorie
 6. For the rendering of a dataset, derivations and scopes whose claims cite that rendering do not count.
 
 ## 14. Tools
-All tools are in the `atlas` tool group of the shared server. Each atlas tool but `atlas_locate`, which finds the project, takes `project`, the id that `atlas_locate` returns, so a caller never needs to know which tools use it. A build tool requires it. A tool that does not depend on a project, such as a lookup or the export, accepts it as optional: a lookup reads the whole atlas. A given id that the store does not know is refused, with the message of a build tool, so that a wrong id never passes without notice.
+All tools are in the `atlas` tool group of the shared server. Each atlas tool but `atlas_locate`, which finds the project, and `atlas_copy`, which copies the whole store, takes `project`, the id that `atlas_locate` returns, so a caller never needs to know which tools use it. A build tool requires it. A tool that does not depend on a project, such as a lookup or the export, accepts it as optional: a lookup reads the whole atlas. A given id that the store does not know is refused, with the message of a build tool, so that a wrong id never passes without notice.
 
 | Tool | Caller | Purpose |
 |---|---|---|

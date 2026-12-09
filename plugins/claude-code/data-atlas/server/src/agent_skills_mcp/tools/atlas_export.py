@@ -161,8 +161,6 @@ def atlas_copy(
             "exist and be outside every tracked source. No file may be at the path."
         ),
     ],
-    project: AnyProjectId = None,
-    reader: Engine = GetReaderDep,
     store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
@@ -170,8 +168,6 @@ def atlas_copy(
     client reads it, and this server opens it as a store. The search index is not in it: a server that opens it
     builds the index again. Returns the file, its size and its count of claims. Changes no record.
     """
-    if (refusal := unknown_project(project, reader)) is not None:
-        return refusal
     if (refusal := target_refusal(path, store)) is not None:
         return refusal
     if path.exists():

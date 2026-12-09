@@ -33,6 +33,7 @@ def build_server_lifespan(
             yield context
             return
         with open_engines(store_path) as (writer, reader):
+            inside = refuse_inside_source(store_path, read_tracked_paths(store_path))
             index = None if thing_search is None else ThingIndex(thing_search, reader, settings.atlas.search_time)
             try:
                 yield {
@@ -41,7 +42,10 @@ def build_server_lifespan(
                     "reader": reader,
                     "thing_index": index,
                     "store_path": store_path,
-                    "store_refusal": refuse_inside_source(store_path, read_tracked_paths(store_path)),
+                    "store_refusal": None
+                    if inside is None
+                    else f"{inside} To use a store elsewhere, name its absolute path in the user setting atlas_store "
+                    f"in {settings.settings_file}. The change takes effect at the next start of the server.",
                 }
             finally:
                 if index is not None:

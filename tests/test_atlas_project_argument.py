@@ -14,8 +14,8 @@ def test_each_atlas_tool_accepts_the_project(data_dir: Path) -> None:
     """
     Arrange: the MCP server over an in-memory client.
     Act: list the tools.
-    Assert: the input schema of each atlas tool but atlas_locate, which finds the project, has the argument
-    project, and atlas_locate has none.
+    Assert: the input schema of each atlas tool but atlas_locate, which finds the project, and atlas_copy, which
+    copies the whole store, has the argument project, and those two have none.
     """
 
     async def arguments() -> dict[str, set[str]]:
@@ -28,10 +28,10 @@ def test_each_atlas_tool_accepts_the_project(data_dir: Path) -> None:
     lacking = [
         name
         for name, names in listed.items()
-        if name.startswith("atlas_") and name != "atlas_locate" and "project" not in names
+        if name.startswith("atlas_") and name not in {"atlas_locate", "atlas_copy"} and "project" not in names
     ]
     assert lacking == []
-    assert "project" not in listed["atlas_locate"]
+    assert "project" not in listed["atlas_locate"] | listed["atlas_copy"]
 
 
 def test_a_tool_that_reads_the_whole_atlas_answers_with_and_without_the_project(
