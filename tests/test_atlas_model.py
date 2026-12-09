@@ -738,7 +738,7 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         pytest.param(
             TypeAdapter[DatasetRef | FieldRef](DataRef).validate_python,
             "system:crm",
-            "does not match any of the expected tags: 'dataset', 'field'",
+            "must be dataset:<system>/<name>/... or field:<system>/<dataset names>/<field>, not the key of a system",
             id="a kind outside a union",
         ),
         pytest.param(

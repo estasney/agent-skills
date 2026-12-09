@@ -11,7 +11,7 @@ from typing import assert_never
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
 from sqlalchemy import Connection, Engine
 
-from agent_skills_mcp.atlas.base import OtherName, StoredRecord, parse_bare_name
+from agent_skills_mcp.atlas.base import ClaimId, OtherName, StoredRecord, parse_bare_name
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
 from agent_skills_mcp.atlas.catalog import (
     Imported,
@@ -33,7 +33,9 @@ from agent_skills_mcp.atlas.claims import (
     Report,
     Script,
     State,
+    UnrecognizedFinding,
     Upheld,
+    claims_quoted_in,
     gone_count,
     holding_unit,
     reading_of,
@@ -65,11 +67,9 @@ from agent_skills_mcp.atlas.index import (
     codebase_of,
     codebases_of_others,
     dataset_keys,
-    declared_among,
     declared_keys,
     describe_dataset,
     documents_below,
-    elements_in_force,
     exact_facts,
     held_claim_ids,
     inference_context,
@@ -77,6 +77,7 @@ from agent_skills_mcp.atlas.index import (
     kept_claims,
     latest_revision,
     mentions_system,
+    missing_containers,
     open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
@@ -88,6 +89,7 @@ from agent_skills_mcp.atlas.index import (
     rules_in_scope,
     seen_document,
     seen_renderings,
+    settled_containers,
     stated_by_infer_runs,
     stored_text,
     things_named_in,
@@ -99,6 +101,7 @@ from agent_skills_mcp.atlas.inference import (
     InferenceContext,
     InferredFinding,
     accept_inferences,
+    container_claim,
     exact_joins,
     stated_containers,
 )
@@ -168,6 +171,7 @@ from agent_skills_mcp.atlas.statements import (
     SystemDeclaration,
     comparison_key,
     declared_by,
+    declared_on_path,
     named_concepts,
 )
 from agent_skills_mcp.atlas.submission import (
@@ -175,6 +179,7 @@ from agent_skills_mcp.atlas.submission import (
     Finding,
     Grounding,
     RuleExpression,
+    Standing,
     accept_extraction,
     dataset_flows,
     rule_comparison_datasets,
@@ -340,10 +345,10 @@ class FindingsRefused:
     accepted: int
     problems: tuple[str, ...]
     attempts_left: int
+    held: int
+    """Accepted findings whose statements the atlas held already."""
     notes: tuple[str, ...] = ()
     """What the boundary changed in the accepted findings, and the containers that the atlas stated."""
-    held: int = 0
-    """Accepted findings whose statements the atlas held already."""
 
 
 @dataclass(frozen=True)
@@ -357,11 +362,6 @@ class StoredFindings:
     new_claims: tuple[Claim, ...]
     held: int
     notes: tuple[str, ...]
-
-    @property
-    def all_notes(self) -> tuple[str, ...]:
-        """What the boundary changed in the accepted findings, then the containers that the atlas stated."""
-        return (*self.checked.notes, *self.notes)
 
 
 @dataclass(frozen=True)
@@ -395,7 +395,7 @@ class Extracted:
 
     claims: int
     """New claims."""
-    held: int = 0
+    held: int
     """Accepted findings whose statements the atlas held already."""
     dropped: int = 0
     notes: tuple[str, ...] = ()
@@ -407,7 +407,7 @@ class Reviewed:
     """Non-empty `comparison.to_judge`: waiting for judgments."""
 
     comparison: Comparison
-    held: int = 0
+    held: int
     """Accepted findings whose statements the atlas held already: those that uphold a claim among them."""
     dropped: int = 0
     notes: tuple[str, ...] = ()
@@ -852,12 +852,48 @@ def reviewed_by_model(found: Found) -> bool:
             assert_never(found.claim.producer)
 
 
-def grounding_of(connection: Connection, project: str, findings: Sequence[Finding], document: str) -> Grounding:
-    """Index facts findings must match, and the system of the repo of the document."""
+def standing_of(document_claims: Sequence[Found], text: str) -> Standing:
+    """
+    What a finding repeats of the document: the statements in force, and the cause of each claim out of force. A
+    rejected claim whose quote the text still holds keeps its statement out of force, as `held_statements` does.
+    """
+    out_of_force_ids: dict[ClaimId, str] = {}
+    for found in document_claims:
+        match found.state:
+            case State.rejected:
+                out_of_force_ids[found.claim.id] = "a person rejected the claim that states it"
+            case State.stale:
+                out_of_force_ids[found.claim.id] = "the claim that states it is stale"
+            case State.unverified | State.upheld | State.contested:
+                pass
+            case _:
+                assert_never(found.state)
+    rejected = [found.claim for found in document_claims if found.state is State.rejected]
+    quoted = set(claims_quoted_in(text, rejected))
+    return Standing(
+        in_force={comparison_key(found.claim.statement) for found in document_claims if found.state.in_force},
+        out_of_force={
+            comparison_key(claim.statement): out_of_force_ids[claim.id] for claim in rejected if claim.id in quoted
+        },
+        out_of_force_ids=out_of_force_ids,
+    )
+
+
+def grounding_of(
+    connection: Connection, project: str, findings: Sequence[Finding], unit: SourceUnit, held: Sequence[Claim]
+) -> Grounding:
+    """
+    Index facts findings must match, and the system of the repo of the document. Each element that a claim of
+    `held` declares counts as declared, with the containers on its key path, unless the claim stays out of force:
+    a review task holds the findings of its earlier calls until the comparison.
+    """
     flows = dataset_flows(finding.statement for finding in findings)
     sources = {key_of(flow.source) for flow in flows}
     targets = {key_of(flow.target) for flow in flows}
-    declared = declared_keys(connection)
+    standing = standing_of(claims_of_document(connection, unit.document), unit.text)
+    declared = declared_keys(connection) | {
+        key_of(ref) for claim in held if standing.lapse(claim) is None for ref in declared_on_path(claim.statement)
+    }
     return Grounding(
         declared=declared,
         required_rules={source: tuple(required_rules(connection, source)) for source in sorted(sources)},
@@ -879,7 +915,8 @@ def grounding_of(connection: Connection, project: str, findings: Sequence[Findin
         glossaries=read_glossary_grounding(
             connection, project, named_concepts(finding.statement for finding in findings)
         ),
-        repo_system=repo_system_of(connection, project, document),
+        repo_system=repo_system_of(connection, project, unit.document),
+        standing=standing,
     )
 
 
@@ -1993,8 +2030,14 @@ class AtlasService:
             stored = held_claim_ids(connection, derived_ids)
             new_claims = [claim for claim in derived if claim.id not in stored]
             self.add(connection, claims=new_claims, restated=restated, withdrawn=withdrawn)
-            elements = elements_in_force(connection, self.project, Script(kind="script", name="containers"))
-            containers = self.add_containers(connection, elements, now)
+            producer = Script(kind="script", name="containers")
+            stated = {
+                key_of(container): claim
+                for container, witness in missing_containers(connection, self.project, producer)
+                if (claim := container_claim(container, witness, producer, now)) is not None
+            }
+            self.add(connection, claims=list(stated.values()))
+            containers = list(stated)
         return Inferred(
             added=len(new_claims), restated=len(restated), withdrawn=len(withdrawn), containers=tuple(containers)
         )
@@ -2223,7 +2266,22 @@ class AtlasService:
         Check the findings. An extract task adds the claims of the accepted ones that the atlas does not hold, and
         states the containers on the key paths of the elements that they declare.
         """
-        grounding = grounding_of(connection, self.project, list(findings.values()), task.unit.document)
+        held_claims: list[Claim] = []
+        match task.kind:
+            case TaskKind.review:
+                for earlier in task.accepted:
+                    match earlier:
+                        case Claim():
+                            held_claims.append(earlier)
+                        case UnrecognizedFinding():
+                            pass
+                        case _:
+                            assert_never(earlier)
+            case TaskKind.extract | TaskKind.infer:
+                pass
+            case _:
+                assert_never(task.kind)
+        grounding = grounding_of(connection, self.project, list(findings.values()), task.unit, held_claims)
         checked = accept_extraction(findings, task.unit, grounding, task.worker, now)
         not_yet = not_held(checked.claims, claims_of_document(connection, task.unit.document), task.unit.text)
         held = len(checked.claims) - len(not_yet)
@@ -2262,17 +2320,23 @@ class AtlasService:
             if (element := by_id.get(claim.id) or by_statement.get(comparison_key(claim.statement))) is not None
         ]
         stated = self.add_containers(connection, elements, now)
-        if not stated:
-            return ()
+        match stated:
+            case []:
+                return ()
+            case [container]:
+                each = f"{container}, so the atlas stated it"
+            case _:
+                each = f"{', '.join(stated)}, so the atlas stated each"
         return (
-            f"note: no claim declared {', '.join(stated)}, so the atlas stated each as an inferred claim that rests "
-            "on the declaration of this submission with the smallest key that holds it on its path.",
+            f"note: no claim declared {each} as an inferred claim that rests on the declaration of this submission "
+            "with the smallest key that holds it on its path.",
         )
 
     def add_containers(self, connection: Connection, elements: Sequence[Claim], now: AwareDatetime) -> list[str]:
         """
         Add a path container claim for each container on the key path of an element of `elements` that no claim in
-        force declares. A claim that the store holds already is not added again. Returns the key of each container
+        force declares and whose path container claim a person did not reject. A claim that the store holds already
+        is not added again. Returns the key of each container
         of an added claim.
         """
         keys = {
@@ -2281,9 +2345,8 @@ class AtlasService:
             if (declared := declared_by(element.statement)) is not None
             for container in path_containers(declared)
         }
-        stated = stated_containers(
-            elements, declared_among(connection, keys), Script(kind="script", name="containers"), now
-        )
+        producer = Script(kind="script", name="containers")
+        stated = stated_containers(elements, settled_containers(connection, keys, producer), producer, now)
         stored = held_claim_ids(connection, [claim.id for claim in stated.values()])
         new_claims = {key: claim for key, claim in stated.items() if claim.id not in stored}
         self.add(connection, claims=list(new_claims.values()))
@@ -2323,14 +2386,21 @@ class AtlasService:
         new_claims = stored.new_claims
         accepted = (*(claim for claim in task.accepted if isinstance(claim, Claim)), *checked.claims)
         if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
-            return self.refuse_findings(tasks, task, problems, checked.claims, stored.all_notes, stored.held)
+            return self.refuse_findings(
+                tasks, task, problems, checked.claims, (*stored.checked.notes, *stored.notes), stored.held
+            )
         dropped = len(checked.refused) + unparsable if problems else 0
         dropped_lines = (f"{dropped} findings were dropped when the attempts ran out", *problems) if problems else ()
         match task.kind:
             case TaskKind.extract:
                 tasks.complete(task, dropped_lines)
                 self.ended = True
-                return Extracted(claims=len(new_claims), held=stored.held, dropped=dropped, notes=stored.all_notes)
+                return Extracted(
+                    claims=len(new_claims),
+                    held=stored.held,
+                    dropped=dropped,
+                    notes=(*stored.checked.notes, *stored.notes),
+                )
             case TaskKind.review:
                 comparison = compare_extractions(
                     [found for found in claims_of_unit(connection, tasks, task.unit) if reviewed_by_model(found)],
@@ -2342,7 +2412,7 @@ class AtlasService:
                 )
                 self.add(connection, claims=comparison.new_claims, verdicts=comparison.upheld)
                 self.assume_connections(connection, checked, task.unit.document)
-                stated = self.state_containers(connection, comparison.new_claims, task.unit.document, now)
+                stated = self.state_containers(connection, accepted, task.unit.document, now)
                 if comparison.to_judge:
                     tasks.start_judging(task, tuple(claim.id for claim in comparison.to_judge), now, dropped_lines)
                 else:
@@ -2557,7 +2627,9 @@ class AtlasService:
                     if unparsed or stored.checked.problems:
                         return self.settle_findings(connection, tasks, task, stored, unparsed, unparsable, now)
                     tasks.keep(task, stored.checked.claims)
-                    return FindingsHeld(task, len(stored.checked.claims), stored.held, stored.all_notes)
+                    return FindingsHeld(
+                        task, len(stored.checked.claims), stored.held, (*stored.checked.notes, *stored.notes)
+                    )
                 case JudgingTask() as task:
                     return SetHeld(task)
                 case EndedLease() as ended:

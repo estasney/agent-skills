@@ -8,7 +8,7 @@ from typing import Annotated, Self, assert_never
 
 from pydantic import AwareDatetime, Field, JsonValue, PositiveInt, TypeAdapter, model_validator
 
-from agent_skills_mcp.atlas.base import AtlasRecord, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, Text
 from agent_skills_mcp.atlas.claims import Agent, Claim, Passage, quote_occurs
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
 from agent_skills_mcp.atlas.refs import (
@@ -61,6 +61,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleDeclaration,
     RuleScope,
     Usage,
+    comparison_key,
     declared_by,
     declared_on_path,
     mentioned_by,
@@ -179,6 +180,28 @@ class DatasetFlow:
 
 
 @dataclass(frozen=True)
+class Standing:
+    """
+    The claims of the document that a finding can repeat. A finding that repeats a claim out of force adds no claim
+    and stays out of force, so it declares nothing to the other findings.
+    """
+
+    in_force: AbstractSet[str]
+    """The comparison key of each statement that a claim in force of the document states."""
+    out_of_force: Mapping[str, str]
+    """By comparison key, the cause of each statement that the document holds only out of force."""
+    out_of_force_ids: Mapping[ClaimId, str]
+    """By claim id, the cause of each claim of the document out of force."""
+
+    def lapse(self, claim: Claim) -> str | None:
+        """Why the claim of a finding stays out of force, in words. None: it is or stands for a claim in force."""
+        key = comparison_key(claim.statement)
+        if key in self.in_force:
+            return None
+        return self.out_of_force_ids.get(claim.id) or self.out_of_force.get(key)
+
+
+@dataclass(frozen=True)
 class Grounding:
     """Atlas facts an extraction must agree with."""
 
@@ -193,6 +216,8 @@ class Grounding:
     """Category parents, and the glossaries of the concepts that the findings name."""
     repo_system: SystemRef | None
     """The system that the statements of the unit's repo run on when they name no connection. None: not mapped."""
+    standing: Standing
+    """What the document holds of the statements that the findings repeat."""
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
@@ -207,15 +232,28 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
     return None
 
 
-def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[Problem]:
+def undeclared_problems(
+    findings: Mapping[int, Finding], declared: AbstractSet[str], lapsed: Mapping[int, str]
+) -> list[Problem]:
     """
     Suggest same-name things. A thing that a finding declares is known, and so is each container on its key path:
-    the server states a container that no claim declares.
+    the server states a container that no claim declares. A finding in `lapsed` stays out of force, so it declares
+    nothing to the other findings; a mention of what only it declares names its cause.
     """
-    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_on_path(finding.statement)}
+    known = declared | {
+        key_of(ref)
+        for position, finding in findings.items()
+        if position not in lapsed
+        for ref in declared_on_path(finding.statement)
+    }
+    lapsed_declarers: defaultdict[str, list[int]] = defaultdict(list)
+    for position in lapsed:
+        for ref in declared_on_path(findings[position].statement):
+            lapsed_declarers[key_of(ref)].append(position)
     mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in findings.items():
-        for key in undeclared([finding.statement], known):
+        own = {key_of(ref) for ref in declared_on_path(finding.statement)}
+        for key in undeclared([finding.statement], known | own):
             mentioned_in[key].append(position)
 
     def suggestion(key: str) -> str:
@@ -230,8 +268,18 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
         known_kind = known_kind_hint(stored_ref(key))
         return "" if known_kind is None else f"; {known_kind}"
 
+    def cause(key: str) -> str:
+        declarers = lapsed_declarers[key]
+        return (
+            f"{key} is declared only by {', '.join(f'findings.{position}' for position in declarers)}, whose "
+            f"statement stays out of force: {lapsed[declarers[0]]}"
+        )
+
     return [
-        Problem(tuple(found), f"{key} is not declared{suggestion(key)}{hint(key)}")
+        Problem(
+            tuple(found),
+            cause(key) if key in lapsed_declarers else f"{key} is not declared{suggestion(key)}{hint(key)}",
+        )
         for key, found in mentioned_in.items()
     ]
 
@@ -460,8 +508,10 @@ def process_path_problems(findings: Mapping[int, Finding], document: str) -> lis
     return problems
 
 
-def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding) -> list[Problem]:
-    """Each finding's own problems."""
+def boundary_problems(
+    findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, lapsed: Mapping[int, str]
+) -> list[Problem]:
+    """Each finding's own problems. `lapsed`: the cause of each finding that stays out of force."""
     return [
         *(
             Problem((position,), problem)
@@ -469,7 +519,7 @@ def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, groundi
             if (problem := citation_problem(finding, unit)) is not None
         ),
         *process_path_problems(findings, unit.document),
-        *undeclared_problems(findings, grounding.declared),
+        *undeclared_problems(findings, grounding.declared, lapsed),
         *rule_problems(findings, grounding),
         *repeated_rule_problems(findings, grounding),
         *(
@@ -481,6 +531,23 @@ def boundary_problems(findings: Mapping[int, Finding], unit: SourceUnit, groundi
     ]
 
 
+def finding_claim(finding: Finding, unit: SourceUnit, producer: Agent, recorded: AwareDatetime) -> Claim:
+    """The claim of a finding: its statement with the passage that it quotes from the unit."""
+    return Claim.record(
+        finding.statement,
+        Passage(
+            kind="passage",
+            document=unit.document,
+            revision=unit.revision,
+            first_line=finding.first_line,
+            last_line=finding.last_line,
+            quote=finding.quote,
+        ),
+        producer,
+        recorded,
+    )
+
+
 def accept_extraction(
     findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Checked:
@@ -488,12 +555,17 @@ def accept_extraction(
     Refuse findings with problems and those that need them. Accept the rest.
     """
     findings, notes = routine_homes(findings, unit.document, grounding.repo_system)
-    problems = boundary_problems(findings, unit, grounding)
+    claims = {position: finding_claim(finding, unit, producer, recorded) for position, finding in findings.items()}
+    lapsed = {
+        position: cause for position, claim in claims.items() if (cause := grounding.standing.lapse(claim)) is not None
+    }
+    problems = boundary_problems(findings, unit, grounding, lapsed)
     refused = {position for problem in problems for position in problem.positions}
     while True:
         kept = {position: finding for position, finding in findings.items() if position not in refused}
+        in_force = {position: finding for position, finding in kept.items() if position not in lapsed}
         more = [
-            *dependency_problems(kept, {position: findings[position] for position in refused}, grounding.declared),
+            *dependency_problems(in_force, {position: findings[position] for position in refused}, grounding.declared),
             *rule_problems(kept, grounding),
         ]
         if not more:
@@ -501,22 +573,7 @@ def accept_extraction(
         problems.extend(more)
         refused |= {position for problem in more for position in problem.positions}
     return Checked(
-        claims=tuple(
-            Claim.record(
-                finding.statement,
-                Passage(
-                    kind="passage",
-                    document=unit.document,
-                    revision=unit.revision,
-                    first_line=finding.first_line,
-                    last_line=finding.last_line,
-                    quote=finding.quote,
-                ),
-                producer,
-                recorded,
-            )
-            for finding in kept.values()
-        ),
+        claims=tuple(claims[position] for position in kept),
         refused=tuple(sorted(refused)),
         problems=tuple(problem.line for problem in problems),
         connections=tuple(finding.connections for finding in kept.values()),

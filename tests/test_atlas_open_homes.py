@@ -54,7 +54,7 @@ def homed_shop(call_tool: ToolCaller, tmp_path: Path, *more: Payload) -> tuple[d
 
 def containers(directory: Path) -> dict[str, str | None]:
     with Atlases() as atlases, atlases.open(directory).reader.connect() as connection:
-        return dict(connection.execute(select(orm.Thing.key, orm.Thing.container)).tuples().all())
+        return dict(connection.execute(select(orm.Thing.key, orm.Thing.container)).all())
 
 
 class Linked(BaseModel):
@@ -192,3 +192,76 @@ def test_a_worker_that_holds_a_task_gets_it_again(tmp_path: Path, call_tool: Too
     assert lines[1:] == first.splitlines()
     assert task_id_of(other) != task_id_of(first)
     assert done.splitlines()[0] == "Accepted 1 new claim and 0 findings that the atlas held already. Task done."
+
+
+def test_a_key_of_a_wrong_kind_is_refused_in_words_that_name_the_key_forms(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop with its catalog and an extract task.
+    Act: submit an open element whose home is a codebase, then a formula whose input is a dataset.
+    Assert: each is refused with a problem that names the key forms that the place takes and the kind of the key
+    given; no problem names the tag of a statement kind.
+    """
+    base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
+    planned_shop(call_tool, base, tmp_path)
+    task = {**base, "task_id": task_id_of(claimed_extract(call_tool, base))}
+    home: Payload = {"kind": "open_element", "ref": "checkpoint:y", "home": "codebase:etl"}
+    formula: Payload = {
+        "kind": "formula",
+        "concept": "concept:x",
+        "expression": "1",
+        "inputs": ["dataset:shop/crm/customer"],
+    }
+
+    answers = [
+        refusal(call_tool, "atlas_submit_findings", {**task, "findings": [found(statement, 1, "select id")]})
+        for statement in (home, formula)
+    ]
+
+    assert (
+        "home.function-wrap[from_key()]: must be system:<system> or namespace:<system>/<name>/... or "
+        "dataset:<system>/<name>/... or process:<system or codebase key>/<name>/..., not the key of a codebase"
+    ) in answers[0]
+    assert (
+        "inputs.0: must be field:<system>/<dataset names>/<field> or <kind>:<name>, not the key of a dataset"
+    ) in answers[1]
+    assert not any("tag" in answer or "'open'" in answer for answer in answers)
+
+
+def test_an_open_element_with_two_homes_is_in_the_home_that_precedence_selects(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop with its catalog; an extractor declares an open element in a dataset.
+    Act: a user declares the same element in the system.
+    Assert: the thing row, the lookups of both homes and the export each give the system as the one home.
+    """
+    base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
+    planned_shop(call_tool, base, tmp_path)
+    call_tool(
+        "atlas_submit_findings",
+        {
+            **base,
+            "task_id": task_id_of(claimed_extract(call_tool, base)),
+            "findings": [
+                found(
+                    {"kind": "open_element", "ref": "checkpoint:x", "home": "dataset:shop/crm/customer"}, 1, "select id"
+                )
+            ],
+        },
+    )
+
+    declare(call_tool, base, [{"kind": "open_element", "ref": "checkpoint:x", "home": "system:shop"}])
+
+    entities = exported_entities(call_tool, tmp_path / "atlas.zip")
+    homed = {
+        frozenset({key, link.unique_attributes["qualifiedName"]})
+        for key, entity in entities.items()
+        for link in related(entity)
+        if link.relationship_type == "dataatlas_open_element_home"
+    }
+    assert containers(tmp_path)["checkpoint:x"] == "system:shop"
+    assert "checkpoint:x" in call_tool("atlas_about", {**base, "key": "system:shop"})
+    assert "checkpoint:x" not in call_tool("atlas_about", {**base, "key": "dataset:shop/crm/customer"})
+    assert homed == {frozenset({"checkpoint:x", "system:shop"})}

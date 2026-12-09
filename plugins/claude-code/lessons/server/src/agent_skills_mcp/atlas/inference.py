@@ -683,27 +683,46 @@ def container_declaration(
             assert_never(ref)
 
 
+def container_claim(
+    container: SystemRef | NamespaceRef | DatasetRef,
+    witness: Claim,
+    producer: Script,
+    recorded: AwareDatetime,
+) -> Claim | None:
+    """
+    The claim that states the container on the key path of the element that `witness` declares, and rests on the
+    witness alone. Its reason names the witness, so the same witness gives the same claim id. None: the witness
+    declares nothing.
+    """
+    declared = declared_by(witness.statement)
+    if declared is None:
+        return None
+    evidence = Inference(
+        kind="inference",
+        rests_on=(witness.id,),
+        method=InferenceMethod.path_container,
+        reason=f"the key of {key_of(declared)} puts it on its path",
+    )
+    return Claim.record(container_declaration(container), evidence, producer, recorded)
+
+
 def stated_containers(
-    elements: Iterable[Claim], declared: frozenset[str], producer: Script, recorded: AwareDatetime
+    elements: Iterable[Claim], settled: frozenset[str], producer: Script, recorded: AwareDatetime
 ) -> dict[str, Claim]:
     """
-    By container key, one claim for each container on the key path of an element of `elements` that no key of `declared` names. The
-    claim rests on one claim, its witness: the element with the smallest key that holds the container on its path,
-    then the smallest claim id. Its reason names the witness. The same witness gives the same claim id.
+    By container key, one claim for each container on the key path of an element of `elements` whose key is not in
+    `settled`. Its witness is the element with the smallest key that holds the container on its path, then the
+    smallest claim id.
     """
-    by_id = {element.id: ref for element in elements if (ref := declared_by(element.statement)) is not None}
+    keyed = {element.id: (ref, element) for element in elements if (ref := declared_by(element.statement)) is not None}
     claims: dict[str, Claim] = {}
-    for witness_key, witness_id in sorted((key_of(ref), claim_id) for claim_id, ref in by_id.items()):
-        ref = by_id[witness_id]
+    for witness_id in sorted(keyed, key=lambda claim_id: (key_of(keyed[claim_id][0]), claim_id)):
+        ref, witness = keyed[witness_id]
         for container in path_containers(ref):
             key = key_of(container)
-            if key in declared or key in claims:
+            if key in settled or key in claims:
                 continue
-            evidence = Inference(
-                kind="inference",
-                rests_on=(witness_id,),
-                method=InferenceMethod.path_container,
-                reason=f"the key of {witness_key} puts it on its path",
-            )
-            claims[key] = Claim.record(container_declaration(container), evidence, producer, recorded)
+            stated = container_claim(container, witness, producer, recorded)
+            if stated is not None:
+                claims[key] = stated
     return claims

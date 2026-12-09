@@ -389,3 +389,170 @@ def test_the_reasoner_cannot_state_a_path_container(tmp_path: Path, call_tool: T
     )
 
     assert "the method path_container is for the containers that the atlas states" in answer
+
+
+def test_a_rejected_container_claim_is_not_stated_again(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: two extract tasks; the first declares a field of an undeclared dataset.
+    Act: a person rejects the container claim of the dataset; atlas_infer runs; the second task declares another
+    field of the dataset.
+    Assert: neither atlas_infer nor the second submission states the dataset again; the rejected claim is the only
+    claim of the dataset.
+    """
+    base = loads(call_tool, tmp_path, 2)
+    extract(call_tool, base, [declared_field("amount")])
+    [(orders_claim, _, _)] = container_claims(tmp_path)[ORDERS]
+
+    judge(call_tool, base, orders_claim, "rejected")
+    run = call_tool("atlas_infer", base)
+    later = extract(call_tool, base, [declared_field("total")])
+
+    assert "containers" not in run
+    assert later.splitlines() == ["Accepted 1 new claim and 0 findings that the atlas held already. Task done."]
+    assert [(claim_id, state) for claim_id, state, _ in container_claims(tmp_path)[ORDERS]] == [
+        (orders_claim, "rejected")
+    ]
+    assert ORDERS not in declared_keys(tmp_path)
+
+
+def test_a_single_stated_container_is_named_as_it(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: two extract tasks; the first declares a field of an undeclared dataset, so its namespace and system
+    are stated.
+    Act: the second declares a field of another dataset of that namespace.
+    Assert: the note names that dataset alone and says that the atlas stated it.
+    """
+    base = loads(call_tool, tmp_path, 2)
+    extract(call_tool, base, [declared_field("amount")])
+    returns: Payload = {
+        "statement": {"kind": "field", "ref": field("warehouse", "dw", "returns", "x")},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": LINE,
+    }
+
+    answer = extract(call_tool, base, [returns])
+
+    assert answer.splitlines()[1] == (
+        "note: no claim declared dataset:warehouse/dw/returns, so the atlas stated it as an inferred claim that rests "
+        "on the declaration of this submission with the smallest key that holds it on its path."
+    )
+
+
+def test_two_declarations_of_one_key_give_the_witness_with_the_smaller_claim_id(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an extract task of a file that loads a dataset whose system nobody declared.
+    Act: submit two declarations of the same field, each with another quote.
+    Assert: each container claim rests on the declaration with the smaller claim id.
+    """
+    base = loads(call_tool, tmp_path, 1)
+
+    extract(call_tool, base, [declared_field("amount"), {**declared_field("amount"), "quote": "dw.orders (amount"}])
+
+    with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
+        declarations = connection.scalars(select(orm.Claim.id).where(orm.Claim.kind == "field")).all()
+    assert len(declarations) == 2
+    assert {key: [rests for _, _, rests in claims] for key, claims in container_claims(tmp_path).items()} == {
+        key: [(min(declarations),)] for key in (ORDERS, DW, WAREHOUSE)
+    }
+
+
+def test_a_finding_that_needs_a_rejected_declaration_is_refused_with_the_cause(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an extract task whose first call holds a field declaration of an undeclared dataset.
+    Act: a person rejects the field; the task then submits the field again with a description of the dataset.
+    Assert: the description is refused with a problem that names the field and the rejection.
+    """
+    base = loads(call_tool, tmp_path, 1)
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "h"}
+    )
+    task = {**base, "task_id": task_id_of(claimed)}
+    call_tool("atlas_submit_findings", {**task, "findings": [declared_field("amount")], "statements": [{"kind": "x"}]})
+    description: Payload = {
+        "statement": {"kind": "description", "subject": ORDERS, "text": "Orders."},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": LINE,
+    }
+
+    judge(call_tool, base, element_ids(tmp_path)["amount"], "rejected")
+    answer = refusal(call_tool, "atlas_submit_findings", {**task, "findings": [declared_field("amount"), description]})
+
+    assert (
+        f"findings.1: {ORDERS} is declared only by findings.0, whose statement stays out of force: a person rejected "
+        "the claim that states it"
+    ) in answer
+    assert ORDERS not in declared_keys(tmp_path)
+
+
+def review_task(call_tool: ToolCaller, base: dict[str, object]) -> dict[str, object]:
+    """The arguments of a review task that a verifier claimed, after the reviews are planned."""
+    call_tool("atlas_plan_reviews", base)
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "review", "batch": "all", "agent": "atlas-verifier", "model": "opus"}
+    )
+    return {**base, "task_id": task_id_of(claimed)}
+
+
+def test_a_review_states_the_container_of_a_held_element(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an extract task declares the dataset from its source and a field of it; a person rejects the source
+    declaration of the dataset.
+    Act: a review task of the file submits the field again.
+    Assert: the atlas states the dataset as a container on the field, and the dataset is declared again.
+    """
+    base = loads(call_tool, tmp_path, 1)
+    source: Payload = {
+        "statement": {"kind": "dataset", "ref": dataset("warehouse", "dw", "orders")},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": LINE,
+    }
+    extract(call_tool, base, [source, declared_field("amount")])
+    with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
+        source_id = connection.scalars(select(orm.Claim.id).where(orm.Claim.kind == "dataset")).one()
+    judge(call_tool, base, source_id, "rejected")
+    task = review_task(call_tool, base)
+
+    call_tool("atlas_submit_findings", {**task, "findings": [declared_field("amount")]})
+
+    assert [(state, rests) for _, state, rests in container_claims(tmp_path)[ORDERS]] == [
+        ("unverified", (element_ids(tmp_path)["amount"],))
+    ]
+    assert ORDERS in declared_keys(tmp_path)
+
+
+def test_a_review_counts_its_held_declarations_as_declared(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a review task whose first call holds a field declaration of another undeclared dataset.
+    Act: the second call of the task describes that dataset.
+    Assert: the description is accepted with the held findings, and the task is done.
+    """
+    base = loads(call_tool, tmp_path, 1)
+    extract(call_tool, base, [declared_field("amount")])
+    returns: Payload = {
+        "statement": {"kind": "field", "ref": field("warehouse", "stage", "returns", "x")},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": LINE,
+    }
+    description: Payload = {
+        "statement": {"kind": "description", "subject": dataset("warehouse", "stage", "returns"), "text": "Returns."},
+        "first_line": 1,
+        "last_line": 1,
+        "quote": LINE,
+    }
+    task = review_task(call_tool, base)
+    call_tool(
+        "atlas_submit_findings",
+        {**task, "findings": [declared_field("amount"), returns], "statements": [{"kind": "x"}]},
+    )
+
+    answer = call_tool("atlas_submit_findings", {**task, "findings": [description]})
+
+    assert answer.splitlines()[0] == "Upheld 1 claim and added 2. The atlas held 1 finding of yours already. Task done."

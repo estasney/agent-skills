@@ -165,7 +165,7 @@ def refusal_result(
             head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
         case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left, held=held):
             head = (
-                f"Accepted {accepted_text(accepted, held)}, and refused the findings below. The task is still open: it "
+                f"Accepted {counted(accepted, 'finding')}, of which the atlas held {held} already, and refused the findings below. The task is still open: it "
                 "is done "
                 "when you submit again, with the corrected findings, or with an empty list when none is left. Submit "
                 "a finding that you cannot correct as a gap or in an open form. Attempts left: "
@@ -360,11 +360,6 @@ def dropped_text(dropped: int) -> str:
     )
 
 
-def accepted_text(accepted: int, held: int) -> str:
-    """The accepted findings, and how many of them the atlas held already."""
-    return f"{counted(accepted, 'finding')}, of which the atlas held {held} already"
-
-
 def findings_result(
     outcome: Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease,
     limit: int,
@@ -510,7 +505,7 @@ def hold_arguments(
                 content="\n".join(
                     (
                         "The task is still open, and this call used no attempt. Accepted "
-                        f"{accepted_text(accepted, held)}.",
+                        f"{counted(accepted, 'finding')}, of which the atlas held {held} already.",
                         *notes,
                         "Submit the statements of the ignored argument in findings, or submit an empty findings "
                         "list to end the task.",

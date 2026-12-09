@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -93,8 +94,8 @@ def test_tool_schema_shows_each_reference_as_its_key(data_dir: Path) -> None:
     Arrange: the MCP server over an in-memory client.
     Act: list the tools and read the input schemas of the submission tools.
     Assert: a reference is a string that names its key form, without a pattern, because the server parses each key,
-    and no schema holds a property of a reference object. The check leaves out `home`, because an open element
-    states its home with that name; the path of a process reference still shows a process reference object.
+    and no schema holds a property of a reference object. The one property named `home` is the home of an open
+    element, a key.
     """
     tools = listed_tools(data_dir)
 
@@ -103,6 +104,13 @@ def test_tool_schema_shows_each_reference_as_its_key(data_dir: Path) -> None:
     assert '"source": {"description": "A dataset or field key.", "type": "string"}' in schemas
     assert '"pattern"' not in schemas
     assert not any(f'"{name}": {{' in schemas for name in ("path", "system", "codebase", "field"))
+    assert set(re.findall(r'"home": \{[^{}]*\}', schemas)) == {
+        '"home": {"description": "The system, namespace, dataset or process that holds it, such as the routine of a '
+        'parameter.", "type": "string"}'
+    }
+    assert schemas.count('"home": {') == schemas.count(
+        '"home": {"description": "The system, namespace, dataset or process that holds it'
+    )
 
 
 def test_submission_with_keys_is_accepted_and_reproduced_by_objects(tmp_path: Path, call_tool: ToolCaller) -> None:

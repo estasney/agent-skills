@@ -470,8 +470,8 @@ def test_refused_extractions_use_up_the_attempts(tmp_path: Path, atlas_databases
     progress = service.progress()
 
     problem = "findings.0: the quote is not in lines 1-1: 'select name'"
-    assert first == FindingsRefused(accepted=0, problems=(problem,), attempts_left=1)
-    assert second == FindingsRefused(accepted=0, problems=(problem,), attempts_left=0)
+    assert first == FindingsRefused(accepted=0, problems=(problem,), attempts_left=1, held=0)
+    assert second == FindingsRefused(accepted=0, problems=(problem,), attempts_left=0, held=0)
     assert progress.tasks.failed == (FailedTask(task.id, TaskKind.extract, task.unit, (problem,), retryable=True),)
     assert not claims_by(service, "atlas-extractor")
 
@@ -487,7 +487,9 @@ def test_unparsed_submission_costs_an_attempt(tmp_path: Path, atlas_databases: A
 
     result = service.refuse(task.lease, ("findings: Input should be a valid list",), {}, 0, now())
 
-    assert result == FindingsRefused(accepted=0, problems=("findings: Input should be a valid list",), attempts_left=1)
+    assert result == FindingsRefused(
+        accepted=0, problems=("findings: Input should be a valid list",), attempts_left=1, held=0
+    )
 
 
 def test_accepted_extraction_writes_claims_and_no_reading(tmp_path: Path, atlas_databases: Atlases) -> None:
@@ -501,7 +503,7 @@ def test_accepted_extraction_writes_claims_and_no_reading(tmp_path: Path, atlas_
 
     result = service.submit_findings(task.lease, [finding(view_id_from_table(), 1, "select id")], now())
 
-    assert result == Extracted(claims=1)
+    assert result == Extracted(claims=1, held=0)
     (claim,) = claims_by(service, "atlas-extractor")
     assert claim.statement == parse(view_id_from_table())
     assert claim.producer == extractor()
@@ -520,7 +522,7 @@ def test_empty_extraction_completes_the_task(tmp_path: Path, atlas_databases: At
 
     result = service.submit_findings(task.lease, [], now())
 
-    assert result == Extracted(claims=0)
+    assert result == Extracted(claims=0, held=0)
     assert TaskCount(TaskKind.extract, TaskState.done, 1) in service.progress().tasks.counts
     assert not claims_by(service, "atlas-extractor")
 
@@ -546,7 +548,7 @@ def test_submission_after_the_lease_ended_and_another_worker_claimed_is_refused(
 
     assert late == EndedLease(first.lease, first.id)
     assert not claims_by(service, "atlas-extractor")
-    assert current == Extracted(claims=0)
+    assert current == Extracted(claims=0, held=0)
 
 
 def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(
@@ -590,8 +592,9 @@ def test_derivation_from_a_table_with_a_required_rule_needs_a_rule_scope(
             "it does not",
         ),
         attempts_left=1,
+        held=0,
     )
-    assert accepted == Extracted(claims=2)
+    assert accepted == Extracted(claims=2, held=0)
     assert [(rule_in_force.rule, rule_in_force.status) for rule_in_force in in_force] == [
         ("rule:soft-delete", RuleStatus.holds)
     ]
@@ -1118,7 +1121,10 @@ def test_refusal_of_a_partly_parsed_submission_checks_the_findings_that_parse(
     result = service.refuse(task.lease, (unparsed,), {1: finding(view_id_from_table(), 1, "select name")}, 1, now())
 
     assert result == FindingsRefused(
-        accepted=0, problems=(unparsed, "findings.1: the quote is not in lines 1-1: 'select name'"), attempts_left=1
+        accepted=0,
+        problems=(unparsed, "findings.1: the quote is not in lines 1-1: 'select name'"),
+        attempts_left=1,
+        held=0,
     )
 
 
@@ -1376,6 +1382,7 @@ def test_new_rule_with_the_expression_of_a_rule_held_on_the_target_is_refused(
             "findings.1: rule:soft-delete is declared only by the refused findings.0",
         ),
         attempts_left=1,
+        held=0,
     )
 
 
@@ -1534,6 +1541,7 @@ def test_good_findings_enter_the_atlas_beside_a_bad_one(tmp_path: Path, atlas_da
         accepted=1,
         problems=("findings.1: the quote is not in lines 3-3: 'where removed_at is null'",),
         attempts_left=1,
+        held=0,
     )
     assert [claim.statement for claim in after_first] == [parse(view_id_from_table())]
     assert second == Extracted(claims=1, held=1)
@@ -1555,7 +1563,7 @@ def test_task_with_accepted_findings_is_done_when_the_attempts_run_out(
     service.submit_findings(task.lease, [finding(view_id_from_table(), 1, "select id"), bad_quote()], now())
     last = service.submit_findings(task.lease, [bad_quote()], now())
 
-    assert last == Extracted(claims=0, dropped=1)
+    assert last == Extracted(claims=0, held=0, dropped=1)
     assert stored_problems(service, task) == [
         "1 findings were dropped when the attempts ran out",
         "findings.0: the quote is not in lines 3-3: 'where removed_at is null'",
@@ -1576,7 +1584,7 @@ def test_findings_that_parse_are_accepted_beside_one_that_does_not(tmp_path: Pat
 
     result = service.refuse(task.lease, (unparsed,), {1: finding(view_id_from_table(), 1, "select id")}, 1, now())
 
-    assert result == FindingsRefused(accepted=1, problems=(unparsed,), attempts_left=1)
+    assert result == FindingsRefused(accepted=1, problems=(unparsed,), attempts_left=1, held=0)
     assert [claim.statement for claim in claims_by(service, "atlas-extractor")] == [parse(view_id_from_table())]
 
 
