@@ -37,8 +37,8 @@ AnyProjectId = Annotated[
     str | None,
     Field(
         min_length=1,
-        description="The project id that atlas_locate returned. Optional: this tool does not depend on a project, so "
-        "the id changes nothing.",
+        description="The project id that atlas_locate returned. Optional: the answer does not depend on it, but an id "
+        "that the store does not know is refused.",
     ),
 ]
 GlobPattern = Annotated[str, AfterValidator(parse_pattern)]

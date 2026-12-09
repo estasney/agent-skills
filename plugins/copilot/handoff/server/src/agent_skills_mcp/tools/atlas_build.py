@@ -93,14 +93,24 @@ def follow(index: ThingIndex | None, service: AtlasService) -> None:
             index.start_rebuild_from_thread()
 
 
-def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
-    with writer.connect() as connection:
+def unknown_project(project: str | None, engine: Engine) -> ToolResult | None:
+    """The refusal of a project id that the store does not know. None: the id is known, or none was given."""
+    if project is None:
+        return None
+    with engine.connect() as connection:
         known = project_exists(connection, project)
-    if not known:
-        return ToolResult(
-            content=f"No project {project}. Call atlas_locate with your working directory and pass the id it returns.",
-            is_error=True,
-        )
+    if known:
+        return None
+    return ToolResult(
+        content=f"No project {project}. Call atlas_locate with your working directory and pass the id it returns.",
+        is_error=True,
+    )
+
+
+def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
+    refusal = unknown_project(project, writer)
+    if refusal is not None:
+        return refusal
     return AtlasService(writer, settings, project, ReaderVersions())
 
 

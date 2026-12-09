@@ -107,6 +107,7 @@ from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIn
 from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
+from agent_skills_mcp.tools.atlas_build import unknown_project
 
 
 class Direction(StrEnum):
@@ -985,7 +986,6 @@ def look_up(reader: Engine, read: Callable[[Connection], ToolResult]) -> ToolRes
 @plain_tool
 def atlas_locate(
     working_dir: Annotated[AbsolutePath, Field(description="Absolute path of your working directory.")],
-    project: AnyProjectId = None,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
@@ -1055,6 +1055,8 @@ async def atlas_find(
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """Find keys for words of a question. Name and description matches first, then meaning matches, concepts first. Returns `key | reason` per line. Check a meaning match with atlas_concept or atlas_about."""
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
         return refusal
     kinds = [] if kind is None else [search_kind(kind)]
@@ -1109,6 +1111,8 @@ def atlas_about(
     state and stored record. A state that a person decided names the
     person, and an unverified state names its producer. A document's revision is given at its first citation only.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
 
     def read(index: Connection) -> ToolResult:
         own = claims_about(index, key)
@@ -1171,6 +1175,8 @@ def atlas_upstream(
     identity is an unchanged copy or a rename, transformation and aggregation compute the value, and the other
     transformations only decide which rows or values pass.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     return look_up(reader, lambda index: trace_lines(index, key, Direction.upstream, settings.atlas))
 
 
@@ -1190,6 +1196,8 @@ def atlas_downstream(
     rename, transformation and aggregation compute the value, and the other transformations only decide which rows
     or values pass.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     return look_up(reader, lambda index: trace_lines(index, key, Direction.downstream, settings.atlas))
 
 
@@ -1207,6 +1215,8 @@ def atlas_rules(
     `fact | claim state, citation`. A state that a person decided names the person. A document's revision is given
     at its first citation only.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
 
     def read(index: Connection) -> ToolResult:
         if declared_ref(index, key) is None:
@@ -1242,6 +1252,8 @@ def atlas_concept(
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """Gather what a query about one concept key needs, such as concept:churn. Returns parts: definition (with names, descriptions, abbreviations and usages), glossary (with categories), relations, formula, stored in, rules, joins (with each foreign key in force as a join), not known. Each line is `fact | claim state, citation`. Claims in force only."""
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
 
     def read(index: Connection) -> ToolResult:
         declared = declared_ref(index, key)
@@ -1328,6 +1340,8 @@ async def atlas_concept_matches(
     words and by meaning. Lists at most a few candidates for each proposal: `key | definition | reason`. Pairs that
     a concept relation already links are left out. Writes nothing.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
         return refusal
     wanted = (
@@ -1357,6 +1371,8 @@ def atlas_query(
     Run one select statement on the atlas index, with each value in parameters. Returns a header line and one line
     per row, with values separated by ' | '. A statement that runs too long is stopped.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
     bound = settings.atlas.query_time
@@ -1393,6 +1409,8 @@ def atlas_schema(project: AnyProjectId = None, reader: Engine = GetReaderDep) ->
     List the tables of the atlas index with their columns, for atlas_query. Returns one line per table, followed by
     indented lines with the comments of the table and of its columns.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
     note = (

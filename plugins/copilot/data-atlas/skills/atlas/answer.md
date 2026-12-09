@@ -2,7 +2,7 @@
 
 An atlas holds claims about data. Each claim has a state and a support: the sources that state it and the verdicts on it. Answer from the claims, and show the user what each fact rests on.
 
-Lookup tools read the whole atlas: they take `project` and do not need it. No claims: tell the user that nothing is built yet, and that they can add a repo or a source and ask for a build.
+Lookup tools read the whole atlas: they take `project` and do not need it, but refuse an id that the atlas does not know. No claims: tell the user that nothing is built yet, and that they can add a repo or a source and ask for a build.
 
 ## Claim states
 
