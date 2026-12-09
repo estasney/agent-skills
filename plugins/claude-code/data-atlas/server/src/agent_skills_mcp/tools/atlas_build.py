@@ -118,7 +118,7 @@ def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> Atl
 
 
 def problem_lines(problems: Sequence[str], limit: int) -> list[str]:
-    more = [f"- ({len(problems) - limit} more problems)"] if len(problems) > limit else []
+    more = [f"- ({counted(len(problems) - limit, 'more problem line')})"] if len(problems) > limit else []
     return [*(f"- {problem}" for problem in problems[:limit]), *more]
 
 
@@ -308,7 +308,7 @@ def progress_text(progress: AtlasProgress, limit: int) -> str:
         f"failed {task.kind} task {task.id} {task.unit.document} L{task.unit.first_line}-L{task.unit.last_line}"
         f"{' (one retry left)' if task.retryable else ''}: "
         + "; ".join(task.problems[:1])
-        + (f" (and {len(task.problems) - 1} more problems)" if len(task.problems) > 1 else "")
+        + (f" (and {counted(len(task.problems) - 1, 'more problem line')})" if len(task.problems) > 1 else "")
         for task in failed[:limit]
     )
     more = (f"({len(failed) - limit} more failed tasks)",) if len(failed) > limit else ()

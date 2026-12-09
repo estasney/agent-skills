@@ -52,6 +52,7 @@ from agent_skills_mcp.atlas.claims import (
     StoredVerdict,
     UnrecognizedClaim,
 )
+from agent_skills_mcp.atlas.cycles import cycles_of
 from agent_skills_mcp.atlas.glossary import returns_to
 from agent_skills_mcp.atlas.precedence import (
     FieldChoice,
@@ -248,6 +249,8 @@ class AtlasExport:
     relationships: tuple[Relationship, ...]
     exported: tuple[ClaimId, ...]
     not_exported: tuple[NotExported | InConflict | NotRecognized, ...]
+    home_cycles: tuple[tuple[str, ...], ...]
+    """Each group of open elements whose selected homes lead from each one to each other one (`home_cycles`)."""
     info: ExportResult
     types: TypesDef
 
@@ -1768,6 +1771,36 @@ def resolve_slots(
     return resolved
 
 
+def home_cycles(resolved: Mapping[Target, Sequence[tuple[Resolved, tuple[Candidate, ...]]]]) -> list[tuple[str, ...]]:
+    """
+    Each group of open elements whose selected homes lead from each one to each other one, by their keys
+    (`cycles_of`). An element whose chain of homes only enters such a group is not in it.
+    """
+    pairs: list[tuple[str, str]] = []
+    for outcomes in resolved.values():
+        for outcome, _ in outcomes:
+            for value in outcome.values.values():
+                match value:
+                    case Link(type_name=CustomRelation.open_element_home, end1=home, end2=element):
+                        pairs.append((element.qualified_name, home.qualified_name))
+                    case Link() | str() | bool() | Custom():
+                        pass
+                    case _:
+                        assert_never(value)
+    return cycles_of(pairs)
+
+
+def closes_home_cycle(value: SlotValue, cyclic: AbstractSet[str]) -> bool:
+    """The value is the home link of an open element of a home cycle."""
+    match value:
+        case Link(type_name=CustomRelation.open_element_home, end2=element):
+            return element.qualified_name in cyclic
+        case Link() | str() | bool() | Custom():
+            return False
+        case _:
+            assert_never(value)
+
+
 @dataclass
 class TermClaims:
     """The claims of the export that the glossary of a term depends on."""
@@ -1917,9 +1950,13 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     collected = Collected()
     for item, shape in exported:
         collected.add_claim(item, shape)
+    # The claims of the export are decided above: a home cycle leaves out a link, never a claim.
+    cycles = home_cycles(resolved)
+    cyclic = {key for group in cycles for key in group}
     for target, outcomes in resolved.items():
         for outcome, agreeing in outcomes:
-            collected.add_resolved(target, outcome.values, agreeing)
+            kept = {name: value for name, value in outcome.values.items() if not closes_home_cycle(value, cyclic)}
+            collected.add_resolved(target, kept, agreeing)
     for key, ref in sorted(placed.declared.items()):
         if key not in placement.present:
             continue
@@ -1976,6 +2013,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         relationships=relationships,
         exported=tuple(sorted(item.stored.claim.id for item, _ in exported)),
         not_exported=tuple(sorted(not_exported, key=lambda entry: entry.claim)),
+        home_cycles=tuple(cycles),
         info=ExportResult(
             request=ExportRequest(options={"atlasRelease": release.version, "exporter": "data-atlas"}),
             user_name="data-atlas",

@@ -222,7 +222,8 @@ def test_a_key_of_a_wrong_kind_is_refused_in_words_at_the_place_the_worker_wrote
 
     assert [line for line in answer.splitlines() if line.startswith("- ")] == [
         "- findings.0.statement.open_element.home: must be system:<system> or namespace:<system>/<name>/... or "
-        "dataset:<system>/<name>/... or process:<system or codebase key>/<name>/..., not the key of a codebase",
+        "dataset:<system>/<name>/... or process:<system or codebase key>/<name>/... or <kind>:<name>, not the key "
+        "of a codebase",
         "- findings.1.statement.category.parent: must be category:<glossary>/<category>, 'category:', the name of "
         "its glossary, '/' and the name of the category, each as written, not the key of a field",
         "- findings.2.statement.formula.inputs.0: must be field:<system>/<dataset names>/<field> or <kind>:<name>, "

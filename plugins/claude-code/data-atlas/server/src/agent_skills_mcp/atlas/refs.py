@@ -471,16 +471,17 @@ type OwnedRef = Annotated[
     ),
 ]
 type ElementHomeRef = Annotated[
-    SystemRef | NamespaceRef | DatasetRef | ProcessRef,
+    SystemRef | NamespaceRef | DatasetRef | ProcessRef | OpenRef,
     Field(discriminator="kind"),
-    WrapValidator(ref_from_key(SystemRef, NamespaceRef, DatasetRef, ProcessRef)),
+    WrapValidator(ref_from_key(SystemRef, NamespaceRef, DatasetRef, ProcessRef, OpenRef)),
     WithJsonSchema(
         key_schema(
-            "A system, namespace, dataset or process key, such as the routine of a parameter.",
+            "A system, namespace, dataset, process or open element key, such as the routine of a parameter.",
             SystemRef,
             NamespaceRef,
             DatasetRef,
             ProcessRef,
+            OpenRef,
         ),
         mode="validation",
     ),

@@ -66,6 +66,7 @@ from agent_skills_mcp.atlas.statements import (
     declared_on_path,
     mentioned_by,
     undeclared,
+    undeclared_home_words,
     with_refs_renamed,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
@@ -250,11 +251,11 @@ def undeclared_problems(
     for position in lapsed:
         for ref in declared_on_path(findings[position].statement):
             lapsed_declarers[key_of(ref)].append(position)
-    mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
+    mentioned_in: defaultdict[tuple[str, str | None], list[int]] = defaultdict(list)
     for position, finding in findings.items():
         own = {key_of(ref) for ref in declared_on_path(finding.statement)}
         for key in undeclared([finding.statement], known | own):
-            mentioned_in[key].append(position)
+            mentioned_in[key, undeclared_home_words(finding.statement, key)].append(position)
 
     def suggestion(key: str) -> str:
         kind = key.split(":", 1)[0]
@@ -278,9 +279,11 @@ def undeclared_problems(
     return [
         Problem(
             tuple(found),
-            cause(key) if key in lapsed_declarers else f"{key} is not declared{suggestion(key)}{hint(key)}",
+            cause(key)
+            if key in lapsed_declarers
+            else f"{f'{key} is not declared' if home is None else home}{suggestion(key)}{hint(key)}",
         )
-        for key, found in mentioned_in.items()
+        for (key, home), found in mentioned_in.items()
     ]
 
 

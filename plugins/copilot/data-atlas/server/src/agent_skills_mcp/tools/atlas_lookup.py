@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Found, Inference, Rejected, State, Upheld
 from agent_skills_mcp.atlas.concept_matches import ConceptMatches, Proposal, find_concept_matches
+from agent_skills_mcp.atlas.cycles import cycles_of
 from agent_skills_mcp.atlas.db import time_bound
 from agent_skills_mcp.atlas.index import (
     claim_counts,
@@ -37,7 +38,6 @@ from agent_skills_mcp.atlas.index import (
     upstream_of,
     upstream_trace_stops,
 )
-from agent_skills_mcp.atlas.inference import derivation_cycles
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
@@ -672,7 +672,7 @@ def trace_lines(index: Connection, key: str, direction: Direction, settings: Atl
     gap_lines = facts(("gap: ", gap) for gap in trace_gaps(index, steps, reached, direction))
     cycle_lines = plain(
         f"derivations form a cycle through: {', '.join(group)}"
-        for group in derivation_cycles(derivation for _, derivation in derivations)
+        for group in cycles_of((key_of(derivation.source), key_of(derivation.target)) for _, derivation in derivations)
     )
     stop_lines = plain(stop_texts(index, start, direction))
     if not step_lines and not gap_lines and not stop_lines:
@@ -1163,7 +1163,8 @@ async def atlas_find(
         ThingKey | None,
         Field(
             description="Only things inside the thing with this key, at any depth: a system includes the systems "
-            "that are part of it, and a namespace includes the namespaces and datasets below it."
+            "that are part of it, a namespace includes the namespaces and datasets below it, and a thing includes "
+            "the open elements that it holds and the open elements that they hold."
         ),
     ] = None,
     project: AnyProjectId = None,
