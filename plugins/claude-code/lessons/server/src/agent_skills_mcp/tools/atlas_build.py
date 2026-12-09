@@ -33,7 +33,7 @@ from agent_skills_mcp.atlas.ledger import (
 )
 from agent_skills_mcp.atlas.matching import MatchAnswer, MatchJudgment
 from agent_skills_mcp.atlas.open_names import OpenNameCount
-from agent_skills_mcp.atlas.plan import Batch, line_ranges
+from agent_skills_mcp.atlas.plan import Batch, line_ranges, within_budget
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef, key_of
@@ -1056,7 +1056,9 @@ def atlas_map(
     """
     List the documents that wait for a plan, one per line: document, line count and the thing it is about. A
     document that is planned in part also lists its waiting lines. Refused while a tracked repo or source has
-    sources that atlas_read_tracked has not read.
+    sources that atlas_read_tracked has not read. The documents come in the order of their oldest reading, so a
+    document that an earlier run left out comes first. With a budget, a budget line follows the documents that one
+    run holds, and the documents after it wait for the next run.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -1071,13 +1073,24 @@ def atlas_map(
     unplanned = service.unplanned()
     if not unplanned:
         return ToolResult(content="No document waits for a plan.")
-    return ToolResult(
-        content="\n".join(
-            f"{found.document} {len(found.lines)} lines about {found.about}"
-            + (f", waiting lines {line_ranges(found.waiting)}" if found.planned else "")
-            for found in unplanned
+    listed = [
+        f"{found.document} {len(found.lines)} lines about {found.about}"
+        + (f", waiting lines {line_ranges(found.waiting)}" if found.planned else "")
+        for found in unplanned
+    ]
+    budget = settings.atlas.run_budget_lines
+    if budget is None:
+        return ToolResult(content="\n".join(listed))
+    count = within_budget(unplanned, budget)
+    within_lines = sum(len(found.waiting) for found in unplanned[:count])
+    budget_line = f"budget: {budget} lines for one run. The {count} documents above hold {within_lines} lines."
+    over = unplanned[count:]
+    if over:
+        over_lines = sum(len(found.waiting) for found in over)
+        budget_line += (
+            f" {len(over)} more documents with {over_lines} lines are over the budget and wait for the next run:"
         )
-    )
+    return ToolResult(content="\n".join([*listed[:count], budget_line, *listed[count:]]))
 
 
 @plain_tool
@@ -1097,7 +1110,10 @@ def atlas_plan(
     Plan extract tasks from your batches. Put files that depend on each other in one batch. A document you name
     must be in atlas_map, and its slices must cover each waiting non-blank line once and no planned line. A document you leave out waits for a
     later plan. A batch name with open tasks is refused. Refused while a tracked repo or source has sources that
-    atlas_read_tracked has not read: read them first. Returns the counts of tasks and batches, or the problems.
+    atlas_read_tracked has not read: read them first. With a budget (setting `atlas.run_budget_lines`), one call
+    plans the whole run and holds at most the budget in lines, or one document; a second call is refused while its
+    extract tasks are open. A document over the budget waits for the next run. Returns the counts of tasks and
+    batches, or the problems.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

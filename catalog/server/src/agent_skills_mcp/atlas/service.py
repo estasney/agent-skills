@@ -2157,7 +2157,13 @@ class AtlasService:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             unplanned = {found.document: found for found in tasks.unplanned(withdrawn_folders(connection))}
-            problems = plan_problems(batches, unplanned, tasks.open_batches())
+            problems = plan_problems(
+                batches,
+                unplanned,
+                tasks.open_batches(),
+                budget=self.settings.run_budget_lines,
+                extract_open=tasks.has_open_extracts(),
+            )
             if problems:
                 return Refused(tuple(problems))
             count = tasks.plan_extracts(

@@ -150,6 +150,10 @@ class AtlasSettings(Model):
         gt=timedelta(0),
         description="How long atlas_find, or a build tool after it records, waits for the search index of things.",
     )
+    run_budget_lines: PositiveInt | None = Field(
+        default=None,
+        description="The most lines of source text that the extract tasks of one run hold. Unset: a run has no limit.",
+    )
 
 
 class ServerSettings(BaseSettings):
