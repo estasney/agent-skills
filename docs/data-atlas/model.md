@@ -1296,6 +1296,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
 53. A merge that an exact rule or a person states can join two concepts that a concept relation in force links, and the export then writes a relation of the term with itself.
 54. The store holds no record of a run. The budget holds for one call of `atlas_plan`. A second plan after the extract tasks of the earlier plan are done starts a new budget. `atlas_relink` opens tasks outside the budget.
+55. The fixed run of the acceptance tests does not extract the dataset renderings that `atlas_add_datasets` writes. Its second run thus does not check that `atlas_map` lists no document. The fixed inferences cite claim ids that the content of the fixture files fixes. A change to a cited fixture file needs new ids in the fixed inferences.
 
 ## 18. Concepts and modules
 
@@ -1347,6 +1348,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | The kept element of each group of merges | `atlas/merges.py` |
 | The merges that exact rules show | `atlas/merge_rules.py` |
 | Tools | `tools/atlas_build.py`, `tools/atlas_lookup.py`, `tools/atlas_track.py`, `tools/atlas_export.py`, `tools/atlas_report.py` |
+| The fixture corpus: a repository, a catalog rows file, a glossary, a transcript, the fixed output of the workers and the reference model. The path is from the repository root | `tests/atlas_fixture/` |
+| The scoring command: the recall and the precision of the terms, term assignments and derivations of a store against a reference model. The path is from the repository root | `tests/atlas_score.py` |
 
 ## 19. Inference
 An inferred claim states what other claims show. It never cites a source of its own.
@@ -1484,3 +1487,26 @@ An inferred claim states what other claims show. It never cites a source of its 
 15. A pair that two names show gets one merge, by the smallest name in key form. Of several elements that share one name, each merges into the one with the smallest key.
 16. A merge of an earlier run that the run derives again is restated. One that it no longer derives, while its basis is in force, is withdrawn (section 19.3, item 19). One store gives one result.
 17. The answer of `atlas_infer` counts the merges apart from the joins.
+
+## 20. Acceptance conditions
+The implementation is correct when each condition below holds, and the tests named with each condition check it.
+
+1. A run with no user guidance reaches the report and writes it. Tests: `test_atlas_acceptance.py::test_a_run_without_user_guidance_reaches_the_report_and_the_export`.
+2. Each passage points to a location in the stored text of a registered source. Tests: `test_atlas_submission.py::test_finding_outside_the_form_is_refused_with_its_place`, `test_atlas_service.py::test_plan_needs_each_non_blank_line_once`.
+3. Each quote is in the stored text of the cited revision, with each run of whitespace counted as one space. Tests: `test_atlas_submission.py::test_quote_may_differ_from_the_lines_in_spacing_only`, `test_atlas_service.py::test_changed_line_makes_only_its_claim_stale`.
+4. The coverage report lists each part of each source as read, skipped with a reason, or failed. Tests: `test_atlas_sources.py::test_coverage_lists_each_part_of_a_repo_with_its_status_and_the_gap_report_lists_the_unread`.
+5. A second run on unchanged sources adds no statement and removes none. Tests: `test_atlas_acceptance.py::test_a_second_run_on_unchanged_sources_adds_no_statement_and_removes_none`, `test_atlas_sources.py::test_a_second_build_on_unchanged_sources_adds_and_removes_nothing`.
+6. A run that stops continues with no lost statement and no duplicate statement. Tests: `test_atlas_ledger.py::test_lease_expiry`, `test_atlas_build_tools.py::test_findings_sent_again_are_kept_once`, `test_atlas_service.py::test_submission_after_the_lease_ended_and_another_worker_claimed_is_refused`.
+7. The qualified name of each element is unique and is the same after a second run, a change of name and a merge. Tests: `test_atlas_acceptance.py::test_a_second_run_keeps_each_qualified_name_and_identifier`, `test_atlas_written_names.py::test_the_term_keeps_its_qualified_name_and_guid_through_a_change_of_name_and_a_merge`, `test_atlas_export.py::test_identifiers_are_version_5_uuids_of_type_and_names`.
+8. No run overwrites a decision of the user. Tests: `test_atlas_service.py::test_person_upheld_verdict_survives_an_unrelated_edit`, `test_atlas_service.py::test_rejected_claim_stays_rejected_when_its_file_changes_or_goes`, `test_atlas_report.py::test_a_value_that_a_person_upheld_is_selected_and_decided_by_a_person`.
+9. Each conflict is in the report. Tests: `test_atlas_report.py::test_two_descriptions_give_a_question_with_the_value_that_lookups_show_first`, `test_atlas_report.py::test_the_report_names_each_claim_that_the_export_leaves_out_for_a_conflict`.
+10. A worker that reads source text has only the tools that claim a task, submit findings, submit judgments and search the store. Tests: `test_atlas_acceptance.py::test_a_worker_that_reads_source_text_has_only_claim_submit_and_search_tools`.
+11. The export passes validation, or each failure is in the gap report. Tests: `test_atlas_export.py::test_the_export_of_each_statement_kind_passes_validation`, `test_atlas_export.py::test_the_gap_report_lists_failures_lacking_fields_unlinked_assets_and_gaps`.
+12. Each statement is in the export or in the list of statements not exported. Tests: `test_atlas_export.py::test_each_claim_is_exported_or_listed_once_with_its_reason`.
+13. Two exports of one store are equal byte for byte. Tests: `test_atlas_export.py::test_two_exports_of_one_store_are_equal_byte_for_byte`.
+14. Standard tools open a copy that the copy command writes and read each record. Tests: `test_atlas_store.py::test_copy_writes_one_file_that_sqlite_and_the_server_read`.
+15. An older store opens after migration with no lost statement. Tests: `test_atlas_store.py::test_a_store_from_the_oldest_revision_with_claims_keeps_every_claim`.
+16. The repository holds a fixture corpus of one repository, one catalog, one transcript and one document, with a reference model, and one command scores a store against the reference. Tests: `test_atlas_acceptance.py::test_the_scoring_command_scores_the_store_of_the_fixed_run`, `test_atlas_acceptance.py::test_the_fixture_corpus_holds_one_repository_one_catalog_one_transcript_one_document_and_a_reference`.
+17. A fact that fits no known type is in the store as an open form and is in the export. Tests: `test_atlas_open_forms.py::test_each_open_form_is_accepted_and_stored`, `test_atlas_open_forms.py::test_the_export_holds_each_open_form_and_passes_validation`.
+18. A store that holds a name that the code does not know opens, and each command reads it. Tests: `test_atlas_open_lists.py::test_a_stored_name_of_an_open_list_is_read_as_written`, `test_atlas_open_lists.py::test_a_lookup_shows_a_claim_that_this_version_does_not_recognize`.
+19. Each lookup of a fact shows its support, and no output shows a score or a level for a statement. Tests: `test_atlas_acceptance.py::test_no_lookup_shows_a_score_or_a_level_of_a_statement`, `test_atlas_support.py::test_a_lookup_shows_the_selected_value_of_a_field_first_and_the_support_of_each`.
