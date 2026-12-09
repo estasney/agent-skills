@@ -927,3 +927,73 @@ def test_lookup_and_export_agree_on_each_inferred_fact_of_two_systems(
         "dataset:dw/customer_dim: The customer dimension.",
         "dataset:dw/customer_dim: One row per customer.",
     ]
+
+
+def test_the_review_plan_leaves_out_an_inferred_claim_of_an_agent(data_dir: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: the shop and an unverified inferred description of the reasoner.
+    Act: plan reviews.
+    Assert: no review task: the verifier never reviews an inferred claim.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=[*shop, inferred(description_of_orders("One row per order."), [shop[3]])])
+
+    answer = call_tool("atlas_plan_reviews", {"project": build_test_project().id})
+
+    assert answer == "Planned 0 review tasks."
+
+
+def test_a_join_rests_on_the_earliest_declaration_of_the_field_that_gives_a_data_type() -> None:
+    """
+    Arrange: the shop with an earlier declaration of the orders field without a data type, and a later one of
+    text type next to the integer one.
+    Act: run the exact inference.
+    Assert: the join rests on the earliest declaration that gives a data type, the integer one.
+    """
+    shop = shop_claims()
+    bare = Claim.record(
+        parse({"kind": "field", "ref": field("shop", "orders", "customer_id")}),
+        Report(kind="report", origin="the data team", content="orders hold the customer"),
+        Script(kind="script", name="test"),
+        recorded() - timedelta(minutes=1),
+    )
+    text = Claim.record(
+        parse({"kind": "field", "ref": field("shop", "orders", "customer_id"), "data_type": "varchar"}),
+        Report(kind="report", origin="the data team", content="the customer is a text"),
+        Script(kind="script", name="test"),
+        recorded() + timedelta(minutes=1),
+    )
+
+    (join,) = key_name_joins(facts_of([bare, *shop, text]), infer_script(), recorded())
+
+    assert shop[3].id in basis_of(join.evidence)
+    assert not {bare.id, text.id} & set(basis_of(join.evidence))
+
+
+def test_the_infer_tasks_of_the_datasets_of_one_namespace_form_one_batch(data_dir: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a shop with a dataset in each of two namespaces and one outside namespaces, rendered.
+    Act: plan inference and read the progress.
+    Assert: one batch for each namespace and one for the system.
+    """
+    fill(
+        data_dir,
+        claims=[
+            reported_claim({"kind": "system", "ref": system("shop")}),
+            catalog_claim({"kind": "dataset", "ref": dataset("shop", "sales", "orders")}, 1),
+            catalog_claim({"kind": "dataset", "ref": dataset("shop", "crm", "customers")}, 2),
+            catalog_claim({"kind": "dataset", "ref": dataset("shop", "events")}, 3),
+        ],
+    )
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+
+    planned = call_tool("atlas_plan_inference", base)
+    progress = call_tool("atlas_progress", base)
+
+    assert planned.startswith("Planned 3 infer tasks in 3 batches.")
+    assert [line for line in progress.splitlines() if line.startswith("open infer batch")] == [
+        "open infer batch namespace:shop/crm: 1",
+        "open infer batch namespace:shop/sales: 1",
+        "open infer batch system:shop: 1",
+    ]
