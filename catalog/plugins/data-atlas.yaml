@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../schemas/plugin.schema.json
 name: data-atlas
-version: 0.1.33
+version: 0.1.34
 description: Collect cited knowledge about data from catalogs, code and notes into an atlas, and use it to answer questions and write queries.
 skills:
   - atlas
