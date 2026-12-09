@@ -29,7 +29,6 @@ def facts_of(claims: Iterable[Claim], rejected: Iterable[Claim] = ()) -> MergeFa
             for claim in claims
             if claim.statement.kind in {"concept", "person", "namespace", "dataset", "field", "open_element"}
         ],
-        names=[claim for claim in claims if claim.statement.kind == "name"],
         glossaries=[claim for claim in claims if claim.statement.kind == "concept_glossary"],
         default_glossary="glossary:default",
         rejected=list(rejected),
@@ -64,19 +63,26 @@ def person(key: str, name: str) -> Payload:
 
 
 def concepts_with_a_shared_name() -> list[Claim]:
-    """Order value, and a total whose name statement writes 'Order Value'."""
+    """Order value, and a total whose declaration names it 'Order_Value'."""
     return [
         stated({"kind": "concept", "ref": concept("order-value"), "definition": "What an order is worth."}),
-        stated({"kind": "concept", "ref": concept("order-total"), "definition": "The sum of an order."}, 1),
-        stated({"kind": "name", "subject": concept("order-total"), "name": "Order_Value"}, 2),
+        stated(
+            {
+                "kind": "concept",
+                "ref": concept("order-total"),
+                "name": "Order_Value",
+                "definition": "The sum of an order.",
+            },
+            1,
+        ),
     ]
 
 
 def test_two_concepts_of_one_glossary_with_a_name_equal_in_key_form_are_merged() -> None:
     """
-    Arrange: order-total has a name statement 'Order_Value'; order-value is declared with that key.
+    Arrange: order-total is declared with the name 'Order_Value'; order-value is declared with that key.
     Act: apply the exact merge rules.
-    Assert: one same-as claim, by the method same_concept_name, resting on both declarations and the name statement.
+    Assert: one same-as claim, by the method same_concept_name, resting on both declarations.
     """
     claims = concepts_with_a_shared_name()
 
@@ -102,22 +108,65 @@ def test_two_concepts_of_two_glossaries_are_not_merged_by_a_shared_name() -> Non
     assert merges_by_rules(claims) == []
 
 
-def test_two_persons_whose_names_differ_in_case_punctuation_and_blanks_are_merged() -> None:
+def test_two_persons_whose_names_differ_in_case_punctuation_and_runs_of_blanks_are_merged() -> None:
     """
-    Arrange: the persons 'Mary-Ann Lee' and 'mary ann  LEE.', and 'Mary Lee'.
+    Arrange: the persons 'Dr. Ng' and 'dr  ng', and 'Dr Nguyen'.
     Act: apply the exact merge rules.
     Assert: one same-as claim by the method same_person_name, of the first two.
     """
     claims = [
-        stated(person("mary%2Dann-lee", "Mary-Ann Lee")),
-        stated(person("mary-ann-lee.", "mary ann  LEE.")),
-        stated(person("mary-lee", "Mary Lee")),
+        stated(person("dr.-ng", "Dr. Ng")),
+        stated(person("dr-ng", "dr  ng")),
+        stated(person("dr-nguyen", "Dr Nguyen")),
     ]
 
     (merge,) = merges_by_rules(claims)
 
-    assert ends_of([merge]) == [("person:mary-ann-lee.", "person:mary%2Dann-lee")]
+    assert ends_of([merge]) == [("person:dr.-ng", "person:dr-ng")]
     assert method_of(merge) == InferenceMethod.same_person_name
+
+
+def test_two_persons_whose_names_differ_in_a_blank_are_not_merged() -> None:
+    """
+    Arrange: the persons 'Ed Ward' and 'Edward'.
+    Act: apply the exact merge rules.
+    Assert: no claim: a blank stays.
+    """
+    claims = [stated(person("ed-ward", "Ed Ward")), stated(person("edward", "Edward"))]
+
+    assert merges_by_rules(claims) == []
+
+
+def test_a_name_statement_about_a_person_shows_nothing_to_the_rule() -> None:
+    """
+    Arrange: Robert King and Robert Smith, each with the name statement 'Bob'.
+    Act: apply the exact merge rules.
+    Assert: no claim.
+    """
+    claims = [
+        stated(person("robert-king", "Robert King")),
+        stated(person("robert-smith", "Robert Smith")),
+        stated({"kind": "name", "subject": "person:robert-king", "name": "Bob"}),
+        stated({"kind": "name", "subject": "person:robert-smith", "name": "Bob"}),
+    ]
+
+    assert merges_by_rules(claims) == []
+
+
+def test_two_concepts_that_share_an_acronym_by_name_statements_are_not_merged() -> None:
+    """
+    Arrange: accounts receivable and annual revenue, each with the name statement 'AR'.
+    Act: apply the exact merge rules.
+    Assert: no claim.
+    """
+    claims = [
+        stated({"kind": "concept", "ref": concept("accounts-receivable"), "definition": "Money owed to us."}),
+        stated({"kind": "concept", "ref": concept("annual-revenue"), "definition": "Revenue of a year."}),
+        stated({"kind": "name", "subject": concept("accounts-receivable"), "name": "AR"}),
+        stated({"kind": "name", "subject": concept("annual-revenue"), "name": "AR"}),
+    ]
+
+    assert merges_by_rules(claims) == []
 
 
 def test_an_open_element_of_a_known_word_merges_into_the_element_of_its_key_path() -> None:
@@ -166,7 +215,7 @@ def test_one_store_gives_one_result_in_any_order() -> None:
     claims = [
         *concepts_with_a_shared_name(),
         stated(person("ann-lee", "Ann Lee")),
-        stated(person("annlee", "AnnLee")),
+        stated(person("ann-lee.", "Ann Lee.")),
     ]
 
     assert merges_by_rules(claims) == merges_by_rules(list(reversed(claims)))

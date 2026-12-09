@@ -898,8 +898,9 @@ def atlas_infer(
     a join or foreign key on that pair of fields in either order. A join is stated only when both data types,
     where the inference knows them, are of one family. Then a field that no join holds on its many side takes the
     join that the fields of its name and data type in two or more other datasets of its system take, when they all
-    join one field. Then states a merge of two concepts of one glossary with a name equal in key form, of two persons
-    with a name equal without case, punctuation and blanks, and of an open element named table, view, column or
+    join one field. Then states a merge of two concepts of one glossary whose declared names are equal in key form,
+    of two persons whose declared names are equal when case folded, without punctuation and with each run of blanks
+    as one blank, and of an open element named table, view, column or
     schema into the dataset, field or namespace whose key path its name writes; never a merge that was rejected.
     Each such join or merge cites the claims that it rests on. One that an earlier call stated and that no longer
     follows leaves force. An inferred gap of a missing derivation leaves force when its subject is no

@@ -1382,18 +1382,18 @@ An inferred claim states what other claims show. It never cites a source of its 
 5. A cycle gives no conflict record.
 
 ### 19.7 Merges by exact rules
-1. `atlas_infer` states the merges that exact rules show, after the joins. Each is a same-as claim (section 4.9). Its producer is the script `same-as`. It rests on the declarations and the name statements that show it.
-2. Two concepts of one glossary merge when a name of one equals a name of the other in key form. The method is `same_concept_name`.
-3. The names of a concept are the name as written of each of its declarations in force, the name of its key and the name of each name statement in force about it. An abbreviation is not such a name: one abbreviation can name several concepts.
+1. `atlas_infer` states the merges that exact rules show, after the joins. Each is a same-as claim (section 4.9). Its producer is the script `same-as`. It rests on the declarations that show it.
+2. Two concepts of one glossary merge when a declared name of one equals a declared name of the other in key form. The method is `same_concept_name`.
+3. The declared names of a concept are the name as written of each of its declarations in force and the name of its key. A name statement and an abbreviation are not read. A name statement does not say whether its name is the name of the concept, an acronym, a synonym or an abbreviation, and one acronym can name several concepts. A merge that needs judgement, such as of two synonyms, is for an agent.
 4. The glossaries of a concept are those that its glossary statements in force name. A concept without one is in the default glossary of its project.
-5. Two persons merge when a name of one equals a name of the other after case, punctuation and blanks are removed. The method is `same_person_name`.
-6. The names of a person are the name of each of its declarations in force and the name of each name statement in force about it.
+5. Two persons merge when a declared name of one equals a declared name of the other when both are case folded, without punctuation, with each run of blanks as one blank. Blanks stay: `Ed Ward` and `Edward` are two persons. The method is `same_person_name`.
+6. The declared names of a person are the name of each of its declarations in force. A name statement about a person, such as a nickname that two persons share, is not read.
 7. An open element merges into a known element when its kind name is a known word for the kind of that element and its name is the key path of that element. The method is `same_key_path`.
-8. The known words are `table` and `view` for a dataset, `column` for a field and `schema` for a namespace. The list is open to addition.
+8. The known words are `table` and `view` for a dataset, `column` for a field and `schema` for a namespace. The list is open to addition. The rule of kinds of merges reads the same list (section 4.9, item 2).
 9. The name of an open element gives its key path: its parts between `/`. The key path of a namespace or a dataset is its system and each name of its path. The key path of a field adds its own name. The two paths are compared part by part in key form.
 10. Only one known element may have the key path. When two have it, the open element merges into neither.
 11. A merge of a concept or a person goes from the larger key to the smaller key. A merge by key path goes from the open element to the known element. The direction does not decide the kept element (section 4.9, item 13).
-12. A merge by a name rests on the earliest declaration in force of each element and on the earliest claim that gives each element the shared name. A merge by key path rests on the earliest declaration in force of each element.
+12. A merge by a name rests on the earliest declaration in force of each element and on the earliest declaration that gives each element the shared name. A merge by key path rests on the earliest declaration in force of each element.
 13. The reason names the two keys and the shared name or the key path.
 14. A pair of elements that a rejected same-as statement names, in either direction, gets no merge. A rejected merge is never stated again.
 15. A pair that two names show gets one merge, by the smallest name in key form. Of several elements that share one name, each merges into the one with the smallest key.

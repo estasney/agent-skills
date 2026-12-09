@@ -34,9 +34,9 @@ from agent_skills_mcp.atlas.refs import (
 )
 from agent_skills_mcp.atlas.statements import (
     AnyDeclaration,
+    ConceptDeclaration,
     ConceptGlossary,
     Declaration,
-    Name,
     PersonDeclaration,
     SameAs,
     declared_name,
@@ -49,8 +49,6 @@ class MergeFacts:
 
     declarations: Sequence[Claim]
     """Declarations in force of concepts, persons, namespaces, datasets, fields and open elements."""
-    names: Sequence[Claim]
-    """Name statements in force about concepts and persons."""
     glossaries: Sequence[Claim]
     """Glossary statements in force of concepts."""
     default_glossary: str
@@ -82,9 +80,9 @@ class MergeCandidate:
 
 
 def person_name_match_form(text: str) -> str:
-    """A name of a person, case folded, without punctuation and without blanks."""
+    """A name of a person, case folded, without punctuation, with each run of blanks as one blank."""
     folded = unicodedata.normalize("NFC", unicodedata.normalize("NFC", text).casefold())
-    return "".join(char for char in folded if not char.isspace() and not unicodedata.category(char).startswith("P"))
+    return " ".join("".join(char for char in folded if not unicodedata.category(char).startswith("P")).split())
 
 
 @dataclass(frozen=True)
@@ -130,56 +128,33 @@ def concept_glossaries(facts: MergeFacts) -> dict[str, frozenset[str]]:
     return {key: frozenset(found) for key, found in glossaries.items()}
 
 
-def name_written(claim: Claim) -> str:
-    """
-    The name that a claim gives its element: a person declaration its name, another declaration its name as written
-    when it keeps one, else the last name of its key, and a name statement its name.
-    """
-    match claim.statement:
-        case PersonDeclaration(name=name) | Name(name=name):
-            return name
-        case Declaration() as declaration:
-            return declared_name(declaration)
-        case AtlasRecord():
-            raise TypeError(f"{claim.id} is a {claim.statement.kind}, neither a declaration nor a name statement")
-        case _ as unreachable:
-            assert_never(unreachable)
-
-
 def names_shown(facts: MergeFacts, declared: Mapping[str, Declared]) -> tuple[list[NameShown], list[NameShown]]:
     """
-    The names of the declared concepts in key form, in each glossary of the concept, and the names of the declared
-    persons in the form that `person_name_match_form` gives. A declaration gives its name as written, and the
-    earliest declaration of a concept also the name of its key. A name statement gives its name. A name statement
-    about an element that is not declared shows nothing.
+    The names that the rules read, from the declarations in force only: of a concept its name as written and the
+    name of its key, in key form, in each glossary of the concept; of a person its name, in the form that
+    `person_name_match_form` gives. A name statement shows nothing: it does not say whether a name is the name of
+    the element, or an acronym, a synonym or an abbreviation of it.
     """
     glossaries = concept_glossaries(facts)
-    named: list[tuple[str, Claim]] = [(key, claim) for key, element in declared.items() for claim in element.claims]
-    for claim in facts.names:
-        match claim.statement:
-            case Name(subject=subject) if key_of(subject) in declared:
-                named.append((key_of(subject), claim))
-            case Name():
-                pass
-            case AtlasRecord():
-                raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a name statement")
-            case _ as unreachable:
-                assert_never(unreachable)
-    concept_names = [
-        *((key, name_of(element.first.ref), element.claims[0]) for key, element in declared.items()),
-        *((key, name_written(claim), claim) for key, claim in named),
-    ]
-    concepts = [
-        NameShown(key, glossary, bare_name_form(text), claim)
-        for key, text, claim in concept_names
-        if isinstance(declared[key].first.ref, ConceptRef)
-        for glossary in sorted(glossaries.get(key, {facts.default_glossary}))
-    ]
-    persons = [
-        NameShown(key, "", person_name_match_form(name_written(claim)), claim)
-        for key, claim in named
-        if isinstance(declared[key].first.ref, PersonRef)
-    ]
+    concepts: list[NameShown] = []
+    persons: list[NameShown] = []
+    for key, element in declared.items():
+        for claim in element.claims:
+            match claim.statement:
+                case ConceptDeclaration() as declaration:
+                    concepts.extend(
+                        NameShown(key, glossary, bare_name_form(text), claim)
+                        for glossary in sorted(glossaries.get(key, {facts.default_glossary}))
+                        for text in (declared_name(declaration), name_of(declaration.ref))
+                    )
+                case PersonDeclaration(name=name):
+                    persons.append(NameShown(key, "", person_name_match_form(name), claim))
+                case Declaration():
+                    pass
+                case AtlasRecord():
+                    raise TypeError(f"{claim.id} is a {claim.statement.kind}, not a declaration")
+                case _ as unreachable:
+                    assert_never(unreachable)
     return concepts, persons
 
 
@@ -288,19 +263,18 @@ def key_path_matches(declared: Mapping[str, Declared]) -> Iterator[MergeCandidat
 
 def same_as_by_rules(facts: MergeFacts, producer: Producer, now: AwareDatetime) -> list[Claim]:
     """
-    The same-as claims that the exact rules show: two concepts of one glossary with a name equal in key form, two
-    persons with a name equal without case, punctuation and blanks, and an open element whose kind name is a known
+    The same-as claims that the exact rules show: two concepts of one glossary with a declared name equal in key
+    form, two persons with a declared name equal by `person_name_match_form`, and an open element whose kind name is a known
     word and whose name is the key path of a known element of that kind. A pair that a rejected same-as statement
     names is not stated. A pair that two rules or two forms show is stated once, by the first rule and the smallest
     form. One store gives one result.
     """
     declared = declarations_by_key(facts)
-    rejected = {
-        frozenset((key_of(merged), key_of(kept)))
-        for claim in facts.rejected
-        if (ends := merge_ends(claim.statement)) is not None
-        for merged, kept in (ends,)
-    }
+    rejected: set[frozenset[str]] = set()
+    for claim in facts.rejected:
+        ends = merge_ends(claim.statement)
+        if ends is not None:
+            rejected.add(frozenset(key_of(ref) for ref in ends))
     concepts, persons = names_shown(facts, declared)
     chosen: dict[frozenset[str], MergeCandidate] = {}
     for candidate in (

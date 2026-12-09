@@ -1458,9 +1458,9 @@ def exact_facts(connection: Connection, project: str) -> ExactFacts:
 
 def merge_facts(connection: Connection, project: str) -> MergeFacts:
     """
-    What the exact merge rules read: the declarations in force of the elements that they compare, the name
-    statements in force about concepts and persons, the glossary statements in force, the default glossary and the
-    rejected same-as statements, and the rejected concept relations among which `merge_ends` finds the same-as ones.
+    What the exact merge rules read: the declarations in force of the elements that they compare, the glossary
+    statements in force, the default glossary, and the rejected same-as statements and concept relations, among
+    which `merge_ends` finds the merges.
     """
 
     def claims_of(*conditions: ColumnElement[bool]) -> list[Claim]:
@@ -1472,14 +1472,10 @@ def merge_facts(connection: Connection, project: str) -> MergeFacts:
         return [found.claim for found in read_found(rows)]
 
     in_force = orm.Claim.state.in_(State.in_force_values)
-    naming = select(orm.Name.claim).where(
-        or_(orm.Name.subject.startswith("concept:"), orm.Name.subject.startswith("person:"))
-    )
     return MergeFacts(
         declarations=claims_of(
             orm.Claim.kind.in_(("concept", "person", "namespace", "dataset", "field", "open_element")), in_force
         ),
-        names=claims_of(orm.Claim.kind == "name", in_force, orm.Claim.id.in_(naming)),
         glossaries=claims_of(orm.Claim.kind == "concept_glossary", in_force),
         default_glossary=connection.execute(
             select(orm.DefaultGlossary.glossary).where(orm.DefaultGlossary.project == project)
