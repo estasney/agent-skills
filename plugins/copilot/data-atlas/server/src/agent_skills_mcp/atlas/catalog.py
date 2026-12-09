@@ -7,10 +7,10 @@ from urllib.parse import quote
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter, ValidationError, model_validator
 
-from agent_skills_mcp.atlas.base import AtlasRecord, BareName, Names, ParsedBareName, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, BareName, Names, Text
 from agent_skills_mcp.atlas.boundary import Refused, validation_problems
-from agent_skills_mcp.atlas.claims import Claim, Passage, Script
-from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, NamedRef, ProcessRef, SystemRef, key_of
+from agent_skills_mcp.atlas.claims import Claim, Passage, Script, with_path_containers
+from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, KeyName, NamedRef, ProcessRef, SystemRef, key_of
 from agent_skills_mcp.atlas.statements import (
     AnyStatement,
     DatasetDeclaration,
@@ -24,6 +24,7 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     SystemKindName,
     declared_by,
+    declared_with,
     key_fields_problem,
     undeclared,
 )
@@ -44,7 +45,7 @@ class SystemRow(AtlasRecord):
     """What the catalog says of its system. The export query of a relational catalog gives relational_database."""
 
     kind: Literal["system"]
-    system: ParsedBareName
+    system: KeyName
     system_kind: SystemKindName | None = None
     product: Text | None = Field(default=None, description="The database product, such as PostgreSQL.")
     owner: Text | None = None
@@ -64,7 +65,7 @@ class SystemRow(AtlasRecord):
 
 class DatasetRow(AtlasRecord):
     kind: Literal["dataset"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     description: Text | None = None
     definition: Text | None = Field(default=None, description="The SQL that defines a view.")
@@ -77,7 +78,7 @@ class DatasetRow(AtlasRecord):
 
 class FieldRow(AtlasRecord):
     kind: Literal["field"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     field: Text
     data_type: Text | None = None
@@ -96,7 +97,7 @@ def fields_of(system: BareName, path: tuple[str, ...], names: Sequence[str]) -> 
 
 class PrimaryKeyRow(AtlasRecord):
     kind: Literal["primary_key"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     fields: Names
 
@@ -108,7 +109,7 @@ class PrimaryKeyRow(AtlasRecord):
 
 class ForeignKeyRow(AtlasRecord):
     kind: Literal["foreign_key"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     fields: Names
     target_path: Names
@@ -126,7 +127,7 @@ class ForeignKeyRow(AtlasRecord):
 
 class IndexRow(AtlasRecord):
     kind: Literal["index"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     name: Text
     fields: Names
@@ -140,7 +141,7 @@ class IndexRow(AtlasRecord):
 
 class RoutineRow(AtlasRecord):
     kind: Literal["routine"]
-    system: ParsedBareName
+    system: KeyName
     path: Names
     description: Text | None = None
     definition: Text | None = None
@@ -153,7 +154,7 @@ class RoutineRow(AtlasRecord):
 class RowSystem(BaseModel):
     """Row system."""
 
-    system: ParsedBareName
+    system: KeyName
 
 
 @dataclass(frozen=True)
@@ -409,7 +410,13 @@ def import_rows(
                 problems.append(f"line {numbered.line}: {key} is also declared on line {first_lines[key]}")
             else:
                 first_lines[key] = numbered.line
-    known = declared | first_lines.keys() | {system}
+    containers = {
+        key_of(ref)
+        for _, row_statements in statements
+        for row_statement in row_statements
+        for ref in declared_with(row_statement.statement)
+    }
+    known = declared | first_lines.keys() | containers | {system}
     problems.extend(
         f"line {numbered.line}: {key} is not declared"
         for numbered, row_statements in statements
@@ -418,22 +425,25 @@ def import_rows(
     if problems:
         return Refused(tuple(problems))
     return Imported(
-        claims=tuple(
-            Claim.record(
-                row_statement.statement,
-                Passage(
-                    kind="passage",
-                    document=file.document,
-                    revision=file.revision,
-                    first_line=numbered.line,
-                    last_line=numbered.line,
-                    quote=quote_of(numbered.text, (*identifying_members(numbered.row), *row_statement.members)),
-                ),
-                producer,
-                recorded,
-            )
-            for numbered, row_statements in statements
-            for row_statement in row_statements
+        claims=with_path_containers(
+            (
+                Claim.record(
+                    row_statement.statement,
+                    Passage(
+                        kind="passage",
+                        document=file.document,
+                        revision=file.revision,
+                        first_line=numbered.line,
+                        last_line=numbered.line,
+                        quote=quote_of(numbered.text, (*identifying_members(numbered.row), *row_statement.members)),
+                    ),
+                    producer,
+                    recorded,
+                )
+                for numbered, row_statements in statements
+                for row_statement in row_statements
+            ),
+            declared,
         ),
         definitions=tuple(definition for numbered in rows if (definition := definition_of(numbered.row)) is not None),
     )

@@ -1,6 +1,7 @@
 import hashlib
 import json
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum, nonmember
@@ -20,7 +21,15 @@ from pydantic import (
 )
 
 from agent_skills_mcp.atlas.base import AtlasRecord, ClaimId, OpenList, OtherName, ParsedClaimId, StoredRecord, Text
-from agent_skills_mcp.atlas.statements import AnyStatement, Statement, comparison_key
+from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.statements import (
+    AnyStatement,
+    Statement,
+    comparison_key,
+    container_declaration,
+    declared_by,
+    path_containers,
+)
 from agent_skills_mcp.atlas.units import ReaderVersion, SourceUnit, document_revision
 
 type Evidence = Annotated[Passage | Report | Inference, Field(discriminator="kind")]
@@ -459,3 +468,22 @@ def gone_count(readings: Iterable[Reading]) -> int:
     """Readings of gone documents."""
     gone = document_revision("")
     return sum(reading.revision == gone for reading in readings)
+
+
+def with_path_containers(claims: Iterable[Claim], declared: AbstractSet[str]) -> tuple[Claim, ...]:
+    """
+    The claims, then a declaration of each container on the path of a thing that a claim declares, when neither the
+    store nor a claim holds it. Each such declaration is made once, on the evidence of the first claim whose path
+    holds the container, by its producer.
+    """
+    listed = tuple(claims)
+    held = set(declared) | {key_of(ref) for claim in listed if (ref := declared_by(claim.statement)) is not None}
+    added: list[Claim] = []
+    for claim in listed:
+        ref = declared_by(claim.statement)
+        for container in () if ref is None else path_containers(ref):
+            if key_of(container) in held:
+                continue
+            held.add(key_of(container))
+            added.append(Claim.record(container_declaration(container), claim.evidence, claim.producer, claim.recorded))
+    return (*listed, *added)

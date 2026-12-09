@@ -199,7 +199,7 @@ def test_an_open_statement_of_one_thing_or_of_a_classification_is_stored(
     """
     Arrange: a project with the system shop, its customer dataset and the classification pii.
     Act: declare an open relation from a dataset to itself, or an open statement about the classification.
-    Assert: the tool records it.
+    Assert: the tool records it, beside the declarations and the namespace on the path of the dataset.
     """
     base = {"project": locate_project(call_tool, tmp_path)}
     statements: list[Payload] = [
@@ -224,7 +224,7 @@ def test_an_open_statement_of_one_thing_or_of_a_classification_is_stored(
         },
     )
 
-    assert declared == "Recorded 4 claims."
+    assert declared == "Recorded 5 claims."
 
 
 def test_an_open_form_of_a_classification_is_an_entity_without_a_link_to_it(

@@ -55,7 +55,7 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
-from agent_skills_mcp.atlas.statements import ConceptDeclaration, kind_notes, written_name_notes
+from agent_skills_mcp.atlas.statements import NameKeptDeclaration, kind_notes, written_name_notes
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
@@ -77,7 +77,7 @@ from agent_skills_mcp.models.atlas import (
 from agent_skills_mcp.models.base import Model, parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from agent_skills_mcp.text_tools import plain_tool
+from agent_skills_mcp.text_tools import LenientTool, plain_tool
 
 
 def follow(index: ThingIndex | None, service: AtlasService) -> None:
@@ -163,8 +163,8 @@ def refusal_result(
             head = f"Refused. Correct each problem and submit again. Attempts left: {left}."
         case FindingsRefused(accepted=accepted, problems=problems, attempts_left=left):
             head = (
-                f"Accepted {accepted} findings and refused the findings below. Submit again only the refused "
-                f"findings, corrected. Attempts left: {left}."
+                f"Accepted {accepted} findings and refused the findings below. The task is still open: it is done "
+                f"only when you submit the refused findings again, corrected, and only them. Attempts left: {left}."
             )
         case WrongTask():
             return ToolResult(content=wrong_task_text(outcome), is_error=True)
@@ -419,7 +419,7 @@ def refuse_arguments(
     return findings_result(outcome, limit, ())
 
 
-class SubmissionTool(FunctionTool):
+class SubmissionTool(LenientTool):
     """
     A submission whose arguments do not parse never reaches the function. This tool still answers with one short
     line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
@@ -428,9 +428,9 @@ class SubmissionTool(FunctionTool):
     takes_inferences: ClassVar[bool] = False
     """The findings are the inferred findings of an infer task."""
 
-    async def run(self, arguments: dict[str, object]) -> ToolResult:
+    async def run_taken(self, arguments: dict[str, object]) -> ToolResult:
         try:
-            return await super().run(arguments)
+            return await super().run_taken(arguments)
         except ValidationError as error:
             match error.__cause__:
                 case PydanticValidationError() as cause:
@@ -466,7 +466,7 @@ class Declarer(Model):
 
 
 def declared_notes(claims: Sequence[Claim], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
-    """The notes on open kinds close to a known kind and on concept keys that hold another written name."""
+    """The notes on open kinds close to a known kind and on keys that hold another written name."""
     statements = [claim.statement for claim in claims]
     return (*kind_notes(statements), *written_name_notes(statements, held))
 
@@ -487,9 +487,9 @@ def declared_result(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    held = service.concept_written_names(
+    held = service.written_names(
         sorted(
-            {key_of(statement.ref) for statement in statements.values() if isinstance(statement, ConceptDeclaration)}
+            {key_of(statement.ref) for statement in statements.values() if isinstance(statement, NameKeptDeclaration)}
         )
     )
     result = service.declare(

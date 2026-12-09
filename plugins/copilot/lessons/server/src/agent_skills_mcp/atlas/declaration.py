@@ -6,7 +6,15 @@ from typing import Annotated
 from pydantic import AwareDatetime, Field
 
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
-from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script, stated_by_a_person
+from agent_skills_mcp.atlas.claims import (
+    Agent,
+    Claim,
+    Person,
+    Report,
+    Script,
+    stated_by_a_person,
+    with_path_containers,
+)
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
 from agent_skills_mcp.atlas.refs import key_of, known_kind_hint, parse_key
 from agent_skills_mcp.atlas.statements import (
@@ -40,7 +48,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     SystemDeclaration,
     Usage,
-    declared_by,
+    declared_with,
     undeclared,
 )
 
@@ -111,9 +119,9 @@ def accept_declarations(
         kept = {position: statement for position, statement in statements.items() if position not in problems}
         declarers: defaultdict[str, list[int]] = defaultdict(list)
         for position, statement in statements.items():
-            if position in problems and (ref := declared_by(statement)) is not None:
+            for ref in declared_with(statement) if position in problems else ():
                 declarers[key_of(ref)].append(position)
-        known = declared | {key_of(ref) for statement in kept.values() if (ref := declared_by(statement)) is not None}
+        known = declared | {key_of(ref) for statement in kept.values() for ref in declared_with(statement)}
         more = {
             position: [
                 f"{key} is declared only by the refused {', '.join(f'statements.{other}' for other in declarers[key])}"
@@ -131,7 +139,7 @@ def accept_declarations(
     accepted = tuple(claim for position, claim in claims.items() if position not in problems)
     if not accepted:
         return Refused(lines)
-    return Accepted(accepted, lines)
+    return Accepted(with_path_containers(accepted, declared), lines)
 
 
 def declared_codebases(statements: Iterable[ControlledStatement]) -> list[str]:

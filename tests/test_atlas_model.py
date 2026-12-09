@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from agent_skills_mcp.atlas.base import BareName
+from agent_skills_mcp.atlas.base import BareName, bare_name_form
 from agent_skills_mcp.atlas.claims import (
     Agent,
     Claim,
@@ -247,8 +247,8 @@ def test_use_case_fact_fits_the_domain_model(payload: Payload) -> None:
         ),
         pytest.param(
             {"kind": "name", "subject": system("system:crm"), "name": "CRM"},
-            "without a prefix such as 'system:'",
-            id="a key where the bare name of a system is required",
+            "must be the name alone, without the prefix 'system:', such as crm",
+            id="a key where the name of a system is required",
         ),
     ],
 )
@@ -346,7 +346,7 @@ def test_statement_about_an_undeclared_thing_is_reported() -> None:
         parse({"kind": "field", "ref": field("crm", "public", "customer", "customer_id")}),
         parse({"kind": "concept", "ref": concept("customer"), "definition": "A party that buys from the company."}),
     ]
-    declared = {"dataset:crm/public/customer"}
+    declared = {"system:crm", "dataset:crm/public/customer"}
 
     assert undeclared([meaning], declared) == ["concept:customer", "field:crm/public/customer/customer_id"]
     assert undeclared([meaning, *declarations], declared) == []
@@ -354,13 +354,14 @@ def test_statement_about_an_undeclared_thing_is_reported() -> None:
 
 def test_declaration_needs_its_container() -> None:
     """
-    Arrange: the declaration of a field in an atlas that has not declared the field's dataset.
+    Arrange: the declaration of a field in an atlas that has not declared the field's system.
     Act: list what is undeclared.
-    Assert: the dataset is reported, so no thing enters the atlas without the things that contain it.
+    Assert: the system is reported, so no thing enters the atlas without its system; the dataset and the namespace
+    on the path of the field are declared with it.
     """
     declaration = parse({"kind": "field", "ref": field("crm", "public", "customer", "email")})
 
-    assert undeclared([declaration], set()) == ["dataset:crm/public/customer"]
+    assert undeclared([declaration], set()) == ["system:crm"]
 
 
 def test_claim_id_is_the_same_when_an_optional_field_is_absent() -> None:
@@ -657,32 +658,36 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
     """
     Arrange: many generated texts that start with a kind and hold names, separators, escapes and spaces.
     Act: read each as a key, and print the key of each that is accepted.
-    Assert: some texts are accepted and some refused; each accepted text is printed unchanged, but a concept key,
-    which is printed in its key form, and that form reads back to itself.
+    Assert: some texts are accepted and some refused; each accepted text is printed unchanged but for blanks at the
+    ends of its names, which are dropped, and a name that the key holds whole, such as the name of a system or a
+    concept, which is printed in its key form; that form reads back to itself.
     """
     rng = random.Random(20261204)
     kinds = ["system:", "codebase:", "dataset:", "field:", "process:system:", "process:codebase:", "concept:", "rule:"]
     fragments = ["crm", "x y", "%25", "%2F", "%2f", "%", " ", "Q", "-", ""]
 
-    def text() -> str:
+    def text() -> tuple[str, str, str]:
         names = "".join(
             "/" + "".join(rng.choice(fragments) for _ in range(rng.randint(1, 2))) for _ in range(rng.randint(0, 3))
         )
-        return rng.choice(kinds) + rng.choice(["crm", "a-b", "a--b", "Crm", ""]) + names
+        return rng.choice(kinds), rng.choice(["crm", "a-b", "a--b", "Crm", "Q_x y", ""]), names
 
     texts = [text() for _ in range(2000)]
     accepted: list[str] = []
-    for candidate in texts:
+    for kind, whole, names in texts:
+        candidate = f"{kind}{whole}{names}"
         try:
             ref = parse_key(candidate)
         except ValueError:
             continue
         accepted.append(candidate)
+        assert key_of(parse_key(key_of(ref))) == key_of(ref)
         match ref:
             case ConceptRef():
-                assert key_of(parse_key(key_of(ref))) == key_of(ref)
+                pass
             case _:
-                assert key_of(ref) == candidate
+                trimmed = "".join(f"/{name.strip()}" for name in names.split("/")[1:])
+                assert key_of(ref) == f"{kind}{bare_name_form(whole)}{trimmed}"
 
     assert 100 < len(accepted) < len(texts) - 100
 
@@ -705,12 +710,6 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         pytest.param(
             SystemRef.model_validate, "system:crm/public", "must be system:<system>", id="a system with a name after it"
         ),
-        pytest.param(
-            SystemRef.model_validate, "system:CRM", "must be system:<system>", id="a system name that is not a slug"
-        ),
-        pytest.param(
-            DatasetRef.model_validate, "dataset:crm/ customer", "must be dataset:", id="a name that starts with a space"
-        ),
         pytest.param(DatasetRef.model_validate, "dataset:crm//customer", "must be dataset:", id="an empty name"),
         pytest.param(
             DatasetRef.model_validate, "dataset:crm/100%", "must be dataset:", id="an escape sign outside an escape"
@@ -722,7 +721,7 @@ def test_key_of_an_accepted_key_is_that_key_for_generated_text() -> None:
         pytest.param(
             SystemRef.model_validate,
             "dataset:crm/customer",
-            "must be system:<system>, not the key of a dataset",
+            "must be system:<system>, 'system:' and the name of the system as written, not the key of a dataset",
             id="another type",
         ),
         pytest.param(

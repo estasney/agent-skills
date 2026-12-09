@@ -19,22 +19,27 @@ from pydantic_core import CoreSchema, core_schema
 
 from agent_skills_mcp.models.base import Model
 
-# Also used in tool schema patterns, so it must be valid JSON Schema.
-BARE_NAME_PATTERN = "[a-z0-9]+(-[a-z0-9]+)*"
-
 BareName = NewType("BareName", str)
 ClaimId = NewType("ClaimId", str)
 
 
+def bare_name_form(text: str) -> str:
+    """
+    The key form of a name that a key holds whole, such as the name of a system, a rule or a concept: the one form
+    of a name with `-` in place of `_`. Letters, digits and other characters of any script stay.
+    """
+    return name_form(text).replace("_", "-")
+
+
 def parse_bare_name(value: str) -> BareName:
-    if re.fullmatch(BARE_NAME_PATTERN, value) is None:
-        raise ValueError("must be a bare name of lowercase words joined by '-', without a prefix such as 'system:'")
+    """A name that is already in its key form."""
+    if not value or bare_name_form(value) != value:
+        raise ValueError("must be a name in its key form: case folded, with '-' between its words")
     return BareName(value)
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Names = Annotated[tuple[Text, ...], Field(min_length=1)]
-ParsedBareName = Annotated[BareName, AfterValidator(parse_bare_name)]
 ParsedClaimId = Annotated[ClaimId, StringConstraints(pattern=r"^c-[0-9a-f]{16}$")]
 
 

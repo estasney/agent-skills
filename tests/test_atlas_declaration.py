@@ -44,7 +44,8 @@ def test_system_with_its_dataset_and_field_is_accepted_in_one_submission() -> No
     """
     Arrange: an empty atlas, and a system, a dataset of it and a field of the dataset in one submission.
     Act: accept the declarations.
-    Assert: each becomes a claim whose evidence is the report.
+    Assert: each becomes a claim whose evidence is the report, and so does the namespace on the path of the
+    dataset.
     """
     result = declare(
         [
@@ -57,7 +58,7 @@ def test_system_with_its_dataset_and_field_is_accepted_in_one_submission() -> No
 
     match result:
         case Accepted(claims=claims):
-            assert [claim.statement.kind for claim in claims] == ["system", "dataset", "field"]
+            assert [claim.statement.kind for claim in claims] == ["system", "dataset", "field", "namespace"]
             assert all(claim.evidence.kind == "report" for claim in claims)
         case Refused(problems=problems):
             pytest.fail(f"expected accepted claims, got {problems}")
@@ -86,18 +87,13 @@ def test_concept_with_a_name_is_accepted() -> None:
 
 def test_thing_without_its_container_is_refused() -> None:
     """
-    Arrange: a field whose dataset neither the atlas nor the submission declares.
+    Arrange: a field whose system neither the atlas nor the submission declares.
     Act: accept the declarations.
-    Assert: it is refused and the problem names the statement and the missing dataset.
+    Assert: it is refused and the problem names the statement and the missing system, which is not on the path.
     """
-    result = declare(
-        [{"kind": "field", "ref": field("crm", "public", "customer", "customer_id")}],
-        {"system:crm"},
-    )
+    result = declare([{"kind": "field", "ref": field("crm", "public", "customer", "customer_id")}], set())
 
-    assert result == Refused(
-        ("statements.0: dataset:crm/public/customer is not declared: add its declaration to the statements",)
-    )
+    assert result == Refused(("statements.0: system:crm is not declared: add its declaration to the statements",))
 
 
 @pytest.mark.parametrize(

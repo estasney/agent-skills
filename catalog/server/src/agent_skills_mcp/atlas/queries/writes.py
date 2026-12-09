@@ -16,6 +16,7 @@ from agent_skills_mcp.atlas.statements import (
     CategoryDeclaration,
     ClassificationAssignment,
     ClassificationDeclaration,
+    CodebaseDeclaration,
     ConceptCategory,
     ConceptDeclaration,
     ConceptGlossary,
@@ -39,6 +40,7 @@ from agent_skills_mcp.atlas.statements import (
     PersonRole,
     PrimaryKey,
     Relationship,
+    RuleDeclaration,
     RuleScope,
     SystemDeclaration,
     Transformation,
@@ -106,7 +108,13 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
         case _:
             container = container_of(statement.ref)
     match statement:
-        case OpenDeclaration(name=written) | ConceptDeclaration(name=str() as written):
+        case (
+            OpenDeclaration(name=written)
+            | ConceptDeclaration(name=str() as written)
+            | SystemDeclaration(name=str() as written)
+            | CodebaseDeclaration(name=str() as written)
+            | RuleDeclaration(name=str() as written)
+        ):
             name = written
         case _:
             name = name_of(statement.ref)

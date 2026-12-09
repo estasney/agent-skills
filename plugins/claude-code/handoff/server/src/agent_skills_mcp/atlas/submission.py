@@ -2,6 +2,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Annotated, Self, assert_never
 
 from pydantic import AwareDatetime, Field, PositiveInt, model_validator
@@ -60,6 +61,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     Usage,
     declared_by,
+    declared_with,
     mentioned_by,
     undeclared,
 )
@@ -189,9 +191,7 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
 
 def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[str]) -> list[Problem]:
     """Suggest same-name things."""
-    known = declared | {
-        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
-    }
+    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_with(finding.statement)}
     mentioned_in: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in findings.items():
         for key in undeclared([finding.statement], known):
@@ -219,12 +219,10 @@ def dependency_problems(
     findings: Mapping[int, Finding], refused: Mapping[int, Finding], declared: AbstractSet[str]
 ) -> list[Problem]:
     """Mentions of things that only refused findings declare."""
-    known = declared | {
-        key_of(ref) for finding in findings.values() if (ref := declared_by(finding.statement)) is not None
-    }
+    known = declared | {key_of(ref) for finding in findings.values() for ref in declared_with(finding.statement)}
     declarers: defaultdict[str, list[int]] = defaultdict(list)
     for position, finding in refused.items():
-        if (ref := declared_by(finding.statement)) is not None:
+        for ref in declared_with(finding.statement):
             declarers[key_of(ref)].append(position)
     return [
         Problem(
@@ -366,7 +364,7 @@ def repeated_rule_problems(findings: Mapping[int, Finding], grounding: Grounding
 
 
 def process_path_problems(findings: Mapping[int, Finding], document: str) -> list[Problem]:
-    """Process names start with file path."""
+    """Process names start with file path. A routine that a SQL file creates has the system as home."""
     problems: list[Problem] = []
     for position, finding in findings.items():
         if not isinstance(finding.statement, ProcessDeclaration):
@@ -382,7 +380,17 @@ def process_path_problems(findings: Mapping[int, Finding], document: str) -> lis
         if not document.startswith(prefix):
             continue
         expected = tuple(document.removeprefix(prefix).split("/"))
-        if ref.path[: len(expected)] != expected:
+        routine = ref.path[len(expected) :]
+        if ref.path[: len(expected)] == expected and routine and PurePosixPath(document).suffix.casefold() == ".sql":
+            problems.append(
+                Problem(
+                    (position,),
+                    f"{key_of(ref)} names a routine that the SQL file creates in a database, and a SQL file defines "
+                    "no function or class in code: write the routine with the system as home and its qualified name "
+                    "as the file writes it, split at the dots, as path: process:system:<system>/<schema>/<routine>",
+                )
+            )
+        elif ref.path[: len(expected)] != expected:
             problems.append(
                 Problem(
                     (position,),

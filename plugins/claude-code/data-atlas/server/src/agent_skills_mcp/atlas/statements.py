@@ -8,7 +8,16 @@ from typing import Annotated, Literal, Self, assert_never
 from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, StoredRecord, Text, terse_schema
+from agent_skills_mcp.atlas.base import (
+    AtlasRecord,
+    OpenList,
+    OpenName,
+    OtherName,
+    StoredRecord,
+    Text,
+    bare_name_form,
+    terse_schema,
+)
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -33,6 +42,7 @@ from agent_skills_mcp.atlas.refs import (
     container_of,
     key_of,
     known_kind_hint,
+    name_of,
     unescaped_name,
 )
 
@@ -229,7 +239,38 @@ class Declaration(AtlasRecord):
     """Declares the thing of `ref`."""
 
 
-class SystemDeclaration(Declaration):
+class NameKeptDeclaration(Declaration):
+    """
+    Declares a thing whose key holds its name whole: a system, a codebase, a concept or a rule. The key holds the
+    name in its key form. The declaration keeps the name as the input writes it, when that differs from the key
+    form. The key as written gives the name, so the schema shows the name only where a person may give another.
+    """
+
+    name: SkipJsonSchema[Text | None] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_as_written(cls, data: object, info: ValidationInfo) -> object:
+        """The name of the key as the input writes it, unless the input gives one. A stored record is as written."""
+        try:
+            fields = TypeAdapter(dict[str, object]).validate_python(data)
+            ref = TypeAdapter(dict[str, object] | str | None).validate_python(fields.get("ref"))
+        except ValidationError:
+            return data
+        match fields.get("kind"), ref:
+            case _ if isinstance(info.context, StoredRecord) or "name" in fields:
+                return fields
+            case str() as kind, str() as key if key.startswith(f"{kind}:"):
+                written = unescaped_name(key.removeprefix(f"{kind}:")).strip()
+            case str() as kind, dict() if isinstance(named := ref.get(kind), str):
+                written = named.strip()
+            case _:
+                return fields
+        form = bare_name_form(written)
+        return fields if not form or written == form else fields | {"name": written}
+
+
+class SystemDeclaration(NameKeptDeclaration):
     kind: Literal["system"]
     ref: SystemRef
     part_of: SystemRef | SkipJsonSchema[None] = Field(
@@ -243,7 +284,7 @@ class SystemDeclaration(Declaration):
         return self
 
 
-class CodebaseDeclaration(Declaration):
+class CodebaseDeclaration(NameKeptDeclaration):
     kind: Literal["codebase"]
     ref: CodebaseRef
 
@@ -276,47 +317,14 @@ class ProcessDeclaration(Declaration):
     )
 
 
-class ConceptDeclaration(Declaration):
+class ConceptDeclaration(NameKeptDeclaration):
     kind: Literal["concept"]
     ref: ConceptRef
     definition: OptionalText = Field(default=None, description="Left out when none is given.")
     name: OptionalText = Field(default=None, description="As written. Without it, the name of the key as written.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def name_as_written(cls, data: object, info: ValidationInfo) -> object:
-        """
-        The key holds the name in its key form. The concept keeps the name as the input writes it. A stored record
-        is read as written.
-        """
-        try:
-            fields = TypeAdapter(dict[str, object]).validate_python(data)
-        except ValidationError:
-            return data
-        match fields:
-            case _ if isinstance(info.context, StoredRecord):
-                return fields
-            case {"name": _}:
-                return fields
-            case {"ref": str() as key} if key.startswith("concept:"):
-                written = unescaped_name(key.split(":", 1)[1]).strip()
-            case {"ref": {"concept": str() as written}}:
-                written = written.strip()
-            case _:
-                return fields
-        try:
-            form = ConceptRef.model_validate({"kind": "concept", "concept": written}).concept
-        except ValidationError:
-            return fields
-        return fields if written == form else fields | {"name": written}
 
-    @property
-    def written_name(self) -> str:
-        """The name as the declaration writes it: its name, else the name of its key."""
-        return self.ref.concept if self.name is None else self.name
-
-
-class RuleDeclaration(Declaration):
+class RuleDeclaration(NameKeptDeclaration):
     kind: Literal["rule"]
     ref: RuleRef
     description: Text = Field(description="The rule and why, copied from the source.")
@@ -803,17 +811,25 @@ def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
     )
 
 
+type NameKept = SystemDeclaration | CodebaseDeclaration | ConceptDeclaration | RuleDeclaration
+
+
+def written_name(declaration: NameKept) -> str:
+    """The name as the declaration writes it: its name, else the name of its key."""
+    return name_of(declaration.ref) if declaration.name is None else declaration.name
+
+
 def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
     """
-    A note for each concept declaration whose key already holds another written name: two names with one key
-    form are one concept.
+    A note for each declaration whose key already holds another written name: two names with one key form are one
+    element.
     """
     return tuple(
         f"note: {key} already holds the written name {', '.join(repr(name) for name in others)}; this declaration "
-        f"writes {statement.written_name!r}. Both are one concept under the one key."
+        f"writes {written_name(statement)!r}. Both are one {statement.kind} under the one key."
         for statement in statements
-        if isinstance(statement, ConceptDeclaration)
-        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {statement.written_name}))
+        if isinstance(statement, NameKeptDeclaration)
+        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {written_name(statement)}))
     )
 
 
@@ -852,11 +868,75 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             assert_never(statement)
 
 
+def path_containers(ref: AnyRef) -> tuple[NamespaceRef | DatasetRef, ...]:
+    """
+    The containers on the path of an element, outermost first: the namespace that each start of the path of a
+    namespace, a dataset or a field names, and the dataset of a field. The system is not on the path.
+    """
+    match ref:
+        case NamespaceRef() | DatasetRef():
+            dataset: tuple[DatasetRef, ...] = ()
+        case FieldRef():
+            dataset = (ref.container,)
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+            | OpenRef()
+        ):
+            return ()
+        case _:
+            assert_never(ref)
+    spaces = ref.path[:-1]
+    namespaces = tuple(
+        NamespaceRef(kind="namespace", system=ref.system, path=spaces[:end]) for end in range(1, len(spaces) + 1)
+    )
+    return (*namespaces, *dataset)
+
+
+def container_declaration(ref: NamespaceRef | DatasetRef) -> NamespaceDeclaration | DatasetDeclaration:
+    """The declaration of a container on the path of a declared element, which rests on the evidence of that one."""
+    match ref:
+        case NamespaceRef():
+            return NamespaceDeclaration(kind="namespace", ref=ref)
+        case DatasetRef():
+            return DatasetDeclaration(kind="dataset", ref=ref)
+        case _:
+            assert_never(ref)
+
+
+def container_declarations(statement: AnyStatement) -> tuple[NamespaceDeclaration | DatasetDeclaration, ...]:
+    """The declarations that a declaration makes with it: one of each container on the path of its thing."""
+    ref = declared_by(statement)
+    return () if ref is None else tuple(container_declaration(container) for container in path_containers(ref))
+
+
+def declared_with(statement: AnyStatement) -> tuple[Ref, ...]:
+    """The thing that a statement declares and each container on its path: a declaration declares them too."""
+    ref = declared_by(statement)
+    return () if ref is None else (ref, *path_containers(ref))
+
+
 def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -> list[str]:
-    """Declared nowhere."""
+    """
+    Declared nowhere: what a statement mentions, and what the declarations of the containers on its path mention,
+    such as the system of a field whose dataset is declared with it.
+    """
     batch = list(statements)
-    known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
-    return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
+    known = declared | {key_of(ref) for statement in batch for ref in declared_with(statement)}
+    mentioned = (
+        ref
+        for statement in batch
+        for declaration in (statement, *container_declarations(statement))
+        for ref in mentioned_by(declaration)
+    )
+    return sorted({key for ref in mentioned if (key := key_of(ref)) not in known})
 
 
 def comparison_key(statement: AnyStatement) -> str:

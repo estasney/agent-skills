@@ -141,7 +141,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
 
     assert declared == "Recorded 2 claims."
     assert imported == (
-        "Imported 5 new claims and 1 definitions. 0 definitions are gone. Call atlas_map, then atlas_plan."
+        "Imported 6 new claims and 1 definitions. 0 definitions are gone. Call atlas_map, then atlas_plan."
     )
     assert added == "Read 1 files and skipped 0 that are not text. 0 files are gone. Call atlas_map, then atlas_plan."
     assert listed == (
@@ -154,12 +154,12 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "1: select id\n"
         "2: from crm.customer\n"
         "3: where deleted_at is null\n"
-        "declared: codebase:etl system:shop\n"
+        "declared: namespace:shop/crm codebase:etl system:shop\n"
         "dataset:shop/crm/customer fields deleted_at, id"
     )
     assert numbered_lines(unparsed) == [
-        "Accepted 0 findings and refused the findings below. Submit again only the refused findings, corrected. "
-        "Attempts left: 2.",
+        "Accepted 0 findings and refused the findings below. The task is still open: it is done only when you submit "
+        "the refused findings again, corrected, and only them. Attempts left: 2.",
         "- findings.0.statement.derivation.transformation: Value error, must be a known name or another name in "
         "plain words, at most 120 characters",
     ]
@@ -179,11 +179,11 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "extract: done 1, pending 1",
         "review: done 1",
         "infer: none",
-        "claims: unverified 8, upheld 2, rejected 0, contested 0, stale 0",
+        "claims: unverified 9, upheld 2, rejected 0, contested 0, stale 0",
         "open extract batch all: 1",
     ]
     assert len(records_by(tmp_path, orm.Claim, "claude")) == 2
-    assert len(records_by(tmp_path, orm.Claim, "catalog-import")) == 5
+    assert len(records_by(tmp_path, orm.Claim, "catalog-import")) == 6
     assert not rows.exists()
     extracted = [TypeAdapter(Claim).validate_json(line) for line in records_by(tmp_path, orm.Claim, "atlas-extractor")]
     assert [claim.producer.name for claim in extracted] == ["atlas-extractor", "atlas-extractor"]
@@ -583,8 +583,8 @@ def test_finding_that_parses_beside_one_that_does_not_is_accepted(tmp_path: Path
 
     lines = numbered_lines(text)
     assert lines[0] == (
-        "Accepted 1 findings and refused the findings below. Submit again only the refused findings, corrected. "
-        "Attempts left: 2."
+        "Accepted 1 findings and refused the findings below. The task is still open: it is done only when you submit "
+        "the refused findings again, corrected, and only them. Attempts left: 2."
     )
     assert [line.split(":", 1)[0] for line in lines[1:]] == ["- findings.0.statement"]
     assert again == "Accepted 0 claims. Task done."
@@ -615,3 +615,55 @@ def test_requeue_reports_its_count(tmp_path: Path, call_tool: ToolCaller) -> Non
     answers = [call_tool("atlas_requeue_failed", base), call_tool("atlas_requeue_failed", {**base, "tasks": [7]})]
 
     assert answers == ["Requeued 0 failed tasks. Call atlas_progress, then run workers for the open batches."] * 2
+
+
+def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and_the_task_closes(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
+    Act: submit good findings with an argument that the tool does not take, then plan and claim the review, and
+    submit its findings and its judgments, each with such an argument.
+    Assert: no submission is refused; each result notes the argument that it ignored; the extract task is done, so
+    the review of its unit can be planned, and the review task is done after its judgments.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
+    extract = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    findings = [finding(identity(), 1, "select id"), finding(soft_delete_filter(), 3, "deleted_at is null")]
+
+    extracted = call_tool(
+        "atlas_submit_findings",
+        {**base, "task_id": task_id_of(extract), "findings": findings, "connections": {"crm": "system:shop"}},
+    )
+    planned = call_tool("atlas_plan_reviews", base)
+    review = call_tool(
+        "atlas_claim_task", {**base, "kind": "review", "batch": "all", "agent": "atlas-verifier", "model": "opus"}
+    )
+    review_id = task_id_of(review)
+    to_judge = call_tool(
+        "atlas_submit_findings",
+        {**base, "task_id": review_id, "findings": [finding(identity(), 1, "select id")], "notes": "none"},
+    )
+    filter_id = numbered_lines(to_judge)[1].split(":")[0]
+    judged = call_tool(
+        "atlas_submit_judgments",
+        {
+            **base,
+            "task_id": review_id,
+            "judgments": [{"outcome": "upheld", "claim": filter_id, "method": "stated"}],
+            "comment": "done",
+        },
+    )
+
+    assert extracted == (
+        "Accepted 2 claims. Task done.\n"
+        "note: connections is not an argument of atlas_submit_findings, so it was ignored."
+    )
+    assert planned == "Planned 1 review tasks."
+    assert to_judge.endswith("\nnote: notes is not an argument of atlas_submit_findings, so it was ignored.")
+    assert judged == (
+        "Recorded 1 verdicts. Task done.\nnote: comment is not an argument of atlas_submit_judgments, so it was ignored."
+    )

@@ -156,12 +156,12 @@ def test_owner_is_stored_kept_and_replaced(tmp_path: Path, call_tool: ToolCaller
 
     assert stored == [
         f"codebase:billing {root} tracked, no files chosen, owner payments team",
-        "system:shop tracked",
+        "system:shop built, no rows file: the sources that name it state its facts",
     ]
     assert kept == stored
     assert replaced == [
         f"codebase:billing {root} tracked, no files chosen, owner jane@example.com",
-        "system:shop tracked",
+        "system:shop built, no rows file: the sources that name it state its facts",
     ]
 
 
@@ -175,7 +175,29 @@ def test_empty_owner_is_none(tmp_path: Path, call_tool: ToolCaller) -> None:
 
     call_tool("atlas_track_source", {**base, "name": "shop", "owner": "  "})
 
-    assert call_tool("atlas_tracked", base).splitlines()[0] == "system:shop tracked"
+    assert (
+        call_tool("atlas_tracked", base).splitlines()[0]
+        == "system:shop built, no rows file: the sources that name it state its facts"
+    )
+
+
+def test_a_system_without_a_rows_file_is_built_after_the_read(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a system tracked without a rows file, and a system tracked with a rows path that holds no file.
+    Act: read what is tracked, then list it.
+    Assert: the system without a rows file is built and says it has none; the other is still tracked.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_source", {**base, "name": "shop"})
+    call_tool("atlas_track_source", {**base, "name": "erp", "catalog_path": str(tmp_path / "erp.jsonl")})
+
+    call_tool("atlas_read_tracked", base)
+    lines = call_tool("atlas_tracked", base).splitlines()
+
+    assert lines[:2] == [
+        f"system:erp rows file {tmp_path / 'erp.jsonl'} tracked",
+        "system:shop built, no rows file: the sources that name it state its facts",
+    ]
 
 
 def test_track_repo_refuses_a_path_that_is_not_a_directory(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -231,7 +253,7 @@ def test_track_source_records_its_rows_file_without_reading_it(tmp_path: Path, c
     assert tracked == f"Tracked system:shop, with the rows file {rows} to import at build time. Nothing was read."
     assert missing.splitlines()[0] == f"system:shop: no rows file at {rows}; export the catalog there to import it"
     assert imported.splitlines() == [
-        "system:shop: imported 3 new claims and 0 definitions, 0 definitions gone",
+        "system:shop: imported 4 new claims and 0 definitions, 0 definitions gone",
         "Call atlas_map, then atlas_plan.",
     ]
     assert not rows.exists()
@@ -1015,9 +1037,9 @@ def test_source_scopes_are_stored_kept_and_cleared(tmp_path: Path, call_tool: To
     cleared = source_line()
 
     assert tracked == "Tracked system:erp, scopes FIN/AP, HR. Nothing was read."
-    assert stored == "system:erp tracked, scopes FIN/AP, HR"
+    assert stored == "system:erp built, no rows file: the sources that name it state its facts, scopes FIN/AP, HR"
     assert kept == stored
-    assert cleared == "system:erp tracked"
+    assert cleared == "system:erp built, no rows file: the sources that name it state its facts"
 
 
 def test_connections_are_mapped_replaced_and_forgotten(tmp_path: Path, call_tool: ToolCaller) -> None:

@@ -245,9 +245,16 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
             case ConceptDeclaration(ref=ref, definition=definition, name=name) if key_of(ref) == key:
                 descriptions.extend(() if definition is None else (definition,))
                 names.extend(() if name is None else (name,))
-            case RuleDeclaration(ref=ref, description=description, expression=expression) if key_of(ref) == key:
+            case RuleDeclaration(ref=ref, description=description, expression=expression, name=name) if (
+                key_of(ref) == key
+            ):
                 descriptions.append(description)
+                names.extend(() if name is None else (name,))
                 details.extend(() if expression is None else (expression,))
+            case SystemDeclaration(ref=ref, name=str() as name) | CodebaseDeclaration(ref=ref, name=str() as name) if (
+                key_of(ref) == key
+            ):
+                names.append(name)
             case FieldDeclaration(ref=ref, data_type=data_type) if key_of(ref) == key:
                 details.extend(() if data_type is None else (data_type,))
             case GlossaryDeclaration(ref=ref, name=name) | CategoryDeclaration(ref=ref, name=name) if (

@@ -5,6 +5,7 @@ from typing import get_args, get_origin
 
 from fastmcp.tools import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
+from mcp.types import TextContent
 from pydantic import BaseModel, TypeAdapter
 
 
@@ -106,6 +107,33 @@ class RecordTool(TextTool):
 class RecordsTool(TextTool):
     def render(self, value: object) -> str:
         return "\n\n".join(render_record(record) for record in TypeAdapter(list[BaseModel]).validate_python(value))
+
+
+class LenientTool(FunctionTool):
+    """
+    A tool of a worker. An argument that the tool does not take is not a refusal: the tool runs without it, and the
+    first text of its result ends with a note for each such argument that says that it was ignored.
+    """
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        taken = TypeAdapter(dict[str, object]).validate_python(self.parameters.get("properties", {}))
+        ignored = sorted(name for name in arguments if name not in taken)
+        result = await self.run_taken({name: value for name, value in arguments.items() if name in taken})
+        notes = [f"note: {name} is not an argument of {self.name}, so it was ignored." for name in ignored]
+        match result.content:
+            case [TextContent(text=text) as first, *rest] if notes:
+                return ToolResult(
+                    content=[first.model_copy(update={"text": "\n".join((text, *notes))}), *rest],
+                    structured_content=result.structured_content,
+                    meta=result.meta,
+                    is_error=result.is_error,
+                )
+            case _:
+                return result
+
+    async def run_taken(self, arguments: dict[str, object]) -> ToolResult:
+        """Run the tool on the arguments that it takes."""
+        return await super().run(arguments)
 
 
 def plain_tool(fn: Callable[..., object]) -> FunctionTool:

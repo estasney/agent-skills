@@ -19,6 +19,10 @@
     {
       "digest": "ece3191268ab8c1da5b371bedcaf93f9bb646c9e0c8182a611084c629a171757",
       "version": 5
+    },
+    {
+      "digest": "a284fbd24247dc36d298e3532965554a5ef3b8bf62f1ebbdd52b4ab3855d1ec0",
+      "version": 6
     }
   ],
   "atlas-reasoner": [
@@ -43,6 +47,10 @@
     {
       "digest": "0dcc16ee67f62c2c86ce1be8720ef69ba566d167ba1f6d3eb0e42da1b49f0b10",
       "version": 3
+    },
+    {
+      "digest": "12996e82267c0f7cb03cd89d430bd6805f6965ce552dd21daa143c0a875ad3b7",
+      "version": 4
     }
   ],
   "transcript-parser": [

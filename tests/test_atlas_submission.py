@@ -480,6 +480,69 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
     assert problems_of(result) == problems
 
 
+@pytest.mark.parametrize(
+    ("declared_process", "problems"),
+    [
+        pytest.param(
+            process_declared(system("dw"), "Integration", "GenerateDateDimensionColumns"),
+            (),
+            id="routine in the database",
+        ),
+        pytest.param(
+            process_declared({"kind": "codebase", "codebase": "dw"}, "Functions", "GenerateDateDimensionColumns.sql"),
+            (),
+            id="file that runs as a whole",
+        ),
+        pytest.param(
+            process_declared(
+                {"kind": "codebase", "codebase": "dw"},
+                "Functions",
+                "GenerateDateDimensionColumns.sql",
+                "GenerateDateDimensionColumns",
+            ),
+            (
+                "findings.0: process:codebase:dw/Functions/GenerateDateDimensionColumns.sql/"
+                "GenerateDateDimensionColumns names a routine that the SQL file creates in a database, and a SQL file "
+                "defines no function or class in code: write the routine with the system as home and its qualified "
+                "name as the file writes it, split at the dots, as path: process:system:<system>/<schema>/<routine>",
+            ),
+            id="routine under the file",
+        ),
+    ],
+)
+def test_a_routine_that_a_sql_file_creates_has_the_system_as_home(
+    declared_process: Payload, problems: tuple[str, ...]
+) -> None:
+    """
+    Arrange: a unit of a SQL file of the codebase dw that creates a function.
+    Act: submit the declaration of a process.
+    Assert: the routine with the system as home and the file as a whole are accepted; the routine below the file is
+    refused with the form to write.
+    """
+    unit = SourceUnit(
+        document="codebase:dw/Functions/GenerateDateDimensionColumns.sql",
+        revision="9a1b2c3",
+        first_line=1,
+        lines=("def load_customers():",),
+    )
+
+    result = accept_extraction(
+        by_position([declared_process]),
+        unit,
+        Grounding(
+            declared={"codebase:dw", "system:dw"},
+            required_rules={},
+            rules_in_scope={},
+            held_scopes=(),
+            glossaries=no_glossaries(),
+        ),
+        Agent(kind="agent", name="extractor", model="small"),
+        datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+    assert problems_of(result) == problems
+
+
 def rule_declared(name: str, expression: str) -> Payload:
     return {
         "statement": {

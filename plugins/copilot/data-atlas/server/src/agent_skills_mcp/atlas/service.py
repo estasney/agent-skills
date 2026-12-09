@@ -37,6 +37,7 @@ from agent_skills_mcp.atlas.claims import (
     gone_count,
     holding_unit,
     reading_of,
+    with_path_containers,
 )
 from agent_skills_mcp.atlas.coverage import (
     CoveredPart,
@@ -151,14 +152,15 @@ from agent_skills_mcp.atlas.statements import (
     Authority,
     AuthorityLevel,
     CodebaseDeclaration,
-    ConceptDeclaration,
     Name,
+    NameKeptDeclaration,
     PersonDeclaration,
     PersonRole,
     RuleScope,
     SystemDeclaration,
     comparison_key,
     named_concepts,
+    written_name,
 )
 from agent_skills_mcp.atlas.submission import (
     Checked,
@@ -368,7 +370,8 @@ class BuildReset:
 class TrackState(StrEnum):
     """
     From the database alone: tracked, with no document read; waiting, with lines of a document read that wait to be
-    extracted; building, with an open task; built, with each line of its documents extracted.
+    extracted; building, with an open task; built, with each line of its documents extracted. A system without a rows
+    file is built: it holds no document to read, and the sources that name it state its facts.
     """
 
     tracked = "tracked"
@@ -977,14 +980,14 @@ class AtlasService:
         with self.writer.begin() as connection:
             return self.declare_in(connection, statements, report, producer, now)
 
-    def concept_written_names(self, keys: Iterable[str]) -> dict[str, frozenset[str]]:
-        """By concept key, the written names of its declarations that are not rejected."""
+    def written_names(self, keys: Iterable[str]) -> dict[str, frozenset[str]]:
+        """By key, the written names of its declarations that keep one and that are not rejected."""
         with self.writer.begin() as connection:
             return {
                 key: frozenset(
-                    statement.written_name
+                    written_name(statement)
                     for found in claims_about(connection, key)
-                    if isinstance(statement := found.claim.statement, ConceptDeclaration)
+                    if isinstance(statement := found.claim.statement, NameKeptDeclaration)
                     and found.state is not State.rejected
                 )
                 for key in keys
@@ -1361,7 +1364,11 @@ class AtlasService:
                     return TrackState.waiting
                 if any(documents_below(connection, folder) for folder in folders):
                     return TrackState.built
-                return TrackState.tracked
+                match item:
+                    case TrackedItem(kind=SourceKind.catalog, catalog_path=None):
+                        return TrackState.built
+                    case _:
+                        return TrackState.tracked
 
             return TrackedList(
                 things=tuple(TrackedThing(item, state_of(item)) for item in read_tracked(connection, self.project)),
@@ -2126,14 +2133,15 @@ class AtlasService:
         now: AwareDatetime,
     ) -> Extracted | Reviewed | FindingsRefused:
         """Keep good findings. A refusal costs an attempt."""
-        checked = accept_extraction(
-            findings, task.unit, grounding_of(connection, self.project, list(findings.values())), task.worker, now
-        )
+        grounding = grounding_of(connection, self.project, list(findings.values()))
+        checked = accept_extraction(findings, task.unit, grounding, task.worker, now)
         problems = (*unparsed, *checked.problems)
         match task.kind:
             case TaskKind.extract:
-                new_claims = not_held(
-                    checked.claims, claims_of_document(connection, task.unit.document), task.unit.text
+                # A container on the path of a new declaration rests on its passage.
+                new_claims = with_path_containers(
+                    not_held(checked.claims, claims_of_document(connection, task.unit.document), task.unit.text),
+                    grounding.declared,
                 )
                 self.add(connection, claims=new_claims)
                 self.assume_connections(connection, checked, task.unit.document)
@@ -2158,7 +2166,9 @@ class AtlasService:
                     [found for found in claims_of_unit(connection, tasks, task.unit) if reviewed_by_model(found)],
                     claims_of_document(connection, task.unit.document),
                     task.unit.text,
-                    Accepted(tuple({claim.id: claim for claim in accepted}.values())),
+                    Accepted(
+                        with_path_containers({claim.id: claim for claim in accepted}.values(), grounding.declared)
+                    ),
                     task.worker,
                     now,
                 )
