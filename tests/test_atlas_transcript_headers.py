@@ -150,3 +150,24 @@ def test_a_list_line_after_a_turn_of_another_label_or_with_one_item_stays_a_turn
     assert [turn.label for turn in late.turns] == ["mara", "present", "tomas"]
     assert [turn.label for turn in single.turns] == ["present", "mara"]
     assert (late.attendees, single.attendees) == ((), ())
+
+
+def test_and_or_an_ampersand_before_the_last_item_separates_it() -> None:
+    """
+    Arrange: header lists whose last item follows `and`, `, and` or `&`, and a speaker who speaks twice and names
+    two others in a list.
+    Act: parse each transcript.
+    Assert: each header gives one attendee per name, each tied to its speaker; the speech stays a turn.
+    """
+    speakers = "Ann: Hello.\nBob: Hi.\nCy: Hey.\n"
+    plain = parse_transcript(f"Attendees: Ann Lee, Bob Ray and Cy Day\n{speakers}", frozenset())
+    comma = parse_transcript(f"Attendees: Ann Lee, Bob Ray, and Cy Day\n{speakers}", frozenset())
+    ampersand = parse_transcript("Attendees: Ann Lee & Bob Ray\nAnn: Hello.\nBob: Hi.\n", frozenset())
+    speech = parse_transcript("Ann: Bob and Cy, thanks\nBob: Sure.\nCy: Yes.\nAnn: Good.\n", frozenset())
+
+    assert [entry.speaker for entry in plain.attendees] == ["ann", "bob", "cy"]
+    assert [entry.speaker for entry in comma.attendees] == ["ann", "bob", "cy"]
+    assert [(entry.name, entry.speaker) for entry in ampersand.attendees] == [("Ann Lee", "ann"), ("Bob Ray", "bob")]
+    assert "attendees" not in plain.labels
+    assert [turn.label for turn in speech.turns] == ["ann", "bob", "cy", "ann"]
+    assert speech.attendees == ()

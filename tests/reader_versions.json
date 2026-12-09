@@ -51,6 +51,10 @@
     {
       "digest": "cd27c24704c13501a707f801c69610e547ba0b7429424f42ef54faf4205b0cee",
       "version": 4
+    },
+    {
+      "digest": "c64f88f30c8fa890c057805c48437026984e788e30aad218cbb9723b11b703e1",
+      "version": 5
     }
   ]
 }

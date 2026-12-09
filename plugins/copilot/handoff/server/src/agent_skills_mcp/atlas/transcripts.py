@@ -134,6 +134,19 @@ def listed_entries(items: Sequence[tuple[int, str]]) -> tuple[Entry, ...] | None
     return named if len(named) >= 2 and len(named) == len(entries) else None
 
 
+def line_items(text: str) -> list[str]:
+    """
+    The items of a list on one line: apart by `,` or `;`, and the last item also after `and` or `&` between blanks,
+    with or without a comma before it.
+    """
+    *head, last = (item.strip() for item in re.split(r"[,;](?![^()]*\))", text))
+    joined = re.fullmatch(r"(?:(?:and|&)[ \t]+)?(?P<before>.*\S)[ \t]+(?:and|&)[ \t]+(?P<after>\S.*)", last)
+    tail = [last] if joined is None else [joined["before"], joined["after"]]
+    if head and joined is None:
+        tail = [re.sub(r"^(?:and|&)[ \t]+", "", last)]
+    return [*head, *tail]
+
+
 def names_speaker(name: str, spoken: AbstractSet[str]) -> str | None:
     """
     The label key of the speaker that a name names: the label is the full name, its first word, its last word or
@@ -162,7 +175,7 @@ def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
     A header is a labelled line of a label that the user did not list, that labels no other line, and that comes
     before the first turn of every other label. Its text, or when it has none the lines after it up to a blank line
     or a labelled line, is a list of at least two items, apart by `,` or `;` or one on each line with an optional
-    bullet mark. Each item is a name with an optional role, and more than half of them name a speaker. A header
+    bullet mark; `and` or `&` before the last item of a line also separates it. Each item is a name with an optional role, and more than half of them name a speaker. A header
     starts no turn and its label names no speaker. Each item of it is an attendee. Any other line stays a turn.
     """
     general = labelled_line(label_grammar())
@@ -197,9 +210,7 @@ def parse_transcript(text: str, listed: AbstractSet[str]) -> ParsedTranscript:
     def header_entries(number: int, key: str, rest: str | None) -> tuple[Entry, ...] | None:
         if rest is None or count[key] != 1 or any(first < number for other, first in first_of.items() if other != key):
             return None
-        items = (
-            [(number, item) for item in re.split(r"[,;](?![^()]*\))", rest)] if rest.strip() else items_after(number)
-        )
+        items = [(number, item) for item in line_items(rest)] if rest.strip() else items_after(number)
         entries = listed_entries(items)
         if entries is None:
             return None
