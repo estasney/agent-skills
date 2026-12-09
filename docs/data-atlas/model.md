@@ -615,7 +615,7 @@ The controlled declarations boundary and the extraction boundary check categorie
 6. For the rendering of a dataset, derivations and scopes whose claims cite that rendering do not count.
 
 ## 14. Tools
-All tools are in the `atlas` tool group of the shared server. Each build tool takes `project`, the id that `atlas_locate` returns. The lookup tools take no project.
+All tools are in the `atlas` tool group of the shared server. Each atlas tool takes `project`, the id that `atlas_locate` returns, so a caller never needs to know which tools use it. A build tool requires it. A tool that does not depend on a project, such as a lookup, the export or `atlas_locate`, accepts it as optional and ignores it: a lookup reads the whole atlas.
 
 | Tool | Caller | Purpose |
 |---|---|---|

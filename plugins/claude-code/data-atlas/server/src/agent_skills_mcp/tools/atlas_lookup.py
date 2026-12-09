@@ -103,7 +103,7 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Speaker, Support
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
-from agent_skills_mcp.models.atlas import AbsolutePath, QueryParameters, ThingKey
+from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 
@@ -942,16 +942,17 @@ def look_up(reader: Engine, read: Callable[[Connection], ToolResult]) -> ToolRes
 @plain_tool
 def atlas_locate(
     working_dir: Annotated[AbsolutePath, Field(description="Absolute path of your working directory.")],
+    project: AnyProjectId = None,
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
     Find the project that holds your working directory, and add it when it is new. Returns the project id, to pass
-    as project to the build tools.
+    as project to every atlas tool.
     """
-    project = project_of(working_dir)
+    located = project_of(working_dir)
     with writer.begin() as connection:
-        add_project(connection, project, datetime.now(UTC))
-    return ToolResult(content=project.id)
+        add_project(connection, located, datetime.now(UTC))
+    return ToolResult(content=located.id)
 
 
 def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
@@ -1005,6 +1006,7 @@ async def atlas_find(
             "that are part of it, and a namespace includes the namespaces and datasets below it."
         ),
     ] = None,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -1047,6 +1049,7 @@ async def atlas_find(
 @plain_tool
 def atlas_about(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1112,6 +1115,7 @@ def atlas_about(
 @plain_tool
 def atlas_upstream(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1130,6 +1134,7 @@ def atlas_upstream(
 @plain_tool
 def atlas_downstream(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1148,6 +1153,7 @@ def atlas_downstream(
 @plain_tool
 def atlas_rules(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1188,6 +1194,7 @@ def atlas_rules(
 @plain_tool
 def atlas_concept(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1265,6 +1272,7 @@ async def atlas_concept_matches(
             "concept with the others."
         ),
     ] = None,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -1295,6 +1303,7 @@ def atlas_query(
         ),
     ],
     parameters: QueryParameters,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1333,7 +1342,7 @@ def atlas_query(
 
 
 @plain_tool
-def atlas_schema(reader: Engine = GetReaderDep) -> ToolResult:
+def atlas_schema(project: AnyProjectId = None, reader: Engine = GetReaderDep) -> ToolResult:
     """
     List the tables of the atlas index with their columns, for atlas_query. Returns one line per table, followed by
     indented lines with the comments of the table and of its columns.

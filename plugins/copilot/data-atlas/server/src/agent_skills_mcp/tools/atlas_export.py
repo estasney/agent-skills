@@ -13,7 +13,7 @@ from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure
 from agent_skills_mcp.atlas.render import describe, one_line
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep
-from agent_skills_mcp.models.atlas import AbsolutePath
+from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 from agent_skills_mcp.tools.atlas_lookup import empty_atlas_refusal
@@ -92,6 +92,7 @@ def atlas_export(
             "exist. A file at the path is replaced."
         ),
     ],
+    project: AnyProjectId = None,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """
@@ -116,6 +117,7 @@ def atlas_export(
 @plain_tool
 def atlas_export_gaps(
     page: Page = 1,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:

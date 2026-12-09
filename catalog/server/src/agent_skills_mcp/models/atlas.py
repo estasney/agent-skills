@@ -33,6 +33,14 @@ def parse_repo_file(path: str) -> str:
 
 AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]
 ProjectId = Annotated[str, Field(min_length=1, description="The project id that atlas_locate returned.")]
+AnyProjectId = Annotated[
+    str | None,
+    Field(
+        min_length=1,
+        description="The project id that atlas_locate returned. Optional: this tool does not depend on a project, so "
+        "the id changes nothing.",
+    ),
+]
 GlobPattern = Annotated[str, AfterValidator(parse_pattern)]
 RepoFile = Annotated[
     str,
