@@ -376,7 +376,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0016"
+    assert version == "0017"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -684,6 +684,8 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
         orm.Turn.__tablename__,
         orm.OpenField.__tablename__,
         orm.OpenRelation.__tablename__,
+        orm.RestsOn.__tablename__,
+        orm.InferenceMark.__tablename__,
     }
     given_columns_later = {orm.Document.__tablename__, orm.Reading.__tablename__, orm.Tracked.__tablename__}
     kept = set(before) - {"alembic_version"} - given_columns_later

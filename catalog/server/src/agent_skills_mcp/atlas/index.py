@@ -381,9 +381,10 @@ def refresh_assuming(connection: Connection, project: str, identifiers: Iterable
     changed: list[str] = []
     for claim_id in claims:
         before = connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id))
-        refresh_state(connection, claim_id)
+        further = refresh_state(connection, claim_id)
         if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id)) != before:
             changed.append(claim_id)
+        changed.extend(further)
     return frozenset(connection.scalars(build_mentioned_keys_select(changed)))
 
 
@@ -417,19 +418,54 @@ def restore_declaration(connection: Connection, declared: Ref, leaving: str) -> 
                 assert_never(unreachable)
 
 
-def refresh_state(connection: Connection, claim_id: str) -> None:
+def basis_out_of_force(connection: Connection, claim_id: str) -> bool:
+    """A claim that the claim rests on is not in force. A claim that rests on none is not inferred."""
+    return bool(
+        connection.scalar(
+            select(
+                select(orm.RestsOn.basis)
+                .join(orm.Claim, orm.Claim.id == orm.RestsOn.basis)
+                .where(orm.RestsOn.claim == claim_id, orm.Claim.state.not_in(State.in_force_values))
+                .exists()
+            )
+        )
+    )
+
+
+def latest_mark(connection: Connection, claim_id: str) -> str | None:
+    """The latest inference mark of a claim: `withdrawn` or `restated`. None: it has none."""
+    return connection.scalar(
+        select(orm.InferenceMark.mark)
+        .where(orm.InferenceMark.claim == claim_id)
+        .order_by(orm.InferenceMark.id.desc())
+        .limit(1)
+    )
+
+
+def refresh_state(connection: Connection, claim_id: str) -> list[str]:
     """
     Recompute state. Rejected stays. A claim that this code does not recognize gets its state from its verdicts and
     the readings of its document, and this code never deletes or writes a row of the statement tables for it. A
     claim whose state this code does not know keeps it.
+
+    An inferred claim is stale while a claim that it rests on is not in force, and while its latest inference mark
+    withdraws it. When it leaves force because a claim that it rests on did, it gets a withdrawn mark: it comes back
+    only when an inference run states it again, not by itself. When a claim enters or leaves force, the state of
+    each claim that rests on it is computed again. Returns the ids of those claims whose state changed.
     """
-    kind, record, old, document, revision, project = connection.execute(
+    kind, record, old, document, revision, project, evidence_kind = connection.execute(
         select(
-            orm.Claim.kind, orm.Claim.record, orm.Claim.state, orm.Claim.document, orm.Claim.revision, orm.Claim.project
+            orm.Claim.kind,
+            orm.Claim.record,
+            orm.Claim.state,
+            orm.Claim.document,
+            orm.Claim.revision,
+            orm.Claim.project,
+            orm.Claim.evidence_kind,
         ).where(orm.Claim.id == claim_id)
     ).one()
     if old is not None and old not in {state.value for state in State}:
-        return
+        return []
     # A person's latest verdict decides. A verdict of an outcome that this code does not know counts for nothing.
     known = orm.Verdict.outcome.in_(["upheld", "rejected"])
     decided = connection.scalar(
@@ -445,13 +481,21 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
             connection.scalars(select(orm.Verdict.outcome).distinct().where(orm.Verdict.claim == claim_id, known))
         )
     )
+    inferred = evidence_kind == "inference"
+    basis_out = inferred and basis_out_of_force(connection, claim_id)
+    withdrawn = inferred and latest_mark(connection, claim_id) == "withdrawn"
     match outcomes:
         case ["rejected"]:
             new = State.rejected
-        case _ if stale(connection, claim_id, document, revision) or map_differs(
-            connection, claim_id, project, document
+        case _ if (
+            stale(connection, claim_id, document, revision)
+            or map_differs(connection, claim_id, project, document)
+            or basis_out
+            or withdrawn
         ):
             new = State.stale
+            if basis_out and not withdrawn:
+                connection.execute(insert(orm.InferenceMark).values(claim=claim_id, mark="withdrawn"))
         case []:
             new = State.unverified
         case ["upheld"]:
@@ -475,6 +519,44 @@ def refresh_state(connection: Connection, claim_id: str) -> None:
         case _ as unreachable:
             assert_never(unreachable)
     connection.execute(update(orm.Claim).where(orm.Claim.id == claim_id).values(state=new))
+    # A claim without a state is new, and no claim rests on it yet: a claim can rest only on a stored claim.
+    if old is None or was_in_force == new.in_force:
+        return []
+    changed: list[str] = []
+    for dependent in connection.scalars(
+        select(orm.RestsOn.claim).where(orm.RestsOn.basis == claim_id).order_by(orm.RestsOn.claim)
+    ).all():
+        before = connection.scalar(select(orm.Claim.state).where(orm.Claim.id == dependent))
+        further = refresh_state(connection, dependent)
+        if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == dependent)) != before:
+            changed.append(dependent)
+        changed.extend(further)
+    return changed
+
+
+def mark_inferences(connection: Connection, restated: Iterable[str], withdrawn: Iterable[str]) -> list[str]:
+    """
+    An inference run stated the `restated` claims again and no longer derives the `withdrawn` ones. A restated
+    claim whose latest mark withdraws it gets a restated mark; a withdrawn claim in force gets a withdrawn mark.
+    Returns the ids of the claims whose state changed.
+    """
+    marked = [
+        *((claim_id, "restated") for claim_id in restated if latest_mark(connection, claim_id) == "withdrawn"),
+        *(
+            (claim_id, "withdrawn")
+            for claim_id in withdrawn
+            if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id)) in State.in_force_values
+        ),
+    ]
+    changed: list[str] = []
+    for claim_id, mark in marked:
+        before = connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id))
+        connection.execute(insert(orm.InferenceMark).values(claim=claim_id, mark=mark))
+        further = refresh_state(connection, claim_id)
+        if connection.scalar(select(orm.Claim.state).where(orm.Claim.id == claim_id)) != before:
+            changed.append(claim_id)
+        changed.extend(further)
+    return changed
 
 
 def subjects_of(claim: Claim) -> list[str]:
@@ -501,6 +583,9 @@ def add_claims(connection: Connection, project: str, claims: Iterable[Claim]) ->
     for claim in claims:
         if connection.execute(build_claim_insert(project, claim)).rowcount:
             connection.execute(insert(orm.Mention), [{"claim": claim.id, "key": key} for key in subjects_of(claim)])
+            basis = basis_of(claim.evidence)
+            if basis:
+                connection.execute(insert(orm.RestsOn), [{"claim": claim.id, "basis": rested} for rested in basis])
             refresh_state(connection, claim.id)
             added.append(claim.id)
     return added
@@ -520,8 +605,7 @@ def add_verdicts(connection: Connection, verdicts: Iterable[Upheld | Rejected]) 
                 record=verdict.model_dump_json(),
             )
         )
-        refresh_state(connection, verdict.claim)
-        judged.append(verdict.claim)
+        judged.extend((verdict.claim, *refresh_state(connection, verdict.claim)))
     return judged
 
 
@@ -547,8 +631,7 @@ def add_readings(connection: Connection, project: str, readings: Iterable[Readin
     refreshed: list[str] = []
     for document in sorted(documents):
         for claim_id in connection.scalars(select(orm.Claim.id).where(orm.Claim.document == document)).all():
-            refresh_state(connection, claim_id)
-            refreshed.append(claim_id)
+            refreshed.extend((claim_id, *refresh_state(connection, claim_id)))
     return refreshed
 
 
@@ -1025,12 +1108,21 @@ class RemovedClaims:
 
 def remove_extracted_claims(connection: Connection, project: str) -> RemovedClaims:
     """
-    Delete the project's claims that agents made from passages, with their rows and verdicts, and the verdicts of
-    agents on the project's other claims. A thing they declared stays while another claim declares it.
+    Delete the project's claims that agents made from passages or inferred, and each claim that rests on one of them,
+    with their rows and verdicts, and the verdicts of agents on the project's other claims. A thing they declared
+    stays while another claim declares it.
     """
-    extracted = select(orm.Claim.id).where(
-        orm.Claim.project == project, orm.Claim.producer_kind == "agent", orm.Claim.evidence_kind == "passage"
+    removed = (
+        select(orm.Claim.id.label("id"))
+        .where(
+            orm.Claim.project == project,
+            orm.Claim.producer_kind == "agent",
+            orm.Claim.evidence_kind.in_(["passage", "inference"]),
+        )
+        .cte("removed", recursive=True)
     )
+    removed = removed.union(select(orm.RestsOn.claim).join(removed, orm.RestsOn.basis == removed.c.id))
+    extracted = select(removed.c.id)
     of_project = select(orm.Claim.id).where(orm.Claim.project == project)
     judged = list(
         connection.scalars(
@@ -1046,12 +1138,12 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
     rows = connection.execute(
         select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state).where(orm.Claim.id.in_(extracted))
     ).all()
-    verdicts = connection.execute(
-        delete(orm.Verdict).where(
-            orm.Verdict.claim.in_(extracted)
-            | ((orm.Verdict.producer_kind == "agent") & orm.Verdict.claim.in_(of_project))
-        )
-    ).rowcount
+    removed_verdicts = orm.Verdict.claim.in_(extracted) | (
+        (orm.Verdict.producer_kind == "agent") & orm.Verdict.claim.in_(of_project)
+    )
+    # Counted apart: a delete with a common table expression gives no row count.
+    verdicts = connection.scalar(select(func.count()).select_from(orm.Verdict).where(removed_verdicts)) or 0
+    connection.execute(delete(orm.Verdict).where(removed_verdicts))
     declared = {
         key_of(ref): ref
         for found in read_found(rows)
@@ -1063,6 +1155,8 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
         for statement in statement_deletes(claim_id):
             connection.execute(statement)
     connection.execute(delete(orm.Kept).where(orm.Kept.claim.in_(extracted)))
+    connection.execute(delete(orm.RestsOn).where(orm.RestsOn.claim.in_(extracted)))
+    connection.execute(delete(orm.InferenceMark).where(orm.InferenceMark.claim.in_(extracted)))
     connection.execute(delete(orm.Mention).where(orm.Mention.claim.in_(extracted)))
     connection.execute(delete(orm.Assumption).where(orm.Assumption.claim.in_(extracted)))
     connection.execute(delete(orm.Claim).where(orm.Claim.id.in_(extracted)))

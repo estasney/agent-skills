@@ -111,13 +111,15 @@ class Claim(Readable):
         comment=(
             "unverified, upheld, rejected, contested or stale. Stale: cites a revision other than the latest "
             "reading's, and that reading does not keep it, or the connection map differs from its rows in "
-            "assumption. Rejected is never stale."
+            "assumption, or it is inferred and a claim that it rests on is not in force or its latest inference "
+            "mark withdraws it. Rejected is never stale."
         ),
     )
     producer_kind: Mapped[str] = mapped_column(Text)
     producer_name: Mapped[str] = mapped_column(Text)
     evidence_kind: Mapped[str] = mapped_column(
-        Text, comment="'passage' or 'report'. A report has no document, revision or lines."
+        Text,
+        comment="'passage', 'report' or 'inference'. A report and an inference have no document, revision or lines.",
     )
     document: Mapped[str | None] = mapped_column(Text)
     revision: Mapped[str | None] = mapped_column(Text)
@@ -171,6 +173,46 @@ class Kept(Readable):
 
     reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
+
+
+class RestsOn(Readable):
+    __tablename__ = "rests_on"
+    __table_args__ = (
+        Index("rests_on_basis", "basis"),
+        {
+            "sqlite_strict": True,
+            "comment": "Each claim that an inferred claim rests on. It leaves force when one of them does.",
+        },
+    )
+
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True, comment="The inferred claim.")
+    basis: Mapped[str] = mapped_column(
+        Text, ForeignKey("claim.id"), primary_key=True, comment="A claim that the inferred claim rests on."
+    )
+
+
+class InferenceMark(Base):
+    __tablename__ = "inference_mark"
+    __table_args__ = (
+        Index("inference_mark_claim", "claim", "id"),
+        {
+            "sqlite_strict": True,
+            "comment": (
+                "When an inferred claim left force and when an inference run stated it again. While its latest mark "
+                "is 'withdrawn', it stays stale."
+            ),
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders the marks of one claim.")
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"))
+    mark: Mapped[str] = mapped_column(
+        Text,
+        comment=(
+            "'withdrawn': a claim that it rests on left force, or the exact inference no longer derives it. "
+            "'restated': an inference run stated it again."
+        ),
+    )
 
 
 class Verdict(Readable):
