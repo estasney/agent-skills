@@ -13,10 +13,10 @@ from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
-from agent_skills_mcp.atlas.claims import Agent, Claim, Inference, Person, Report, State
+from agent_skills_mcp.atlas.claims import Agent, Claim, Found, Inference, Person, Report, State
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset
-from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding
+from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding, Writer
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
     DoneTask,
@@ -35,7 +35,7 @@ from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
 from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
-from agent_skills_mcp.atlas.render import bracketed, describe
+from agent_skills_mcp.atlas.render import bracketed, describe, stops_text
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
 from agent_skills_mcp.atlas.search import Stamp, ThingIndex, ThingKind, find_keys
 from agent_skills_mcp.atlas.service import (
@@ -257,15 +257,30 @@ def assignment_text(assignment: Assignment, limit: int) -> str:
 
 
 def inference_lines(context: InferenceContext) -> tuple[str, ...]:
-    """The claims in force that an inferred statement can rest on, each with its id, and where the trace stops."""
+    """
+    The claims in force that an inferred statement can rest on, each with its id; each process that writes the
+    dataset with its access claims, so that what it reads shows; and where the trace stops.
+    """
+
+    def fact_line(found: Found) -> str:
+        inferred = " (inferred)" if isinstance(found.claim.evidence, Inference) else ""
+        return f"{found.claim.id} {describe(found.claim.statement)}{inferred}"
+
+    def writer_lines(writer: Writer) -> tuple[str, ...]:
+        return (
+            f"{writer.process}{'' if writer.reads_other else ' (reads no other dataset)'}:",
+            *(f"  {fact_line(found)}" for found in writer.accesses),
+        )
+
     return (
         "claims in force about the dataset and its fields:",
-        *(
-            f"{found.claim.id} {describe(found.claim.statement)}"
-            f"{' (inferred)' if isinstance(found.claim.evidence, Inference) else ''}"
-            for found in context.facts
-        ),
-        f"upstream trace stops at: {', '.join(context.trace_stops)}",
+        *map(fact_line, context.facts),
+        "processes that write the dataset or its fields, each with its access claims in force:",
+        *(line for writer in context.writers for line in writer_lines(writer)),
+        *(() if context.writers else ("(none)",)),
+        f"upstream trace stops at: {stops_text(context.trace_stops)}"
+        if context.trace_stops
+        else "upstream trace stops at: none; each dataset of the trace is fed",
     )
 
 
@@ -697,10 +712,15 @@ def atlas_infer(
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """
-    State each join that the names of fields and the primary keys in force show, without a model: a field whose
-    name equals, or ends with the words of, the name of the single field of the primary key of another dataset of
-    its system joins that key many to one. Each such join cites the declarations and the key that it rests on. A
-    join that an earlier call stated and that no longer follows leaves force. Returns the counts.
+    State each join that the names of fields, the indexes and the primary keys in force show, without a model: a
+    field whose name equals, or ends with the words of, the name of the single field of the primary key of another
+    dataset of its system joins that key many to one. A field that is the single field of an index whose name
+    starts with the word FK joins the single-field primary key of the other dataset of its system whose name its
+    own name holds, the one with the most name words, when one alone has the most; unless a join or foreign key in
+    force that a source states, or a join of a key name, holds the field on its referring side, or a source states
+    a join or foreign key on that pair of fields in either order. A join is stated only when both data types,
+    where the inference knows them, are of one family. Each such join cites the claims that it rests on. A join
+    that an earlier call stated and that no longer follows leaves force. Returns the counts.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -1012,9 +1032,13 @@ def atlas_claim_task(
     rules in force for it. Then the system of the unit's repo, if set, which a statement that names no connection
     runs on, the mapped connections, each an identifier that code uses for a connection and the start of the key
     of each dataset it reaches, and the parts of each system in use. An infer task then lists the claims in force
-    about the dataset and its fields, each with its id and `(inferred)` for an inferred one, and the keys where the
-    dataset's upstream trace stops. The list and the stops leave out what earlier infer tasks of the dataset
-    stated, unless a person upheld it: state the dataset anew. Or says that your batch is done.
+    about the dataset and its fields, each with its id and `(inferred)` for an inferred one; each process that
+    writes the dataset or a field of it, with each of its access claims and `(reads no other dataset)` when none
+    reads a dataset or field other than the dataset of the task and its fields; and the datasets where the
+    dataset's upstream trace stops, each with the declared fields that no derivation gives when a derivation gives
+    some, or `none` when each dataset of the trace is fed. The list, the writers and the stops leave out what
+    earlier infer tasks of the dataset stated, unless a person upheld it: state the dataset anew. Or says that your
+    batch is done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

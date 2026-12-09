@@ -35,11 +35,14 @@ from agent_skills_mcp.atlas.index import (
     mark_inferences,
     remove_extracted_claims,
     subjects_of,
+    upstream_trace_stops,
 )
 from agent_skills_mcp.atlas.inference import (
+    ExactFacts,
     InferredFinding,
-    KeyNameFacts,
+    TraceStop,
     accept_inferences,
+    exact_joins,
     key_name_joins,
     name_words,
     same_word,
@@ -496,13 +499,14 @@ def test_a_reset_removes_the_inferred_claims_of_agents_and_each_claim_that_rests
     assert sorted(resting) == sorted((joined.id, basis) for basis in (shop[3].id, shop[5].id))
 
 
-def facts_of(claims: Sequence[Claim]) -> KeyNameFacts:
+def facts_of(claims: Sequence[Claim]) -> ExactFacts:
     """The claims as the exact inference reads them, each in force."""
     found = [Found(claim, State.unverified) for claim in claims]
-    return KeyNameFacts(
+    return ExactFacts(
         declarations=[held for held in found if held.claim.statement.kind == "field"],
         primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
+        indexes=[held for held in found if held.claim.statement.kind == "index"],
     )
 
 
@@ -855,23 +859,74 @@ def test_an_inferred_finding_is_refused_only_for_a_claim_that_is_missing_or_out_
     )
 
 
-def test_the_upstream_trace_stops_at_each_dataset_that_no_derivation_feeds() -> None:
-    """
-    Arrange: orders without a derivation, and orders that a staging table feeds field by field.
-    Act: find where the trace of orders stops.
-    Assert: at orders itself, then at the staging table.
-    """
-    staged = Derivation.model_validate(
-        {
-            "kind": "derivation",
-            "target": field("shop", "orders", "customer_id"),
-            "source": field("shop", "orders_staging", "customer_id"),
-            "transformation": "identity",
-        }
+def derivation(target: Payload, source: Payload) -> Derivation:
+    return Derivation.model_validate(
+        {"kind": "derivation", "target": target, "source": source, "transformation": "identity"}
     )
 
-    assert trace_stops("dataset:shop/orders", []) == ["dataset:shop/orders"]
-    assert trace_stops("dataset:shop/orders", [staged]) == ["dataset:shop/orders_staging"]
+
+def test_a_dataset_is_fed_by_a_dataset_level_derivation_or_one_for_each_declared_field() -> None:
+    """
+    Arrange: a fact staging table with the declared fields date_key and amount, and derivations: none, one for
+    date_key alone, one for each field, one for the whole table.
+    Act: find where its trace stops with each set.
+    Assert: it stops at itself without a derivation; with date_key alone it stops at itself and names amount;
+    with each field or the whole table derived it does not stop.
+    """
+    stage = "dataset:dw/sales_stage"
+    datasets = {stage: ["field:dw/sales_stage/amount", "field:dw/sales_stage/date_key"]}
+    date_key = derivation(field("dw", "sales_stage", "date_key"), field("dw", "dates", "date_key"))
+    amount = derivation(field("dw", "sales_stage", "amount"), field("dw", "orders", "amount"))
+    whole = derivation(dataset("dw", "sales_stage"), dataset("dw", "orders"))
+
+    assert trace_stops(datasets, []) == [TraceStop(stage, ())]
+    assert trace_stops(datasets, [date_key]) == [TraceStop(stage, ("field:dw/sales_stage/amount",))]
+    assert trace_stops(datasets, [date_key, amount]) == []
+    assert trace_stops(datasets, [whole]) == []
+
+
+def test_the_upstream_trace_stops_at_each_dataset_that_it_reaches_and_no_derivation_feeds(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a sales staging table with the fields date_key and amount, whose date_key a dimension of dates feeds,
+    rendered, with its infer tasks planned.
+    Act: claim the infer task of the staging table; trace it upstream.
+    Assert: the task names the staging table as a stop with amount, the field that no derivation gives, and the
+    dimension as a stop; the upstream lookup of the staging table names the same stops.
+    """
+    stage, dates = dataset("dw", "sales_stage"), dataset("dw", "dates")
+    fill(
+        data_dir,
+        claims=[
+            reported_claim({"kind": "system", "ref": system("dw")}),
+            catalog_claim({"kind": "dataset", "ref": stage}, 1),
+            catalog_claim({"kind": "dataset", "ref": dates}, 2),
+            catalog_claim({"kind": "field", "ref": field("dw", "sales_stage", "date_key"), "data_type": "int"}, 3),
+            catalog_claim({"kind": "field", "ref": field("dw", "sales_stage", "amount"), "data_type": "int"}, 4),
+            catalog_claim({"kind": "field", "ref": field("dw", "dates", "date_key"), "data_type": "int"}, 5),
+            read_claim(
+                {
+                    "kind": "derivation",
+                    "target": field("dw", "sales_stage", "date_key"),
+                    "source": field("dw", "dates", "date_key"),
+                    "transformation": "identity",
+                },
+                "etl/load_sales.sql",
+                1,
+            ),
+        ],
+    )
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:dw"})
+    call_tool("atlas_plan_inference", base)
+    claimed = [claim_infer_task(call_tool, "system:dw") for _ in range(2)]
+    upstream = call_tool("atlas_upstream", {"key": "dataset:dw/sales_stage"})
+
+    stops = "dataset:dw/dates, dataset:dw/sales_stage (no derivation gives field:dw/sales_stage/amount)"
+    (task,) = [text for text in claimed if text.splitlines()[0].endswith(": dataset:dw/sales_stage")]
+    assert task.splitlines()[-1] == f"upstream trace stops at: {stops}"
+    assert upstream.splitlines()[-1] == f"upstream trace stops at: {stops}"
 
 
 def test_a_reasoner_infers_from_the_claims_of_a_rendered_dataset_and_a_plan_names_each_rendering_once(
@@ -1505,3 +1560,407 @@ def test_a_second_run_sees_the_trace_stop_that_the_first_run_filled_and_keeps_on
     assert first.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
     assert second.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
     assert derivations == ["unverified"]
+
+
+def test_an_infer_task_lists_each_writer_of_the_dataset_with_its_access_claims_and_one_that_reads_nothing(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop, rendered, with a routine that reads customers and writes orders, a routine that reads only
+    a field of orders and writes orders, and an open relation that lets a login insert into orders.
+    Act: claim the infer task of orders.
+    Assert: the task lists each writer with each of its access claims, its read of customers included, oldest
+    claim first; it marks the writer whose only read is of orders itself as one that reads no other dataset; it
+    lists the open relation with the claims about orders.
+    """
+    loader, entry = process(system("shop"), "load_orders"), process(system("shop"), "enter_order")
+    accesses = [
+        read_claim({"kind": "process", "ref": loader}, "shop/load_orders.sql", 1),
+        read_claim({"kind": "process", "ref": entry}, "shop/enter_order.sql", 1),
+        read_claim(
+            {"kind": "access", "process": loader, "asset": dataset("shop", "customers"), "mode": "read"},
+            "shop/load_orders.sql",
+            2,
+        ),
+        read_claim(
+            {"kind": "access", "process": loader, "asset": dataset("shop", "orders"), "mode": "write"},
+            "shop/load_orders.sql",
+            3,
+            1,
+        ),
+        read_claim(
+            {"kind": "access", "process": entry, "asset": dataset("shop", "orders"), "mode": "write"},
+            "shop/enter_order.sql",
+            2,
+        ),
+        read_claim(
+            {"kind": "access", "process": entry, "asset": field("shop", "orders", "customer_id"), "mode": "read"},
+            "shop/enter_order.sql",
+            3,
+            1,
+        ),
+    ]
+    login = "login:order_app"
+    permission = read_claim(
+        {"kind": "open_relation", "subject": login, "relation": "may insert into", "other": dataset("shop", "orders")},
+        "shop/grants.sql",
+        1,
+    )
+    fill(
+        data_dir,
+        claims=[*shop_claims(), *accesses, read_claim({"kind": "open_element", "ref": login}, "shop/grants.sql", 1)],
+    )
+    fill(data_dir, claims=[permission])
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+    call_tool("atlas_plan_inference", base)
+    claimed = [claim_infer_task(call_tool, "system:shop") for _ in range(2)]
+
+    (task,) = [text for text in claimed if text.splitlines()[0].endswith(": dataset:shop/orders")]
+    lines = task.splitlines()
+    start = lines.index("processes that write the dataset or its fields, each with its access claims in force:")
+    assert any(line.startswith(f"{permission.id} ") for line in lines[:start])
+    assert lines[start + 1 : start + 7] == [
+        "process:system:shop/enter_order (reads no other dataset):",
+        f"  {accesses[4].id} process:system:shop/enter_order writes dataset:shop/orders",
+        f"  {accesses[5].id} process:system:shop/enter_order reads field:shop/orders/customer_id",
+        "process:system:shop/load_orders:",
+        f"  {accesses[2].id} process:system:shop/load_orders reads dataset:shop/customers",
+        f"  {accesses[3].id} process:system:shop/load_orders writes dataset:shop/orders",
+    ]
+
+
+def fk_index(system_name: str, dataset_name: str, key: str, line: int, name: str | None = None) -> Claim:
+    """An index on one field, named as a foreign key, as the catalog states it."""
+    return catalog_claim(
+        {
+            "kind": "index",
+            "fields": [field(system_name, dataset_name, key)],
+            "name": name or f"FK_{dataset_name}_{key}",
+            "unique": False,
+        },
+        line,
+    )
+
+
+def warehouse_claims() -> list[Claim]:
+    """
+    A warehouse with a dimension Date keyed by the field Date, a dimension Customer keyed by Customer Key, and a
+    fact Order with the field Order Date Key, which an index named as a foreign key covers.
+    """
+    return [
+        *key_claims("dw", "Date", "Date", 1),
+        *key_claims("dw", "Customer", "Customer Key", 3),
+        catalog_claim({"kind": "field", "ref": field("dw", "Order", "Order Date Key"), "data_type": "int"}, 5),
+        fk_index("dw", "Order", "Order Date Key", 6),
+    ]
+
+
+def test_a_field_of_an_index_named_as_a_foreign_key_joins_the_key_of_the_dataset_that_its_name_holds() -> None:
+    """
+    Arrange: the warehouse, whose fact field Order Date Key is the single field of the index FK_Order_Order Date
+    Key, and whose name holds the name of the dimension Date.
+    Act: run the exact inference.
+    Assert: one many-to-one join to the key of Date by the index name, resting on the index, both declarations and
+    the primary key, with a reason that names the index and the dataset.
+    """
+    claims = warehouse_claims()
+
+    (join,) = exact_joins(facts_of(claims), infer_script(), recorded())
+
+    assert joins_of([join]) == [("field:dw/Order/Order Date Key", "field:dw/Date/Date", "index_name")]
+    assert basis_of(join.evidence) == tuple(sorted(claim.id for claim in (claims[0], claims[1], claims[4], claims[5])))
+    match join.statement, join.evidence:
+        case Relationship(cardinality=cardinality), Inference(reason=reason):
+            assert cardinality is Cardinality.many_to_one
+            assert reason == (
+                "the name of the index FK_Order_Order Date Key on Order Date Key marks a foreign key, and Order "
+                "Date Key holds the name of the dataset dataset:dw/Date"
+            )
+        case _:
+            pytest.fail("not an inferred join")
+
+
+@pytest.mark.parametrize(
+    ("extra", "joined"),
+    [
+        pytest.param([], ["field:dw/Date/Date"], id="the index alone"),
+        pytest.param([*key_claims("dw", "Order Date", "Id", 7)], ["field:dw/Order Date/Id"], id="most words win"),
+        pytest.param([*key_claims("dw", "Order", "Code", 7)], ["field:dw/Date/Date"], id="own dataset ignored"),
+        pytest.param([*key_claims("dw", "Orders", "Code", 7)], [], id="a tie joins nothing"),
+        pytest.param([*key_claims("other", "Day", "Date", 7)], ["field:dw/Date/Date"], id="other system ignored"),
+    ],
+)
+def test_the_dataset_with_the_most_name_words_wins_and_a_tie_joins_nothing(
+    extra: list[Claim], joined: list[str]
+) -> None:
+    """
+    Arrange: the warehouse with another dataset and its key: none, Order Date, the fact Order itself, Orders, or a
+    dataset of another system.
+    Act: run the exact inference.
+    Assert: Order Date Key joins the key of the matching dataset with the most name words of its system, not of
+    its own, and nothing when two such datasets have as many.
+    """
+    joins = exact_joins(facts_of([*warehouse_claims(), *extra]), infer_script(), recorded())
+
+    assert [right for left, right, _ in joins_of(joins) if left == "field:dw/Order/Order Date Key"] == joined
+
+
+@pytest.mark.parametrize(
+    ("index_name", "count"),
+    [("FK_Order_Date", 1), ("fkOrderDate", 1), ("IX_Order_Date", 0), ("FKey_Order_Date", 0)],
+)
+def test_only_an_index_whose_name_starts_with_the_word_fk_marks_a_foreign_key(index_name: str, count: int) -> None:
+    """
+    Arrange: the warehouse with the index of the fact field named in several ways.
+    Act: run the exact inference.
+    Assert: a join only when the first word of the index name is FK.
+    """
+    claims = warehouse_claims()
+    claims[5] = fk_index("dw", "Order", "Order Date Key", 6, index_name)
+
+    assert len(exact_joins(facts_of(claims), infer_script(), recorded())) == count
+
+
+def test_an_index_on_two_fields_or_a_join_in_force_or_by_a_key_name_stops_the_index_join() -> None:
+    """
+    Arrange: the warehouse three times: with the index on two fields; with a foreign key that a source states on
+    the fact field; with a dimension Ship Date keyed by Ship Date Key and a fact field Ship Date Key, which the key
+    name joins and an index named as a foreign key covers.
+    Act: run the exact inference on each.
+    Assert: no join by the index in the first two; in the third, Ship Date Key joins only by its key name.
+    """
+    claims = warehouse_claims()
+    pair = catalog_claim(
+        {
+            "kind": "index",
+            "fields": [field("dw", "Order", "Order Date Key"), field("dw", "Order", "Customer Key")],
+            "name": "FK_Order_Date",
+            "unique": False,
+        },
+        6,
+    )
+    stated = reported_claim(
+        {
+            "kind": "foreign_key",
+            "fields": [field("dw", "Order", "Order Date Key")],
+            "references": [field("dw", "Date", "Date")],
+        }
+    )
+    ship_date = [
+        *key_claims("dw", "Ship Date", "Ship Date Key", 7),
+        catalog_claim({"kind": "field", "ref": field("dw", "Order", "Ship Date Key"), "data_type": "int"}, 9),
+        fk_index("dw", "Order", "Ship Date Key", 10),
+    ]
+
+    two_fields = exact_joins(facts_of([*claims[:5], pair]), infer_script(), recorded())
+    in_force = exact_joins(facts_of([*claims, stated]), infer_script(), recorded())
+    by_name = exact_joins(facts_of([*claims, *ship_date]), infer_script(), recorded())
+
+    assert (two_fields, in_force) == ([], [])
+    assert sorted(joins_of(by_name)) == [
+        ("field:dw/Order/Order Date Key", "field:dw/Date/Date", "index_name"),
+        ("field:dw/Order/Ship Date Key", "field:dw/Ship Date/Ship Date Key", "key_name"),
+    ]
+
+
+@pytest.mark.parametrize(("data_type", "count"), [("int", 1), ("varchar(8)", 0), ("geography", 1)])
+def test_an_index_join_needs_data_types_of_one_family(data_type: str, count: int) -> None:
+    """
+    Arrange: the warehouse with the fact field of a data type against the integer key of Date.
+    Act: run the exact inference.
+    Assert: a join only when the types are of one family or one of them is unknown to the inference.
+    """
+    claims = warehouse_claims()
+    claims[4] = catalog_claim(
+        {"kind": "field", "ref": field("dw", "Order", "Order Date Key"), "data_type": data_type}, 5
+    )
+
+    assert len(exact_joins(facts_of(claims), infer_script(), recorded())) == count
+
+
+def test_a_second_run_adds_no_index_join_and_a_run_withdraws_one_that_no_longer_follows(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the warehouse in the atlas.
+    Act: run atlas_infer twice, then add a foreign key that a source states on the fact field and run it again.
+    Assert: the first run states the index join, the second adds nothing and restates it, and the third
+    withdraws it, which goes stale.
+    """
+    claims = warehouse_claims()
+    fill(data_dir, claims=claims)
+    (join,) = exact_joins(facts_of(claims), infer_script(), recorded())
+    project = {"project": build_test_project().id}
+
+    first = call_tool("atlas_infer", project)
+    second = call_tool("atlas_infer", project)
+    fill(
+        data_dir,
+        claims=[
+            reported_claim(
+                {
+                    "kind": "foreign_key",
+                    "fields": [field("dw", "Order", "Order Date Key")],
+                    "references": [field("dw", "Date", "Date")],
+                }
+            )
+        ],
+    )
+    third = call_tool("atlas_infer", project)
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        state = states_of(connection, join)
+
+    assert first.startswith("Stated 1 new inferred joins. 0 earlier ones still follow and 0 no longer follow.")
+    assert second.startswith("Stated 0 new inferred joins. 1 earlier ones still follow and 0 no longer follow.")
+    assert third.startswith("Stated 0 new inferred joins. 0 earlier ones still follow and 1 no longer follow.")
+    assert state == ["stale"]
+
+
+def test_a_join_of_the_reasoner_neither_blocks_nor_follows_the_index_join_over_runs(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the warehouse in the atlas with its index join, and a join of the reasoner on the same field that
+    rests on the index join.
+    Act: run atlas_infer four times.
+    Assert: each run restates the index join, and both joins stay unverified.
+    """
+    claims = warehouse_claims()
+    fill(data_dir, claims=claims)
+    (join,) = exact_joins(facts_of(claims), infer_script(), recorded())
+    project = {"project": build_test_project().id}
+    call_tool("atlas_infer", project)
+    reasoned = inferred(
+        join_payload(field("dw", "Order", "Order Date Key"), field("dw", "Date", "Date")), [join], minutes=5
+    )
+    fill(data_dir, claims=[reasoned])
+
+    answers: list[str] = []
+    states: list[list[str | None]] = []
+    for _ in range(4):
+        answers.append(call_tool("atlas_infer", project))
+        with atlas_databases.open(data_dir).reader.connect() as connection:
+            states.append(states_of(connection, join, reasoned))
+
+    assert all(answer.startswith("Stated 0 new inferred joins. 1 earlier ones still follow") for answer in answers)
+    assert states == [["unverified", "unverified"]] * 4
+
+
+def test_a_field_referenced_by_others_still_joins_by_its_index_and_a_source_join_to_any_target_blocks_it() -> None:
+    """
+    Arrange: the warehouse with a foreign key of a line table that references the fact field; then with a join that
+    a source states from the fact field to a calendar table.
+    Act: run the exact inference on each.
+    Assert: the referenced field joins Date by its index; the field with its own source join gets no index join.
+    """
+    claims = warehouse_claims()
+    referenced = reported_claim(
+        {
+            "kind": "foreign_key",
+            "fields": [field("dw", "Line", "Order Date Key")],
+            "references": [field("dw", "Order", "Order Date Key")],
+        }
+    )
+    elsewhere = reported_claim(join_payload(field("dw", "Order", "Order Date Key"), field("dw", "Calendar", "Day")))
+
+    right_side = exact_joins(facts_of([*claims, referenced]), infer_script(), recorded())
+    left_side = exact_joins(facts_of([*claims, elsewhere]), infer_script(), recorded())
+
+    assert joins_of(right_side) == [("field:dw/Order/Order Date Key", "field:dw/Date/Date", "index_name")]
+    assert left_side == []
+
+
+def test_the_trace_reaches_the_fields_of_a_dataset_it_reaches_and_a_closed_cycle_has_no_stop(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a, which b feeds at dataset level; a field of b that a field of c feeds; c fed by nothing. Then two
+    datasets d and e whose fields feed each other.
+    Act: find where the traces of a and of d stop.
+    Assert: the trace of a stops at c; the trace of d has no stop, and its infer task says none.
+    """
+    systems = [reported_claim({"kind": "system", "ref": system("dw")})]
+    declared = [
+        catalog_claim({"kind": "dataset", "ref": dataset("dw", name)}, line)
+        for line, name in enumerate(["a", "b", "c", "d", "e"], start=1)
+    ]
+    fields = [
+        catalog_claim({"kind": "field", "ref": field("dw", name, "x"), "data_type": "int"}, line)
+        for line, name in enumerate(["b", "c", "d", "e"], start=6)
+    ]
+    derivations = [
+        read_claim(derivation_payload(dataset("dw", "a"), dataset("dw", "b")), "etl/a.sql", 1),
+        read_claim(derivation_payload(field("dw", "b", "x"), field("dw", "c", "x")), "etl/b.sql", 1),
+        read_claim(derivation_payload(field("dw", "d", "x"), field("dw", "e", "x")), "etl/d.sql", 1),
+        read_claim(derivation_payload(field("dw", "e", "x"), field("dw", "d", "x")), "etl/e.sql", 1),
+    ]
+    fill(data_dir, claims=[*systems, *declared, *fields, *derivations])
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:dw"})
+    call_tool("atlas_plan_inference", base)
+    tasks = [claim_infer_task(call_tool, "system:dw") for _ in range(5)]
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        far = upstream_trace_stops(connection, "dataset:dw/a", frozenset())
+
+    (task_of_d,) = [text for text in tasks if text.splitlines()[0].endswith(": dataset:dw/d")]
+    assert far == [TraceStop("dataset:dw/c", ())]
+    assert task_of_d.splitlines()[-1] == "upstream trace stops at: none; each dataset of the trace is fed"
+
+
+def derivation_payload(target: Payload, source: Payload) -> Payload:
+    return {"kind": "derivation", "target": target, "source": source, "transformation": "identity"}
+
+
+def test_a_second_run_sees_the_stop_and_the_writers_without_what_the_first_run_stated_and_the_lookup_sees_it(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop, rendered, and a routine that the code declares; run 1 of the infer task of orders states
+    that customers feeds orders and that the routine writes orders.
+    Act: orders is rendered again and run 2 of its infer task is claimed; orders is traced upstream.
+    Assert: run 2 names orders as a stop again and lists no writer; the lookup shows the store as it is, with
+    customers as the only stop.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    loader = process(system("shop"), "load_orders")
+    declared = read_claim({"kind": "process", "ref": loader}, "shop/load_orders.sql", 1)
+    fill(data_dir, claims=[declared])
+    submit_inferences(call_tool, claim_infer_task(call_tool, "system:shop"), [])
+    first = claim_infer_task(call_tool, "system:shop")
+    fed: dict[str, object] = {
+        "statement": derivation_payload(dataset("shop", "orders"), dataset("shop", "customers")),
+        "rests_on": [shop[3].id, shop[4].id],
+        "method": "source_trace",
+        "reason": "the orders hold the customers",
+    }
+    written: dict[str, object] = {
+        "statement": {"kind": "access", "process": loader, "asset": dataset("shop", "orders"), "mode": "write"},
+        "rests_on": [declared.id],
+        "method": "source_trace",
+        "reason": "the routine is named for the orders",
+    }
+    submit_inferences(call_tool, first, [fed, written])
+
+    second = render_orders_again(data_dir, call_tool)
+    upstream = call_tool("atlas_upstream", {"key": "dataset:shop/orders"})
+
+    lines = second.splitlines()
+    start = lines.index("processes that write the dataset or its fields, each with its access claims in force:")
+    assert first.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
+    assert lines[start + 1] == "(none)"
+    assert lines[-1] == "upstream trace stops at: dataset:shop/orders"
+    assert "load_orders" not in second
+    assert upstream.splitlines()[-1] == "upstream trace stops at: dataset:shop/customers"
+
+
+def test_a_source_join_written_with_the_key_on_the_left_stops_the_index_join_on_that_pair() -> None:
+    """
+    Arrange: the warehouse with a join that a source states from the key of Date to the fact field Order Date Key,
+    the key on the left side, and the index named as a foreign key on the fact field.
+    Act: run the exact inference.
+    Assert: no inferred join, as the source join holds the pair.
+    """
+    stated = reported_claim(join_payload(field("dw", "Date", "Date"), field("dw", "Order", "Order Date Key")))
+
+    assert exact_joins(facts_of([*warehouse_claims(), stated]), infer_script(), recorded()) == []
