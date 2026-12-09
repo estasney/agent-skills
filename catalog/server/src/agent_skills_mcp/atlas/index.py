@@ -43,7 +43,16 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
-from agent_skills_mcp.atlas.inference import ExactFacts, InferenceContext, TraceStop, Writer, trace_stops, writers
+from agent_skills_mcp.atlas.inference import (
+    ExactFacts,
+    InferenceContext,
+    TraceStop,
+    Writer,
+    gaps_off_the_trace,
+    stop_dataset,
+    trace_stops,
+    writers,
+)
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
 from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
@@ -976,10 +985,19 @@ def replaceable_by_infer_run(dataset_key: str) -> Select[str]:
     that a run of an infer task of the dataset stated, without those whose latest person verdict upholds them. The
     claim-task result hides them and the completion withdraws them, so the two never differ.
     """
+    return (
+        select(orm.InferredIn.claim)
+        .distinct()
+        .where(orm.InferredIn.dataset == dataset_key, not_upheld_by_a_person(orm.InferredIn.claim))
+    )
+
+
+def not_upheld_by_a_person(claim: SQLColumnExpression[str]) -> ColumnElement[bool]:
+    """The latest verdict of a person on the claim does not uphold it, or no person judged it."""
     latest_person_outcome = (
         select(orm.Verdict.outcome)
         .where(
-            orm.Verdict.claim == orm.InferredIn.claim,
+            orm.Verdict.claim == claim,
             orm.Verdict.producer_kind == "person",
             orm.Verdict.outcome.in_(["upheld", "rejected"]),
         )
@@ -987,11 +1005,7 @@ def replaceable_by_infer_run(dataset_key: str) -> Select[str]:
         .limit(1)
         .scalar_subquery()
     )
-    return (
-        select(orm.InferredIn.claim)
-        .distinct()
-        .where(orm.InferredIn.dataset == dataset_key, func.coalesce(latest_person_outcome, "") != "upheld")
-    )
+    return func.coalesce(latest_person_outcome, "") != "upheld"
 
 
 def inference_context(connection: Connection, dataset_key: str) -> InferenceContext:
@@ -1035,6 +1049,15 @@ def upstream_trace_stops(connection: Connection, dataset_key: str, left_out: Abs
         dataset_key,
         *connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "dataset", orm.Thing.key.in_(reached))),
     ]
+    return unfed_datasets(connection, datasets, left_out)
+
+
+def unfed_datasets(connection: Connection, datasets: Sequence[str], left_out: AbstractSet[str]) -> list[TraceStop]:
+    """
+    The datasets among `datasets` that the derivations in force do not feed, each as a stop with the declared
+    fields that no derivation gives when a derivation gives some (`trace_stops`). The derivation claims of
+    `left_out` count as not in force.
+    """
     declared = connection.execute(
         select(orm.Thing.container, orm.Thing.key)
         .where(orm.Thing.container.in_(datasets), orm.Thing.kind == "field")
@@ -1389,12 +1412,59 @@ def exact_facts(connection: Connection, project: str) -> ExactFacts:
         .order_by(orm.Claim.recorded, orm.Claim.id)
     )
     found = read_found(rows)
+    # A rejected claim with a person's verdict: the latest verdict of a person decides, so it rejects the claim.
+    rejected = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .where(
+            orm.Claim.project == project,
+            orm.Claim.kind.in_(("relationship", "foreign_key")),
+            orm.Claim.state == State.rejected.value,
+            select(orm.Verdict.id)
+            .where(orm.Verdict.claim == orm.Claim.id, orm.Verdict.producer_kind == "person")
+            .exists(),
+        )
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    )
     return ExactFacts(
         declarations=[held for held in found if held.claim.statement.kind == "field"],
         primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
         indexes=[held for held in found if held.claim.statement.kind == "index"],
+        rejected_joins=read_found(rejected),
     )
+
+
+def inferred_gaps(connection: Connection, project: str, *conditions: ColumnElement[bool]) -> list[Claim]:
+    """The inferred gaps in force of the project that meet each of `conditions`, in claim id order."""
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .where(
+            orm.Claim.project == project,
+            orm.Claim.kind == "gap",
+            orm.Claim.evidence_kind == "inference",
+            orm.Claim.state.in_(State.in_force_values),
+            *conditions,
+        )
+        .order_by(orm.Claim.id)
+    )
+    return [found.claim for found in read_found(rows)]
+
+
+def inferred_gaps_about(connection: Connection, project: str, subjects: Iterable[str]) -> list[Claim]:
+    """The inferred gaps in force of the project that mention one of the keys of `subjects`."""
+    mentioning = select(orm.Mention.claim).where(orm.Mention.key.in_(sorted(set(subjects))))
+    return inferred_gaps(connection, project, orm.Claim.id.in_(mentioning))
+
+
+def inferred_gaps_off_the_trace(connection: Connection, project: str) -> list[str]:
+    """
+    The ids of the inferred gaps in force of a missing derivation whose subject is no longer where a trace stops,
+    by the rule of the stops of a trace (`unfed_datasets`). A gap that a person upheld last is kept.
+    """
+    gaps = inferred_gaps(connection, project, not_upheld_by_a_person(orm.Claim.id))
+    datasets = sorted({dataset for gap in gaps if (dataset := stop_dataset(gap)) is not None})
+    stops = {stop.dataset: stop for stop in unfed_datasets(connection, datasets, frozenset())}
+    return gaps_off_the_trace(gaps, stops)
 
 
 def basis_states(connection: Connection, project: str, claim_ids: Iterable[str]) -> dict[str, State]:

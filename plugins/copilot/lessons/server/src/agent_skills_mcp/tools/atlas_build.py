@@ -894,10 +894,12 @@ def atlas_infer(
     own name holds, the one with the most name words, when one alone has the most; unless a join or foreign key in
     force that a source states, or a join of a key name, holds the field on its referring side, or a source states
     a join or foreign key on that pair of fields in either order. A join is stated only when both data types,
-    where the inference knows them, are of one family. Each such join cites the claims that it rests on. A join
-    that an earlier call stated and that no longer follows leaves force. Then states each system, namespace or
-    dataset on the key path of a declared element in force that no claim in force declares. Returns the counts and
-    those containers.
+    where the inference knows them, are of one family. Then a field that no join holds on its many side takes the
+    join that the fields of its name and data type in two or more other datasets of its system take, when they all
+    join one field. Each such join cites the claims that it rests on. A join that an earlier call stated and that
+    no longer follows leaves force. An inferred gap of a missing derivation leaves force when its subject is no
+    longer where a trace stops. Then states each system, namespace or dataset on the key path of a declared element
+    in force that no claim in force declares. Returns the counts and those containers.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -915,8 +917,8 @@ def atlas_infer(
     )
     return ToolResult(
         content=f"Stated {result.added} new inferred joins. {result.restated} earlier ones still follow and "
-        f"{result.withdrawn} no longer follow. {stated}Call atlas_add_datasets for each system, then "
-        "atlas_plan_inference."
+        f"{result.withdrawn} no longer follow. {result.gaps_withdrawn} inferred gaps no longer follow. {stated}"
+        "Call atlas_add_datasets for each system, then atlas_plan_inference."
     )
 
 

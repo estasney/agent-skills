@@ -11,6 +11,7 @@ from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
+from agent_skills_mcp.atlas.inference import derivation_cycles
 from agent_skills_mcp.atlas.open_names import OpenNameCount, open_name_counts
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -152,16 +153,22 @@ class GapReport:
     """Each claim that this code does not recognize, in claim id order."""
     open_names: tuple[OpenNameCount, ...]
     """Each name of an open form, with the count of its claims in force."""
+    cycles: tuple[tuple[str, ...], ...]
+    """Each cycle that the derivations in force form, as the keys of its things (`derivation_cycles`)."""
 
 
-def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
-    """The claims of gap statements that are in force, in claim id order."""
+def trace_claims_in_force(claims: Iterable[StoredClaim]) -> tuple[list[StoredClaim], list[Derivation]]:
+    """The claims of gap statements in force, in claim id order, and the derivations in force."""
     found: list[StoredClaim] = []
+    derivations: list[Derivation] = []
     for stored in claims:
+        if not stored.state.in_force:
+            continue
         match stored.claim.statement:
             case Gap():
-                if stored.state.in_force:
-                    found.append(stored)
+                found.append(stored)
+            case Derivation() as derivation:
+                derivations.append(derivation)
             case (
                 SystemDeclaration()
                 | CodebaseDeclaration()
@@ -185,7 +192,6 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 | ClassificationAssignment()
                 | Name()
                 | Description()
-                | Derivation()
                 | Access()
                 | Meaning()
                 | ConceptRelation()
@@ -203,7 +209,7 @@ def gaps_in_force(claims: Iterable[StoredClaim]) -> list[StoredClaim]:
                 pass
             case _:
                 assert_never(stored.claim.statement)
-    return sorted(found, key=lambda stored: stored.claim.id)
+    return sorted(found, key=lambda stored: stored.claim.id), derivations
 
 
 def lacking_counts(entities: Iterable[Entity]) -> list[Lacking]:
@@ -243,6 +249,7 @@ def gap_report(
     ]
     with_term = {relationship.end2.guid for relationship in assigned}
     with_asset = {relationship.end1.guid for relationship in assigned}
+    gaps, derivations = trace_claims_in_force(claims)
     return GapReport(
         failures=tuple(failure for failure in listed if failure.kind is not FailureKind.missing_required),
         missing_required=tuple(failure for failure in listed if failure.kind is FailureKind.missing_required),
@@ -269,10 +276,11 @@ def gap_report(
                 if entity.type_name == StandardEntity.term and entity.guid not in with_asset
             )
         ),
-        gaps=tuple(gaps_in_force(claims)),
+        gaps=tuple(gaps),
         unread=tuple(sorted(set(unread))),
         unrecognized=tuple(sorted(unrecognized, key=lambda claim: claim.id)),
         open_names=tuple(
             sorted(open_name_counts(stored.claim.statement for stored in claims if stored.state.in_force))
         ),
+        cycles=tuple(derivation_cycles(derivations)),
     )

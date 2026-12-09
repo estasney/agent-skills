@@ -507,6 +507,7 @@ def facts_of(claims: Sequence[Claim]) -> ExactFacts:
         primary_keys=[held for held in found if held.claim.statement.kind == "primary_key"],
         joins=[held for held in found if held.claim.statement.kind in {"relationship", "foreign_key"}],
         indexes=[held for held in found if held.claim.statement.kind == "index"],
+        rejected_joins=[],
     )
 
 
@@ -847,7 +848,7 @@ def test_an_inferred_finding_is_refused_only_for_a_claim_that_is_missing_or_out_
     reasoner = Agent(kind="agent", name="atlas-reasoner", model="mid")
 
     checked = accept_inferences(
-        findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, [], reasoner, recorded()
+        findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, [], [], reasoner, recorded()
     )
 
     assert [basis_of(claim.evidence) for claim in checked.claims] == [(shop[3].id,)]

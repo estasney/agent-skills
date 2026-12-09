@@ -77,6 +77,10 @@ def gap_lines(report: GapReport) -> list[str]:
             "open names, where the known model has no type:",
             [f"  {item.form} {item.name}: {item.claims} claims in force" for item in report.open_names],
         ),
+        (
+            "cycles that the derivations form, each with the keys of its things:",
+            [f"  {', '.join(cycle)}" for cycle in report.cycles],
+        ),
     ]
     lines = [line for header, shown in parts if shown for line in (header, *shown)]
     return lines or [
@@ -130,8 +134,9 @@ def atlas_export_gaps(
     and fields without a term; terms without a dataset or field; datasets of a relational database without a
     primary key; the gap statements in force, where a trace stops; the parts of tracked sources that their latest
     read skipped or failed, each with its reason; the claims that this version does not recognize, each with its
-    kind and stored record; and each kind name of an open element or relation and each open field name, with its
-    count of claims in force, where the known model has no type. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
+    kind and stored record; each kind name of an open element or relation and each open field name, with its
+    count of claims in force, where the known model has no type; and each cycle that the derivations in force form,
+    once, with the keys of its things. A part with nothing to show is left out. One page fits one tool result: read every page. Writes nothing.
     """
     if (refusal := unknown_project(project, reader)) is not None:
         return refusal

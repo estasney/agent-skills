@@ -29,6 +29,7 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
    2. Call `atlas_add_datasets` for each tracked system.
    3. Call `atlas_plan_inference`. It plans one infer task for each dataset rendering, in one batch for each namespace.
    4. Run reasoners for each open infer batch (see Subagents), until no infer batch is open.
+   5. Call `atlas_infer` again. Repeat until it states nothing new. Joins that reasoners state can complete others.
 10. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims. When a task failed, offer to retry the failed tasks (see Failed tasks).
 11. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Name each source that a connection reaches and that is not tracked, and offer to track it, and give the open questions of Connections step 4. Resolve them as in Connections, steps 2 to 5, once the user answers. If `atlas_map_connections` says that units wait to be extracted again, run this build once more: it reads only those units.
 

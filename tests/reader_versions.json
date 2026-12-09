@@ -37,6 +37,10 @@
     {
       "digest": "0b5f33874efc9769538fa1a065e188577265d01698bb07252d49331bb2e09c2e",
       "version": 3
+    },
+    {
+      "digest": "700ece0d1443fe2fd073033076665505df3f5f72ddd0eb4528bb2bbbfa4a2a96",
+      "version": 4
     }
   ],
   "catalog-import": [
