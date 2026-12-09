@@ -278,3 +278,34 @@ def test_copilot_skills_write_no_paths(built: Path) -> None:
 
     assert code
     assert [snippet for snippet in code if path_pattern.search("".join(snippet))] == []
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_atlas_skill_waits_for_the_go_only_before_a_reset(built: Path, harness: str) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the atlas SKILL.md and build.md of the harness.
+    Assert: SKILL.md says to wait for the go once, in the row of atlas_reset, and build.md never says it.
+    """
+    skill = built / f"plugins/{harness}/data-atlas/skills/atlas"
+    waits = re.compile("wait for the go", re.IGNORECASE)
+
+    waiting_lines = [line for line in (skill / "SKILL.md").read_text().splitlines() if waits.search(line)]
+
+    assert len(waits.findall("\n".join(waiting_lines))) == 1
+    assert [line for line in waiting_lines if "`atlas_reset`" in line] == waiting_lines
+    assert waits.search((skill / "build.md").read_text()) is None
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_atlas_build_ends_on_a_report_of_eight_parts(built: Path, harness: str) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the section Report of the atlas build.md of the harness.
+    Assert: it holds the parts numbered 1 to 8.
+    """
+    text = (built / f"plugins/{harness}/data-atlas/skills/atlas/build.md").read_text()
+
+    section = text.split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
+
+    assert re.findall(r"^(\d+)\. ", section, re.MULTILINE) == [str(number) for number in range(1, 9)]

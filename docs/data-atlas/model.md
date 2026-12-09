@@ -796,7 +796,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_concept` | atlas skill | What a query about one concept needs, in one result (section 14.1). |
 | `atlas_query` | atlas skill | One select statement on the index tables and the view, the glossary tables and the tables of section 4.3 included, with no quoted text, with each value in `parameters` and named in the statement as `:name`. At most `query_rows` rows and `query_time`. |
 | `atlas_schema` | atlas skill | The index tables and the view, the tables of section 4.3 included, with their comments. |
-| `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path outside every tracked source, and the statements not exported beside it (section 15). Returns counts. Runs a truncating checkpoint first (section 9.2) and changes no record. |
+| `atlas_export` | atlas skill | Write the atlas as an Apache Atlas export archive to an absolute path outside every tracked source, or without a path beside the store (section 15.6), and the statements not exported beside it (section 15). Returns the file and counts. Runs a truncating checkpoint first (section 9.2) and changes no record. |
 | `atlas_copy` | atlas skill | Write the whole store as one SQLite file at an absolute path outside every tracked source where no file is. Returns the file, its size and its count of claims (section 9.2). Changes no record. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7), with the claims that this version does not recognize. Writes nothing. |
 | `atlas_report` | atlas skill | Each conflict of the atlas, paged, the questions first (section 15.9). Each value shows its support. Writes nothing. |
@@ -874,11 +874,11 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 ### 14.4 The atlas skill
 1. One skill, `atlas`, is the entry for every ask about the atlas. Its description names plain asks: add, list, untrack, estimate, build, refresh, find concepts, questions about data and SQL.
 2. `SKILL.md` maps the kind of ask to one action. `build.md` holds the build and `answer.md` the lookup. The agent reads a detail file only when the action needs it.
-3. Adding only tracks (section 8.1). A build starts only on the owner's ask in the same turn, after `atlas_estimate` and the owner's go.
+3. Adding only tracks (section 8.1). A build starts only on the owner's ask in the same turn. The agent calls `atlas_estimate` and says in plain words what the build reads, and does not wait for an answer.
 4. A repo named without a path is looked up in the working directory and one level below. Several or no matches: the agent asks for the path.
-5. A build starts with `atlas_read_tracked`. Concepts come only from the owner. The meaning round runs only when a concept is declared.
+5. A build starts with `atlas_read_tracked`. The meaning round runs only when a concept is declared.
 6. Each worker takes one open batch and pulls its tasks until none is left. The orchestrator starts a worker for each next open batch when one finishes, so one worker at a time also finishes the build.
-7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a go for one small model pass, a proposal, the owner's pick, then `atlas_declare`.
+7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a proposal, a match, then `atlas_declare` of the new concepts as statements of the agent. The owner sees the list and can change or remove any concept.
 8. Written text outside a repo is added with `atlas_track_documents`. A transcript is added with `atlas_track_transcript`: the agent passes, for each speaker label, the person, role and authority that the owner gives, and never infers an authority. An ask about what a build read or left out goes to `atlas_coverage`.
 9. File summaries choose files only when the owner did not name them. Named files need no summaries: the steps that use summaries, the concept proposals and the search for connections, read the chosen files instead.
 10. A database project, whose SQL files name no connection, gets the system of its repo when it is tracked (section 8.1, item 8).
@@ -897,6 +897,15 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 23. Each schema that the code creates is a namespace, also a schema that holds no object. The skill records it as a part in use of its source.
 24. A repo without a README gets its description from what its files show: its folders, the kinds of its files and the files that its folder names point to. The description then cites the repo path and the files read. The skill asks the owner only when the files show nothing.
 25. An ask to copy or back up the atlas goes to `atlas_copy`. An ask where the atlas is stored, or to keep it elsewhere, is answered with the user setting `atlas_store` (section 9.2).
+26. A build runs to its report without a question. No step of adding a repo, summarizing its files, declaring concepts, mapping connections, building or extracting again waits for the owner.
+27. The only step that waits for the owner's go is `atlas_reset`, because it deletes.
+28. The owner never has to name a concept. After the file summaries, the agent proposes concepts, matches them with the declared concepts (section 14.1.1), and declares each proposal that the matcher did not judge the same as a declared concept.
+29. A concept that the agent declares is a statement of the agent. Its origin is the path of the repo, its content the paths of at most five files that suggest it, and it has no definition. The readers take each definition from the sources.
+30. The owner can add a concept, give a concept another name, merge two concepts or divide one at any time. Another name keeps the key, and the earlier names stay names of the concept. A merge is a same-as statement of the owner. A rejection of a merge by the owner keeps the two concepts apart. A divided concept is broader than each of its parts.
+31. During a build the agent asks nothing. Each question goes into the report at the end of the build. The agent keeps at most three questions about the setup, which the files do not show, for that report.
+32. The report at the end of a build is one message with these parts in this order: what the build did; what it did not read; the concepts that it declared and the pairs that the matcher judged the same; the conflicts; the statements without a system; the gaps of the export; the setup questions; and the export. A part with nothing to say is left out. Nothing in the report waits for an answer.
+33. A build ends with `atlas_export` without a path, so each build leaves an archive beside the store (section 15.6).
+34. With a run budget, the plan of one build holds only the documents that `atlas_map` lists above its budget line. The other documents wait for the next build, and the report says how many.
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
@@ -1155,6 +1164,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 7. Each archive entry has the fixed time 1980-01-01 00:00:00. The entries are in sorted order. JSON keys are sorted.
 8. Each entry is stored without compression. Deflated bytes differ between builds of zlib, so a compressed archive of one atlas could differ between machines.
 9. The mapper writes a relationship only between entities of the export. The archive refuses a relationship whose end is not an entity of the export.
+10. Without a path, the archive goes in the folder of the store file, with the name `<project id>-atlas-export.zip`. Without a project id, the name is `atlas-export.zip`.
 
 ### 15.7 Validation and the gap report
 1. The validation checks each entity and relationship against the standard and custom type definitions:

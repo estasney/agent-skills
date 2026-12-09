@@ -119,27 +119,32 @@ def gap_lines(report: GapReport) -> list[str]:
 @plain_tool
 def atlas_export(
     path: Annotated[
-        AbsolutePath,
+        AbsolutePath | None,
         Field(
             description="Absolute path of the archive to write, such as /home/me/atlas-export.zip. Its folder must "
-            "exist and be outside every tracked source. A file at the path is replaced."
+            "exist and be outside every tracked source. A file at the path is replaced. Optional: without it the "
+            "archive goes beside the store."
         ),
-    ],
+    ] = None,
     project: AnyProjectId = None,
     reader: Engine = GetReaderDep,
     store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     Write the atlas as an Apache Atlas export archive, and beside it, at the same path with `.not-exported.jsonl`
-    added, each statement that is not in the archive with its reason. The same atlas gives the same bytes. Returns
-    the counts of entities by type, relationships, exported statements and statements not exported by reason, and
-    the number of validation failures, which atlas_export_gaps lists. Truncates the write-ahead log of the store
-    first, and says so when another connection held it. Changes no record.
+    added, each statement that is not in the archive with its reason. Without a path, the archive goes in the
+    folder of the store, as `<project id>-atlas-export.zip`, or `atlas-export.zip` without a project. The same
+    atlas gives the same bytes. Returns the counts of entities by type, relationships, exported statements and
+    statements not exported by reason, and the number of validation failures, which atlas_export_gaps lists.
+    Truncates the write-ahead log of the store first, and says so when another connection held it. Changes no
+    record.
     """
     if (refusal := unknown_project(project, reader)) is not None:
         return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
+    if path is None:
+        path = store.parent / (f"{project}-atlas-export.zip" if project else "atlas-export.zip")
     if (refusal := target_refusal(path, store)) is not None:
         return refusal
     truncated = checkpoint(store)
