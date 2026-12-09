@@ -3,7 +3,7 @@ import re
 import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, astuple, dataclass
 from datetime import timedelta
 from pathlib import Path
 from time import monotonic
@@ -14,11 +14,12 @@ from alembic import command
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, Connection, Engine, create_engine, event, inspect, text
+from sqlalchemy import URL, Connection, Engine, create_engine, delete, event, insert, inspect, select, text
 from sqlalchemy.engine.interfaces import DBAPIConnection
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import ConnectionPoolEntry, NullPool
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.index import index_tables
 
 type Authorizer = Callable[[int, str | None, str | None, str | None, str | None], int]
@@ -192,6 +193,25 @@ def stored_schema(path: Path) -> StoredSchema:
     )
 
 
+def describe_schema_in_store(path: Path, writer: Engine) -> None:
+    """
+    Write the description of `orm.py` into a store at the head when its stored words differ. Compares through a
+    read-only connection, so a store with equal words is not written and no writer is waited for.
+    """
+    lines = orm.describe_schema()
+    engine = create_engine(read_only_url(path), poolclass=NullPool)
+    try:
+        with engine.connect() as connection:
+            stored = sorted(tuple(row) for row in connection.execute(select(orm.SchemaDescription)))
+    finally:
+        engine.dispose()
+    if stored == sorted(astuple(line) for line in lines):
+        return
+    with writer.begin() as connection:
+        connection.execute(delete(orm.SchemaDescription))
+        connection.execute(insert(orm.SchemaDescription), [asdict(line) for line in lines])
+
+
 def upgrade(engine: Engine) -> None:
     """Migrate once."""
     config = migration_config()
@@ -213,6 +233,7 @@ def open_engines(path: Path) -> Generator[tuple[Engine, Engine]]:
         if not stored.at_head:
             upgrade(writer)
             stored = stored_schema(path)
+        describe_schema_in_store(path, writer)
         reader = build_reader_engine(path, stored.names - {table.name for table in index_tables()})
         stack.callback(reader.dispose)
         yield writer, reader

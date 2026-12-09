@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Annotated
 
 from pydantic import AfterValidator, Field
@@ -10,12 +10,6 @@ from agent_skills_mcp.atlas.ledger import LeaseId, TaskId
 from agent_skills_mcp.atlas.refs import key_of, parse_key
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.models.names import Slug
-
-
-def parse_absolute_path(path: Path) -> Path:
-    if not path.is_absolute():
-        raise ValueError("must be an absolute path")
-    return path
 
 
 def parse_pattern(pattern: str) -> str:
@@ -31,7 +25,6 @@ def parse_repo_file(path: str) -> str:
     return parse_pattern(path)
 
 
-AbsolutePath = Annotated[Path, AfterValidator(parse_absolute_path)]
 ProjectId = Annotated[str, Field(min_length=1, description="The project id that atlas_locate returned.")]
 AnyProjectId = Annotated[
     str | None,

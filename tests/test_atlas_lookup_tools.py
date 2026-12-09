@@ -725,7 +725,7 @@ def test_schema_lists_the_tables_and_columns(call_tool: ToolCaller, atlas: Path)
     lines = text.splitlines()
     position = lines.index("derivation: id, claim, target, source, transformation, direct, process, expression")
     assert lines[position + 1] == "  The target gets data from the source."
-    assert any(line.startswith("  direct: 1 where") for line in lines[position + 2 : position + 6])
+    assert any(line.startswith("  direct: 1 where") for line in lines[position + 2 : position + 10])
 
 
 def chain(length: int) -> list[Claim]:

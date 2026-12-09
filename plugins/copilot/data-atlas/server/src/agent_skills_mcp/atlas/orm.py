@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from sqlalchemy import (
     JSON,
@@ -8,6 +9,7 @@ from sqlalchemy import (
     Index,
     Integer,
     MetaData,
+    String,
     Table,
     Text,
     UniqueConstraint,
@@ -23,13 +25,27 @@ rule_in_scope = Table(
     "rule_in_scope",
     views,
     Column("claim", Text, comment="The claim of the scope."),
-    Column("rule", Text),
+    Column("rule", Text, comment="The rule key."),
     Column("scope", Text, comment="The thing that the rule applies to."),
     Column("status", Text, comment="'required' or 'holds'."),
     comment=(
         "Each scope of a rule on the thing it applies to. A scope on a system that names a field applies to each "
         "dataset of the system that has a field of that name."
     ),
+)
+
+alembic_tables = MetaData()
+"""The table that Alembic keeps itself, described here for the schema description of the store."""
+
+alembic_version = Table(
+    "alembic_version",
+    alembic_tables,
+    Column(
+        "version_num",
+        String(32),
+        comment="The revision of the newest migration that the store has: the schema version, such as 0021.",
+    ),
+    comment="The schema version of the store. Alembic writes it; one row.",
 )
 
 
@@ -51,15 +67,26 @@ class Readable(Base):
     __abstract__ = True
 
 
+def row_id() -> Mapped[int]:
+    return mapped_column(Integer, primary_key=True, comment="The number of the row.")
+
+
 def claim_key() -> Mapped[str]:
     return mapped_column(Text, ForeignKey("claim.id"), comment="The claim that states the row.")
 
 
 class Project(Readable):
     __tablename__ = "project"
-    __table_args__ = ({"sqlite_strict": True},)
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": "A project: a git repository, or a folder outside one, whose agent works on the atlas.",
+        },
+    )
 
-    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    id: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="The project id: the project folder name, '-' and a hash of the origin."
+    )
     origin: Mapped[str] = mapped_column(Text, unique=True, comment="Normalized origin URL, or path.")
 
 
@@ -72,16 +99,24 @@ class DefaultGlossary(Readable):
         },
     )
 
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True, comment="The project.")
     glossary: Mapped[str] = mapped_column(Text, comment="Key of the glossary.")
 
 
 class Document(Readable):
     __tablename__ = "document"
-    __table_args__ = ({"sqlite_strict": True},)
+    __table_args__ = (
+        {"sqlite_strict": True, "comment": "Each revision of a document that a reading saw, with its text."},
+    )
 
-    document: Mapped[str] = mapped_column(Text, primary_key=True)
-    revision: Mapped[str] = mapped_column(Text, primary_key=True)
+    document: Mapped[str] = mapped_column(
+        Text,
+        primary_key=True,
+        comment="The document name: a home key, '/' and a relative path, a dataset key, or a staged name.",
+    )
+    revision: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="The revision of the text, such as a hash of it."
+    )
     text: Mapped[str] = mapped_column(Text, comment="Empty when gone.")
     about: Mapped[str] = mapped_column(Text, comment="Thing key.")
     reader: Mapped[str] = mapped_column(Text, comment="agent, or script when a script extracts all its claims.")
@@ -102,8 +137,10 @@ class Claim(Readable):
         },
     )
 
-    id: Mapped[str] = mapped_column(Text, primary_key=True)
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"))
+    id: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="The claim id: a hash of its statement and its evidence."
+    )
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), comment="The project that recorded the claim.")
     kind: Mapped[str] = mapped_column(Text, comment="Statement kind.")
     # Null only inside the adding transaction.
     state: Mapped[str | None] = mapped_column(
@@ -115,17 +152,27 @@ class Claim(Readable):
             "mark withdraws it. Rejected is never stale."
         ),
     )
-    producer_kind: Mapped[str] = mapped_column(Text)
-    producer_name: Mapped[str] = mapped_column(Text)
+    producer_kind: Mapped[str] = mapped_column(Text, comment="'agent', 'person' or 'script'.")
+    producer_name: Mapped[str] = mapped_column(
+        Text, comment="The name of the agent, person or script that stated the claim."
+    )
     evidence_kind: Mapped[str] = mapped_column(
         Text,
         comment="'passage', 'report' or 'inference'. A report and an inference have no document, revision or lines.",
     )
-    document: Mapped[str | None] = mapped_column(Text)
-    revision: Mapped[str | None] = mapped_column(Text)
-    first_line: Mapped[int | None] = mapped_column(Integer)
-    last_line: Mapped[int | None] = mapped_column(Integer)
-    recorded: Mapped[str] = mapped_column(Text)
+    document: Mapped[str | None] = mapped_column(
+        Text, comment="The cited document of a passage. Null for a report or an inference."
+    )
+    revision: Mapped[str | None] = mapped_column(
+        Text, comment="The cited revision of a passage. Null for a report or an inference."
+    )
+    first_line: Mapped[int | None] = mapped_column(
+        Integer, comment="The first cited line of a passage, from 1. Null for a report or an inference."
+    )
+    last_line: Mapped[int | None] = mapped_column(
+        Integer, comment="The last cited line of a passage. Null for a report or an inference."
+    )
+    recorded: Mapped[str] = mapped_column(Text, comment="When the claim was recorded, UTC ISO 8601.")
     record: Mapped[str] = mapped_column(Text, comment="The claim as JSON.")
 
 
@@ -139,9 +186,9 @@ class Mention(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    key: Mapped[str] = mapped_column(Text)
+    key: Mapped[str] = mapped_column(Text, comment="The key of a thing that the claim is about.")
 
 
 class Reading(Readable):
@@ -156,11 +203,11 @@ class Reading(Readable):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders readings with equal times.")
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"))
-    document: Mapped[str] = mapped_column(Text)
-    revision: Mapped[str] = mapped_column(Text)
-    producer_name: Mapped[str] = mapped_column(Text)
-    recorded: Mapped[str] = mapped_column(Text)
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), comment="The project that read the document.")
+    document: Mapped[str] = mapped_column(Text, comment="The document name.")
+    revision: Mapped[str] = mapped_column(Text, comment="The revision seen.")
+    producer_name: Mapped[str] = mapped_column(Text, comment="The script or tool that read it.")
+    recorded: Mapped[str] = mapped_column(Text, comment="When it was read, UTC ISO 8601.")
     readers: Mapped[str] = mapped_column(
         Text,
         comment="JSON object: the version of each reader of the revision, by reader name, such as atlas-extractor.",
@@ -169,10 +216,22 @@ class Reading(Readable):
 
 class Kept(Readable):
     __tablename__ = "kept"
-    __table_args__ = ({"sqlite_strict": True},)
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": "A claim on an earlier revision that a reading of a later revision keeps, as the lines it cites did not change.",
+        },
+    )
 
-    reading: Mapped[int] = mapped_column(Integer, ForeignKey("reading.id"), primary_key=True)
-    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
+    reading: Mapped[int] = mapped_column(
+        Integer, ForeignKey("reading.id"), primary_key=True, comment="The reading that keeps the claim."
+    )
+    claim: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("claim.id"),
+        primary_key=True,
+        comment="A claim on an earlier revision that the reading found unchanged.",
+    )
 
 
 class RestsOn(Readable):
@@ -205,7 +264,7 @@ class InferenceMark(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders the marks of one claim.")
-    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"))
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), comment="The inferred claim.")
     mark: Mapped[str] = mapped_column(
         Text,
         comment=("'withdrawn': an inference run no longer states it. 'restated': an inference run stated it again."),
@@ -242,11 +301,11 @@ class Verdict(Readable):
     __table_args__ = ({"sqlite_strict": True, "comment": "A judgment on a claim."},)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Orders verdicts with equal times.")
-    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"))
+    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), comment="The judged claim.")
     outcome: Mapped[str] = mapped_column(Text, comment="'upheld' or 'rejected'.")
-    producer_kind: Mapped[str] = mapped_column(Text)
-    producer_name: Mapped[str] = mapped_column(Text)
-    recorded: Mapped[str] = mapped_column(Text)
+    producer_kind: Mapped[str] = mapped_column(Text, comment="'agent', 'person' or 'script'.")
+    producer_name: Mapped[str] = mapped_column(Text, comment="The name of the agent, person or script that judged.")
+    recorded: Mapped[str] = mapped_column(Text, comment="When the verdict was recorded, UTC ISO 8601.")
     record: Mapped[str] = mapped_column(Text, comment="The whole verdict as JSON.")
 
 
@@ -260,8 +319,12 @@ class Thing(Readable):
         },
     )
 
-    key: Mapped[str] = mapped_column(Text, primary_key=True)
-    kind: Mapped[str] = mapped_column(Text)
+    key: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="The thing key: its kind, ':' and its path of names."
+    )
+    kind: Mapped[str] = mapped_column(
+        Text, comment="The kind of the thing: system, codebase, dataset, field, concept, open_element and others."
+    )
     container: Mapped[str | None] = mapped_column(
         Text,
         comment=(
@@ -279,20 +342,20 @@ class Name(Readable):
         {"sqlite_strict": True, "comment": "A name a claim gives the subject, besides its key's last name."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    subject: Mapped[str] = mapped_column(Text)
-    name: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, comment="The key of the thing named.")
+    name: Mapped[str] = mapped_column(Text, comment="The name as written.")
 
 
 class Description(Readable):
     __tablename__ = "description"
     __table_args__ = ({"sqlite_strict": True, "comment": "A description of the subject."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    subject: Mapped[str] = mapped_column(Text)
-    text: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, comment="The key of the thing described.")
+    text: Mapped[str] = mapped_column(Text, comment="The description.")
 
 
 class Derivation(Readable):
@@ -303,10 +366,10 @@ class Derivation(Readable):
         {"sqlite_strict": True, "comment": "The target gets data from the source."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    target: Mapped[str] = mapped_column(Text)
-    source: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(Text, comment="The key of the dataset or field that gets the data.")
+    source: Mapped[str] = mapped_column(Text, comment="The key of the dataset or field that gives the data.")
     transformation: Mapped[str] = mapped_column(Text, comment="A known transformation, or another one as written.")
     direct: Mapped[int] = mapped_column(
         Integer,
@@ -326,10 +389,10 @@ class Access(Readable):
         {"sqlite_strict": True, "comment": "The process reads or writes the asset (dataset or field)."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    process: Mapped[str] = mapped_column(Text)
-    asset: Mapped[str] = mapped_column(Text)
+    process: Mapped[str] = mapped_column(Text, comment="The process key.")
+    asset: Mapped[str] = mapped_column(Text, comment="The key of the dataset or field.")
     mode: Mapped[str] = mapped_column(Text, comment="'read' or 'write'.")
 
 
@@ -340,10 +403,10 @@ class Meaning(Readable):
         {"sqlite_strict": True, "comment": "The asset stores the concept."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    asset: Mapped[str] = mapped_column(Text)
-    concept: Mapped[str] = mapped_column(Text)
+    asset: Mapped[str] = mapped_column(Text, comment="The key of the dataset or field.")
+    concept: Mapped[str] = mapped_column(Text, comment="The concept key.")
     match: Mapped[str] = mapped_column(Text, comment="exact, narrower, broader or related.")
     restriction: Mapped[str | None] = mapped_column(Text, comment="For narrower: the condition that selects the part.")
 
@@ -352,9 +415,9 @@ class ConceptRelation(Readable):
     __tablename__ = "concept_relation"
     __table_args__ = ({"sqlite_strict": True, "comment": "A relation between two concepts."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    subject: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, comment="The concept key that the relation reads from.")
     relation: Mapped[str] = mapped_column(
         Text,
         comment=(
@@ -365,17 +428,17 @@ class ConceptRelation(Readable):
             "kind as written."
         ),
     )
-    other: Mapped[str] = mapped_column(Text)
+    other: Mapped[str] = mapped_column(Text, comment="The other concept key.")
 
 
 class Glossary(Readable):
     __tablename__ = "glossary"
     __table_args__ = ({"sqlite_strict": True, "comment": "The name that a glossary declaration gives."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    glossary: Mapped[str] = mapped_column(Text)
-    name: Mapped[str] = mapped_column(Text)
+    glossary: Mapped[str] = mapped_column(Text, comment="The glossary key.")
+    name: Mapped[str] = mapped_column(Text, comment="The name of the glossary.")
 
 
 class Category(Readable):
@@ -385,11 +448,11 @@ class Category(Readable):
         {"sqlite_strict": True, "comment": "A category of terms, as a category declaration gives it."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    category: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text, comment="The category key.")
     glossary: Mapped[str] = mapped_column(Text, comment="The glossary that holds the category.")
-    name: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text, comment="The name of the category.")
     parent: Mapped[str | None] = mapped_column(Text, comment="The category that holds it, in the same glossary.")
 
 
@@ -402,10 +465,10 @@ class ConceptGlossary(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    concept: Mapped[str] = mapped_column(Text)
-    glossary: Mapped[str] = mapped_column(Text)
+    concept: Mapped[str] = mapped_column(Text, comment="The concept key.")
+    glossary: Mapped[str] = mapped_column(Text, comment="The glossary key.")
 
 
 class ConceptCategory(Readable):
@@ -415,39 +478,39 @@ class ConceptCategory(Readable):
         {"sqlite_strict": True, "comment": "A concept is in a category of its glossary."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    concept: Mapped[str] = mapped_column(Text)
-    category: Mapped[str] = mapped_column(Text)
+    concept: Mapped[str] = mapped_column(Text, comment="The concept key.")
+    category: Mapped[str] = mapped_column(Text, comment="The category key.")
 
 
 class Abbreviation(Readable):
     __tablename__ = "abbreviation"
     __table_args__ = ({"sqlite_strict": True, "comment": "The short form of the name of a concept."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    concept: Mapped[str] = mapped_column(Text)
-    text: Mapped[str] = mapped_column(Text)
+    concept: Mapped[str] = mapped_column(Text, comment="The concept key.")
+    text: Mapped[str] = mapped_column(Text, comment="The short form.")
 
 
 class Usage(Readable):
     __tablename__ = "usage"
     __table_args__ = ({"sqlite_strict": True, "comment": "How a concept is used."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    concept: Mapped[str] = mapped_column(Text)
-    text: Mapped[str] = mapped_column(Text)
+    concept: Mapped[str] = mapped_column(Text, comment="The concept key.")
+    text: Mapped[str] = mapped_column(Text, comment="How it is used, as written.")
 
 
 class SystemKind(Readable):
     __tablename__ = "system_kind"
     __table_args__ = ({"sqlite_strict": True, "comment": "The kind of a system. A system without a row has no kind."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    system: Mapped[str] = mapped_column(Text)
+    system: Mapped[str] = mapped_column(Text, comment="The system key.")
     system_kind: Mapped[str] = mapped_column(
         Text,
         comment="relational_database, file_store, message_stream, interface, application, or another kind as written.",
@@ -461,10 +524,10 @@ class Owner(Readable):
         {"sqlite_strict": True, "comment": "Who owns a system, dataset or codebase, as the source says."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    subject: Mapped[str] = mapped_column(Text)
-    text: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, comment="The key of the system, dataset or codebase.")
+    text: Mapped[str] = mapped_column(Text, comment="Who owns it, as written.")
 
 
 class Person(Readable):
@@ -473,20 +536,20 @@ class Person(Readable):
         {"sqlite_strict": True, "comment": "The name of a declared person, as the source or the user gives it."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
     person: Mapped[str] = mapped_column(Text, comment="person:<name>.")
-    name: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text, comment="The name as written.")
 
 
 class PersonRole(Readable):
     __tablename__ = "person_role"
     __table_args__ = ({"sqlite_strict": True, "comment": "The role of a person, as the user or the source gives it."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    person: Mapped[str] = mapped_column(Text)
-    role: Mapped[str] = mapped_column(Text)
+    person: Mapped[str] = mapped_column(Text, comment="person:<name>.")
+    role: Mapped[str] = mapped_column(Text, comment="The role as written.")
 
 
 class Authority(Readable):
@@ -495,9 +558,9 @@ class Authority(Readable):
         {"sqlite_strict": True, "comment": "The authority of a person that the user stated. Without a row: unknown."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    person: Mapped[str] = mapped_column(Text)
+    person: Mapped[str] = mapped_column(Text, comment="person:<name>.")
     authority: Mapped[str] = mapped_column(Text, comment="authoritative, informed or unknown.")
 
 
@@ -511,10 +574,12 @@ class Turn(Readable):
         },
     )
 
-    document: Mapped[str] = mapped_column(Text, primary_key=True)
-    revision: Mapped[str] = mapped_column(Text, primary_key=True)
-    first_line: Mapped[int] = mapped_column(Integer, primary_key=True)
-    last_line: Mapped[int] = mapped_column(Integer)
+    document: Mapped[str] = mapped_column(Text, primary_key=True, comment="The transcript document.")
+    revision: Mapped[str] = mapped_column(Text, primary_key=True, comment="The revision of the transcript.")
+    first_line: Mapped[int] = mapped_column(
+        Integer, primary_key=True, comment="The labelled line that starts the turn."
+    )
+    last_line: Mapped[int] = mapped_column(Integer, comment="The last line of the turn.")
     person: Mapped[str] = mapped_column(Text, comment="person:<name>: who speaks in the turn.")
 
 
@@ -525,11 +590,11 @@ class PrimaryKey(Readable):
         {"sqlite_strict": True, "comment": "One field of the primary key of a dataset, one row per field."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    dataset: Mapped[str] = mapped_column(Text)
+    dataset: Mapped[str] = mapped_column(Text, comment="The dataset key.")
     position: Mapped[int] = mapped_column(Integer, comment="The place of the field in the key, from 1.")
-    field: Mapped[str] = mapped_column(Text)
+    field: Mapped[str] = mapped_column(Text, comment="The field key.")
 
 
 class ForeignKeyPair(Readable):
@@ -543,14 +608,14 @@ class ForeignKeyPair(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
     dataset: Mapped[str] = mapped_column(Text, comment="The dataset that holds the key.")
-    referenced_dataset: Mapped[str] = mapped_column(Text)
+    referenced_dataset: Mapped[str] = mapped_column(Text, comment="The dataset that the key refers to.")
     name: Mapped[str | None] = mapped_column(Text, comment="The constraint name.")
     position: Mapped[int] = mapped_column(Integer, comment="The place of the pair in the key, from 1.")
-    field: Mapped[str] = mapped_column(Text)
-    referenced_field: Mapped[str] = mapped_column(Text)
+    field: Mapped[str] = mapped_column(Text, comment="The field of the dataset that holds the key.")
+    referenced_field: Mapped[str] = mapped_column(Text, comment="The field that it refers to.")
 
 
 class DatasetIndex(Readable):
@@ -560,24 +625,24 @@ class DatasetIndex(Readable):
         {"sqlite_strict": True, "comment": "One field of an index of a dataset, one row per field."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    dataset: Mapped[str] = mapped_column(Text)
-    name: Mapped[str] = mapped_column(Text)
+    dataset: Mapped[str] = mapped_column(Text, comment="The dataset key.")
+    name: Mapped[str] = mapped_column(Text, comment="The index name.")
     is_unique: Mapped[int] = mapped_column(Integer, comment="1 for a unique index, else 0.")
     position: Mapped[int] = mapped_column(Integer, comment="The place of the field in the index, from 1.")
-    field: Mapped[str] = mapped_column(Text)
+    field: Mapped[str] = mapped_column(Text, comment="The field key.")
 
 
 class Classification(Readable):
     __tablename__ = "classification"
     __table_args__ = ({"sqlite_strict": True, "comment": "The name and description of a declared classification."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    classification: Mapped[str] = mapped_column(Text)
-    name: Mapped[str] = mapped_column(Text)
-    description: Mapped[str] = mapped_column(Text)
+    classification: Mapped[str] = mapped_column(Text, comment="The classification key.")
+    name: Mapped[str] = mapped_column(Text, comment="The name of the classification.")
+    description: Mapped[str] = mapped_column(Text, comment="What the classification means.")
 
 
 class ClassificationAssignment(Readable):
@@ -587,10 +652,10 @@ class ClassificationAssignment(Readable):
         {"sqlite_strict": True, "comment": "A classification on a concept, system, namespace, dataset or field."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    classification: Mapped[str] = mapped_column(Text)
-    target: Mapped[str] = mapped_column(Text)
+    classification: Mapped[str] = mapped_column(Text, comment="The classification key.")
+    target: Mapped[str] = mapped_column(Text, comment="The key of the concept, system, namespace, dataset or field.")
     propagate: Mapped[int] = mapped_column(Integer, comment="1 when Atlas passes it to derived assets, else 0.")
 
 
@@ -603,10 +668,10 @@ class Relationship(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    left_dataset: Mapped[str] = mapped_column(Text)
-    right_dataset: Mapped[str] = mapped_column(Text)
+    left_dataset: Mapped[str] = mapped_column(Text, comment="The key of the left dataset.")
+    right_dataset: Mapped[str] = mapped_column(Text, comment="The key of the right dataset.")
     cardinality: Mapped[str] = mapped_column(Text, comment="Left records to right records.")
 
 
@@ -614,11 +679,11 @@ class RelationshipField(Readable):
     __tablename__ = "relationship_field"
     __table_args__ = ({"sqlite_strict": True, "comment": "One pair of matching fields of a relationship."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    position: Mapped[int] = mapped_column(Integer)
-    left_field: Mapped[str] = mapped_column(Text)
-    right_field: Mapped[str] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, comment="The place of the pair in the relationship, from 1.")
+    left_field: Mapped[str] = mapped_column(Text, comment="The key of the field of the left dataset.")
+    right_field: Mapped[str] = mapped_column(Text, comment="The key of the field of the right dataset.")
 
 
 class RuleScope(Readable):
@@ -628,10 +693,10 @@ class RuleScope(Readable):
         {"sqlite_strict": True, "comment": "A rule and a thing that it applies to."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    rule: Mapped[str] = mapped_column(Text)
-    scope: Mapped[str] = mapped_column(Text)
+    rule: Mapped[str] = mapped_column(Text, comment="The rule key.")
+    scope: Mapped[str] = mapped_column(Text, comment="The key of the thing that the rule applies to.")
     status: Mapped[str] = mapped_column(
         Text,
         comment="'required': readers must apply the rule. 'holds': the data satisfies it.",
@@ -650,17 +715,17 @@ class Formula(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    concept: Mapped[str] = mapped_column(Text)
-    expression: Mapped[str] = mapped_column(Text)
+    concept: Mapped[str] = mapped_column(Text, comment="The concept key.")
+    expression: Mapped[str] = mapped_column(Text, comment="The expression as the source writes it.")
 
 
 class FormulaInput(Readable):
     __tablename__ = "formula_input"
     __table_args__ = ({"sqlite_strict": True, "comment": "A field that a formula reads."},)
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
     field: Mapped[str] = mapped_column(
         Text, comment="The key of the field, or of an open element that the formula reads, such as a routine parameter."
@@ -676,9 +741,9 @@ class Gap(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    subject: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, comment="The key of the thing whose statement is missing.")
     missing: Mapped[str] = mapped_column(Text, comment="derivation, access or meaning.")
     cause: Mapped[str] = mapped_column(
         Text,
@@ -697,11 +762,11 @@ class OpenField(Readable):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
     element: Mapped[str] = mapped_column(Text, comment="The key of the element, of a known or an open kind.")
     field: Mapped[str] = mapped_column(Text, comment="The field name as written.")
-    value: Mapped[str] = mapped_column(Text)
+    value: Mapped[str] = mapped_column(Text, comment="The value as written.")
 
 
 class OpenRelation(Readable):
@@ -712,11 +777,11 @@ class OpenRelation(Readable):
         {"sqlite_strict": True, "comment": "The subject relates to the other by a kind that no known statement fits."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = row_id()
     claim: Mapped[str] = claim_key()
-    subject: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text, comment="The key of the element that the relation reads from.")
     relation: Mapped[str] = mapped_column(Text, comment="The kind name of the relation as written.")
-    other: Mapped[str] = mapped_column(Text)
+    other: Mapped[str] = mapped_column(Text, comment="The key of the other element.")
     description: Mapped[str | None] = mapped_column(Text, comment="What the source says of the relation.")
 
 
@@ -730,12 +795,12 @@ class Task(Base):
         {"comment": "A unit of source: waiting, held by an agent, or ended."},
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="The task id.")
     kind: Mapped[str] = mapped_column(Text, comment="'extract', 'review' or 'infer'.")
-    document: Mapped[str] = mapped_column(Text)
-    revision: Mapped[str] = mapped_column(Text)
-    first_line: Mapped[int] = mapped_column(Integer)
-    last_line: Mapped[int] = mapped_column(Integer)
+    document: Mapped[str] = mapped_column(Text, comment="The document of the unit.")
+    revision: Mapped[str] = mapped_column(Text, comment="The revision of the unit. Worker and verifier read this text.")
+    first_line: Mapped[int] = mapped_column(Integer, comment="The first line of the unit, from 1.")
+    last_line: Mapped[int] = mapped_column(Integer, comment="The last line of the unit.")
     batch: Mapped[str] = mapped_column(Text, comment="One agent per batch.")
     position: Mapped[int] = mapped_column(Integer, comment="Order in the batch.")
     state: Mapped[str] = mapped_column(Text, comment="pending, claimed, judging, done, failed or superseded.")
@@ -743,14 +808,16 @@ class Task(Base):
     worker_name: Mapped[str | None] = mapped_column(
         Text, comment="Agent of the latest lease. Kept when done, so that agent never reviews the unit."
     )
-    worker_model: Mapped[str | None] = mapped_column(Text)
+    worker_model: Mapped[str | None] = mapped_column(Text, comment="Model of the agent of the latest lease.")
     leased_at: Mapped[int | None] = mapped_column(
         Integer,
         comment="Lease start, in whole microseconds since the epoch, so stored and read times compare equal.",
     )
     attempts: Mapped[int] = mapped_column(Integer, default=0, comment="Refused submissions.")
     retries: Mapped[int] = mapped_column(
-        Integer, default=0, comment="Times another agent took the task again after it failed. An extract task gets one."
+        Integer,
+        server_default="0",
+        comment="Times another agent took the task again after it failed. An extract task gets one.",
     )
     problems: Mapped[list[str] | None] = mapped_column(
         JSON(none_as_null=True), comment="Problems of the latest refused submission. The refusal table keeps each."
@@ -774,8 +841,8 @@ class Lease(Base):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"))
+    id: Mapped[int] = row_id()
+    task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"), comment="The task that the lease holds.")
 
 
 class Refusal(Base):
@@ -788,12 +855,12 @@ class Refusal(Base):
         },
     )
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"))
+    id: Mapped[int] = row_id()
+    task: Mapped[int] = mapped_column(Integer, ForeignKey("task.id"), comment="The task.")
     lease: Mapped[int] = mapped_column(Integer, comment="The lease the refused submission came under.")
     attempt: Mapped[int] = mapped_column(Integer, comment="The task's refused submissions so far, this one counted.")
-    worker_name: Mapped[str] = mapped_column(Text)
-    worker_model: Mapped[str] = mapped_column(Text)
+    worker_name: Mapped[str] = mapped_column(Text, comment="The agent that submitted.")
+    worker_model: Mapped[str] = mapped_column(Text, comment="The model of that agent.")
     problems: Mapped[list[str]] = mapped_column(JSON, comment="Why the submission was refused.")
 
 
@@ -804,15 +871,17 @@ class SourceMatch(Base):
     )
 
     home: Mapped[str] = mapped_column(Text, primary_key=True, comment="The key of the system or codebase.")
-    pattern: Mapped[str] = mapped_column(Text, primary_key=True)
-    document: Mapped[str] = mapped_column(Text, primary_key=True)
+    pattern: Mapped[str] = mapped_column(Text, primary_key=True, comment="The glob pattern of the source plan.")
+    document: Mapped[str] = mapped_column(Text, primary_key=True, comment="The document name that the pattern found.")
 
 
 class Tracked(Base):
     __tablename__ = "tracked"
     __table_args__ = ({"comment": "A repository or system that the owner asked the atlas to track."},)
 
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(
+        Text, ForeignKey("project.id"), primary_key=True, comment="The project that tracks it."
+    )
     key: Mapped[str] = mapped_column(
         Text,
         primary_key=True,
@@ -838,7 +907,7 @@ class Tracked(Base):
         JSON(none_as_null=True),
         comment="The parts of a system in use, each the first names of its dataset paths joined by '/'. Null: all.",
     )
-    added: Mapped[str] = mapped_column(Text)
+    added: Mapped[str] = mapped_column(Text, comment="When it was tracked, UTC ISO 8601.")
     untracked: Mapped[str | None] = mapped_column(Text, comment="Null while tracked.")
 
 
@@ -851,7 +920,9 @@ class Coverage(Readable):
         },
     )
 
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(
+        Text, ForeignKey("project.id"), primary_key=True, comment="The project that tracks the source."
+    )
     source: Mapped[str] = mapped_column(Text, primary_key=True, comment="The key of the tracked source.")
     part: Mapped[str] = mapped_column(
         Text,
@@ -871,7 +942,9 @@ class Connection(Base):
         },
     )
 
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(
+        Text, ForeignKey("project.id"), primary_key=True, comment="The project of the map."
+    )
     identifier: Mapped[str] = mapped_column(
         Text, primary_key=True, comment="As the code spells it: a variable, a setting, a profile or any other name."
     )
@@ -880,7 +953,7 @@ class Connection(Base):
         Text, comment="The first names of the paths of the datasets it reaches, joined by '/'. Null: not known."
     )
     note: Mapped[str | None] = mapped_column(Text, comment="How it was resolved: a file and line, or the user's words.")
-    written: Mapped[str] = mapped_column(Text)
+    written: Mapped[str] = mapped_column(Text, comment="When the entry was written, UTC ISO 8601.")
 
 
 class CodebaseConnection(Base):
@@ -892,7 +965,9 @@ class CodebaseConnection(Base):
         },
     )
 
-    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
+    project: Mapped[str] = mapped_column(
+        Text, ForeignKey("project.id"), primary_key=True, comment="The project of the map."
+    )
     codebase: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name>.")
     identifier: Mapped[str] = mapped_column(
         Text,
@@ -905,7 +980,7 @@ class CodebaseConnection(Base):
         Text, comment="The first names of the paths of the datasets it reaches, joined by '/'. Null: not known."
     )
     note: Mapped[str | None] = mapped_column(Text, comment="How it was resolved: a file and line, or the user's words.")
-    written: Mapped[str] = mapped_column(Text)
+    written: Mapped[str] = mapped_column(Text, comment="When the entry was written, UTC ISO 8601.")
 
 
 class Assumption(Base):
@@ -919,7 +994,9 @@ class Assumption(Base):
         },
     )
 
-    claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
+    claim: Mapped[str] = mapped_column(
+        Text, ForeignKey("claim.id"), primary_key=True, comment="The claim that took it."
+    )
     identifier: Mapped[str] = mapped_column(
         Text, primary_key=True, comment="A connection identifier, as in code. Empty: the system of the repo."
     )
@@ -939,8 +1016,25 @@ class FileSummary(Base):
     key: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name>.")
     path: Mapped[str] = mapped_column(Text, primary_key=True, comment="Relative to the root of the codebase.")
     digest: Mapped[str] = mapped_column(Text, comment="SHA-256 of the file's bytes when it was summarized.")
-    summary: Mapped[str] = mapped_column(Text)
-    written: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text, comment="The summary text.")
+    written: Mapped[str] = mapped_column(Text, comment="When it was written, UTC ISO 8601.")
+
+
+class SchemaDescription(Base):
+    __tablename__ = "schema_description"
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": "Each table, view and column of the store in plain words, so that any SQLite client can read "
+            "the store without the code of the server. The schema version is in alembic_version.",
+        },
+    )
+
+    table_name: Mapped[str] = mapped_column(Text, primary_key=True, comment="The table or view.")
+    column_name: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="The column. Empty: the row describes the table or view itself."
+    )
+    description: Mapped[str] = mapped_column(Text, comment="What the table, view or column holds.")
 
 
 class EarlierKey(Readable):
@@ -953,7 +1047,7 @@ class EarlierKey(Readable):
         },
     )
 
-    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True, comment="A thing key as the earlier version wrote it.")
 
 
 def readable_tables() -> list[Table]:
@@ -972,3 +1066,26 @@ def describe_tables(tables: Iterable[Table]) -> list[TableDescription]:
         )
         for table in tables
     ]
+
+
+@dataclass(frozen=True)
+class SchemaLine:
+    """A row of `schema_description`."""
+
+    table_name: str
+    column_name: str
+    description: str
+
+
+def describe_schema() -> list[SchemaLine]:
+    """
+    One row for each table and view of the store, then one for each of its columns, from the comments of this
+    module. Raises ValueError for a table or column without a comment.
+    """
+    rows: list[SchemaLine] = []
+    for table in describe_tables([*Base.metadata.sorted_tables, rule_in_scope, alembic_version]):
+        for column, comment in [("", table.comment), *((column.name, column.comment) for column in table.columns)]:
+            if not comment:
+                raise ValueError(f"{table.name} {column or '(the table)'} has no comment: describe it in orm.py")
+            rows.append(SchemaLine(table_name=table.name, column_name=column, description=comment))
+    return rows

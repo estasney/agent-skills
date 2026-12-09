@@ -36,6 +36,15 @@ class TrackedItem:
 
 
 @dataclass(frozen=True)
+class SourcePath:
+    """Where a tracked source is on disk."""
+
+    key: str
+    path: Path
+    """The directory of a repo, or the file or folder of a document source or a transcript, as tracked."""
+
+
+@dataclass(frozen=True)
 class MappedConnection:
     """An identifier that code uses for a connection, and what it reaches."""
 
@@ -479,6 +488,16 @@ def untrack(connection: Connection, project: str, key: str, now: AwareDatetime) 
         .values(untracked=utc_text(now))
     )
     return done.rowcount > 0
+
+
+def read_source_paths(connection: Connection) -> list[SourcePath]:
+    """The key and the directory or file of each source that a project tracks: repos, document sources, transcripts."""
+    rows = connection.execute(
+        select(orm.Tracked.key, func.coalesce(orm.Tracked.root, orm.Tracked.path))
+        .where(orm.Tracked.untracked.is_(None), func.coalesce(orm.Tracked.root, orm.Tracked.path).is_not(None))
+        .order_by(orm.Tracked.key, orm.Tracked.project)
+    )
+    return [SourcePath(key=key, path=Path(path)) for key, path in rows]
 
 
 def read_withdrawn_keys(connection: Connection) -> frozenset[str]:

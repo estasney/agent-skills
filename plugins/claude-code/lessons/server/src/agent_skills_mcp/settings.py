@@ -184,9 +184,9 @@ class ServerSettings(BaseSettings):
     def settings_file(self) -> Path:
         return self.data_dir / "settings.yaml"
 
-    @property
-    def atlas_path(self) -> Path:
-        return self.data_dir / "atlas.sqlite"
+    def atlas_path(self, user: UserSettings) -> Path:
+        """The store file: the user's `atlas_store`, else `atlas.sqlite` in the data directory."""
+        return user.atlas_store or self.data_dir / "atlas.sqlite"
 
 
 def load_user_settings(path: Path) -> UserSettings:

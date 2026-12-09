@@ -376,7 +376,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0020"
+    assert version == "0021"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -697,7 +697,7 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
     }
     kept = set(before) - {"alembic_version"} - given_columns_later
     assert {table: after[table] for table in kept} == {table: before[table] for table in kept}
-    assert set(after) - set(before) == {*added, orm.EarlierKey.__tablename__}
+    assert set(after) - set(before) == {*added, orm.EarlierKey.__tablename__, orm.SchemaDescription.__tablename__}
     assert not [row for table in added for row in after[table]]
     assert sorted(after[orm.EarlierKey.__tablename__]) == sorted(
         (key,) for key, kind, *_ in after[orm.Thing.__tablename__] if kind in bare_name_kinds()

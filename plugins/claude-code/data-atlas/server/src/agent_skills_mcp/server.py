@@ -33,7 +33,10 @@ def build_server(settings: ServerSettings, thing_search: ThingSearch | None = No
         # TODO: write server instructions.
         instructions="",
         lifespan=build_server_lifespan(
-            settings, store, thing_search or build_default_thing_search(settings, user_settings)
+            settings,
+            settings.atlas_path(user_settings),
+            store,
+            thing_search or build_default_thing_search(settings, user_settings),
         ),
     )
 

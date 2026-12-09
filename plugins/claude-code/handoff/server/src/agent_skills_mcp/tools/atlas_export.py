@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Annotated
 
 from fastmcp.tools import Tool, ToolResult
@@ -11,9 +12,17 @@ from agent_skills_mcp.atlas.apache.mapping import NotExportedReason
 from agent_skills_mcp.atlas.apache.store import Exported, export_store, write_archive
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure
-from agent_skills_mcp.atlas.render import describe, one_line
-from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep
-from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId
+from agent_skills_mcp.atlas.render import counted, describe, one_line
+from agent_skills_mcp.atlas.store import (
+    checkpoint,
+    copy_store,
+    read_tracked_paths,
+    refuse_inside_source,
+    unfinished_checkpoint_line,
+)
+from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetStorePathDep
+from agent_skills_mcp.models.atlas import AnyProjectId
+from agent_skills_mcp.models.base import AbsolutePath
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 from agent_skills_mcp.tools.atlas_build import unknown_project
@@ -25,6 +34,17 @@ def read_export(reader: Engine, release: AtlasRelease) -> Exported:
     """One reader transaction."""
     with reader.begin() as connection:
         return export_store(connection, release, CustomAttributeLimits())
+
+
+def target_refusal(path: Path, store: Path) -> ToolResult | None:
+    """The refusal of a file path to write whose folder does not exist, or that a tracked source holds."""
+    if path.is_dir() or not path.parent.is_dir():
+        return ToolResult(
+            content=f"{path} is a folder, or its folder does not exist. Give the path of a file in a folder that exists.",
+            is_error=True,
+        )
+    refusal = refuse_inside_source(path, read_tracked_paths(store))
+    return None if refusal is None else ToolResult(content=refusal, is_error=True)
 
 
 def describe_export(exported: Exported, path: str, listed: str, release: AtlasRelease) -> list[str]:
@@ -98,31 +118,62 @@ def atlas_export(
         AbsolutePath,
         Field(
             description="Absolute path of the archive to write, such as /home/me/atlas-export.zip. Its folder must "
-            "exist. A file at the path is replaced."
+            "exist and be outside every tracked source. A file at the path is replaced."
         ),
     ],
     project: AnyProjectId = None,
     reader: Engine = GetReaderDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     Write the atlas as an Apache Atlas export archive, and beside it, at the same path with `.not-exported.jsonl`
     added, each statement that is not in the archive with its reason. The same atlas gives the same bytes. Returns
     the counts of entities by type, relationships, exported statements and statements not exported by reason, and
-    the number of validation failures, which atlas_export_gaps lists. Reads the atlas only.
+    the number of validation failures, which atlas_export_gaps lists. Truncates the write-ahead log of the store
+    first, and says so when another connection held it. Changes no record.
     """
     if (refusal := unknown_project(project, reader)) is not None:
         return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
-    if path.is_dir() or not path.parent.is_dir():
-        return ToolResult(
-            content=f"{path} is a folder, or its folder does not exist. Give the path of a file in a folder that exists.",
-            is_error=True,
-        )
+    if (refusal := target_refusal(path, store)) is not None:
+        return refusal
+    truncated = checkpoint(store)
     release = AtlasRelease()
     exported = read_export(reader, release)
     listed = write_archive(exported, path)
-    return ToolResult(content="\n".join(describe_export(exported, str(path), str(listed), release)))
+    return ToolResult(
+        content="\n".join(
+            (
+                *describe_export(exported, str(path), str(listed), release),
+                *(() if truncated else (unfinished_checkpoint_line(store),)),
+            )
+        )
+    )
+
+
+@plain_tool
+def atlas_copy(
+    path: Annotated[
+        AbsolutePath,
+        Field(
+            description="Absolute path of the copy to write, such as /home/me/atlas-copy.sqlite. Its folder must "
+            "exist and be outside every tracked source. No file may be at the path."
+        ),
+    ],
+    store: Path = GetStorePathDep,
+) -> ToolResult:
+    """
+    Write the whole store as one SQLite file, as it is at one moment while other connections write. Any SQLite
+    client reads it, and this server opens it as a store. The search index is not in it: a server that opens it
+    builds the index again. Returns the file, its size and its count of claims. Changes no record.
+    """
+    if (refusal := target_refusal(path, store)) is not None:
+        return refusal
+    if path.exists():
+        return ToolResult(content=f"{path} exists. Give the path of a file that does not exist.", is_error=True)
+    copied = copy_store(store, path)
+    return ToolResult(content=f"wrote {copied.path}: {counted(copied.size, 'byte')}, {counted(copied.claims, 'claim')}")
 
 
 @plain_tool
@@ -150,4 +201,4 @@ def atlas_export_gaps(
     return paged(gap_lines(read_export(reader, AtlasRelease()).gaps), page, settings)
 
 
-ATLAS_EXPORT_TOOLS: list[Tool] = [atlas_export, atlas_export_gaps]
+ATLAS_EXPORT_TOOLS: list[Tool] = [atlas_export, atlas_export_gaps, atlas_copy]

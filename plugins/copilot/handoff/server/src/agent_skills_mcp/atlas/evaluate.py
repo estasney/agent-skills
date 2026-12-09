@@ -257,7 +257,7 @@ def score_file(path: Path, wait: timedelta, top: int) -> list[str]:
         Question.model_validate_json(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
     settings = ServerSettings()
-    with open_engines(settings.atlas_path) as (_, reader):
+    with open_engines(settings.atlas_path(load_user_settings(settings.settings_file))) as (_, reader):
         with reader.begin() as connection:
             problems = list_refusals(questions, read_names(connection, (question.expected for question in questions)))
         if problems:
@@ -267,7 +267,10 @@ def score_file(path: Path, wait: timedelta, top: int) -> list[str]:
 
 def print_candidates() -> list[str]:
     settings = ServerSettings()
-    with open_engines(settings.atlas_path) as (_, reader), reader.begin() as connection:
+    with (
+        open_engines(settings.atlas_path(load_user_settings(settings.settings_file))) as (_, reader),
+        reader.begin() as connection,
+    ):
         found = list_candidates(read_claims_in_force(connection))
     return [
         json.dumps(

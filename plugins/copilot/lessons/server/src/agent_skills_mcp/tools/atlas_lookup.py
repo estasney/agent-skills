@@ -117,7 +117,8 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.support import CitedInference, CitedPassage, CitedReport, Speaker, Support, UnreadBasis
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
-from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId, QueryParameters, ThingKey
+from agent_skills_mcp.models.atlas import AnyProjectId, QueryParameters, ThingKey
+from agent_skills_mcp.models.base import AbsolutePath
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
 from agent_skills_mcp.tools.atlas_build import unknown_project
