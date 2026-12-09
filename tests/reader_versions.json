@@ -15,6 +15,10 @@
     {
       "digest": "6f0ff0ab9e8ddd7463c1cbcfa82e596e8d1217986a0e59bbcaeb4030a07feb92",
       "version": 4
+    },
+    {
+      "digest": "ece3191268ab8c1da5b371bedcaf93f9bb646c9e0c8182a611084c629a171757",
+      "version": 5
     }
   ],
   "catalog-import": [
