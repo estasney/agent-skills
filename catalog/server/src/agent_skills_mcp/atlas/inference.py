@@ -27,7 +27,6 @@ from agent_skills_mcp.atlas.claims import (
     Report,
     Script,
     State,
-    basis_of,
 )
 from agent_skills_mcp.atlas.refs import DatasetRef, FieldRef, NamespaceRef, SystemRef, key_of, path_containers
 from agent_skills_mcp.atlas.statements import (
@@ -670,30 +669,6 @@ def trace_stops(datasets: Mapping[str, Sequence[str]], derivations: Iterable[Der
     return stops
 
 
-@dataclass(frozen=True)
-class HeldContainer:
-    """What the store holds of a thing that the key path of a declared element puts the element in."""
-
-    sourced: bool
-    """A declaration in force of the thing is not a path container claim."""
-    claims: tuple[Found, ...]
-    """The path container claims of the thing, in any state, oldest first."""
-
-
-@dataclass(frozen=True)
-class ContainersStated:
-    """The path container claims of one submission."""
-
-    claims: tuple[Claim, ...]
-    """The new claims."""
-    restated: tuple[str, ...]
-    """Held claims that the submission states again on an equal basis."""
-    withdrawn: tuple[str, ...]
-    """Claims in force that a claim on a larger basis replaces."""
-    containers: tuple[str, ...]
-    """The key of each thing that the submission stated, in the order of the elements."""
-
-
 def container_declaration(
     ref: SystemRef | NamespaceRef | DatasetRef,
 ) -> SystemDeclaration | NamespaceDeclaration | DatasetDeclaration:
@@ -709,57 +684,26 @@ def container_declaration(
 
 
 def stated_containers(
-    elements: Iterable[Claim], held: Mapping[str, HeldContainer], producer: Script, recorded: AwareDatetime
-) -> ContainersStated:
+    elements: Iterable[Claim], declared: frozenset[str], producer: Script, recorded: AwareDatetime
+) -> dict[str, Claim]:
     """
-    For each declared element of `elements`, each container on its key path that no claim in force declares, apart
-    from path container claims, and whose path container claims in force do not rest on the element already. One
-    claim states each such container. It rests on the elements of the submission that put it on their paths and on
-    each claim that its path container claims in force rest on, so the basis grows and never shrinks. A held claim
-    of the container on an equal basis is stated again and keeps its id. The claim replaces each other path
-    container claim in force of the container. Its reason names each element of the submission that it rests on
-    and the containers that the atlas stated for that element.
+    By container key, one claim for each container on the key path of an element of `elements` that no key of `declared` names. The
+    claim rests on one claim, its witness: the element with the smallest key that holds the container on its path,
+    then the smallest claim id. Its reason names the witness. The same witness gives the same claim id.
     """
-    by_container: dict[str, tuple[SystemRef | NamespaceRef | DatasetRef, list[Claim]]] = {}
-    stated_for: dict[str, list[str]] = {}
-    for element in {claim.id: claim for claim in elements}.values():
-        declared = declared_by(element.statement)
-        if declared is None:
-            continue
-        for container in path_containers(declared):
+    by_id = {element.id: ref for element in elements if (ref := declared_by(element.statement)) is not None}
+    claims: dict[str, Claim] = {}
+    for witness_key, witness_id in sorted((key_of(ref), claim_id) for claim_id, ref in by_id.items()):
+        ref = by_id[witness_id]
+        for container in path_containers(ref):
             key = key_of(container)
-            known = held.get(key, HeldContainer(sourced=False, claims=()))
-            in_force = [found.claim for found in known.claims if found.state.in_force]
-            if known.sourced or any(element.id in basis_of(claim.evidence) for claim in in_force):
+            if key in declared or key in claims:
                 continue
-            by_container.setdefault(key, (container, []))[1].append(element)
-            stated_for.setdefault(element.id, []).append(key)
-    claims: list[Claim] = []
-    restated: list[str] = []
-    withdrawn: list[str] = []
-    for key, (container, holding) in by_container.items():
-        known = held.get(key, HeldContainer(sourced=False, claims=()))
-        in_force = [found.claim for found in known.claims if found.state.in_force]
-        basis = tuple(
-            sorted(
-                {
-                    *(claim.id for claim in holding),
-                    *(rested for claim in in_force for rested in basis_of(claim.evidence)),
-                }
+            evidence = Inference(
+                kind="inference",
+                rests_on=(witness_id,),
+                method=InferenceMethod.path_container,
+                reason=f"the key of {witness_key} puts it on its path",
             )
-        )
-        same = next((found.claim for found in known.claims if basis_of(found.claim.evidence) == basis), None)
-        if same is None:
-            reason = "; ".join(
-                f"the key of {key_of(ref)} puts it on its path, and the atlas stated {', '.join(stated_for[claim.id])} "
-                "for it"
-                for claim in holding
-                if (ref := declared_by(claim.statement)) is not None
-            )
-            evidence = Inference(kind="inference", rests_on=basis, method=InferenceMethod.path_container, reason=reason)
-            same = Claim.record(container_declaration(container), evidence, producer, recorded)
-            claims.append(same)
-        else:
-            restated.append(same.id)
-        withdrawn.extend(claim.id for claim in in_force if claim.id != same.id)
-    return ContainersStated(tuple(claims), tuple(restated), tuple(withdrawn), tuple(by_container))
+            claims[key] = Claim.record(container_declaration(container), evidence, producer, recorded)
+    return claims

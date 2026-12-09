@@ -415,7 +415,8 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
     deleted.
     Act: add the notes alone, then the SQL files alone.
     Assert: the call for the notes leaves the SQL file's claim as it was; the call for the SQL files counts the
-    file as gone, reads it at the revision of the empty text, and its claim is stale.
+    file as gone, reads it at the revision of the empty text, and its claim is stale, with the namespace that the
+    atlas stated on it as witness.
     """
     service = declared_atlas(tmp_path / "atlas", atlas_databases)
     root = tmp_path / "etl"
@@ -435,7 +436,7 @@ def test_deleted_file_goes_stale_only_for_a_call_with_its_pattern(tmp_path: Path
 
     assert notes == SourcesAdded(files=1, not_text=0, unreadable=0, gone=0)
     assert sql == SourcesAdded(files=0, not_text=0, unreadable=0, gone=1)
-    assert (after_notes, after_sql) == (before, before + 1)
+    assert (after_notes, after_sql) == (before, before + 2)
     readings = readings_by(service, "add-sources")
     assert (readings[-1].document, readings[-1].revision) == ("codebase:etl/load.sql", document_revision(""))
 
@@ -964,8 +965,8 @@ def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
     """
     Arrange: a source file with claims, whose line 2 changed and which was added again.
     Act: extract the new revision with the statements of the kept claims and one new statement.
-    Assert: only the new statement becomes a claim, the answer counts the kept statements as held, and the new
-    field grows the basis of the namespace that the atlas stated.
+    Assert: only the new statement becomes a claim, and the answer counts the kept statements as held and names no
+    container, because the namespace that the atlas stated is in force.
     """
     service, _ = sourced_atlas(tmp_path, atlas_databases)
     line_two_changed(service, tmp_path)
@@ -976,14 +977,7 @@ def test_second_extraction_of_a_changed_file_adds_no_copy_of_a_kept_claim(
         task.lease, [*load_findings()[:2], finding(customer_id, 2, "customer_id"), load_findings()[3]], now()
     )
 
-    assert result == Extracted(
-        claims=1,
-        held=3,
-        notes=(
-            "note: no claim declared namespace:shop/crm, so the atlas stated each as an inferred claim that rests on "
-            "the declarations of this submission whose keys hold it on their path.",
-        ),
-    )
+    assert result == Extracted(claims=1, held=3)
     written = claims_by(service, "atlas-extractor")
     assert [claim.statement for claim in written[4:]] == [parse(customer_id)]
 

@@ -74,6 +74,25 @@ def container_claims(directory: Path) -> dict[str, list[tuple[str, str | None, t
     return held
 
 
+def container_basis_rows(directory: Path) -> int:
+    """The count of rows of `rests_on` that path container claims hold."""
+    with Atlases() as atlases, atlases.open(directory).reader.connect() as connection:
+        return len(
+            connection.scalars(
+                select(orm.RestsOn.basis)
+                .join(orm.Claim, orm.Claim.id == orm.RestsOn.claim)
+                .where(orm.Claim.producer_name == "containers")
+            ).all()
+        )
+
+
+def judge(call_tool: ToolCaller, base: dict[str, object], claim_id: str, outcome: str) -> None:
+    """A person upholds or rejects the claim."""
+    grounds = {"reason": "not_stated"} if outcome == "rejected" else {"method": "stated"}
+    judgment = {"outcome": outcome, "claim": claim_id, **grounds}
+    call_tool("atlas_record_verdicts", {**base, "judgments": [judgment], "person": "jane-doe"})
+
+
 def declared_keys(directory: Path) -> set[str]:
     with Atlases() as atlases, atlases.open(directory).reader.connect() as connection:
         return set(connection.scalars(select(orm.Thing.key)))
@@ -91,27 +110,53 @@ def test_one_submission_states_each_container_once_for_many_elements(tmp_path: P
     Arrange: one extract task of a file that loads a dataset whose system nobody declared.
     Act: submit two field declarations of that dataset.
     Assert: both are accepted; the dataset, its namespace and its system each get one claim in force that rests on
-    both fields; the answer holds one note that names the three containers; each container is declared.
+    the field with the smaller key and names it; the answer holds one note that names the three containers; each
+    container is declared.
     """
     base = loads(call_tool, tmp_path, 1)
 
-    answer = extract(call_tool, base, [declared_field("amount"), declared_field("tax")])
+    answer = extract(call_tool, base, [declared_field("tax"), declared_field("amount")])
 
-    ids = element_ids(tmp_path)
-    basis = tuple(sorted([ids["amount"], ids["tax"]]))
+    witness = element_ids(tmp_path)["amount"]
+    about = call_tool("atlas_about", {**base, "key": WAREHOUSE})
     assert answer.splitlines() == [
         "Accepted 2 new claims and 0 findings that the atlas held already. Task done.",
         f"note: no claim declared {ORDERS}, {DW}, {WAREHOUSE}, so the atlas stated each as an inferred claim that "
-        "rests on the declarations of this submission whose keys hold it on their path.",
+        "rests on the declaration of this submission with the smallest key that holds it on its path.",
     ]
     assert {
         key: [(state, rests) for _, state, rests in claims] for key, claims in container_claims(tmp_path).items()
     } == {
-        ORDERS: [("unverified", basis)],
-        DW: [("unverified", basis)],
-        WAREHOUSE: [("unverified", basis)],
+        ORDERS: [("unverified", (witness,))],
+        DW: [("unverified", (witness,))],
+        WAREHOUSE: [("unverified", (witness,))],
     }
+    assert "the key of field:warehouse/dw/orders/amount puts it on its path" in about
     assert {ORDERS, DW, WAREHOUSE} <= declared_keys(tmp_path)
+
+
+def test_many_submissions_below_one_container_give_one_claim_and_one_note(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: four extract tasks of files that load a dataset whose system nobody declared.
+    Act: each task declares another field of the dataset.
+    Assert: each container has one claim with one basis row; only the first answer holds a note; the progress
+    counts no stale claim.
+    """
+    base = loads(call_tool, tmp_path, 4)
+
+    answers = [extract(call_tool, base, [declared_field(name)]) for name in ("amount", "tax", "total", "net")]
+
+    progress = call_tool("atlas_progress", base)
+    assert [len(answer.splitlines()) for answer in answers] == [2, 1, 1, 1]
+    assert {key: len(claims) for key, claims in container_claims(tmp_path).items()} == {
+        ORDERS: 1,
+        DW: 1,
+        WAREHOUSE: 1,
+    }
+    assert container_basis_rows(tmp_path) == 3
+    assert "stale 0" in progress
 
 
 def test_a_mention_of_a_stated_container_is_accepted_and_an_access_alone_is_refused(
@@ -154,45 +199,47 @@ def test_a_mention_of_a_stated_container_is_accepted_and_an_access_alone_is_refu
     assert together.splitlines()[0] == "Accepted 2 new claims and 0 findings that the atlas held already. Task done."
 
 
-def test_a_later_element_grows_the_basis_and_the_withdrawal_of_every_element_makes_it_stale(
+def test_a_withdrawn_witness_makes_the_claim_stale_and_atlas_infer_states_it_on_another_element(
     tmp_path: Path, call_tool: ToolCaller
 ) -> None:
     """
     Arrange: two extract tasks; the first declares one field of an undeclared dataset, the second another field.
-    Act: reject the first field, then the second, by a person's verdicts.
-    Assert: the second submission states each container again on both fields and withdraws the first claim; the
-    container stays in force while one field is in force, and is stale and no longer declared when none is.
+    Act: a person rejects the first field, the witness; atlas_infer runs twice; the person then upholds the first
+    field.
+    Assert: the second submission states nothing; the rejection makes each container claim stale; the first
+    atlas_infer run states each container on the other field and names them; the second run changes nothing; the
+    upheld witness brings the first claims back in force under their ids.
     """
     base = loads(call_tool, tmp_path, 2)
     extract(call_tool, base, [declared_field("amount")])
-    first = container_claims(tmp_path)[ORDERS]
-    extract(call_tool, base, [declared_field("tax")])
+    second = extract(call_tool, base, [declared_field("tax")])
     ids = element_ids(tmp_path)
-    grown = container_claims(tmp_path)[ORDERS]
+    first = container_claims(tmp_path)
 
-    def reject(claim_id: str) -> None:
-        call_tool(
-            "atlas_record_verdicts",
-            {
-                **base,
-                "judgments": [{"outcome": "rejected", "claim": claim_id, "reason": "not_stated"}],
-                "person": "jane-doe",
-            },
-        )
+    judge(call_tool, base, ids["amount"], "rejected")
+    withdrawn = container_claims(tmp_path)
+    run = call_tool("atlas_infer", base)
+    after_run = container_claims(tmp_path)
+    again = call_tool("atlas_infer", base)
+    after_again = container_claims(tmp_path)
+    judge(call_tool, base, ids["amount"], "upheld")
+    back = container_claims(tmp_path)
 
-    reject(ids["amount"])
-    one_left = container_claims(tmp_path)[ORDERS]
-    reject(ids["tax"])
-    none_left = container_claims(tmp_path)[ORDERS]
-
-    assert [(state, rests) for _, state, rests in first] == [("unverified", (ids["amount"],))]
-    assert [(state, rests) for _, state, rests in grown] == [
-        ("stale", (ids["amount"],)),
-        ("unverified", tuple(sorted([ids["amount"], ids["tax"]]))),
-    ]
-    assert [state for _, state, _ in one_left] == ["stale", "unverified"]
-    assert [state for _, state, _ in none_left] == ["stale", "stale"]
-    assert ORDERS not in declared_keys(tmp_path)
+    assert second.splitlines() == ["Accepted 1 new claim and 0 findings that the atlas held already. Task done."]
+    assert {key: [state for _, state, _ in claims] for key, claims in withdrawn.items()} == {
+        ORDERS: ["stale"],
+        DW: ["stale"],
+        WAREHOUSE: ["stale"],
+    }
+    assert f"Stated 3 containers that no claim declared: {ORDERS}, {DW}, {WAREHOUSE}." in run
+    assert {key: [(state, rests) for _, state, rests in claims] for key, claims in after_run.items()} == {
+        key: [("stale", (ids["amount"],)), ("unverified", (ids["tax"],))] for key in (ORDERS, DW, WAREHOUSE)
+    }
+    assert "containers" not in again
+    assert after_again == after_run
+    assert {key: [(claim_id, state) for claim_id, state, _ in claims[:1]] for key, claims in back.items()} == {
+        key: [(claims[0][0], "unverified")] for key, claims in first.items()
+    }
 
 
 def test_the_only_element_withdrawn_makes_its_containers_stale(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -221,12 +268,12 @@ def test_the_only_element_withdrawn_makes_its_containers_stale(tmp_path: Path, c
     assert not {ORDERS, DW, WAREHOUSE} & declared_keys(tmp_path)
 
 
-def test_a_later_source_declaration_comes_first_and_stops_the_growth(tmp_path: Path, call_tool: ToolCaller) -> None:
+def test_a_later_source_declaration_comes_first(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: three extract tasks; the first declares a field of an undeclared dataset.
     Act: the second declares the dataset itself from its source, the third another field of it.
-    Assert: the stated dataset claim stays in force and keeps its one basis; the lookup of the dataset shows the
-    source declaration before the inferred one; the namespace and the system grow as before.
+    Assert: each container keeps its one claim in force on the first field; the later submissions state nothing;
+    the lookup of the dataset shows the source declaration before the inferred one.
     """
     base = loads(call_tool, tmp_path, 3)
     extract(call_tool, base, [declared_field("amount")])
@@ -237,14 +284,15 @@ def test_a_later_source_declaration_comes_first_and_stops_the_growth(tmp_path: P
         "quote": LINE,
     }
 
-    extract(call_tool, base, [source])
-    extract(call_tool, base, [declared_field("total")])
+    sourced = extract(call_tool, base, [source])
+    later = extract(call_tool, base, [declared_field("total")])
 
     ids = element_ids(tmp_path)
-    held = container_claims(tmp_path)
     about = call_tool("atlas_about", {**base, "key": ORDERS})
-    assert [(state, rests) for _, state, rests in held[ORDERS]] == [("unverified", (ids["amount"],))]
-    assert [state for _, state, _ in held[WAREHOUSE]] == ["stale", "stale", "unverified"]
+    assert {
+        key: [(state, rests) for _, state, rests in claims] for key, claims in container_claims(tmp_path).items()
+    } == {key: [("unverified", (ids["amount"],))] for key in (ORDERS, DW, WAREHOUSE)}
+    assert [len(answer.splitlines()) for answer in (sourced, later)] == [1, 1]
     assert about.index("codebase:etl/load_1.sql") < about.index("inferred by path_container")
 
 
@@ -288,13 +336,13 @@ def test_an_infer_run_leaves_the_container_claims_in_force(tmp_path: Path, call_
     """
     Arrange: a field of an undeclared dataset and the containers that the atlas stated for it.
     Act: run atlas_infer, render the datasets of the stated system, and run its infer task with no finding.
-    Assert: each container claim is still in force with no mark.
+    Assert: each container claim is still in force with no mark, and atlas_infer states no container.
     """
     base = loads(call_tool, tmp_path, 1)
     extract(call_tool, base, [declared_field("amount")])
     before = container_claims(tmp_path)
 
-    call_tool("atlas_infer", base)
+    run = call_tool("atlas_infer", base)
     call_tool("atlas_add_datasets", {**base, "system": WAREHOUSE})
     call_tool("atlas_plan_inference", base)
     claimed = call_tool(
@@ -303,6 +351,7 @@ def test_an_infer_run_leaves_the_container_claims_in_force(tmp_path: Path, call_
     done = call_tool("atlas_submit_inferences", {**base, "task_id": task_id_of(claimed), "findings": []})
 
     assert done.endswith("Task done.")
+    assert "containers" not in run
     assert container_claims(tmp_path) == before
     with Atlases() as atlases, atlases.open(tmp_path).writer.connect() as connection:
         assert list(connection.scalars(select(orm.InferenceMark.mark))) == []

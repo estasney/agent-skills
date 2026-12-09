@@ -65,12 +65,13 @@ from agent_skills_mcp.atlas.index import (
     codebase_of,
     codebases_of_others,
     dataset_keys,
+    declared_among,
     declared_keys,
     describe_dataset,
     documents_below,
+    elements_in_force,
     exact_facts,
     held_claim_ids,
-    held_containers,
     inference_context,
     inferred_on_basis_in_force,
     kept_claims,
@@ -270,6 +271,8 @@ class Inferred:
     """Inferred claims that it states again."""
     withdrawn: int
     """Inferred claims that no longer follow."""
+    containers: tuple[str, ...]
+    """The key of each container on the key path of an element in force that no claim in force declared."""
 
 
 @dataclass(frozen=True)
@@ -1978,7 +1981,8 @@ class AtlasService:
         """
         State the joins that the names of fields, the indexes named as foreign keys and the primary keys show. A
         claim that an earlier run stated and that follows again is restated; one that no longer follows, while its
-        basis is in force, is withdrawn.
+        basis is in force, is withdrawn. Then state each container on the key path of an element in force that no
+        claim in force declares. A path container claim is never withdrawn here.
         """
         script = Script(kind="script", name="infer")
         with self.writer.begin() as connection:
@@ -1989,7 +1993,11 @@ class AtlasService:
             stored = held_claim_ids(connection, derived_ids)
             new_claims = [claim for claim in derived if claim.id not in stored]
             self.add(connection, claims=new_claims, restated=restated, withdrawn=withdrawn)
-        return Inferred(added=len(new_claims), restated=len(restated), withdrawn=len(withdrawn))
+            elements = elements_in_force(connection, self.project, Script(kind="script", name="containers"))
+            containers = self.add_containers(connection, elements, now)
+        return Inferred(
+            added=len(new_claims), restated=len(restated), withdrawn=len(withdrawn), containers=tuple(containers)
+        )
 
     def concept_texts(self, concept: ConceptRef) -> tuple[str, ...] | Refused:
         """The concept's names, then its definition: the texts to search for it."""
@@ -2237,8 +2245,8 @@ class AtlasService:
     ) -> tuple[str, ...]:
         """
         State each container on the key path of an element that an accepted claim declares, when no claim in force
-        declares the container apart from path container claims. A claim that the atlas held under another id
-        stands for the accepted claim with its statement. Returns the one note that names the stated containers.
+        declares the container. A claim that the atlas held under another id stands for the accepted claim with its
+        statement. Returns the one note that names the containers that the submission stated.
         """
         declaring = [claim for claim in accepted if declared_by(claim.statement) is not None]
         if not declaring:
@@ -2253,22 +2261,33 @@ class AtlasService:
             for claim in declaring
             if (element := by_id.get(claim.id) or by_statement.get(comparison_key(claim.statement))) is not None
         ]
-        keys = [
+        stated = self.add_containers(connection, elements, now)
+        if not stated:
+            return ()
+        return (
+            f"note: no claim declared {', '.join(stated)}, so the atlas stated each as an inferred claim that rests "
+            "on the declaration of this submission with the smallest key that holds it on its path.",
+        )
+
+    def add_containers(self, connection: Connection, elements: Sequence[Claim], now: AwareDatetime) -> list[str]:
+        """
+        Add a path container claim for each container on the key path of an element of `elements` that no claim in
+        force declares. A claim that the store holds already is not added again. Returns the key of each container
+        of an added claim.
+        """
+        keys = {
             key_of(container)
             for element in elements
             if (declared := declared_by(element.statement)) is not None
             for container in path_containers(declared)
-        ]
+        }
         stated = stated_containers(
-            elements, held_containers(connection, self.project, keys), Script(kind="script", name="containers"), now
+            elements, declared_among(connection, keys), Script(kind="script", name="containers"), now
         )
-        self.add(connection, claims=stated.claims, restated=stated.restated, withdrawn=stated.withdrawn)
-        if not stated.containers:
-            return ()
-        return (
-            f"note: no claim declared {', '.join(stated.containers)}, so the atlas stated each as an inferred claim "
-            "that rests on the declarations of this submission whose keys hold it on their path.",
-        )
+        stored = held_claim_ids(connection, [claim.id for claim in stated.values()])
+        new_claims = {key: claim for key, claim in stated.items() if claim.id not in stored}
+        self.add(connection, claims=list(new_claims.values()))
+        return list(new_claims)
 
     def take_findings(
         self,

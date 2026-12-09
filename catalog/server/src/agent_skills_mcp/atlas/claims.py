@@ -366,28 +366,6 @@ def basis_of(evidence: Evidence) -> tuple[ClaimId, ...]:
             assert_never(evidence)
 
 
-def held_by_one_basis(evidence: Evidence) -> bool:
-    """
-    A container that the atlas states for the elements on its path holds while one of them is in force. Every other
-    inference holds only while each claim that it rests on is in force.
-    """
-    match evidence:
-        case Inference(method=InferenceMethod.path_container):
-            return True
-        case Inference() | Passage() | Report():
-            return False
-        case _:
-            assert_never(evidence)
-
-
-def stored_evidence(record: str) -> Evidence | None:
-    """The evidence of a stored claim record. None: this version does not parse the record."""
-    try:
-        return Claim.model_validate_json(record, context=StoredRecord()).evidence
-    except ValidationError:
-        return None
-
-
 def cited_revision(evidence: Evidence) -> str | None:
     match evidence:
         case Passage(revision=revision):

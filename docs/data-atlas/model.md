@@ -283,7 +283,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 | Order | State | Rule |
 |---|---|---|
 | 1 | rejected | Every verdict that counts rejects the claim. |
-| 2 | stale | The claim cites a document. The latest reading of that document has another revision than the claim cites, and that reading does not keep the claim (section 7). Or the claim is inferred, and a claim that it rests on is not in force, or an inference run withdrew it (section 19.2). A path container claim is stale only when none of the claims that it rests on is in force (section 19.5). |
+| 2 | stale | The claim cites a document. The latest reading of that document has another revision than the claim cites, and that reading does not keep the claim (section 7). Or the claim is inferred, and a claim that it rests on is not in force, or an inference run withdrew it (section 19.2). |
 | 3 | unverified | The claim has no verdict. |
 | 4 | upheld | Every verdict that counts upholds the claim. |
 | 5 | contested | Some verdicts uphold and some reject the claim. |
@@ -446,7 +446,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     6. The tracking: the table `tracked` (section 8.1). No record points at it.
     7. The coverage: the table `coverage` (section 8.5). Agent SQL and the export can read it.
     8. The persons and turns: the tables `person`, `person_role`, `authority` (section 4.5) and `turn` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
-    9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. It also holds the marks of path container claims (section 19.5). `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
+    9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
     10. The open forms (section 4.7): an open element declaration adds a row of `thing` whose `kind` is `open_element` and whose `name` is the name as written. The key holds the kind name. An open field value adds a row of `open_field`, and an open relation a row of `open_relation`. Agent SQL can read them.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
@@ -520,7 +520,8 @@ Each state is a separate type. A stored row that lacks a field its state needs r
 11. Each change of a task checks that the state, lease, lease time and attempts are as the caller read them.
 12. A failed extract task gets one retry. The claim that takes it counts the retry in `retries` and gives it a fresh set of attempts. The atlas skill starts the verifier, on the top model, with task kind `extract` for each batch that holds such a task. A task that fails again stays failed. A review task gets no retry.
 13. When the document is seen at another revision, a failed extract task with its retry left ends as superseded, like an open task.
-14. A worker that holds a claimed task of the kind and the batch, by agent name and model, under a lease within the lease time, gets that task again when it claims. The answer gives the task with its lease id and its context, as the first claim gave them, and a line that says that the worker holds the task already. The claim writes no new lease and hands no second task. A judging task is not handed again this way.
+14. A worker that holds a claimed task of the kind and the batch, by agent name and model, under a lease within the lease time, gets that task again when it claims. The answer gives the task with its lease id and its context, as the first claim gave them, after a first line that says that the worker holds the task already. The claim writes no new lease and hands no second task. A judging task is not handed again this way.
+15. The rule is safe only when one worker works one batch. Two workers with one agent name and one model in one batch get the same task. The first line of the answer for a held task says that the worker holds this task already and since when the lease runs.
 
 ### 10.3 Settings
 
@@ -633,7 +634,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 8. A call to a submit tool of a worker that fails before a finding or a judgment is read costs no attempt: a missing argument, a misnamed argument, or a list argument that is not a list. Each other refusal costs one attempt.
 9. A tool of a worker and `atlas_record_verdicts` answer arguments that do not parse with one problem line each, in words. The notes of a tool of a worker stand before the problem lines. Each problem line starts with `- `, then the location, `: ` and the problem. A value that is not a list, not an object, not a text or not a whole number, an empty text and a missing argument each get their problem in words. No problem line carries the type prefix of the parsing library. A finding that is not an object gets a problem that says what a finding is.
 10. The result of a submit tool counts the new claims and, apart from them, the accepted findings whose statements the atlas held already. A count of one takes the singular form of its noun. In a review, the findings that the atlas held already include those that uphold a claim.
-11. The result of a submission that stated path containers holds one note. It names each container that the atlas stated (section 19.5).
+11. The result of a submission that stated path containers holds one note. It names each container that the submission stated. A container that a claim in force declares already gets no note (section 19.5).
 
 ### 11.5 Category checks
 The controlled declarations boundary and the extraction boundary check categories. A problem refuses the statement or the finding that has it.
@@ -682,7 +683,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_import_catalog` | any agent; `atlas_read_tracked` runs it | Import the rows file of one system, keep its definitions, delete the rows file. |
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
-| `atlas_infer` | atlas skill | State the joins that field names, indexes named as foreign keys and primary keys show, without a model (section 19.3). Returns the counts of new joins, of earlier joins that still follow and of those that no longer follow. |
+| `atlas_infer` | atlas skill | State the joins that field names, indexes named as foreign keys and primary keys show, without a model (section 19.3). Then state each path container that no claim in force declares (section 19.5). Returns the counts of new joins, of earlier joins that still follow and of those that no longer follow, and the containers that it stated. |
 | `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about. |
 | `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
 | `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
@@ -1190,8 +1191,8 @@ An inferred claim states what other claims show. It never cites a source of its 
 ### 19.2 Order and force
 1. In each source order, an inference comes after every source kind (section 15.4, item 7). A written value comes before an inferred one.
 2. A person can uphold or reject an inferred claim. An inferred claim that a person upheld comes first by the person step.
-3. The state of an inferred claim follows its basis. It is stale while a claim that it rests on is not in force, and back in force when all of them are. A loss of basis writes no mark. A path container claim follows the other rule of section 19.5.
-4. The mark `withdrawn` is only for a run that no longer states the claim, and for a path container claim that a claim on a larger basis replaces (section 19.5).
+3. The state of an inferred claim follows its basis. It is stale while a claim that it rests on is not in force, and back in force when all of them are. A loss of basis writes no mark.
+4. The mark `withdrawn` is only for a run that no longer states the claim.
 5. An inference run that states the claim again gives it the mark `restated`. The claim then follows the other state rules again.
 6. An inference run that no longer derives one of its claims, while each claim that it rests on is in force, gives it the mark `withdrawn`. A claim with a basis out of force follows its basis: the run neither restates nor withdraws it.
 7. The latest mark of a claim counts. A claim whose latest mark is `withdrawn` is stale, unless the latest verdict of a person upholds it. A claim that a person upheld is stale only while a claim that it rests on is out of force. Its basis is to it what the quote is to a passage that a person upheld.
@@ -1221,6 +1222,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 17. Of the datasets that match, the one with the most name words wins. When several have the most, the field joins nothing. A field takes one join by its index at most. Of several such indexes on one field, the earliest counts.
 18. The method is `index_name`. The join is `many_to_one`. It rests on the index claim, the declaration of the field, the primary key claim and the declaration of the key field. The reason names the index, says that its name marks a foreign key, and names the dataset whose name the field holds.
 19. A second run adds no claim that the atlas holds. A claim of an earlier run that the run derives again is restated. A claim of an earlier run that it no longer derives is withdrawn and goes stale, unless a claim that it rests on is out of force (section 19.2, item 6).
+20. After the joins, `atlas_infer` states path containers (section 19.5). For each declared element in force of the project whose key path holds a container that no claim in force declares, it states the container. The witness is the element with the smallest key that holds the container. A path container claim is no such element. The producer is the script `containers`. The run never withdraws a path container claim. A second run states nothing new.
 
 ### 19.4 Reasoned inference
 1. The reasoner is the agent `atlas-reasoner` on the mid model tier. It runs infer tasks.
@@ -1247,18 +1249,20 @@ An inferred claim states what other claims show. It never cites a source of its 
 
 ### 19.5 Path containers
 1. A reader that declares a field, a dataset, a namespace or a process does not always declare the things that its key path holds: the dataset of a field, the namespaces that the leading names of a dataset or namespace path name, the system of each of these, and the system that is the home of a process. These are its path containers. A codebase, a glossary and the home of an open element are not path containers.
-2. When a submission of an extract or review task declares an element, each path container that no claim in force declares, apart from path container claims, gets a claim. The atlas states it as an inferred claim. Its statement declares the container. Its method is `path_container`. Its producer is the script `containers`.
+2. When a submission of an extract or review task declares an element, each path container that no claim in force declares gets a claim. A path container claim in force counts as such a claim. The atlas states it as an inferred claim. Its statement declares the container. Its method is `path_container`. Its producer is the script `containers`.
 3. The extraction boundary takes a container of a declaration of the same submission as declared. A finding that mentions such a container is accepted with the declaration. A container that only the key path of a refused finding holds counts as declared only by that refused finding.
-4. The claim rests on the element claims that hold the container on their key paths. A claim of the atlas that states the same statement under another id stands for an accepted finding. The reason names each element of the submission that the claim rests on and each container that the atlas stated for that element.
-5. One container gets one claim per submission, whatever the count of its elements. Its basis is the set of its element claims.
-6. The basis grows and never shrinks. The basis of a new claim is the element claims of the submission that hold the container and each claim that the path container claims in force of the container rest on. An element that a path container claim in force rests on already adds nothing.
-7. The rule of a restatement holds: a path container claim of the container on an equal basis, in any state, is stated again and keeps its id. It gets the mark `restated` when its latest mark is `withdrawn`.
-8. A new claim on a larger basis replaces each other path container claim in force of the container. Each of them gets the mark `withdrawn`. One that a person upheld stays in force (section 19.2, item 7).
-9. The basis of a path container claim holds it while one of its claims is in force. The claim is stale when no claim that it rests on is in force, such as when the only element is withdrawn. It comes back in force when one of them comes back.
-10. In each source order, a path container claim comes after every source claim, as each inferred claim does. A later source declaration of the container wins by that order. Once a source declaration of the container is in force, a submission states no path container claim of it. The lookup shows the source declaration first.
-11. Two runs over the same sources, in the same order, give equal claims: the ids of the element claims, the basis and the reason are equal.
-12. The path container claims of a project rest only on claims of that project. A declaration in force of another project counts as a claim that declares the container.
-13. An infer task does not withdraw a path container claim: it is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not withdraw one either: it marks only the claims of the script `infer`.
-14. The result of the submission holds one note that names each container that the atlas stated (section 11.4, item 11).
-15. A reset of the build removes a path container claim with the element claims that it rests on (section 19.2, item 11).
-16. `atlas_declare` and the catalog import state no path container. A person declares the container. A rows file declares what the catalog holds.
+4. The claim rests on one claim, its witness. The witness is the claim of the declared element of the submission that holds the container on its key path and has the smallest key. One submission declares a key once, so no tie occurs. A claim of the atlas that states the same statement under another id stands for an accepted finding.
+5. The reason names the witness: the key of the witness puts the container on its path.
+6. One container gets one claim, whatever the count of elements below it. A later submission that declares more elements below a container that a claim in force declares states nothing for that container and gets no note for it.
+7. The basis of a path container claim does not grow. The table `rests_on` holds one row for each path container claim.
+8. The state of a path container claim follows its basis by the rule of each inferred claim (section 19.2, item 3). The claim is stale when its witness leaves force. It comes back in force under its id when its witness comes back in force.
+9. Two paths state a stale container again, on a new witness: the next submission that declares an element below it, and `atlas_infer` (section 19.3, item 20).
+10. A limit of the design: between the withdrawal of a witness and the next submission or `atlas_infer` run, the container has no claim in force.
+11. A claim with an equal statement and an equal basis keeps its id. The atlas adds no claim that it holds already. A path container claim that a person rejected stays rejected, and the atlas states no other claim on the same witness.
+12. In each source order, a path container claim comes after every source claim, as each inferred claim does. A later source declaration of the container wins by that order. The lookup shows the source declaration first.
+13. Two runs over the same sources, in the same order, give equal claims: the witness, the reason and the id are equal.
+14. A path container claim of a project rests only on a claim of that project. A declaration in force of another project counts as a claim that declares the container.
+15. No run withdraws a path container claim. An infer task does not: the claim is no statement of an infer run, and `inferred_in` does not hold it. `atlas_infer` does not: it withdraws only the claims of the script `infer`.
+16. The result of the submission holds one note that names each container that the submission stated (section 11.4, item 11).
+17. A reset of the build removes a path container claim with the element claim that it rests on (section 19.2, item 11).
+18. `atlas_declare` and the catalog import state no path container. A person declares the container. A rows file declares what the catalog holds.

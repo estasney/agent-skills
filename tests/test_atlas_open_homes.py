@@ -1,6 +1,9 @@
+import re
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import assert_never
 
+import pytest
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -162,12 +165,13 @@ def test_a_worker_that_holds_a_task_gets_it_again(tmp_path: Path, call_tool: Too
     """
     Arrange: two extract tasks of one batch.
     Act: one worker claims twice, then another worker claims, then the first worker submits.
-    Assert: the second claim gives the first task again with a line that says so; the other worker gets the other
-    task; the first worker's submission ends its task.
+    Assert: the second claim gives the first task again after a first line that says so and since when the lease
+    runs; the other worker gets the other task; the first worker's submission ends its task.
     """
     base = loads(call_tool, tmp_path, 2)
     worker = {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "h"}
 
+    before = datetime.now(UTC).replace(microsecond=0)
     first = call_tool("atlas_claim_task", worker)
     again = call_tool("atlas_claim_task", worker)
     other = call_tool("atlas_claim_task", {**worker, "model": "other"})
@@ -177,11 +181,14 @@ def test_a_worker_that_holds_a_task_gets_it_again(tmp_path: Path, call_tool: Too
     )
 
     lines = again.splitlines()
-    assert lines[0] == first.splitlines()[0]
-    assert lines[1] == (
-        f"You hold task {task_id_of(first)} already, so this is that task again and no second task. Submit its "
-        "findings before you claim the next task."
+    held = re.fullmatch(
+        f"You hold task {task_id_of(first)} already, since (.+), so this is that task again and no second task. "
+        "Submit its findings before you claim the next task.",
+        lines[0],
     )
-    assert lines[2:] == first.splitlines()[1:]
+    if held is None:
+        pytest.fail(f"no held task line: {lines[0]}")
+    assert before <= datetime.fromisoformat(held[1]) <= datetime.now(UTC)
+    assert lines[1:] == first.splitlines()
     assert task_id_of(other) != task_id_of(first)
     assert done.splitlines()[0] == "Accepted 1 new claim and 0 findings that the atlas held already. Task done."

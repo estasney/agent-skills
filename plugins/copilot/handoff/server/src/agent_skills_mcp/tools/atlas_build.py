@@ -242,15 +242,15 @@ def assignment_text(assignment: Assignment, limit: int) -> str:
     about = "" if task.about == unit.document else f" about {task.about}"
     return "\n".join(
         (
-            f"task {task.lease}: {unit.document}{about}",
             *(
                 (
-                    f"You hold task {task.lease} already, so this is that task again and no second task. Submit its "
-                    "findings before you claim the next task.",
+                    f"You hold task {task.lease} already, since {task.leased.isoformat(timespec='seconds')}, so this "
+                    "is that task again and no second task. Submit its findings before you claim the next task.",
                 )
                 if assignment.again
                 else ()
             ),
+            f"task {task.lease}: {unit.document}{about}",
             *(f"{number}: {line}" for number, line in enumerate(unit.lines, start=unit.first_line)),
             *((f"declared: {' '.join(assignment.declared)}",) if assignment.declared else ()),
             *(
@@ -900,7 +900,9 @@ def atlas_infer(
     force that a source states, or a join of a key name, holds the field on its referring side, or a source states
     a join or foreign key on that pair of fields in either order. A join is stated only when both data types,
     where the inference knows them, are of one family. Each such join cites the claims that it rests on. A join
-    that an earlier call stated and that no longer follows leaves force. Returns the counts.
+    that an earlier call stated and that no longer follows leaves force. Then states each system, namespace or
+    dataset on the key path of a declared element in force that no claim in force declares. Returns the counts and
+    those containers.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -911,9 +913,15 @@ def atlas_infer(
             assert_never(unreachable)
     result = service.infer(datetime.now(UTC))
     follow(index, service)
+    stated = (
+        f"Stated {counted(len(result.containers), 'container')} that no claim declared: {', '.join(result.containers)}. "
+        if result.containers
+        else ""
+    )
     return ToolResult(
         content=f"Stated {result.added} new inferred joins. {result.restated} earlier ones still follow and "
-        f"{result.withdrawn} no longer follow. Call atlas_add_datasets for each system, then atlas_plan_inference."
+        f"{result.withdrawn} no longer follow. {stated}Call atlas_add_datasets for each system, then "
+        "atlas_plan_inference."
     )
 
 
