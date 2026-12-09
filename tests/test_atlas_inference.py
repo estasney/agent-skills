@@ -1928,13 +1928,13 @@ def test_a_second_run_sees_the_stop_and_the_writers_without_what_the_first_run_s
     fill(data_dir, claims=[declared])
     submit_inferences(call_tool, claim_infer_task(call_tool, "system:shop"), [])
     first = claim_infer_task(call_tool, "system:shop")
-    fed = {
+    fed: dict[str, object] = {
         "statement": derivation_payload(dataset("shop", "orders"), dataset("shop", "customers")),
         "rests_on": [shop[3].id, shop[4].id],
         "method": "source_trace",
         "reason": "the orders hold the customers",
     }
-    written = {
+    written: dict[str, object] = {
         "statement": {"kind": "access", "process": loader, "asset": dataset("shop", "orders"), "mode": "write"},
         "rests_on": [declared.id],
         "method": "source_trace",
