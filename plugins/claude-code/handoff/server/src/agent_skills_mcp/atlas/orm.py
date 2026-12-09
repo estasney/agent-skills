@@ -828,7 +828,10 @@ class CodebaseConnection(Base):
     project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), primary_key=True)
     codebase: Mapped[str] = mapped_column(Text, primary_key=True, comment="codebase:<name>.")
     identifier: Mapped[str] = mapped_column(
-        Text, primary_key=True, comment="As the code spells it: a variable, a setting, a profile or any other name."
+        Text,
+        primary_key=True,
+        comment="As the code spells it: a variable, a setting, a profile or any other name. Empty: the system of "
+        "the repo, which a unit that names no connection runs on.",
     )
     system: Mapped[str] = mapped_column(Text, comment="system:<name>.")
     scope: Mapped[str | None] = mapped_column(
@@ -850,7 +853,9 @@ class Assumption(Base):
     )
 
     claim: Mapped[str] = mapped_column(Text, ForeignKey("claim.id"), primary_key=True)
-    identifier: Mapped[str] = mapped_column(Text, primary_key=True, comment="A connection identifier, as in code.")
+    identifier: Mapped[str] = mapped_column(
+        Text, primary_key=True, comment="A connection identifier, as in code. Empty: the system of the repo."
+    )
     system: Mapped[str | None] = mapped_column(Text, comment="The system it reached. Null: it was not mapped.")
     scope: Mapped[str | None] = mapped_column(Text, comment="The scope of the connection then.")
     source_scopes: Mapped[list[str] | None] = mapped_column(

@@ -1406,3 +1406,52 @@ def test_a_claim_leaves_force_when_the_map_differs_from_what_it_took(tmp_path: P
         (["unknown_connection"], []),
     ]
     assert set(waiting.values()) == {"pending"}
+
+
+def test_a_transcript_waits_for_extraction_until_its_task_is_done(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a transcript file.
+    Act: list after registering it, which stores it, after planning it, and after its extract task is done.
+    Assert: the state goes from waiting to building to built: a stored transcript is not built before it is
+    extracted.
+    """
+    path = tmp_path / "meeting.txt"
+    path.write_text("Ann: Orders count when they ship.\n", encoding="utf-8")
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_transcript", {**base, "path": str(path)})
+
+    def state() -> str:
+        return call_tool("atlas_tracked", base).splitlines()[0].rsplit(" ", 1)[1]
+
+    waiting = state()
+    plan_all(call_tool, base)
+    building = state()
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    task_id = int(claimed.removeprefix("task ").split(":", 1)[0])
+    call_tool("atlas_submit_findings", {**base, "task_id": task_id, "findings": []})
+    built = state()
+
+    assert (waiting, building, built) == ("waiting", "building", "built")
+
+
+def test_the_estimate_counts_document_sources_and_transcripts(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a tracked folder of two notes and a registered transcript, nothing read by a build yet.
+    Act: estimate a build.
+    Assert: the folder shows two new files, the transcript one stored document that waits to be extracted, and the
+    total counts all three.
+    """
+    notes = write_files(tmp_path / "notes", {"orders.md": "An order counts when it ships.\n", "terms.md": "Net.\n"})
+    meeting = tmp_path / "meeting.txt"
+    meeting.write_text("Ann: Orders count when they ship.\n", encoding="utf-8")
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_documents", {**base, "path": str(notes)})
+    call_tool("atlas_track_transcript", {**base, "path": str(meeting)})
+
+    estimate = call_tool("atlas_estimate", base).splitlines()
+
+    assert "documents:notes: 2 new, 0 changed, 0 unchanged files" in estimate
+    assert any(line.startswith("transcript:meeting: stored at registration, 1 documents") for line in estimate)
+    assert estimate[-1] == "total: 3 files to read"

@@ -28,6 +28,8 @@
 6. A tool's input schema shows each reference as one string with a pattern, not as an object.
 7. A key whose kind is not a known kind is the key of an open element: `<kind name>:<name>` (section 4.7). Inside the kind name, `%` is written `%25`, `/` is written `%2F` and `:` is written `%3A`.
 8. A key without a colon is refused. The problem names the key forms.
+9. The name in a concept key is the name of the concept in its key form. A boundary accepts the name as written, with blanks, capitals, `-` and `_`, and puts it in the key form: Unicode normal form NFC, case folded, each run of blanks, `-` and `_` one `-`, none at the ends. Letters, digits and other characters of any script stay. Inside the name, `%` is written `%25` and `/` is written `%2F`. A bare name is in its key form. Only a name that holds no character that is not blank is refused. Two written names with one key form, such as two spellings that case folding joins, are one concept. The result of `atlas_declare` carries a note when the key already holds another written name: it gives the key and both names.
+10. A stored concept key is read as written.
 
 | Thing | Meaning | Container | Key form |
 |---|---|---|---|
@@ -36,7 +38,7 @@
 | Dataset | A collection of records that share fields. | System | `dataset:<system>/<names>` |
 | Field | One named value in the records of a dataset. | Dataset | `field:<system>/<dataset names>/<field>` |
 | Process | A unit of logic that runs and reads or writes data. | System or Codebase | `process:<home key>/<names>` |
-| Concept | A business idea, apart from where it is stored. The term of a glossary. | none | `concept:<concept>` |
+| Concept | A business idea, apart from where it is stored. The term of a glossary. | none | `concept:<concept>`, the name in its key form (item 9) |
 | Rule | A condition on data. | none | `rule:<rule>` |
 | Glossary | A vocabulary for one domain. | none | `glossary:<glossary>` |
 | Category | A group of terms in one glossary. | Glossary | `category:<glossary>/<category>` |
@@ -53,7 +55,7 @@ A statement can mention only declared things. A declaration needs its container 
 
 | Statement | What it says | Lists (section 4.6) | Question it answers |
 |---|---|---|---|
-| Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type. A concept declaration gives its definition. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
+| Declaration | A thing exists. One type per kind of thing. A field declaration can give the data type, whether the field can be null, and its default value. A concept declaration can give its definition and its name as written. A rule declaration gives its description and an optional expression. | none | What exists, and its type. |
 | Name | A name that people or systems use for a thing. | none | Find a thing by another name. |
 | Description | What the source says a thing is. | none | What a thing is. |
 | Derivation | A dataset or field gets data from another, with the process and expression where known. One statement per source. | transformation (open) | Where data comes from. Renames. Partial inputs. Upstream systems. |
@@ -76,7 +78,7 @@ A statement can mention only declared things. A declaration needs its container 
 | Relationship | Records of two datasets match on paired fields. | cardinality | How to join. |
 | Rule scope | A rule applies to a system, dataset or field. Status `required`: a reader must apply it. Status `holds`: the data already meets it. A system scope can name a field: the rule then applies only to datasets with a field of that name. | status | Which filters a query must apply. |
 | Formula | A concept is computed by an expression over fields. | none | How a metric is computed. |
-| Gap | A dataset, field or process has a derivation, an access or a meaning that the source does not show, and why. | missing, cause (open) | Where a trace stops. |
+| Gap | An element of any kind, known or open, has a derivation, an access or a meaning that the source does not show, and why. | missing, cause (open) | Where a trace stops. |
 | Open element declaration | A thing of a kind that no known kind fits exists (section 4.7). | none | What exists that the model has no type for. |
 | Open field value | The value of a field of a thing of any kind, by a field name that no statement holds. | none | A fact of a thing that the model has no field for. |
 | Open relation | One thing relates to another thing or to itself by a kind that no statement fits, with an optional description. | none | How two things relate when the model has no relation for it. |
@@ -114,9 +116,10 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 8. A user can declare more glossaries. An agent cannot declare a glossary.
 9. A category belongs to the glossary of its key. It has a name. It has one parent category at most, in the same glossary.
 10. A term can be in any number of categories of its own glossary.
-11. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
-12. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
-13. A category declaration mentions its glossary and its parent. Each must be declared first.
+11. A term has a short description, a long description, an abbreviation and a usage. The long description is the definition of the concept declaration. A concept can be declared without a definition: a person who names a concept may give none. Its lookup and `atlas_tracked` then say that the definition is not known, and the term lacks its long description in the export.
+12. A concept declaration keeps the name of the concept as written. Without a name of its own, it takes the name of the key as the input writes it, when that differs from the key form. A declaration whose key is already in its key form gives no name. The name is the `name` of the term in the export, and the name of the thing row. The short description is a description statement of the concept. The abbreviation and the usage are their own statements.
+13. A glossary has a name and a short description. The name is in its declaration. The short description is a description statement of the glossary.
+14. A category declaration mentions its glossary and its parent. Each must be declared first.
 
 ### 4.3 System kinds, owners, keys and classifications
 1. The known system kinds. The list is open (section 4.6):
@@ -158,8 +161,8 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 3. Without an authority statement a person has the authority `unknown`.
 4. The role and the authority are single-valued statements. Section 8.4 says which claim gives each.
 5. Only the user states an authority. The boundary refuses an authority statement that a person did not state (section 15.4).
-6. The user and an agent with evidence state a role.
-7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name.
+6. The user and an agent with evidence state a role. The registration of a transcript states, by a script, the role that a header line gives a name, with the line as a passage (section 8.4).
+7. The user declares a person through `atlas_declare`. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name, and for each name of a header line that names no speaker (section 8.4).
 
 ### 4.6 Open and closed lists
 1. A list of names that describes the world of the organization is open. The open lists: the kind of a system (section 4.3), the kind of a concept relation (section 4.1), the transformation of a derivation (section 4), the cause of a gap, and the kind of a source (section 8.2).
@@ -201,7 +204,7 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 11. A kind name whose form is a known kind is refused. The problem names the known kind and its key form.
 12. A kind name that is close to a known kind, as a misspelling is, is not refused and the key is not changed. The result of the write adds a note that names the known kind and its key form. A problem that an element of that kind is not declared names the known kind too.
 13. A stored open name is read as written, as the names of section 4.6, item 14 are.
-14. A name, a description, an owner and a classification assignment can be about an open element.
+14. A name, a description, an owner, a classification assignment and a gap can be about an open element. The subject of a gap is an element of any kind.
 15. Each open statement is a claim. It has evidence, a state, verdicts and support as any other claim.
 16. A person states open forms through `atlas_declare`. An agent or a script states them as any other statement. The extractor and the verifier state them as findings through `atlas_submit_findings`.
 17. A submission or a declaration records each statement that parses and names only declared things. It refuses a statement that names a thing that is not declared, and each statement that names a thing that only a refused statement declares. Each refused statement is listed with its position and its reason. A refused open form does not stop the other statements.
@@ -215,6 +218,15 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 21. `atlas_about` on a thing shows its open field values and each open relation at either end, each with its support. The values of one open field are in the order of the single-value choice, the selected value first. The declaration of an open element shows its name as written.
 22. The search entry of an open element has its kind name as its kind and its name as written as a name (section 14.2).
 23. The export writes each open form as an entity of a generic type that carries its names (section 15.1).
+
+### 4.8 Nullability and default value of a field
+1. A field declaration can give `nullable`: false when the source states that the field is NOT NULL, true when it states that the field is NULL.
+2. A field declaration can give `default_value`: the default of the field, copied from the source.
+3. Both take the form of the data type. Each is optional, each copies the source, and the comparison key ignores each (section 11.1). Together with the data type they are one single-valued field of the field declaration, with the source order for structure (section 15.4).
+4. A NOT NULL constraint is the nullability of its field. It is not a rule and not a rule scope. A default is the default value of its field. It is not an open field value.
+5. The lookup shows them after the data type: `null` or `not null`, then `default` and the value.
+6. The export writes them as `isNullable` and `default_value` of an `rdbms_column`, and as `is_nullable` and `default_value` of a `dataatlas_field`.
+7. A catalog rows file gives them in a field row (section 11.2.1). The catalog import has version 3 since the rows file can give them.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -322,13 +334,13 @@ One database holds the atlas of every project. Systems and datasets are shared b
 5. There are no default patterns: no list of folder names fits every repo. The agent chooses the patterns of each repo from its layout and stores them with a second `atlas_track_repo` call. A repo without patterns stores null: `atlas_track_repo` returns its layout, `atlas_tracked` shows that no file patterns are set, and `atlas_estimate` and `atlas_read_tracked` name it and read nothing of it. An empty list clears the patterns.
 6. Files in an excluded directory are never counted or read for a tracked repo. One function lists the names: tests, fixtures, vendored and generated code, `node_modules`, virtual environments, build output. Each directory whose name starts with `.` is excluded too.
 7. Tracking a tracked repo again updates its root, and its patterns when given. Without patterns it keeps the earlier ones. Tracking an untracked thing again tracks it again.
-8. `atlas_track_source` takes a name, and an optional rows file path. Tracking it again without a path keeps the earlier path. `scopes` records the parts of the source in use: each scope is the names that start its dataset paths, outermost first, at any depth. A scope is a prefix of a dataset path and not a thing of its own; a later kind for a database or a schema can take these prefixes as its keys. `atlas_map_connections` records which system, and which scope of it, each connection identifier in code reaches. Two repos of one project can use one identifier for different systems, so a connection is mapped for every repo of the project (table `connection`) or, with `repo`, for one repo (table `codebase_connection`). In the files of that repo, the repo's own connection replaces the connection of the same identifier that holds for every repo. Every extract and review task lists the connections that hold for the repo of its document. A change reopens only the units of the repos in which the identifier now reaches something else. A statement on a connection that neither the map nor the unit resolves gets a gap with cause `unknown_connection` and no dataset: the atlas does not guess a system.
+8. `atlas_track_source` takes a name, and an optional rows file path. Tracking it again without a path keeps the earlier path. `scopes` records the parts of the source in use: each scope is the names that start its dataset paths, outermost first, at any depth. A scope is a prefix of a dataset path and not a thing of its own; a later kind for a database or a schema can take these prefixes as its keys. `atlas_map_connections` records which system, and which scope of it, each connection identifier in code reaches. Two repos of one project can use one identifier for different systems, so a connection is mapped for every repo of the project (table `connection`) or, with `repo`, for one repo (table `codebase_connection`). In the files of that repo, the repo's own connection replaces the connection of the same identifier that holds for every repo. Every extract and review task lists the connections that hold for the repo of its document. A change reopens only the units of the repos in which the identifier now reaches something else. A connection without an identifier, mapped with `repo`, is the system of that repo: the system that a unit of the repo runs its statements on when it names no connection, as a SQL file of a database project does. It is stored with the empty identifier, only for one repo, and every task of the repo shows it. A finding that names no connection, and whose claim is about that system or a thing in it, took the system of the repo, as a finding that names an identifier took that identifier's reach; the claim leaves force while the map says otherwise. A change of it reopens only the extracted units of the repo that hold a claim that rests on it, or a gap with cause `unknown_connection` that names no connection, and the result counts only those. Only an entry without `identifier` states it: an identifier that holds only blanks is refused. `forget_repo_system` forgets it. A statement on a connection that neither the map nor the unit resolves gets a gap with cause `unknown_connection` and no dataset: the atlas does not guess a system.
 9. `owner` is optional free text on both tracking tools: who is responsible for the repo or source, a person, a team or any string. It is stripped, and empty means none. The agent never asks for it and passes it only when the user says it. Tracking again without `owner` keeps the earlier owner; with `owner` it replaces it. `atlas_tracked` shows it on the item's line when one is set.
-10. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words.
-11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open, `built` when the atlas holds a document of it and no task is open, else `tracked`. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
+10. A concept needs no row: one `atlas_declare` call with one concept declaration records it with the person's words. The key can hold the name as the person says it (section 3, item 9), and the definition can be left out.
+11. `atlas_tracked` reads the database only. The state of a thing: `building` when a task on its documents is open; else `waiting` when the atlas holds a document of it with lines that wait for a plan, as `atlas_map` lists them; else `built` when the atlas holds a document of it; else `tracked`. A transcript, which registration stores at once, is `waiting` until it is planned, and `built` only after its extract tasks end. The documents of a codebase are below its key. The documents of a system are below its key, `catalog/<system>` and `dataset:<system>`.
 12. `atlas_untrack` sets the time untracked. Claims, documents and tasks stay.
 13. `atlas_repo_files` reads no file content. It lists the most common file suffixes of a tracked repo outside excluded directories, at most `suffixes` (default 30), each with its file count and the five folders that hold most of them, and the repo's patterns if set. A folder is the first two parts of a file's directory below the root, `.` for the root. A file without a suffix counts under its name.
-14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files. No tokens and no price: before a build the agent says which files it will scan and which concepts it will link them to.
+14. `atlas_estimate` uses no model and writes nothing. For each tracked repo it lists the matching files outside excluded directories and compares each revision with the latest reading. It counts new, changed and unchanged files. A document source counts the files that `atlas_read_tracked` reads of it in the same way, and a document source whose path is gone gets one line that says so. A transcript, which registration stores, counts its stored documents with lines that wait for a plan: a build reads no file of it. The total adds the new and changed files and those transcript documents. A tracked system is left out: its rows file is imported whole, with no model. No tokens and no price: before a build the agent says which files it will scan and which concepts it will link them to.
 15. `atlas_read_tracked` is the first step of a build. For each tracked repo with patterns it runs `atlas_add_sources` with the stored root and patterns, without excluded directories. For each tracked system with a rows file it runs `atlas_import_catalog`, which deletes the file. A missing rows file is one line of the result, not a failure of the tool. It also reads each tracked document source, records the coverage of each source (section 8.5) and reads again each due document (section 7.2).
 16. `atlas_concept_candidates` writes nothing. It lists glossary-like files (a file name with glossary, dictionary, definitions or terms) of the tracked repos outside excluded directories and of the documents the atlas holds, and the most common words of declared field names, at most `listed_words`.
 17. `atlas_track_documents` and `atlas_track_transcript` track sources that are not things: they write no declaration (sections 8.3 and 8.4).
@@ -384,6 +396,11 @@ One database holds the atlas of every project. Systems and datasets are shared b
 27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
 28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
 29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
+30. A header is a labelled line that passes each of these tests. Its label is not one the user listed, and it labels no other line of the transcript. The line comes before the first turn of every other label. Its text, or, when its text is empty, the lines after it up to the first blank line or the first labelled line, is a list of at least two items: apart by `,` or `;`, or one on each line with an optional bullet mark. On one line, `and` or `&` between blanks before the last item also separates it, with or without a comma before it. Each item is a name of the general grammar of at most six words, with an optional role in parentheses or after ` - `, an en dash or an em dash. More than half of the items name a speaker of the transcript: the label of the speaker is the full name, its first word, its last word or its initials. A title that ends with `.`, such as `Dr.`, stays part of the written name and is left out of the match.
+31. A header starts no turn, and its label names no person. Its lines belong to no turn and have no speaker. A line that fails a test stays a turn of its label, so speech that names another speaker stays speech, and a header of one item stays a speaker: a missed header fails soft.
+32. Each item of a header is a person of the transcript. An item that names a speaker is the person of that speaker. Any other item is the person of its person name, declared by the script as a label is, with the name as written.
+33. The role of an item is the role of that person. The script records the role with the passage of the line that holds the item, and the item as written as the quote. An item that names a speaker by another spelling, such as the full name of a speaker whose label is the first name, is a name statement of the person with the same passage. When the user gives a role for the label of that person at the same registration, the script records no role from the header: the user's word decides.
+34. The tool result lists each name of a header, with its line, its person and its role.
 
 ### 8.5 Coverage
 1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.
@@ -453,7 +470,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
     2. For a dataset rendering: all concepts, and the other declared things that the rendering names. It does not repeat the fields and rules of the rendered dataset.
     3. For a review task: also the processes and rules that the claims of the unit declared.
-    4. The names of the open forms that the store holds, so that an agent reuses them (section 4.7): each open element kind name, open relation kind and open field name with its count of claims in force, most used first, then by form and name. It lists at most `listed_open_names`, then one line with the count of the others and the name of the gap report, which lists them all. The claims in force give the names, not the thing rows.
+    4. For a unit of a repo whose system is mapped (section 8.1, item 8): the start of the key of each dataset that a statement reaches when it names no connection. Then the connections that hold for the repo and the scopes of each system.
+    5. The names of the open forms that the store holds, so that an agent reuses them (section 4.7): each open element kind name, open relation kind and open field name with its count of claims in force, most used first, then by form and name. It lists at most `listed_open_names`, then one line with the count of the others and the name of the gap report, which lists them all. The claims in force give the names, not the thing rows.
 
 ### 10.1 Task states
 
@@ -532,14 +550,14 @@ Each boundary parses its input and checks it before a record is written. One pro
 4. The verifier gets the unit text and the declared things that the unit names. It also gets the keys of the processes and rules that the claims of the unit declared. It sees no derivation, access, meaning or rule scope of a claim.
 5. The verifier extracts again. Its findings pass the extraction boundary. The ledger keeps its accepted findings until none is left to correct or the attempts run out. Only then does the script compare. After that, the task is done or waits for judgments, and it takes no more findings.
 6. The script compares the verifier's statements with the claims of the unit that the verifier did not produce. A verifier never upholds its own claim.
-7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
+7. The comparison key of a statement ignores each difference of whitespace in text. It also ignores an optional field that only copies source text and without which the statement is the same statement: the data type, the nullability and the default value of a field declaration and the expression of a derivation. A required text field counts. A condition that an agent writes counts too: the expression of a rule declaration and the restriction of a meaning. `deleted_at is null` and `deleted_at is not null` are two statements.
 8. An unverified claim whose statement the verifier reproduced gets `Upheld` with method `reproduced`.
 9. A statement of the verifier that no claim of the document holds (section 7.1), in the text of the unit, becomes a new claim by the verifier.
 10. Each unverified claim that the verifier did not reproduce goes back to it as one line. The result also lists the verifier's new claims with their ids. The task is then judging.
 
 ### 11.2 Catalog import
 1. The rows file is JSON Lines. Each row has `kind` and `system`. Each row but a system row has `path`. Kinds: `system`, `dataset`, `field`, `primary_key`, `foreign_key`, `index` and `routine`.
-2. A system row gives a system kind with its optional product, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
+2. A system row gives a system kind with its optional product, an owner, or both. A dataset row gives a dataset declaration, an optional description and an optional owner. A field row gives a field declaration with an optional data type, nullability and default value, and an optional description. A routine row gives a process declaration in the system, and an optional description. A primary key row gives a primary key. A foreign key row gives a foreign key with its optional constraint name, never a join (section 4.4). An index row gives an index.
 3. Each claim cites its row as a passage. The quote copies only the members of the row that show the statement.
 4. The source text of a view or a routine is written to a definition file. Each definition file gets extract tasks.
 5. The producer is the script `catalog-import`.
@@ -555,7 +573,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 |---|---|---|---|
 | `system` | The system of the file. At most one row. | `system`, and `system_kind` or `owner` | `system_kind` (`relational_database` for a relational catalog), `product` (the database product, only with `system_kind`), `owner` |
 | `dataset` | A table or a view. | `system`, `path` | `description` (the comment), `definition` (the SQL of a view), `owner` |
-| `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `description` (the comment) |
+| `field` | A column. | `system`, `path` (of its dataset), `field` | `data_type` (as the catalog reports it), `nullable` (false for NOT NULL), `default_value` (as the catalog reports it), `description` (the comment) |
 | `primary_key` | The primary key of a table. At most one row per table. | `system`, `path`, `fields` in key order | |
 | `foreign_key` | One constraint. | `system`, `path` and `fields` of the referencing dataset, `target_path` and `target_fields` of the referenced dataset, both lists in key order | `name` (the constraint name) |
 | `index` | One index of a table. At most one row per name of a table. | `system`, `path`, `name`, `fields` in index order, `unique` (true or false) | |
@@ -615,7 +633,7 @@ The controlled declarations boundary and the extraction boundary check categorie
 6. For the rendering of a dataset, derivations and scopes whose claims cite that rendering do not count.
 
 ## 14. Tools
-All tools are in the `atlas` tool group of the shared server. Each build tool takes `project`, the id that `atlas_locate` returns. The lookup tools take no project.
+All tools are in the `atlas` tool group of the shared server. Each atlas tool but `atlas_locate`, which finds the project, takes `project`, the id that `atlas_locate` returns, so a caller never needs to know which tools use it. A build tool requires it. A tool that does not depend on a project, such as a lookup or the export, accepts it as optional: a lookup reads the whole atlas. A given id that the store does not know is refused, with the message of a build tool, so that a wrong id never passes without notice.
 
 | Tool | Caller | Purpose |
 |---|---|---|
@@ -625,10 +643,10 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 | `atlas_track_documents` | atlas skill | Track a file or a folder of written text outside every repo as a document source, with its kind (section 8.3). Reads no file. |
 | `atlas_track_transcript` | atlas skill | Track a transcript, store it now with its labels and turns, and record the person, role and authority that the user gives for each label (section 8.4). |
 | `atlas_coverage` | atlas skill | The parts of each tracked source at its latest read, by status, with counts first, paged (section 8.5). Writes nothing. |
-| `atlas_map_connections` | atlas skill | Record which system and scope each connection identifier in code reaches, for every repo or for one. |
+| `atlas_map_connections` | atlas skill | Record which system and scope each connection identifier in code reaches, for every repo or for one, and the system of a repo for units that name no connection. |
 | `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
 | `atlas_untrack` | atlas skill | Stop tracking a thing. Its claims, documents and tasks stay. |
-| `atlas_estimate` | atlas skill | New, changed and unchanged files that a build of the tracked repos reads. No model. Writes nothing. |
+| `atlas_estimate` | atlas skill | New, changed and unchanged files that a build of the tracked repos and document sources reads, and the stored transcripts that wait to be extracted. No model. Writes nothing. |
 | `atlas_read_tracked` | atlas skill | Add the sources of each tracked repo and document source, import the rows file of each tracked system, record the coverage, and read again what a newer reader version reads (section 7.2). |
 | `atlas_concept_candidates` | atlas skill | Glossary-like files and common words of field names. Only when the person asks to find concepts. |
 | `atlas_locate` | atlas skill | The id of the project that holds a working directory (section 8). Adds the project and its default glossary when it is new. |
@@ -707,6 +725,15 @@ All tools are in the `atlas` tool group of the shared server. Each build tool ta
 6. Each worker takes one open batch and pulls its tasks until none is left. The orchestrator starts a worker for each next open batch when one finishes, so one worker at a time also finishes the build.
 7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a go for one small model pass, a proposal, the owner's pick, then `atlas_declare`.
 8. Written text outside a repo is added with `atlas_track_documents`. A transcript is added with `atlas_track_transcript`: the agent passes, for each speaker label, the person, role and authority that the owner gives, and never infers an authority. An ask about what a build read or left out goes to `atlas_coverage`.
+9. File summaries choose files only when the owner did not name them. Named files need no summaries: the steps that use summaries, the concept proposals and the search for connections, read the chosen files instead.
+10. A database project, whose SQL files name no connection, gets the system of its repo when it is tracked (section 8.1, item 8).
+11. The planner groups SQL files by the objects that each creates and uses, a creating file before and with the files that use its object.
+12. A connection that reaches a source that is not tracked stays unmapped. Its statements get gaps with cause `unknown_connection`, and the build goes on. The report at the end of the build names the source and the open questions about connections. No step waits for the owner.
+13. The extractor and the verifier submit for every claimed task. A unit that shows nothing gets a submission without findings, which ends the task.
+14. A worker records each statement of a source, also one that another source, unit or speaker contradicts. The review and the states weigh them; a worker never leaves one out.
+15. Before an open form, a worker uses the known statement: `index` for an index, `access` for a process that reads from or writes to a dataset, `derivation` for a target that a source populates, and `relationship` for datasets joined on fields.
+16. When code computes a field that means a concept, a worker states the concept's formula with the expression as the code writes it, and a description of the concept, on the same lines, that says in words what the expression computes.
+17. The verifier takes the system of a statement by the extractor's steps: the system of the repo holds for a statement that names no connection unless the unit shows another system. It rejects a person claim whose name is a heading and not the name of a person, such as the title of a list.
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
@@ -723,7 +750,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 |---|---|
 | Glossary declaration | `AtlasGlossary`. The name is `name`. |
 | Category declaration | `AtlasGlossaryCategory`. The name is `name`. `AtlasGlossaryCategoryAnchor` links it to its glossary. `AtlasGlossaryCategoryHierarchyLink` links the parent, end 1, to it, end 2. |
-| Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. |
+| Concept declaration | `AtlasGlossaryTerm`. The definition is `longDescription`. The name as written, when given, is `name`; else the name of the key. |
 | Concept glossary | `AtlasGlossaryTermAnchor` from the glossary to the term. |
 | Concept without a concept glossary in force | `AtlasGlossaryTermAnchor` from the default glossary of the project of its best declaration (section 4.2). |
 | Default glossary of a project | `AtlasGlossary`, for each project, also when its declaration claim is rejected or absent. Without a declaration in the export, its name is the project id, and it carries no state. |
@@ -733,7 +760,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | System, codebase declaration | `dataatlas_system`, `dataatlas_codebase`. `part_of` is the relationship `dataatlas_system_parts`. A relational system is `rdbms_instance` (section 15.1.2). |
 | Namespace declaration | `dataatlas_namespace`, with `level`. The first namespace of a relational system is `rdbms_db`. |
 | Dataset declaration | `dataatlas_dataset`, in its deepest declared namespace, else in its system. A dataset of a relational system is `rdbms_table`. |
-| Field declaration | `dataatlas_field`, with `data_type`. A field of a relational system is `rdbms_column`. |
+| Field declaration | `dataatlas_field`, with `data_type`, `is_nullable` and `default_value`. A field of a relational system is `rdbms_column`, with `data_type`, `isNullable` and `default_value`. |
 | System kind | `kind` and `product` of a `dataatlas_system`. Another kind is the custom attribute `kind`, and the attribute `kind` stays empty. A relational system takes the relational types instead, with the product as `rdbms_type` (section 15.1.2). |
 | Owner | `owner`, an attribute of `Asset`, on the system, dataset or codebase. |
 | Primary key | On a table, `isPrimaryKey` of its columns and the custom attribute `primary_key` of the table. Elsewhere, `dataatlas_primary_key`. |
@@ -764,7 +791,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Relationship | `dataatlas_join`, with `cardinality`. `dataatlas_join_left` and `dataatlas_join_right` link it to each field of a side once, with `positions`: the places of the field in that side, from 1, in ascending order. A field can be at several places of one side. |
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
 | Formula | `dataatlas_formula`, with `expression`, linked by `dataatlas_formula_term` and `dataatlas_formula_inputs`. |
-| Gap | `dataatlas_gap`, with `missing` and `cause`, linked by `dataatlas_gap_subject`. Another cause is the custom attribute `cause`, and the attribute `cause` stays empty. |
+| Gap | `dataatlas_gap`, with `missing` and `cause`, linked to the entity of its subject by `dataatlas_gap_subject`, or by `dataatlas_gap_glossary_subject` when the subject is a glossary, a category or a term. A gap on a classification has no link: a classification has no entity. Another cause is the custom attribute `cause`, and the attribute `cause` stays empty. |
 | Open element declaration | `dataatlas_open_element`, with `kind` the kind name and `name` the name as written. Every kind name shares this one type. |
 | Open field value | `dataatlas_open_field_value`, qualified name `open_field:<element key>#<field name>`, with `element_key`, `field_name` and `value`. `dataatlas_open_field_value_element` links it to the entity of its thing. |
 | Open relation | `dataatlas_open_relation`, qualified name `open_relation:<subject key>#<kind name>@<other key>`, with `kind`, `subject_key`, `other_key` and the optional `description`. `dataatlas_open_relation_subject` and `dataatlas_open_relation_other` link it to the entity of each end. |
@@ -791,7 +818,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_codebase` | `Infrastructure` | none |
 | `dataatlas_namespace` | `Infrastructure` | `level` |
 | `dataatlas_dataset` | `DataSet` | none |
-| `dataatlas_field` | `DataSet` | `data_type` |
+| `dataatlas_field` | `DataSet` | `data_type`, `is_nullable`, `default_value` |
 | `dataatlas_derivation` | `Process` | `transformation` (a known transformation), `expression` |
 | `dataatlas_join` | `Referenceable` | `cardinality` (required) |
 | `dataatlas_formula` | `Referenceable` | `expression` (required) |
@@ -809,7 +836,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | `dataatlas_open_relation` | `Referenceable` | `kind`, `subject_key`, `other_key` (required); `description` (not indexed) |
 
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists and the known names of the open lists of the model. An enum attribute of an open list is optional: another name is a custom attribute of the same key (section 4.6).
-2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields`, `dataatlas_evidence_speakers` and the six open link types of item 10.
+2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_gap_glossary_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields`, `dataatlas_evidence_speakers` and the six open link types of item 10.
 7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to each person who speaks in its lines, when the person is in the export.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation. `dataatlas_term_relation` has them too, and `kind`, a required string.
@@ -817,7 +844,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 6. The service type of each custom type is `data_atlas`. Its version is `1.0` when it was added. Each change of a type raises its version.
 7. An end that a system, a dataset or a field can take accepts the relational types too. `dataatlas_system_parts` has `Asset` at both ends. `dataatlas_process_home` has `Asset` at end 1. The field ends of `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_join_left`, `dataatlas_join_right` and `dataatlas_formula_inputs` are `DataSet`.
 8. The dataset and field ends of a custom key or index relationship are `DataSet`. A custom foreign key can so refer to a table, as a foreign key of a file store to a relational table does.
-9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional.
+9. `dataatlas_system`, `dataatlas_derivation` and `dataatlas_gap` have the version `1.1`: their enum attribute of an open list became optional. `dataatlas_field` has the version `1.1`: it gained `is_nullable` and `default_value`. `dataatlas_gap` has the version `1.2`: its subject became an element of any kind.
 10. Atlas has two roots of entity types: the glossary types descend from `__internal`, every other type from `Referenceable`. So each link from an open statement entity to a thing has two types: `dataatlas_open_field_value_element` and `dataatlas_open_field_value_glossary_element`, `dataatlas_open_relation_subject` and `dataatlas_open_relation_glossary_subject`, `dataatlas_open_relation_other` and `dataatlas_open_relation_glossary_other`. A thing that is a glossary, a category or a term takes the glossary type.
 11. End 1 of each open link type is the open statement entity, of cardinality single. End 2 is the thing, of cardinality set: `openFieldValues`, `openRelations` or `openRelatedFrom`.
 12. The value of an open field value and the description of an open relation are not indexed, so that no index puts a length limit on them.
@@ -892,7 +919,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     2. For meaning: `document`, `transcript`, `catalog`, `code`. A document records what people mean.
 7. A report comes before every kind in both orders. A kind that an order does not name comes after each kind that it names: a rendering, and a kind that the code does not know. Kinds that an order does not name are equal.
 8. The kind of a passage is the stored kind of the document revision that it cites (section 8.2). The key of a document is its name and its revision, and each revision has its own kind.
-9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type.
+9. A declaration that gives its field no value does not compete for it: a system declaration without the system it is part of, a namespace declaration without a level, a field declaration without a data type, a nullability and a default value, a concept declaration without a definition and a name. A declaration that gives no single-valued field a value has no slot in the export, so it never stops an export. The name and the definition of a concept are two single-valued fields: a concept declaration competes only for the one it gives a value, and a claim that loses one field stays in the export while its other value is selected or agrees. A lookup shows the name and the definition of each concept declaration on two lines, each in the order of its own field, and says `no definition` when no declaration gives one.
 10. One pure function orders the claims of a single-valued field, the claim of the selected value first: by the single-value choice, or for the role and the authority of a person by the order of section 8.4. A lookup and the export both use it with the same claims, so they give the same answer.
 9. The single-valued fields and their source order:
 
@@ -900,10 +927,11 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 |---|---|---|
 | `partOf` of a system | System declaration | structure |
 | `level` of a namespace | Namespace declaration | structure |
-| `data_type` of a field | Field declaration | structure |
+| `data_type`, `isNullable` or `is_nullable`, `default_value` of a field | Field declaration | structure |
 | `transformation`, `expression` of a derivation | Derivation | structure |
 | `cardinality` of a join | Relationship | structure |
 | `longDescription` of a term | Concept declaration | meaning |
+| `name` of a term | Concept declaration | meaning |
 | `name` of a glossary | Glossary declaration | meaning |
 | `name`, `parentCategory` of a category | Category declaration | meaning |
 | `anchor` of a term | Concept glossary | meaning |
@@ -1036,7 +1064,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 25. A build whose tasks stay open, such as an abandoned one, keeps the index paused. `atlas_find` then searches an index that misses what the build added, until a build tool commits with no open task.
 26. In vexicon 0.7.2, `download_embedding_model` fails while the Hugging Face hub cache directory does not exist. The server creates it before it starts vexicon, resolved as Hugging Face resolves it: `HF_HUB_CACHE`, else `HF_HOME/hub`, else `XDG_CACHE_HOME/huggingface/hub`, else `.cache/huggingface/hub` in the home directory. If it cannot create it, the index stays empty, and `atlas_find` answers without it.
 27. Excluded directories are skipped after the glob. The glob of a pattern with `**` still walks them, so a large `node_modules` makes `atlas_estimate` and `atlas_read_tracked` slow, not costly.
-28. The estimate counts files only, not tokens. The definitions of a catalog import are not counted.
+28. The estimate counts files only, not tokens. The definitions of a catalog import are not counted. A file of a repo or a document source that was read before and still waits to be extracted counts as unchanged.
 29. `atlas_read_tracked` deletes an imported rows file, as `atlas_import_catalog` does. The next build needs a new export at the same path.
 30. The state in `atlas_tracked` comes from documents and tasks. A repo whose files changed on disk still shows `built` until a build reads them. `atlas_estimate` shows the change.
 31. The category checks of the boundaries look at the statements of one submission and the claims in force. A stale or rejected category claim that comes back into force can close a parent chain into a cycle. The boundaries do not see it, and the index keeps the cycle. The export does not write it (section 15.1, item 9).

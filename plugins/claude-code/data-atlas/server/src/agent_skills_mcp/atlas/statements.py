@@ -1,14 +1,14 @@
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, model_validator
+from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text, terse_schema
+from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, StoredRecord, Text, terse_schema
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -29,7 +29,6 @@ from agent_skills_mcp.atlas.refs import (
     Ref,
     RuleRef,
     ScopeRef,
-    SubjectRef,
     SystemRef,
     container_of,
     key_of,
@@ -264,6 +263,10 @@ class FieldDeclaration(Declaration):
     kind: Literal["field"]
     ref: FieldRef
     data_type: OptionalCopy = Field(default=None, description="As the system reports it.")
+    nullable: Annotated[bool | SkipJsonSchema[None], SourceCopy()] = Field(
+        default=None, description="False for NOT NULL."
+    )
+    default_value: OptionalCopy = None
 
 
 class ProcessDeclaration(Declaration):
@@ -276,7 +279,41 @@ class ProcessDeclaration(Declaration):
 class ConceptDeclaration(Declaration):
     kind: Literal["concept"]
     ref: ConceptRef
-    definition: Text
+    definition: OptionalText = Field(default=None, description="Left out when none is given.")
+    name: OptionalText = Field(default=None, description="As written. Without it, the name of the key as written.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_as_written(cls, data: object, info: ValidationInfo) -> object:
+        """
+        The key holds the name in its key form. The concept keeps the name as the input writes it. A stored record
+        is read as written.
+        """
+        try:
+            fields = TypeAdapter(dict[str, object]).validate_python(data)
+        except ValidationError:
+            return data
+        match fields:
+            case _ if isinstance(info.context, StoredRecord):
+                return fields
+            case {"name": _}:
+                return fields
+            case {"ref": str() as key} if key.startswith("concept:"):
+                written = unescaped_name(key.split(":", 1)[1]).strip()
+            case {"ref": {"concept": str() as written}}:
+                written = written.strip()
+            case _:
+                return fields
+        try:
+            form = ConceptRef.model_validate({"kind": "concept", "concept": written}).concept
+        except ValidationError:
+            return fields
+        return fields if written == form else fields | {"name": written}
+
+    @property
+    def written_name(self) -> str:
+        """The name as the declaration writes it: its name, else the name of its key."""
+        return self.ref.concept if self.name is None else self.name
 
 
 class RuleDeclaration(Declaration):
@@ -638,7 +675,7 @@ class Gap(AtlasRecord):
     """Unit stops. Quote stop."""
 
     kind: Literal["gap"]
-    subject: SubjectRef
+    subject: Ref
     missing: Missing
     cause: CauseName
 
@@ -763,6 +800,20 @@ def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
         f"note: {key} is an open element: {hint}"
         for key, ref in sorted(named.items())
         if (hint := known_kind_hint(ref)) is not None
+    )
+
+
+def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
+    """
+    A note for each concept declaration whose key already holds another written name: two names with one key
+    form are one concept.
+    """
+    return tuple(
+        f"note: {key} already holds the written name {', '.join(repr(name) for name in others)}; this declaration "
+        f"writes {statement.written_name!r}. Both are one concept under the one key."
+        for statement in statements
+        if isinstance(statement, ConceptDeclaration)
+        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {statement.written_name}))
     )
 
 

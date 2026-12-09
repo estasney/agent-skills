@@ -39,7 +39,7 @@ from agent_skills_mcp.atlas.claims import (
 from agent_skills_mcp.atlas.datasets import DatasetSource, DescribedDataset, DescribedField, RuleInScope
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
-from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
     build_category_parents_select,
@@ -308,6 +308,13 @@ def current_reach(connection: Connection, project: str, codebase: str | None, id
         )
     )
     return Reach(mapped.system, mapped.scope, tuple(scopes or ()))
+
+
+def mentions_system(connection: Connection, claim_id: str, system: str) -> bool:
+    """The claim is about the system or about a thing whose key path starts with the system's name."""
+    name = system.removeprefix("system:")
+    keys = connection.scalars(select(orm.Mention.key).where(orm.Mention.claim == claim_id))
+    return any(key == system or key.partition(":")[2].startswith(f"{name}/") for key in keys)
 
 
 def assumed_reaches(connection: Connection, claim_id: str) -> dict[str, Reach]:
@@ -912,7 +919,7 @@ def data_types_in_order(
             match found.claim.statement:
                 case FieldDeclaration(data_type=str() as data_type) as statement:
                     typed[found.claim.id] = data_type
-                    field = single_valued_field(statement)
+                    (field,) = single_valued_fields(statement)
                 case (
                     Declaration()
                     | Name()

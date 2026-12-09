@@ -27,6 +27,7 @@ from agent_skills_mcp.atlas.base import (
     ParsedBareName,
     StoredRecord,
     Text,
+    name_form,
     parse_bare_name,
 )
 
@@ -192,6 +193,21 @@ class FieldRef(KeyedRef):
         return DatasetRef(kind="dataset", system=self.system, path=self.path)
 
 
+def concept_name(value: str, info: ValidationInfo) -> str:
+    """
+    The name of a concept in its key form: the name in NFC and case folded, with each run of blanks, `-` and `_`
+    one `-`, and none at the ends. Letters, digits and other characters of any script stay, so "Order Value",
+    "order_value" and "order-value" are one concept. A bare name is in its key form. A stored name is read as
+    written.
+    """
+    if isinstance(info.context, StoredRecord):
+        return value
+    form = name_form(value).replace("_", "-")
+    if not form:
+        raise ValueError("must hold a character that is not blank")
+    return form
+
+
 class ConceptRef(KeyedRef):
     """A business idea, apart from where it is stored."""
 
@@ -200,7 +216,10 @@ class ConceptRef(KeyedRef):
     key_form = "concept:<concept>"
 
     kind: Literal["concept"]
-    concept: ParsedBareName = Field(description="The bare name of a declared concept, without 'concept:'.")
+    concept: Annotated[str, AfterValidator(concept_name)] = Field(
+        description="The name of a concept, without 'concept:', as written, such as 'Order Value', or in its key "
+        "form, such as order-value: letter case, blanks, '-' and '_' do not tell two concepts apart."
+    )
 
 
 class GlossaryRef(KeyedRef):
@@ -445,12 +464,6 @@ type ClassifiedRef = Annotated[
         mode="validation",
     ),
 ]
-type SubjectRef = Annotated[
-    DatasetRef | FieldRef | ProcessRef,
-    Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
-    WithJsonSchema(key_schema("A dataset, field or process key.", DatasetRef, FieldRef, ProcessRef), mode="validation"),
-]
 type Ref = Annotated[
     SystemRef
     | CodebaseRef
@@ -544,7 +557,7 @@ def key_of(ref: Ref) -> str:
         case ProcessRef():
             return f"process:{key_of(ref.home)}/{joined(*ref.path)}"
         case ConceptRef():
-            return f"concept:{ref.concept}"
+            return f"concept:{escaped_name(ref.concept)}"
         case RuleRef():
             return f"rule:{ref.rule}"
         case GlossaryRef():
@@ -599,7 +612,7 @@ def parse_key(key: str) -> AnyRef:
                     raise ValueError(f"must be {ProcessRef.key_form}")
             return ProcessRef(kind="process", home=home, path=names(path))
         case "concept":
-            return ConceptRef(kind="concept", concept=parse_bare_name(body(ConceptRef)))
+            return ConceptRef(kind="concept", concept=unescaped_name(key.split(":", 1)[1]))
         case "rule":
             return RuleRef(kind="rule", rule=parse_bare_name(body(RuleRef)))
         case "glossary":

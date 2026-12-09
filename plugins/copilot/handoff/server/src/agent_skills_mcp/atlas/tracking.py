@@ -40,6 +40,7 @@ class MappedConnection:
     """An identifier that code uses for a connection, and what it reaches."""
 
     identifier: str
+    """Empty: the system of the repo, which a unit of the repo that names no connection runs its statements on."""
     system: str
     """system:<name>."""
     scope: str | None
@@ -500,8 +501,8 @@ def list_document_folders(key: str) -> tuple[str, ...]:
             return (key,)
 
 
-def read_concepts(connection: Connection) -> list[tuple[str, str]]:
-    """Declared concepts with their definitions."""
+def read_concepts(connection: Connection) -> list[tuple[str, str | None]]:
+    """Declared concepts with their definitions. A concept declared without one has none."""
     rows = connection.execute(
         select(orm.Thing.key, func.json_extract(orm.Claim.record, "$.statement.definition"))
         .join(orm.Claim, orm.Claim.id == orm.Thing.claim)

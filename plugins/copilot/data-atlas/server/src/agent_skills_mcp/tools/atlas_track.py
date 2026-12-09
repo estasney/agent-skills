@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt, StringConstraints
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
@@ -35,10 +35,11 @@ from agent_skills_mcp.atlas.service import (
     NoRowsFile,
     PartText,
     ReadAtRegistration,
-    RepoEstimate,
     RepoFiles,
     RepoSummaries,
+    SourceEstimate,
     SourcesAdded,
+    StoredTranscript,
     SummariesRecorded,
     TrackedRead,
     TranscriptRegistered,
@@ -72,30 +73,38 @@ def describe_no_patterns(key: str) -> str:
     )
 
 
-def count_of(files: FileCount | NoPatterns) -> FileCount:
-    """Zero for a repo without patterns."""
+def files_to_read(files: FileCount | NoPatterns | MissingDocuments | StoredTranscript) -> int:
+    """The new and changed files, the stored transcripts that wait to be extracted, else none."""
     match files:
-        case FileCount():
-            return files
-        case NoPatterns():
-            return FileCount(new=0, changed=0, unchanged=0)
+        case FileCount(new=new, changed=changed):
+            return new + changed
+        case StoredTranscript(waiting=waiting):
+            return waiting
+        case NoPatterns() | MissingDocuments():
+            return 0
         case _:
             assert_never(files)
 
 
-def describe_estimate(estimate: RepoEstimate) -> str:
+def describe_estimate(estimate: SourceEstimate) -> str:
     match estimate.files:
         case FileCount(new=new, changed=changed, unchanged=unchanged):
             return f"{estimate.key}: {new} new, {changed} changed, {unchanged} unchanged files"
         case NoPatterns():
             return describe_no_patterns(estimate.key)
+        case MissingDocuments(path=path):
+            return f"{estimate.key}: nothing at {path}; track it again with its path, or untrack it"
+        case StoredTranscript(waiting=waiting):
+            return (
+                f"{estimate.key}: stored at registration, {waiting} documents wait to be extracted; register it "
+                "again to read a changed file"
+            )
         case _:
             assert_never(estimate.files)
 
 
-def write_estimate_lines(estimates: Sequence[RepoEstimate]) -> list[str]:
-    counts = [count_of(estimate.files) for estimate in estimates]
-    to_read = sum(count.new + count.changed for count in counts)
+def write_estimate_lines(estimates: Sequence[SourceEstimate]) -> list[str]:
+    to_read = sum(files_to_read(estimate.files) for estimate in estimates)
     return [*(describe_estimate(estimate) for estimate in estimates), f"total: {to_read} files to read"]
 
 
@@ -155,15 +164,15 @@ type ScopeNames = Annotated[
 class ConnectionMapping(BaseModel):
     """How code names one connection, and what that connection reaches."""
 
-    identifier: Annotated[
-        str,
-        Field(
-            min_length=1,
-            description="The name that code uses when it opens or picks the connection, spelled as the code that "
-            "runs statements spells it: a variable, an attribute, a setting, a profile, a decorator argument.",
-        ),
-    ]
     system: SystemRef
+    identifier: Annotated[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None,
+        Field(
+            description="The name that code uses when it opens or picks the connection, spelled as the code that "
+            "runs statements spells it: a variable, an attribute, a setting, a profile, a decorator argument. Leave "
+            "out, with `repo`, for the system of the repo: the one that a unit naming no connection runs on.",
+        ),
+    ] = None
     scope: ScopeNames = []
     note: Annotated[
         str | None,
@@ -178,7 +187,8 @@ def describe_scopes(item: TrackedItem) -> str:
 def describe_connection(item: MappedConnection) -> str:
     note = "" if item.note is None else f" ({item.note})"
     where = "" if item.codebase is None else f" in {item.codebase}"
-    return f"connection {item.identifier}{where} = {item.reaches}{note}"
+    named = f"connection {item.identifier}" if item.identifier else "system of a unit that names no connection"
+    return f"{named}{where} = {item.reaches}{note}"
 
 
 def describe_owner(item: TrackedItem) -> str:
@@ -734,6 +744,7 @@ def atlas_track_transcript(
             unseen=unseen,
             without_person=without_person,
             unrecorded=unrecorded,
+            attendees=attendees,
         ):
             lines = [
                 f"Tracked {key} and stored {document}@{revision} with {len(found)} speakers. Call atlas_map, then "
@@ -753,6 +764,18 @@ def atlas_track_transcript(
                         *(f"  {speaker.label}: {speaker.person}, {speaker.reason}" for speaker in without_person),
                     ]
                     if without_person
+                    else []
+                ),
+                *(
+                    [
+                        "Names of header lines, which are not turns:",
+                        *(
+                            f"  line {attendee.line} {attendee.name}: {attendee.person}"
+                            + ("" if attendee.role is None else f", role {attendee.role!r}")
+                            for attendee in attendees
+                        ),
+                    ]
+                    if attendees
                     else []
                 ),
                 *(
@@ -835,6 +858,13 @@ def atlas_map_connections(
         Field(description="Connections to add, or to replace by identifier. Leave out to list them."),
     ] = None,
     forget: Annotated[list[str] | None, Field(description="Identifiers to forget.")] = None,
+    *,
+    forget_repo_system: Annotated[
+        bool,
+        Field(
+            description="Forget the system of the repo given in `repo`, which a connection without an identifier set."
+        ),
+    ] = False,
     repo: Annotated[
         CodebaseRef | None,
         Field(
@@ -852,7 +882,9 @@ def atlas_map_connections(
     statement to the system it runs on. Code often picks the system only by the connection it uses, and defines
     that connection in another file. Each system must be tracked first. Two repos can use one identifier for
     different systems: a connection mapped with `repo` holds for that repo's files only, and there it replaces
-    the connection of the same identifier that was mapped without `repo`. A unit that was extracted before, and
+    the connection of the same identifier that was mapped without `repo`. A connection without an identifier, with
+    `repo`, is the system of the repo: a unit of the repo that names no connection, such as a SQL file, runs its
+    statements on it, and changing it reopens the extracted units of the repo that hold a statement that rests on it or a gap of an unknown connection that names none. A unit that was extracted before, and
     that names a connection whose system or scope this call adds, changes or forgets for the unit's repo, waits to
     be extracted again; no other unit does. Returns every mapped connection and the count of such units. Reads no
     file and starts no build.
@@ -866,14 +898,15 @@ def atlas_map_connections(
             assert_never(unreachable)
     mapped = [
         MappedConnection(
-            identifier=item.identifier.strip(),
+            identifier="" if item.identifier is None else item.identifier,
             system=key_of(item.system),
             scope=join_names(item.scope) or None,
             note=(item.note or "").strip() or None,
         )
         for item in connections or ()
     ]
-    outcome = service.map_connections(None if repo is None else key_of(repo), mapped, forget or (), datetime.now(UTC))
+    forgetting = [*(forget or ()), *(("",) if forget_repo_system else ())]
+    outcome = service.map_connections(None if repo is None else key_of(repo), mapped, forgetting, datetime.now(UTC))
     follow(index, service)
     match outcome:
         case Refused(problems=problems):
@@ -882,7 +915,7 @@ def atlas_map_connections(
             return ToolResult(
                 content="\n".join(
                     (
-                        *((f"Forgot {forgotten} connections.",) if forget else ()),
+                        *((f"Forgot {forgotten} connections.",) if forget or forget_repo_system else ()),
                         *(describe_connection(item) for item in listed),
                         *(() if listed else ("No connection is mapped.",)),
                         *(
@@ -908,7 +941,8 @@ def atlas_tracked(
 ) -> ToolResult:
     """
     List what the atlas tracks, from the database alone: each repository and source with its path, state
-    (tracked: nothing read yet, building: open tasks, built) and owner if any, the declared concepts with their
+    (tracked: nothing read yet, waiting: read, with lines that wait to be extracted, building: open tasks,
+    built: each read line extracted) and owner if any, the declared concepts with their
     definitions, and the claim counts by state. A source shows the parts of it in use, if set. Then each mapped
     connection: an identifier in code, the repo that uses it unless every repo does, and the start of the key of
     each dataset it reaches.
@@ -931,7 +965,10 @@ def atlas_tracked(
                 ),
                 *(() if listed.things else ("Nothing is tracked.",)),
                 *(describe_connection(item) for item in connections),
-                *(f"{concept}: {definition}" for concept, definition in listed.concepts),
+                *(
+                    f"{concept}: {'definition not known' if definition is None else definition}"
+                    for concept, definition in listed.concepts
+                ),
                 *(() if listed.concepts else ("No concept is declared.",)),
                 "claims: " + ", ".join(f"{state} {listed.claims[state]}" for state in State),
             )
@@ -979,9 +1016,10 @@ def atlas_estimate(
     writer: Engine = GetWriterDep,
 ) -> ToolResult:
     """
-    Estimate a build without a model: for each tracked repository, the new, changed and unchanged files against
-    what the atlas holds, and the number of files that a build reads. A repository without chosen files is named
-    and not read. Writes nothing.
+    Estimate a build without a model: for each tracked repository and document source, the new, changed and
+    unchanged files against what the atlas holds; for each transcript, its stored transcripts that wait to be
+    extracted; and the number of files that a build reads. A repository without chosen files is named and not
+    read. Writes nothing.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

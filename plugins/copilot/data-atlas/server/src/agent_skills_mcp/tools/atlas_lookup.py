@@ -36,7 +36,7 @@ from agent_skills_mcp.atlas.index import (
     unrecognized_about,
     upstream_of,
 )
-from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_field
+from agent_skills_mcp.atlas.precedence import SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.projects import add_project, project_of
 from agent_skills_mcp.atlas.refs import (
     CategoryRef,
@@ -74,6 +74,7 @@ from agent_skills_mcp.atlas.statements import (
     Cardinality,
     ClassificationAssignment,
     ConceptCategory,
+    ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     ConceptRelationKind,
@@ -103,9 +104,10 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, Speaker, Support
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetThingIndexDep, GetWriterDep
-from agent_skills_mcp.models.atlas import AbsolutePath, QueryParameters, ThingKey
+from agent_skills_mcp.models.atlas import AbsolutePath, AnyProjectId, QueryParameters, ThingKey
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
+from agent_skills_mcp.tools.atlas_build import unknown_project
 
 
 class Direction(StrEnum):
@@ -132,6 +134,19 @@ class Stated:
 
     found: Found
     detail: str
+    field: SingleValuedField | None
+    """The single-valued field whose value the fact is, as the export selects one value. None: the fact adds."""
+
+
+def sole_field(statement: AnyStatement) -> SingleValuedField | None:
+    """The single-valued field of a statement that gives at most one. A statement that gives several is split."""
+    match single_valued_fields(statement):
+        case ():
+            return None
+        case (field,):
+            return field
+        case fields:
+            raise ValueError(f"a {statement.kind} statement gives {len(fields)} fields a value: state one per line")
 
 
 @dataclass(frozen=True)
@@ -194,11 +209,28 @@ def group_lines(stated: Iterable[tuple[str, Stated]]) -> list[Line]:
 def facts(found: Iterable[tuple[str, Found]]) -> list[Line]:
     """One line per prefix and fact, in the order of the first claim of each, with every claim that states it."""
 
-    def stated(prefix: str, item: Found) -> tuple[str, Stated]:
-        fact, detail = fact_and_detail(item.claim.statement)
-        return f"{prefix}{fact}", Stated(found=item, detail=detail)
+    def stated(prefix: str, item: Found) -> list[tuple[str, Stated]]:
+        statement = item.claim.statement
+        match statement:
+            case ConceptDeclaration(ref=ref, name=name, definition=definition) if (
+                name is not None or definition is not None
+            ):
+                # The name and the definition are two fields, each selected on its own, as in the export.
+                facets = (
+                    (f"declared {key_of(ref)} named {name!r}", name is not None),
+                    (f"declared {key_of(ref)}: {definition}", definition is not None),
+                )
+                fields = iter(single_valued_fields(statement))
+                return [
+                    (f"{prefix}{fact}", Stated(found=item, detail="", field=next(fields)))
+                    for fact, given in facets
+                    if given
+                ]
+            case _:
+                fact, detail = fact_and_detail(statement)
+                return [(f"{prefix}{fact}", Stated(found=item, detail=detail, field=sole_field(statement)))]
 
-    return group_lines(stated(prefix, item) for prefix, item in found)
+    return group_lines(line for prefix, item in found for line in stated(prefix, item))
 
 
 def plain(texts: Iterable[str]) -> list[Line]:
@@ -230,7 +262,7 @@ def by_precedence(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) ->
     """
     places: defaultdict[SingleValuedField, list[int]] = defaultdict(list)
     for place, line in enumerate(lines):
-        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        field = line.stated[0].field if line.stated else None
         if field is not None:
             places[field].append(place)
     ordered = list(lines)
@@ -254,7 +286,7 @@ def bounded_in_order(lines: Sequence[Line], supports: Mapping[ClaimId, Support],
     seen: set[SingleValuedField] = set()
     selected: set[int] = set()
     for place, line in enumerate(ordered):
-        field = single_valued_field(line.stated[0].found.claim.statement) if line.stated else None
+        field = line.stated[0].field if line.stated else None
         if field is not None and field not in seen:
             seen.add(field)
             selected.add(place)
@@ -713,7 +745,10 @@ def build_relation_lines(index: Connection, key: str, relations: Sequence[tuple[
         stored = f" ({counts.get(subject, 0)} assets store {subject})" if subject in narrower else ""
         return f"  {describe(relation)}{stored}"
 
-    return group_lines((describe_relation(relation), Stated(found=found, detail="")) for found, relation in relations)
+    return group_lines(
+        (describe_relation(relation), Stated(found=found, detail="", field=sole_field(relation)))
+        for found, relation in relations
+    )
 
 
 def describe_meaning(meaning: Meaning, data_types: Mapping[str, tuple[str, ...]]) -> str:
@@ -776,7 +811,7 @@ def build_required_rule_lines(index: Connection, datasets: Sequence[str]) -> tup
                         group_lines(
                             (
                                 f"  {dataset} requires {in_force.rule}{bracketed(expression)}",
-                                Stated(found=found, detail=""),
+                                Stated(found=found, detail="", field=sole_field(found.claim.statement)),
                             )
                             for found, expression in declared
                         )
@@ -825,7 +860,9 @@ def join_lines(prefix: str, found: Iterable[Found]) -> list[Line]:
         pairs = frozenset(
             tuple(sorted((key_of(left), key_of(right)))) for left, right in zip(joined.left, joined.right, strict=True)
         )
-        lines.setdefault(pairs, (f"{prefix}{describe_join(joined)}", []))[1].append(Stated(found=item, detail=detail))
+        lines.setdefault(pairs, (f"{prefix}{describe_join(joined)}", []))[1].append(
+            Stated(found=item, detail=detail, field=sole_field(item.claim.statement))
+        )
     return [Line(text=text, stated=tuple(stated)) for text, stated in lines.values()]
 
 
@@ -889,7 +926,9 @@ def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) ->
     )
     data_types = read_field_data_types(index, (key_of(meaning.asset) for _, meaning in claims.meanings))
     stored = [(describe_meaning(meaning, data_types), found, meaning) for found, meaning in claims.meanings]
-    stored_lines = group_lines((text, Stated(found=found, detail="")) for text, found, _ in stored)
+    stored_lines = group_lines(
+        (text, Stated(found=found, detail="", field=sole_field(meaning))) for text, found, meaning in stored
+    )
     shown = {line.text for line in stored_lines[: settings.listed_assets]}
     datasets = list(
         dict.fromkeys(
@@ -901,7 +940,12 @@ def build_concept_lines(index: Connection, key: str, settings: AtlasSettings) ->
     )
     rules, holding = build_required_rule_lines(index, datasets)
     gaps = [found for found in read_meaning_gaps(index, datasets) if found.state.in_force]
+    defined = any(
+        isinstance(found.claim.statement, ConceptDeclaration) and found.claim.statement.definition is not None
+        for found in claims.declarations
+    )
     not_known = [
+        *plain([] if defined else ["  no definition"]),
         *plain(["  no field or dataset stores this concept"] if not claims.meanings else []),
         *plain(["  no formula"] if not claims.formulas else []),
         *facts(("  ", found) for found in gaps),
@@ -946,12 +990,12 @@ def atlas_locate(
 ) -> ToolResult:
     """
     Find the project that holds your working directory, and add it when it is new. Returns the project id, to pass
-    as project to the build tools.
+    as project to every atlas tool.
     """
-    project = project_of(working_dir)
+    located = project_of(working_dir)
     with writer.begin() as connection:
-        add_project(connection, project, datetime.now(UTC))
-    return ToolResult(content=project.id)
+        add_project(connection, located, datetime.now(UTC))
+    return ToolResult(content=located.id)
 
 
 def build_find_lines(index: Connection, found: FoundKeys, text: str, limit: int) -> list[Line]:
@@ -1005,11 +1049,14 @@ async def atlas_find(
             "that are part of it, and a namespace includes the namespaces and datasets below it."
         ),
     ] = None,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
     index: ThingIndex | None = GetThingIndexDep,
 ) -> ToolResult:
     """Find keys for words of a question. Name and description matches first, then meaning matches, concepts first. Returns `key | reason` per line. Check a meaning match with atlas_concept or atlas_about."""
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
         return refusal
     kinds = [] if kind is None else [search_kind(kind)]
@@ -1047,6 +1094,7 @@ async def atlas_find(
 @plain_tool
 def atlas_about(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1063,6 +1111,8 @@ def atlas_about(
     state and stored record. A state that a person decided names the
     person, and an unverified state names its producer. A document's revision is given at its first citation only.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
 
     def read(index: Connection) -> ToolResult:
         own = claims_about(index, key)
@@ -1112,6 +1162,7 @@ def atlas_about(
 @plain_tool
 def atlas_upstream(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1124,12 +1175,15 @@ def atlas_upstream(
     identity is an unchanged copy or a rename, transformation and aggregation compute the value, and the other
     transformations only decide which rows or values pass.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     return look_up(reader, lambda index: trace_lines(index, key, Direction.upstream, settings.atlas))
 
 
 @plain_tool
 def atlas_downstream(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1142,12 +1196,15 @@ def atlas_downstream(
     rename, transformation and aggregation compute the value, and the other transformations only decide which rows
     or values pass.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     return look_up(reader, lambda index: trace_lines(index, key, Direction.downstream, settings.atlas))
 
 
 @plain_tool
 def atlas_rules(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1158,6 +1215,8 @@ def atlas_rules(
     `fact | claim state, citation`. A state that a person decided names the person. A document's revision is given
     at its first citation only.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
 
     def read(index: Connection) -> ToolResult:
         if declared_ref(index, key) is None:
@@ -1188,10 +1247,13 @@ def atlas_rules(
 @plain_tool
 def atlas_concept(
     key: ThingKey,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
     """Gather what a query about one concept key needs, such as concept:churn. Returns parts: definition (with names, descriptions, abbreviations and usages), glossary (with categories), relations, formula, stored in, rules, joins (with each foreign key in force as a join), not known. Each line is `fact | claim state, citation`. Claims in force only."""
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
 
     def read(index: Connection) -> ToolResult:
         declared = declared_ref(index, key)
@@ -1223,7 +1285,10 @@ def atlas_concept(
 
 class ConceptProposal(BaseModel):
     name: Annotated[str, Field(min_length=1, description="The proposed concept name, such as 'churned customer'.")]
-    definition: Annotated[str, Field(min_length=1, description="A few words on what it means.")]
+    definition: Annotated[
+        str | None,
+        Field(min_length=1, description="A few words on what it means. Leave out when the user gave no definition."),
+    ] = None
 
 
 def build_concept_match_lines(matches: ConceptMatches) -> list[str]:
@@ -1265,6 +1330,7 @@ async def atlas_concept_matches(
             "concept with the others."
         ),
     ] = None,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -1274,6 +1340,8 @@ async def atlas_concept_matches(
     words and by meaning. Lists at most a few candidates for each proposal: `key | definition | reason`. Pairs that
     a concept relation already links are left out. Writes nothing.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := await asyncio.to_thread(empty_atlas_refusal, reader):
         return refusal
     wanted = (
@@ -1295,6 +1363,7 @@ def atlas_query(
         ),
     ],
     parameters: QueryParameters,
+    project: AnyProjectId = None,
     settings: ServerSettings = GetServerSettingsDep,
     reader: Engine = GetReaderDep,
 ) -> ToolResult:
@@ -1302,6 +1371,8 @@ def atlas_query(
     Run one select statement on the atlas index, with each value in parameters. Returns a header line and one line
     per row, with values separated by ' | '. A statement that runs too long is stopped.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
     bound = settings.atlas.query_time
@@ -1333,11 +1404,13 @@ def atlas_query(
 
 
 @plain_tool
-def atlas_schema(reader: Engine = GetReaderDep) -> ToolResult:
+def atlas_schema(project: AnyProjectId = None, reader: Engine = GetReaderDep) -> ToolResult:
     """
     List the tables of the atlas index with their columns, for atlas_query. Returns one line per table, followed by
     indented lines with the comments of the table and of its columns.
     """
+    if (refusal := unknown_project(project, reader)) is not None:
+        return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
     note = (

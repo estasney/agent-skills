@@ -54,16 +54,20 @@ def task_id_of(claimed: str) -> int:
         # assignment findings, then by the person role finding. Measured again when the transformation, the concept
         # relation, the system kind and the cause became open lists, and when they took a name in plain words. Grew by
         # the open element, open field value and open relation findings, which hold each fact that no known type fits,
-        # and when an open statement took an element of any kind and an open element its name as written.
-        pytest.param("atlas_submit_findings", 14_485, id="findings"),
+        # and when an open statement took an element of any kind and an open element its name as written. Grew by the
+        # nullability and the default value of a field, which a worker stated before as a rule scope per column and
+        # an open field value.
+        pytest.param("atlas_submit_findings", 14_595, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
         # then by the classification, system kind with its product, owner, primary key, foreign key, index and
         # classification assignment statements, then by the person, person role and authority statements. Measured
         # again when the concept relation and the system kind became open lists, and when they took a name in plain
         # words and the tool recorded each statement that parses. Grew by the open element, open field value and open
         # relation statements, and when an open statement took an element of any kind and an open element its name
-        # as written.
-        pytest.param("atlas_declare", 13_649, id="declarations"),
+        # as written. Grew when a concept took an optional definition and its name as written, so that a person can
+        # name a concept without a definition and in their own spelling.
+        # Grew by the nullability and the default value of a field.
+        pytest.param("atlas_declare", 13_924, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_query", 1_200, id="query"),

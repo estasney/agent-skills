@@ -81,6 +81,8 @@ class FieldRow(AtlasRecord):
     path: Names
     field: Text
     data_type: Text | None = None
+    nullable: bool | None = None
+    default_value: Text | None = None
     description: Text | None = None
 
     @property
@@ -289,8 +291,22 @@ def statements_of(row: AnyCatalogRow) -> tuple[RowStatement, ...]:
         case FieldRow():
             return (
                 RowStatement(
-                    FieldDeclaration(kind="field", ref=row.ref, data_type=row.data_type),
-                    () if row.data_type is None else ("data_type",),
+                    FieldDeclaration(
+                        kind="field",
+                        ref=row.ref,
+                        data_type=row.data_type,
+                        nullable=row.nullable,
+                        default_value=row.default_value,
+                    ),
+                    tuple(
+                        member
+                        for member, value in (
+                            ("data_type", row.data_type),
+                            ("nullable", row.nullable),
+                            ("default_value", row.default_value),
+                        )
+                        if value is not None
+                    ),
                 ),
                 *described(row.ref, row.description),
             )

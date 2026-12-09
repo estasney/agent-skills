@@ -1,5 +1,6 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import accumulate
@@ -59,6 +60,7 @@ from agent_skills_mcp.atlas.index import (
     claims_citing,
     claims_of_document,
     claims_with_ids,
+    codebase_of,
     codebases_of_others,
     dataset_keys,
     declared_keys,
@@ -67,6 +69,7 @@ from agent_skills_mcp.atlas.index import (
     held_claim_ids,
     kept_claims,
     latest_revision,
+    mentions_system,
     open_names_held,
     processes_and_rules_declared_by,
     read_glossary_grounding,
@@ -129,6 +132,8 @@ from agent_skills_mcp.atlas.statements import (
     Authority,
     AuthorityLevel,
     CodebaseDeclaration,
+    ConceptDeclaration,
+    Name,
     PersonDeclaration,
     PersonRole,
     RuleScope,
@@ -176,7 +181,7 @@ from agent_skills_mcp.atlas.tracking import (
     write_connections,
     write_summaries,
 )
-from agent_skills_mcp.atlas.transcripts import label_key, parse_transcript
+from agent_skills_mcp.atlas.transcripts import Attendee, label_key, parse_transcript
 from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, SourceUnit, Window, document_revision
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
@@ -328,9 +333,13 @@ class BuildReset:
 
 
 class TrackState(StrEnum):
-    """From the database alone."""
+    """
+    From the database alone: tracked, with no document read; waiting, with lines of a document read that wait to be
+    extracted; building, with an open task; built, with each line of its documents extracted.
+    """
 
     tracked = "tracked"
+    waiting = "waiting"
     building = "building"
     built = "built"
 
@@ -344,19 +353,13 @@ class TrackedThing:
 @dataclass(frozen=True)
 class TrackedList:
     things: tuple[TrackedThing, ...]
-    concepts: tuple[tuple[str, str], ...]
+    concepts: tuple[tuple[str, str | None], ...]
     claims: dict[State, int]
 
 
 @dataclass(frozen=True)
 class NoPatterns:
     """A tracked repo whose files are not chosen. Nothing of it is read."""
-
-
-@dataclass(frozen=True)
-class RepoEstimate:
-    key: str
-    files: FileCount | NoPatterns
 
 
 @dataclass(frozen=True)
@@ -429,6 +432,21 @@ class MissingDocuments:
 
 
 @dataclass(frozen=True)
+class StoredTranscript:
+    """A transcript, which registration stores: the count of its stored documents that wait to be extracted."""
+
+    waiting: int
+
+
+@dataclass(frozen=True)
+class SourceEstimate:
+    """What a build reads of one tracked repo, document source or transcript."""
+
+    key: str
+    files: FileCount | NoPatterns | MissingDocuments | StoredTranscript
+
+
+@dataclass(frozen=True)
 class ReadAtRegistration:
     """
     A transcript, read when it was registered: a build cannot apply roles that the store does not hold.
@@ -482,6 +500,16 @@ class FoundSpeaker:
 
 
 @dataclass(frozen=True)
+class FoundAttendee:
+    """A name of a header line of a transcript, the person it names, its role if the line gives one, and the line."""
+
+    name: str
+    person: str
+    role: str | None
+    line: int
+
+
+@dataclass(frozen=True)
 class SpeakerWithoutPerson:
     """A speaker label whose person is not declared, so that its lines belong to no turn, and why."""
 
@@ -506,12 +534,52 @@ class TranscriptRegistered:
     unseen: tuple[str, ...]
     without_person: tuple[SpeakerWithoutPerson, ...]
     unrecorded: tuple[str, ...]
+    attendees: tuple[FoundAttendee, ...] = ()
 
 
 @dataclass(frozen=True)
 class ConceptCandidates:
     files: tuple[str, ...]
     words: tuple[tuple[str, int], ...]
+
+
+def attendee_claims(
+    attendees: Sequence[tuple[Attendee, PersonRef]],
+    given_roles: AbstractSet[str],
+    document: str,
+    revision: str,
+    producer: Script,
+    now: AwareDatetime,
+) -> list[Claim]:
+    """
+    The claims of the names of the header lines of a transcript, each with its name and note on its line as a
+    passage: the role of a person that a note gives, unless the user gave that person a role, and the name of a
+    speaker whose label is another name. `given_roles`: the keys of the persons to whom the user gave a role.
+    """
+
+    def passage(attendee: Attendee) -> Passage:
+        return Passage(
+            kind="passage",
+            document=document,
+            revision=revision,
+            first_line=attendee.line,
+            last_line=attendee.line,
+            quote=attendee.entry,
+        )
+
+    roles = [
+        Claim.record(
+            PersonRole(kind="person_role", subject=person, role=attendee.role), passage(attendee), producer, now
+        )
+        for attendee, person in attendees
+        if attendee.role is not None and key_of(person) not in given_roles
+    ]
+    names = [
+        Claim.record(Name(kind="name", subject=person, name=attendee.name), passage(attendee), producer, now)
+        for attendee, person in attendees
+        if attendee.speaker is not None and label_key(attendee.name) != attendee.speaker
+    ]
+    return [*roles, *names]
 
 
 def text_of_file(path: Path) -> str | None:
@@ -575,19 +643,39 @@ def files_below(root: Path, pattern: str, *, excluding: bool = False) -> list[Pa
     return sorted(path for path in found if path.is_file() and path.resolve().is_relative_to(resolved_root))
 
 
-def count_files(root: Path, patterns: Sequence[str], home_key: str, seen: Mapping[str, str]) -> FileCount:
-    """New, changed and unchanged files."""
-    paths = {path for pattern in patterns for path in files_below(root, pattern, excluding=True)}
+def chosen_files(root: Path, patterns: Sequence[str]) -> list[PurePosixPath]:
+    """The files that the patterns name below the root, outside excluded directories, relative to the root."""
+    return [
+        PurePosixPath(path.relative_to(root).as_posix())
+        for pattern in patterns
+        for path in files_below(root, pattern, excluding=True)
+    ]
+
+
+def count_files(root: Path, relative: Iterable[PurePosixPath], home_key: str, seen: Mapping[str, str]) -> FileCount:
+    """New, changed and unchanged text files, each a path relative to the root, against the revisions seen."""
     texts = {
-        f"{home_key}/{path.relative_to(root).as_posix()}": text
-        for path in sorted(paths)
-        if (text := text_of_file(path)) is not None
+        f"{home_key}/{path.as_posix()}": text
+        for path in sorted(set(relative))
+        if (text := text_of_file(root / path)) is not None
     }
     new = [text for document, text in texts.items() if document not in seen]
     changed = [
         text for document, text in texts.items() if document in seen and seen[document] != document_revision(text)
     ]
     return FileCount(new=len(new), changed=len(changed), unchanged=len(texts) - len(new) - len(changed))
+
+
+def document_source_files(path: Path) -> tuple[Path, Survey] | None:
+    """
+    The folder of a document source and the survey of its files below it: the file alone, or each file below the
+    folder outside excluded, dot and ignored folders. None when nothing is at the path.
+    """
+    if path.is_file():
+        return path.parent, Survey((PurePosixPath(path.name),), (), (), ())
+    if path.is_dir():
+        return path, survey_files(path)
+    return None
 
 
 def read_file_text(document: str, path: Path) -> str | PartFailed:
@@ -769,14 +857,27 @@ class AtlasService:
         """
         Record, for each accepted finding, the reach of the connections that it named, on its claim, or else on
         the claims in force of the document that state the same. They were stated again under the current map.
+        A finding that named no connection, and whose claim mentions a thing of the system of the document's repo,
+        took that system: the connection of the empty identifier.
         """
         stored = held_claim_ids(connection, [claim.id for claim in checked.claims])
         held = [found for found in claims_of_document(connection, document) if found.state.in_force]
+        mapped = connections_in(
+            read_connections(connection, self.project), codebase_of(connection, self.project, document)
+        )
+        repo_system = mapped.get("")
         for claim, identifiers in zip(checked.claims, checked.connections, strict=True):
             statement = comparison_key(claim.statement)
             same = [found.claim.id for found in held if comparison_key(found.claim.statement) == statement]
             for claim_id in [claim.id] if claim.id in stored else same:
-                assume(connection, self.project, claim_id, identifiers)
+                taken = (
+                    ("",)
+                    if not identifiers
+                    and repo_system is not None
+                    and mentions_system(connection, claim_id, repo_system.system)
+                    else identifiers
+                )
+                assume(connection, self.project, claim_id, taken)
 
     def refresh_reach(
         self, connection: Connection, changed: Mapping[str, Sequence[str]], outside: Sequence[str]
@@ -840,6 +941,19 @@ class AtlasService:
         """Record each statement, by its position, that has no problem. See `accept_declarations`."""
         with self.writer.begin() as connection:
             return self.declare_in(connection, statements, report, producer, now)
+
+    def concept_written_names(self, keys: Iterable[str]) -> dict[str, frozenset[str]]:
+        """By concept key, the written names of its declarations that are not rejected."""
+        with self.writer.begin() as connection:
+            return {
+                key: frozenset(
+                    statement.written_name
+                    for found in claims_about(connection, key)
+                    if isinstance(statement := found.claim.statement, ConceptDeclaration)
+                    and found.state is not State.rejected
+                )
+                for key in keys
+            }
 
     def declare_in(
         self,
@@ -1023,6 +1137,15 @@ class AtlasService:
                     persons[label] = PersonRef(kind="person", person=person_name(label))
                 case _ as unreachable:
                     assert_never(unreachable)
+        attendees = [
+            (
+                attendee,
+                persons[attendee.speaker]
+                if attendee.speaker is not None
+                else PersonRef(kind="person", person=person_name(attendee.name)),
+            )
+            for attendee in parsed.attendees
+        ]
         document = f"{key}/{path.name}"
         revision = document_revision(parsed.text)
         script = Script(kind="script", name="add-transcript")
@@ -1035,10 +1158,12 @@ class AtlasService:
             declared_before = declared_keys(connection)
             new_persons: dict[str, tuple[str, PersonRef]] = {}
             for label, person in persons.items():
-                new_persons.setdefault(key_of(person), (label, person))
+                new_persons.setdefault(key_of(person), (spellings[label], person))
+            for attendee, person in attendees:
+                new_persons.setdefault(key_of(person), (attendee.name, person))
             declarations = [
-                PersonDeclaration(kind="person", ref=person, name=spellings[label])
-                for person_key, (label, person) in new_persons.items()
+                PersonDeclaration(kind="person", ref=person, name=spelled)
+                for person_key, (spelled, person) in new_persons.items()
                 if person_key not in declared_before
             ]
             reason = "its person is not declared: a person rejected the declaration"
@@ -1078,6 +1203,19 @@ class AtlasService:
                         unrecorded = problems
                     case _ as unreachable:
                         assert_never(unreachable)
+            self.add(
+                connection,
+                claims=attendee_claims(
+                    [(attendee, person) for attendee, person in attendees if key_of(person) in declared],
+                    frozenset(
+                        key_of(persons[label]) for label, (_, speaker) in listed.items() if speaker.role is not None
+                    ),
+                    document,
+                    revision,
+                    script,
+                    now,
+                ),
+            )
             write_turns(
                 connection,
                 document,
@@ -1107,6 +1245,10 @@ class AtlasService:
                 if label in undeclared
             ),
             unrecorded=unrecorded,
+            attendees=tuple(
+                FoundAttendee(attendee.name, key_of(person), attendee.role, attendee.line)
+                for attendee, person in attendees
+            ),
         )
 
     def map_connections(
@@ -1114,7 +1256,8 @@ class AtlasService:
     ) -> ConnectionMap | Refused:
         """
         Add or replace the connections of one repo by identifier, and forget some. None: of every repo of the
-        project. A system must be declared first, and the repo tracked.
+        project. A system must be declared first, and the repo tracked. The empty identifier names the system of
+        the repo, which only one repo has.
         """
         with self.writer.begin() as connection:
             declared = declared_keys(connection)
@@ -1128,6 +1271,11 @@ class AtlasService:
                 *(
                     f"{key} is not declared: track the source first"
                     for key in sorted({item.system for item in mapped if item.system not in declared})
+                ),
+                *(
+                    ("a connection without an identifier is the system of one repo: give the repo",)
+                    if codebase is None and any(not item.identifier for item in mapped)
+                    else ()
                 ),
             )
             if problems:
@@ -1168,11 +1316,14 @@ class AtlasService:
         """From the database alone."""
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
+            waiting = [found.document for found in tasks.unplanned(withdrawn_folders(connection))]
 
             def state_of(item: TrackedItem) -> TrackState:
                 folders = list_document_folders(item.key)
                 if tasks.has_open_tasks_below(folders):
                     return TrackState.building
+                if any(document.startswith(f"{folder}/") for document in waiting for folder in folders):
+                    return TrackState.waiting
                 if any(documents_below(connection, folder) for folder in folders):
                     return TrackState.built
                 return TrackState.tracked
@@ -1319,17 +1470,36 @@ class AtlasService:
             )
         return SummariesRecorded(len(texts), tuple(relative for relative in summaries if relative not in texts))
 
-    def estimate(self, items: Sequence[TrackedItem]) -> list[RepoEstimate]:
-        """Reads files, writes nothing. A repo without chosen files is not read."""
-        estimates: list[RepoEstimate] = []
+    def estimate(self, items: Sequence[TrackedItem]) -> list[SourceEstimate]:
+        """
+        Reads files, writes nothing. A repo without chosen files is not read. A document source counts its files as
+        a repo does. A transcript counts its stored documents that wait to be extracted: a build reads no file of
+        it. A system is left out: its rows file is imported whole, with no model.
+        """
+        with self.writer.begin() as connection:
+            waiting = [found.document for found in self.ledger.transaction(connection).unplanned(())]
+        estimates: list[SourceEstimate] = []
         for item in items:
+            with self.writer.begin() as connection:
+                seen = {found.document: found.revision for found in documents_below(connection, item.key)}
             match item:
+                case TrackedItem(kind=SourceKind.transcript):
+                    stored = StoredTranscript(sum(document.startswith(f"{item.key}/") for document in waiting))
+                    estimates.append(SourceEstimate(item.key, stored))
+                case TrackedItem(path=Path() as path):
+                    match document_source_files(path):
+                        case (folder, Survey() as survey):
+                            files = count_files(folder, survey.files, item.key, seen)
+                            estimates.append(SourceEstimate(item.key, files))
+                        case None:
+                            estimates.append(SourceEstimate(item.key, MissingDocuments(path)))
+                        case _ as unreachable:
+                            assert_never(unreachable)
                 case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
-                    with self.writer.begin() as connection:
-                        seen = {found.document: found.revision for found in documents_below(connection, item.key)}
-                    estimates.append(RepoEstimate(item.key, count_files(root, patterns, item.key, seen)))
+                    files = count_files(root, chosen_files(root, patterns), item.key, seen)
+                    estimates.append(SourceEstimate(item.key, files))
                 case TrackedItem(root=Path()):
-                    estimates.append(RepoEstimate(item.key, NoPatterns()))
+                    estimates.append(SourceEstimate(item.key, NoPatterns()))
                 case _:
                     pass
         return estimates
@@ -1422,15 +1592,14 @@ class AtlasService:
         Read a file, or each file below a folder outside excluded, dot and ignored folders, as documents of the
         source's kind, named by the key, `/` and the path relative to the folder, or the file name.
         """
-        if path.is_file():
-            survey = Survey((PurePosixPath(path.name),), (), (), ())
-            folder = path.parent
-        elif path.is_dir():
-            survey = survey_files(path)
-            folder = path
-        else:
-            self.cover(key, [PartFailed(key, FailReason.missing)])
-            return MissingDocuments(path)
+        match document_source_files(path):
+            case (folder, Survey() as survey):
+                pass
+            case None:
+                self.cover(key, [PartFailed(key, FailReason.missing)])
+                return MissingDocuments(path)
+            case _ as unreachable:
+                assert_never(unreachable)
         attempted: dict[str, PartRead | PartFailed] = {}
         current: list[DocumentText] = []
         for relative in survey.files:
@@ -1513,7 +1682,7 @@ class AtlasService:
                 case TrackedItem(root=Path() as root, patterns=tuple() as patterns):
                     with self.writer.begin() as connection:
                         seen = {found.document: found.revision for found in documents_below(connection, item.key)}
-                    count = count_files(root, patterns, item.key, seen)
+                    count = count_files(root, chosen_files(root, patterns), item.key, seen)
                     if count.new or count.changed:
                         return (
                             f"{item.key}: {count.new} new and {count.changed} changed files are not read. "

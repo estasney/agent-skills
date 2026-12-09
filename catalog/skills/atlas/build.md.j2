@@ -25,7 +25,7 @@ The systems and codebases are the tracked ones. The concepts are the ones the us
    1. Call `atlas_add_datasets` for each tracked system.
    2. Repeat steps 5 to 7.
 9. Report. Call `atlas_progress` and give the user its task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. Do not list claims. When a task failed, offer to retry the failed tasks (see Failed tasks).
-10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Resolve them as in Connections, steps 2 to 5. If `atlas_map_connections` says that units wait to be extracted again, run this build once more: it reads only those units.
+10. Report the statements that have no system. Call `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: skip. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Name each source that a connection reaches and that is not tracked, and offer to track it, and give the open questions of Connections step 4. Resolve them as in Connections, steps 2 to 5, once the user answers. If `atlas_map_connections` says that units wait to be extracted again, run this build once more: it reads only those units.
 
 A refresh is the same steps. Changed files wait for a plan. Gone files make their claims stale. Unchanged files cost nothing.
 
@@ -34,7 +34,7 @@ A refresh is the same steps. Changed files wait for a plan. Gone files make thei
 You decide the batches and the slices.
 
 1. Call `atlas_map`. It lists each document that waits for a plan, with its line count and what it is about. A document that is planned in part also lists its waiting lines. Nothing listed: no extract is needed, go on with Review.
-2. For each root with code, read its structure with the repo-tree skill. Read the dependencies between files: imports, the tables that SQL reads and writes, and the config that names jobs.
+2. For each root with code, read its structure with the repo-tree skill. Read the dependencies between files: imports, the tables that SQL reads and writes, and the config that names jobs. For SQL files, read in place of the repo-tree skill the objects that each file creates and the objects that it uses, and group the files by them: a file that creates a table, a view or a routine goes before and with the files that use it.
 3. Group files that depend on each other into one batch, in the order a reader needs them: a model before the code that uses it, a source table's SQL before the SQL that reads it. One worker works one batch.
 4. Cut a long file into slices at the borders of its functions, classes or statements. Each slice must make sense alone. Keep a short file whole.
 5. Keep each batch small enough for one worker to finish with a clear context.

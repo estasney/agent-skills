@@ -68,10 +68,16 @@ def describe(statement: AnyStatement) -> str:
         ):
             text = f"declared {key_of(statement.ref)}"
         case FieldDeclaration():
-            data_type = "" if statement.data_type is None else f" ({statement.data_type})"
-            text = f"declared {key_of(statement.ref)}{data_type}"
+            facts = [
+                *(() if statement.data_type is None else (statement.data_type,)),
+                *(() if statement.nullable is None else ("null" if statement.nullable else "not null",)),
+                *(() if statement.default_value is None else (f"default {statement.default_value}",)),
+            ]
+            text = f"declared {key_of(statement.ref)}{f' ({", ".join(facts)})' if facts else ''}"
         case ConceptDeclaration():
-            text = f"declared {key_of(statement.ref)}: {statement.definition}"
+            named = "" if statement.name is None else f" named {statement.name!r}"
+            definition = "definition not known" if statement.definition is None else statement.definition
+            text = f"declared {key_of(statement.ref)}{named}: {definition}"
         case RuleDeclaration():
             expression = "" if statement.expression is None else f" [{statement.expression}]"
             text = f"declared {key_of(statement.ref)}: {statement.description}{expression}"

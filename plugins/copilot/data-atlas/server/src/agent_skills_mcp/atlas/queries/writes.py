@@ -17,6 +17,7 @@ from agent_skills_mcp.atlas.statements import (
     ClassificationAssignment,
     ClassificationDeclaration,
     ConceptCategory,
+    ConceptDeclaration,
     ConceptGlossary,
     ConceptRelation,
     DatasetIndex,
@@ -105,7 +106,7 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
         case _:
             container = container_of(statement.ref)
     match statement:
-        case OpenDeclaration(name=written):
+        case OpenDeclaration(name=written) | ConceptDeclaration(name=str() as written):
             name = written
         case _:
             name = name_of(statement.ref)

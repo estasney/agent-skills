@@ -169,10 +169,11 @@ class SingleValuedField:
     choice: FieldChoice = FieldChoice.precedence
 
 
-def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
+def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ...]:
     """
-    The single-valued field that a statement gives a value, or None when the statement adds to the others. A
-    declaration that gives its field no value does not compete for it.
+    The single-valued fields that a statement gives a value, none when the statement adds to the others. A
+    declaration competes only for the fields that it gives a value: the name and the definition of a concept are
+    two fields.
     """
     structure, meaning = SourceOrder.structure, SourceOrder.meaning
     match statement:
@@ -180,58 +181,66 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             SystemDeclaration(ref=ref, part_of=SystemRef())
             | NamespaceDeclaration(ref=ref, level=str())
             | FieldDeclaration(ref=ref, data_type=str())
+            | FieldDeclaration(ref=ref, nullable=bool())
+            | FieldDeclaration(ref=ref, default_value=str())
         ):
-            return SingleValuedField((statement.kind, key_of(ref)), structure)
+            return (SingleValuedField((statement.kind, key_of(ref)), structure),)
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
-            return None
+            return ()
+        case ConceptDeclaration(ref=ref, name=name, definition=definition):
+            given = (("name", name), ("definition", definition))
+            return tuple(
+                SingleValuedField((statement.kind, key_of(ref), facet), meaning)
+                for facet, value in given
+                if value is not None
+            )
         case (
-            ConceptDeclaration(ref=ref)
-            | RuleDeclaration(ref=ref)
+            RuleDeclaration(ref=ref)
             | GlossaryDeclaration(ref=ref)
             | CategoryDeclaration(ref=ref)
             | PersonDeclaration(ref=ref)
             | ClassificationDeclaration(ref=ref)
             | OpenDeclaration(ref=ref)
         ):
-            return SingleValuedField((statement.kind, key_of(ref)), meaning)
+            return (SingleValuedField((statement.kind, key_of(ref)), meaning),)
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
-            return None
+            return ()
         case Description(subject=subject):
-            return SingleValuedField((statement.kind, key_of(subject)), meaning)
+            return (SingleValuedField((statement.kind, key_of(subject)), meaning),)
         case Derivation(target=target, source=source, process=process):
             done_by = "" if process is None else key_of(process)
-            return SingleValuedField((statement.kind, key_of(target), key_of(source), done_by), structure)
+            return (SingleValuedField((statement.kind, key_of(target), key_of(source), done_by), structure),)
         case Meaning(concept=concept, asset=asset):
-            return SingleValuedField((statement.kind, key_of(concept), key_of(asset)), meaning)
+            return (SingleValuedField((statement.kind, key_of(concept), key_of(asset)), meaning),)
         case ConceptGlossary(concept=concept) | Abbreviation(concept=concept) | Usage(concept=concept):
-            return SingleValuedField((statement.kind, key_of(concept)), meaning)
+            return (SingleValuedField((statement.kind, key_of(concept)), meaning),)
         case KindOfSystem(subject=subject):
-            return SingleValuedField((statement.kind, key_of(subject)), structure)
+            return (SingleValuedField((statement.kind, key_of(subject)), structure),)
         case Owner(subject=subject):
-            return SingleValuedField((statement.kind, key_of(subject)), structure)
+            return (SingleValuedField((statement.kind, key_of(subject)), structure),)
         case PersonRole(subject=subject) | Authority(subject=subject):
-            return SingleValuedField((statement.kind, key_of(subject)), meaning, FieldChoice.latest)
+            return (SingleValuedField((statement.kind, key_of(subject)), meaning, FieldChoice.latest),)
         case PrimaryKey(fields=fields):
-            return SingleValuedField((statement.kind, key_of(fields[0].container)), structure)
+            return (SingleValuedField((statement.kind, key_of(fields[0].container)), structure),)
         case ForeignKey(fields=fields, references=references):
             keys = (*(key_of(ref) for ref in fields), "->", *(key_of(ref) for ref in references))
-            return SingleValuedField((statement.kind, *keys), structure)
+            return (SingleValuedField((statement.kind, *keys), structure),)
         case DatasetIndex(fields=fields, name=name):
-            return SingleValuedField((statement.kind, key_of(fields[0].container), name), structure)
+            return (SingleValuedField((statement.kind, key_of(fields[0].container), name), structure),)
         case ClassificationAssignment(classification=classification, target=target):
-            return SingleValuedField((statement.kind, key_of(classification), key_of(target)), meaning)
+            return (SingleValuedField((statement.kind, key_of(classification), key_of(target)), meaning),)
         case Relationship(left=left, right=right):
             keys = (*(key_of(ref) for ref in left), "=", *(key_of(ref) for ref in right))
-            return SingleValuedField((statement.kind, *keys), structure)
+            return (SingleValuedField((statement.kind, *keys), structure),)
         case RuleScope(rule=rule, scope=scope, having_field=having_field):
             having = "" if having_field is None else having_field
-            return SingleValuedField((statement.kind, key_of(rule), key_of(scope), having), meaning)
+            return (SingleValuedField((statement.kind, key_of(rule), key_of(scope), having), meaning),)
         case OpenFieldValue(element=element, field_name=field):
-            return SingleValuedField((statement.kind, key_of(element), field), meaning)
+            return (SingleValuedField((statement.kind, key_of(element), field), meaning),)
         case OpenRelation(subject=subject, relation=relation, other=other):
-            return SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning)
+            return (SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning),)
         case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap():
-            return None
+            return ()
         case _:
             assert_never(statement)
 

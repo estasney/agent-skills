@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
 from typing import Annotated, assert_never
 
@@ -12,7 +13,7 @@ from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
-from agent_skills_mcp.atlas.claims import Agent, Person, Report, State
+from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, State
 from agent_skills_mcp.atlas.declaration import ControlledStatement
 from agent_skills_mcp.atlas.index import NamedDataset
 from agent_skills_mcp.atlas.ledger import (
@@ -31,7 +32,7 @@ from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
 from agent_skills_mcp.atlas.readers import ReaderVersions
-from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef
+from agent_skills_mcp.atlas.refs import ConceptRef, HomeRef, SystemRef, key_of
 from agent_skills_mcp.atlas.relink import LinkCandidate, LinkSearch
 from agent_skills_mcp.atlas.render import bracketed
 from agent_skills_mcp.atlas.review import Judged, Judgment, judging_line, new_claim_line
@@ -53,7 +54,7 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
-from agent_skills_mcp.atlas.statements import kind_notes
+from agent_skills_mcp.atlas.statements import ConceptDeclaration, kind_notes, written_name_notes
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
@@ -92,14 +93,24 @@ def follow(index: ThingIndex | None, service: AtlasService) -> None:
             index.start_rebuild_from_thread()
 
 
-def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
-    with writer.connect() as connection:
+def unknown_project(project: str | None, engine: Engine) -> ToolResult | None:
+    """The refusal of a project id that the store does not know. None: the id is known, or none was given."""
+    if project is None:
+        return None
+    with engine.connect() as connection:
         known = project_exists(connection, project)
-    if not known:
-        return ToolResult(
-            content=f"No project {project}. Call atlas_locate with your working directory and pass the id it returns.",
-            is_error=True,
-        )
+    if known:
+        return None
+    return ToolResult(
+        content=f"No project {project}. Call atlas_locate with your working directory and pass the id it returns.",
+        is_error=True,
+    )
+
+
+def opened_service(project: str, writer: Engine, settings: AtlasSettings) -> AtlasService | ToolResult:
+    refusal = unknown_project(project, writer)
+    if refusal is not None:
+        return refusal
     return AtlasService(writer, settings, project, ReaderVersions())
 
 
@@ -173,14 +184,24 @@ def dataset_line(dataset: NamedDataset) -> str:
 
 
 def connection_lines(assignment: Assignment) -> list[str]:
-    """What each connection identifier in code reaches, and the parts of each system in use."""
+    """
+    The system of the repo, which a statement that names no connection runs on, what each connection identifier
+    in code reaches, and the parts of each system in use.
+    """
+    named = [item for item in assignment.connections if item.identifier]
     return [
+        *(
+            "system of the repo, which each statement that names no connection runs on, as the start of the key of "
+            f"each dataset it reaches: {item.reaches}"
+            for item in assignment.connections
+            if not item.identifier
+        ),
         *(
             (
                 "connections, each an identifier in code and the start of the key of each dataset it reaches:",
-                *(f"  {item.identifier} = {item.reaches}" for item in assignment.connections),
+                *(f"  {item.identifier} = {item.reaches}" for item in named),
             )
-            if assignment.connections
+            if named
             else ()
         ),
         *(
@@ -384,6 +405,12 @@ class Declarer(Model):
     model: ModelName
 
 
+def declared_notes(claims: Sequence[Claim], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
+    """The notes on open kinds close to a known kind and on concept keys that hold another written name."""
+    statements = [claim.statement for claim in claims]
+    return (*kind_notes(statements), *written_name_notes(statements, held))
+
+
 def declared_result(
     declarer: Declarer,
     statements: Mapping[int, ControlledStatement],
@@ -400,6 +427,11 @@ def declared_result(
             pass
         case _ as unreachable:
             assert_never(unreachable)
+    held = service.concept_written_names(
+        sorted(
+            {key_of(statement.ref) for statement in statements.values() if isinstance(statement, ConceptDeclaration)}
+        )
+    )
     result = service.declare(
         statements,
         Report(kind="report", origin=declarer.origin, content=declarer.content),
@@ -414,12 +446,12 @@ def declared_result(
                 f"Recorded {len(claims)} claims and refused the statements below. Declare again only the refused "
                 "statements, corrected."
             )
-            notes = kind_notes(claim.statement for claim in claims)
+            notes = declared_notes(claims, held)
             return ToolResult(
                 content="\n".join((head, *problem_lines((*unparsed, *problems), limit), *notes)), is_error=True
             )
         case Accepted(claims=claims):
-            notes = kind_notes(claim.statement for claim in claims)
+            notes = declared_notes(claims, held)
             return ToolResult(content="\n".join((f"Recorded {len(claims)} claims.", *notes)))
         case Refused(problems=problems):
             return refused((*unparsed, *problems), limit)
@@ -502,7 +534,7 @@ def atlas_import_catalog(
     Import the catalog metadata of one declared system from a rows file: JSON Lines, one object per line, whose
     `kind` is `system` (system, system_kind, owner, at least one of them), `dataset` (system, path, optional
     description, definition, the SQL of a view, and owner), `field` (system, path of its dataset, field, optional
-    data_type and description), `primary_key` (system, path, fields), `foreign_key` (system, path, fields,
+    data_type, nullable (false for NOT NULL), default_value and description), `primary_key` (system, path, fields), `foreign_key` (system, path, fields,
     target_path, target_fields, optional name), `index` (system, path, name, fields, unique) or `routine` (system,
     path, optional description and definition, its source). Fields are column names in key order. `system` is the system's bare name, `path` lists the names from the system down to the
     dataset or routine, such as database, schema and table, and an empty text must be null.
@@ -851,9 +883,9 @@ def atlas_claim_task(
     the document and the thing it is about, the unit as numbered lines, and the declared things that findings may
     mention: a line of keys (the systems, codebases and the concepts that the unit names, or every concept for a
     dataset rendering), then each other dataset that the unit names with the names of its fields there and the
-    rules in force for it. Then the mapped connections, each an identifier that code uses for a connection and the
-    start of the key of each dataset it reaches, and the parts of each system in use. Or says that your batch is
-    done.
+    rules in force for it. Then the system of the unit's repo, if set, which a statement that names no connection
+    runs on, the mapped connections, each an identifier that code uses for a connection and the start of the key
+    of each dataset it reaches, and the parts of each system in use. Or says that your batch is done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

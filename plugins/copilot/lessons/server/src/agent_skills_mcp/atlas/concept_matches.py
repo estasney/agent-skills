@@ -21,7 +21,8 @@ from agent_skills_mcp.atlas.search import (
 @dataclass(frozen=True, slots=True)
 class Proposal:
     name: str
-    definition: str
+    definition: str | None
+    """None when the concept has no definition."""
     key: str | None = None
     """The concept's own key, when it is declared."""
 
@@ -49,7 +50,7 @@ class ConceptMatches:
 def read_declared_concepts(connection: Connection) -> list[Proposal]:
     keys = list(connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "concept").order_by(orm.Thing.key)))
     definitions = read_concept_definitions(connection, keys)
-    return [Proposal(name=key.removeprefix("concept:"), definition=definitions.get(key, ""), key=key) for key in keys]
+    return [Proposal(name=key.removeprefix("concept:"), definition=definitions.get(key), key=key) for key in keys]
 
 
 def read_related_pairs(connection: Connection) -> set[frozenset[str]]:
