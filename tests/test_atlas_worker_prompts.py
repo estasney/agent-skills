@@ -32,3 +32,16 @@ def test_the_verifier_rejects_a_person_named_by_a_heading() -> None:
     text = (Path(__file__).parent.parent / "catalog" / "agents" / "atlas-verifier.md.j2").read_text(encoding="utf-8")
 
     assert "Reject a person claim whose name is a heading" in text
+
+
+def test_the_worker_templates_say_that_a_refusal_of_the_arguments_uses_no_attempt() -> None:
+    """
+    Arrange: the extractor and the verifier templates.
+    Act: read their text.
+    Assert: neither says that each refusal uses an attempt, and each says that a refusal of the arguments uses none.
+    """
+    agents = Path(__file__).parent.parent / "catalog" / "agents"
+    texts = [(agents / f"{agent}.md.j2").read_text(encoding="utf-8") for agent in ("atlas-extractor", "atlas-verifier")]
+
+    assert all("Each refusal uses one attempt" not in text for text in texts)
+    assert all("A refusal of the arguments, before a finding" in text for text in texts)

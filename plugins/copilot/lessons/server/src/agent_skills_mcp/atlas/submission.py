@@ -28,7 +28,7 @@ from agent_skills_mcp.atlas.refs import (
     SystemRef,
     key_of,
     known_kind_hint,
-    parse_key,
+    stored_ref,
 )
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -64,7 +64,6 @@ from agent_skills_mcp.atlas.statements import (
     declared_by,
     mentioned_by,
     undeclared,
-    with_declared_homes,
     with_refs_renamed,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
@@ -111,6 +110,18 @@ class Finding(AtlasRecord):
     last_line: PositiveInt
     quote: Text
     connections: tuple[Text, ...] = ()
+
+    @model_validator(mode="before")
+    @classmethod
+    def is_an_object(cls, value: object) -> object:
+        match value:
+            case str() | int() | float() | list() | None:
+                raise ValueError(
+                    "must be a finding: an object with a statement, the first_line and last_line of the passage that "
+                    "states it, and the quote of those lines"
+                )
+            case _:
+                return value
 
     @model_validator(mode="after")
     def check_line_order(self) -> Self:
@@ -179,7 +190,7 @@ class Grounding:
     """Held scopes on the targets of `dataset_flows`."""
     glossaries: GlossaryGrounding
     """Category parents, and the glossaries of the concepts that the findings name."""
-    repo_system: SystemRef | None = None
+    repo_system: SystemRef | None
     """The system that the statements of the unit's repo run on when they name no connection. None: not mapped."""
 
 
@@ -214,7 +225,7 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
         return f"; declared with that name: {', '.join(similar[:3])}" if similar else ""
 
     def hint(key: str) -> str:
-        known_kind = known_kind_hint(parse_key(key))
+        known_kind = known_kind_hint(stored_ref(key))
         return "" if known_kind is None else f"; {known_kind}"
 
     return [
@@ -474,14 +485,9 @@ def accept_extraction(
     findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Checked:
     """
-    Refuse findings with problems and those that need them. Accept the rest. Each finding names its systems and
-    codebases as the atlas declares them.
+    Refuse findings with problems and those that need them. Accept the rest.
     """
-    homed = {
-        position: finding.model_copy(update={"statement": with_declared_homes(finding.statement, grounding.declared)})
-        for position, finding in findings.items()
-    }
-    findings, notes = routine_homes(homed, unit.document, grounding.repo_system)
+    findings, notes = routine_homes(findings, unit.document, grounding.repo_system)
     problems = boundary_problems(findings, unit, grounding)
     refused = {position for problem in problems for position in problem.positions}
     while True:

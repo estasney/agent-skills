@@ -988,6 +988,11 @@ class LedgerTransaction:
             case _ as unreachable:
                 assert_never(unreachable)
 
+    def keep(self, task: ClaimedTask, accepted: Sequence[Claim]) -> None:
+        """Record the claims accepted while the task stays open, without an attempt."""
+        kept = [accepted_entry(claim) for claim in (*task.accepted, *accepted)]
+        self.change(task, unchanged(task).values(accepted=kept))
+
     def start_judging(
         self, task: ClaimedTask, to_judge: tuple[ClaimId, ...], now: datetime, dropped: Sequence[str] = ()
     ) -> JudgingTask:

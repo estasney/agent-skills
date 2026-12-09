@@ -24,7 +24,6 @@ from agent_skills_mcp.atlas.statements import (
     ProcessDeclaration,
     SystemKindName,
     declared_by,
-    declared_home_name,
     key_fields_problem,
     undeclared,
 )
@@ -379,15 +378,7 @@ def quote_of(text: str, members: tuple[str, ...]) -> str:
 def import_rows(
     rows: Sequence[NumberedRow], file: RowsFile, declared: AbstractSet[str], producer: Script, recorded: AwareDatetime
 ) -> Imported | Refused:
-    """Rows to claims. A row names its system as the atlas declares it (`declared_home_name`)."""
-    rows = [
-        NumberedRow(
-            numbered.line,
-            numbered.text,
-            numbered.row.model_copy(update={"system": declared_home_name("system", numbered.row.system, declared)}),
-        )
-        for numbered in rows
-    ]
+    """Rows to claims."""
     system = key_of(file.system)
     problems = [] if system in declared else [f"{system} is not declared"]
     problems.extend(

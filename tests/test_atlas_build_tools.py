@@ -161,7 +161,7 @@ def test_build_flow(tmp_path: Path, call_tool: ToolCaller) -> None:
         "Accepted 0 findings and refused the findings below. The task is still open: it is done when you submit "
         "again, with the corrected findings, or with an empty list when none is left. Submit a finding that you "
         "cannot correct as a gap or in an open form. Attempts left: 2.",
-        "- findings.0.statement.derivation.transformation: Value error, must be a known name or another name in "
+        "- findings.0.statement.derivation.transformation: must be a known name or another name in "
         "plain words, at most 120 characters",
     ]
     assert accepted == "Accepted 2 claims. Task done."
@@ -624,10 +624,11 @@ def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and
 ) -> None:
     """
     Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
-    Act: submit good findings with an argument that the tool does not take, then plan and claim the review, and
-    submit its findings and its judgments, each with such an argument.
-    Assert: no submission is refused; each result notes the argument that it ignored; the extract task is done, so
-    the review of its unit can be planned, and the review task is done after its judgments.
+    Act: submit good findings with an argument that the tool does not take and that holds no list and no object,
+    then plan and claim the review, and submit its findings and its judgments, each with such an argument.
+    Assert: no submission is refused; each result starts with the note on the argument that it ignored, before the
+    line that says that the task is done; the extract task is done, so the review of its unit can be planned, and
+    the review task is done after its judgments.
     """
     base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
@@ -638,7 +639,7 @@ def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and
 
     extracted = call_tool(
         "atlas_submit_findings",
-        {**base, "task_id": task_id_of(extract), "findings": findings, "connections": {"crm": "system:shop"}},
+        {**base, "task_id": task_id_of(extract), "findings": findings, "connections": "crm"},
     )
     planned = call_tool("atlas_plan_reviews", base)
     review = call_tool(
@@ -649,7 +650,7 @@ def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and
         "atlas_submit_findings",
         {**base, "task_id": review_id, "findings": [finding(identity(), 1, "select id")], "notes": "none"},
     )
-    filter_id = numbered_lines(to_judge)[1].split(":")[0]
+    filter_id = numbered_lines(to_judge)[2].split(":")[0]
     judged = call_tool(
         "atlas_submit_judgments",
         {
@@ -661,13 +662,13 @@ def test_an_argument_that_a_submit_tool_does_not_take_is_ignored_with_a_note_and
     )
 
     assert extracted == (
-        "Accepted 2 claims. Task done.\n"
-        "note: connections is not an argument of atlas_submit_findings, so it was ignored."
+        "note: connections is not an argument of atlas_submit_findings, so it was ignored.\n"
+        "Accepted 2 claims. Task done."
     )
     assert planned == "Planned 1 review tasks."
-    assert to_judge.endswith("\nnote: notes is not an argument of atlas_submit_findings, so it was ignored.")
+    assert to_judge.startswith("note: notes is not an argument of atlas_submit_findings, so it was ignored.\n")
     assert judged == (
-        "Recorded 1 verdicts. Task done.\nnote: comment is not an argument of atlas_submit_judgments, so it was ignored."
+        "note: comment is not an argument of atlas_submit_judgments, so it was ignored.\nRecorded 1 verdicts. Task done."
     )
 
 
@@ -676,8 +677,8 @@ def test_a_call_that_fails_before_a_finding_is_read_costs_no_attempt(tmp_path: P
     Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
     Act: submit the findings under a misnamed argument, without them, and as a text that is not a list, as many
     times as the task has attempts; then submit them as a JSON string.
-    Assert: each failed call is refused, names `findings` where the name is close, and costs no attempt; the JSON
-    string is read as the list and closes the task.
+    Assert: the misnamed call keeps the task open and names `findings`; the other failed calls are refused; no call
+    costs an attempt; the JSON string is read as the list and closes the task.
     """
     base = {"project": locate_project(call_tool, tmp_path)}
     declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
@@ -692,15 +693,15 @@ def test_a_call_that_fails_before_a_finding_is_read_costs_no_attempt(tmp_path: P
     }
     findings = [finding(identity(), 1, "select id"), finding(soft_delete_filter(), 3, "deleted_at is null")]
 
-    misnamed = refusal(call_tool, "atlas_submit_findings", {**task, "finding": findings})
+    misnamed = call_tool("atlas_submit_findings", {**task, "finding": findings})
     missing = refusal(call_tool, "atlas_submit_findings", task)
     not_a_list = refusal(call_tool, "atlas_submit_findings", {**task, "findings": "select id"})
     as_json = call_tool("atlas_submit_findings", {**task, "findings": json.dumps(findings)})
 
-    assert misnamed.splitlines()[0] == "Refused:"
-    assert misnamed.splitlines()[-1] == (
-        "note: finding is not an argument of atlas_submit_findings, so it was ignored: use findings."
-    )
+    assert misnamed.splitlines()[:2] == [
+        "The task is still open, and this call used no attempt. Accepted 0 findings.",
+        "note: finding is not an argument of atlas_submit_findings, so it was ignored: use findings.",
+    ]
     assert missing.splitlines()[0] == "Refused:"
     assert not_a_list.splitlines()[0] == "Refused:"
     assert as_json == "Accepted 2 claims. Task done."
@@ -728,3 +729,81 @@ def test_a_person_submission_refuses_an_argument_that_it_does_not_take(tmp_path:
 
     assert answer.splitlines()[0] == "Refused:"
     assert answer.splitlines()[-1] == "- comment: Unexpected keyword argument"
+
+
+def claimed_extract(tmp_path: Path, call_tool: ToolCaller) -> dict[str, object]:
+    """The project and the task id of the claimed extract task of the shop view's SQL."""
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared_and_imported(tmp_path, tmp_path / "shop.jsonl", call_tool)
+    claimed = call_tool(
+        "atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"}
+    )
+    return {**base, "task_id": task_id_of(claimed)}
+
+
+def test_an_ignored_argument_with_content_keeps_the_task_open(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
+    Act: submit an empty findings list with the findings under a misnamed argument, then one finding with a gap
+    under an argument that the tool does not take, then a text in place of a finding, then the gap in findings.
+    Assert: the first two calls keep the task open, store the finding that parses, and say so on their first line,
+    then name the ignored argument and say what to submit; neither costs an attempt, so the refusal of the text
+    leaves two of three; the last call closes the task.
+    """
+    task = claimed_extract(tmp_path, call_tool)
+    findings = [finding(identity(), 1, "select id"), finding(soft_delete_filter(), 3, "deleted_at is null")]
+    gap = finding(
+        {
+            "kind": "gap",
+            "subject": dataset("shop", "crm", "active_customer"),
+            "missing": "meaning",
+            "cause": "not_parsed",
+        },
+        1,
+        "select id",
+    )
+
+    misnamed = call_tool("atlas_submit_findings", {**task, "findings": [], "finding": findings})
+    with_gaps = call_tool("atlas_submit_findings", {**task, "findings": findings[:1], "gaps": [gap]})
+    refused = refusal(call_tool, "atlas_submit_findings", {**task, "findings": ["select id"]})
+    closed = call_tool("atlas_submit_findings", {**task, "findings": [gap]})
+
+    assert misnamed.splitlines() == [
+        "The task is still open, and this call used no attempt. Accepted 0 findings.",
+        "note: finding is not an argument of atlas_submit_findings, so it was ignored: use findings.",
+        "Submit the statements of the ignored argument in findings, or submit an empty findings list to end the task.",
+    ]
+    assert with_gaps.splitlines()[:2] == [
+        "The task is still open, and this call used no attempt. Accepted 1 findings.",
+        "note: gaps is not an argument of atlas_submit_findings, so it was ignored.",
+    ]
+    assert "Attempts left: 2." in refused
+    assert closed.endswith("Task done.")
+
+
+def test_a_worker_gets_the_problems_of_its_arguments_in_words(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
+    Act: submit a list of texts in place of findings, and record summaries under the misnamed argument `summary`.
+    Assert: the finding gets a problem that says what a finding is; the summaries get a refusal in words that names
+    `summaries`; no answer holds a message of the parsing library.
+    """
+    task = claimed_extract(tmp_path, call_tool)
+
+    texts = refusal(call_tool, "atlas_submit_findings", {**task, "findings": ["select id"]})
+    summaries = refusal(
+        call_tool,
+        "atlas_record_summaries",
+        {"project": task["project"], "key": "codebase:etl", "summary": {"a.sql": "Loads orders."}},
+    )
+
+    assert (
+        "- findings.0: must be a finding: an object with a statement, the first_line and last_line of the passage "
+        "that states it, and the quote of those lines"
+    ) in texts.splitlines()
+    assert summaries.splitlines() == [
+        "Refused:",
+        "summaries: required, and not given",
+        "note: summary is not an argument of atlas_record_summaries, so it was ignored: use summaries.",
+    ]
+    assert all("Value error" not in text and "pydantic" not in text for text in (texts, summaries))

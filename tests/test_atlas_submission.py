@@ -66,6 +66,7 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
         rules_in_scope={},
         held_scopes=held_scopes,
         glossaries=no_glossaries(),
+        repo_system=None,
     )
 
 
@@ -93,7 +94,14 @@ def submit(findings: list[Payload], grounding: Grounding | None = None) -> Check
     return accept_extraction(
         by_position(findings),
         load_script(),
-        Grounding(declared=declared(), required_rules={}, rules_in_scope={}, held_scopes=(), glossaries=no_glossaries())
+        Grounding(
+            declared=declared(),
+            required_rules={},
+            rules_in_scope={},
+            held_scopes=(),
+            glossaries=no_glossaries(),
+            repo_system=None,
+        )
         if grounding is None
         else grounding,
         Agent(kind="agent", name="extractor", model="small"),
@@ -473,6 +481,7 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
             rules_in_scope={},
             held_scopes=(),
             glossaries=no_glossaries(),
+            repo_system=None,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -597,6 +606,7 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
         rules_in_scope={"dataset:dw/sales/customers": (RuleExpression("rule:exclude-deleted", "deleted_at is null"),)},
         held_scopes=(),
         glossaries=no_glossaries(),
+        repo_system=None,
     )
 
     result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
@@ -617,6 +627,7 @@ def glossary_grounding() -> Grounding:
             home_glossaries={"concept:customer": frozenset({"glossary:shop-0000"})},
             default_glossary="glossary:shop-0000",
         ),
+        repo_system=None,
     )
 
 

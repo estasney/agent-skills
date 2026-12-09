@@ -197,7 +197,7 @@ def test_same_file_content_gives_the_same_claim_ids_and_a_new_revision_new_ones(
                 "target_path": ["crm", "store"],
                 "target_fields": ["region", "store_no"],
             },
-            "line 3: foreign_key: Value error, fields and target_fields must hold the same number of names",
+            "line 3: foreign_key: fields and target_fields must hold the same number of names",
             id="a foreign key whose sides differ in length",
         ),
         pytest.param(

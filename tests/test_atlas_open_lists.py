@@ -516,7 +516,7 @@ def test_a_declaration_records_each_statement_that_parses(tmp_path: Path, call_t
     assert declared.splitlines()[0] == (
         "Recorded 1 claims and refused the statements below. Declare again only the refused statements, corrected."
     )
-    assert "- statements.1.system_kind.system_kind: Value error, must be a known name" in declared
+    assert "- statements.1.system_kind.system_kind: must be a known name" in declared
     assert "system:shop" in things.splitlines()
 
 

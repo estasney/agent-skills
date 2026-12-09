@@ -39,7 +39,7 @@ from agent_skills_mcp.atlas.refs import (
     key_of,
     kind_name,
     name_of,
-    parse_key,
+    stored_ref,
 )
 from agent_skills_mcp.atlas.render import one_line
 from agent_skills_mcp.atlas.statements import (
@@ -337,7 +337,7 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
     own = collect_own_texts(key_of(ref), statements)
 
     def list_concept_parts(concept: str) -> list[str]:
-        words = " ".join(split_name_words(name_of(parse_key(concept))))
+        words = " ".join(split_name_words(name_of(stored_ref(concept))))
         match ref:
             case FieldRef():
                 return [words, *([definitions[concept]] if concept in definitions else [])]
@@ -430,7 +430,7 @@ def read_snapshot(connection: Connection, keys: Iterable[str] | None) -> Snapsho
     entries: list[SearchEntry] = []
     for key, kind in things.items():
         try:
-            ref = parse_key(key)
+            ref = stored_ref(key)
         except ValueError:
             continue
         match ref:
@@ -600,7 +600,7 @@ def find_order(found: FoundKeys) -> list[tuple[str, bool]]:
 
 def explain_match(key: str, statements: Iterable[AnyStatement], text: str, *, by_meaning: bool) -> str:
     own = collect_own_texts(key, statements)
-    ref = parse_key(key)
+    ref = stored_ref(key)
     name = name_of(ref)
 
     def shorten(description: str) -> str:
@@ -622,7 +622,7 @@ def explain_match(key: str, statements: Iterable[AnyStatement], text: str, *, by
     candidates = [
         *(["name"] if shares_word(name) else []),
         *(f"also named {given}" for given in own.names if shares_word(given)),
-        *(f"stores {concept} ({match})" for concept, match in own.stored if shares_word(name_of(parse_key(concept)))),
+        *(f"stores {concept} ({match})" for concept, match in own.stored if shares_word(name_of(stored_ref(concept)))),
         *(shorten(description) for description in own.descriptions),
         *(f"stores {concept} ({match})" for concept, match in own.stored),
     ]

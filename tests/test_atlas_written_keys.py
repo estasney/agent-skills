@@ -8,6 +8,7 @@ from agent_skills_mcp.atlas.apache.custom import classification_type_name
 from agent_skills_mcp.atlas.refs import ClassificationRef, Ref, key_of, parse_key
 from tests.atlas_db import locate_project
 from tests.conftest import ToolCaller
+from tests.test_atlas_build_tools import refusal
 from tests.test_atlas_concept_names import declare_concept
 from tests.test_atlas_open_lists import exported_entities
 
@@ -294,3 +295,75 @@ def test_a_refused_key_states_the_form_in_words_and_the_corrected_key(key: str, 
     assert str(refused.value).startswith("must be ")
     assert problem in str(refused.value)
     assert "should have" not in str(refused.value)
+
+
+def test_a_kind_word_before_a_colon_is_a_part_of_the_name(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas.
+    Act: declare rule:Dataset:Amount, then the rules rule:Dataset:Amount/2024 and rule:rule:Amount, which do not
+    read.
+    Assert: the first is the rule named 'Dataset:Amount'; the corrected key of the second keeps 'Dataset:', and
+    that of the third drops only the prefix of its own kind.
+    """
+    project = locate_project(call_tool, tmp_path)
+
+    declared = declare_rule(call_tool, project, "rule:Dataset:Amount")
+    about = call_tool("atlas_about", {"key": "rule:Dataset:Amount"})
+    slashed = refusal(call_tool, "atlas_declare", rule_declaration(project, "rule:Dataset:Amount/2024"))
+    prefixed = refusal(call_tool, "atlas_declare", rule_declaration(project, "rule:rule:Amount"))
+
+    assert declared == "Recorded 1 claims."
+    assert "named 'Dataset:Amount'" in about
+    assert "the corrected key is rule:Dataset:Amount%2F2024" in slashed
+    assert "without the prefix 'rule:'; the corrected key is rule:Amount" in prefixed
+
+
+def rule_declaration(project: str, key: str) -> dict[str, object]:
+    return {
+        "project": project,
+        "statements": [{"kind": "rule", "ref": key, "description": "Each amount is positive."}],
+        "origin": "user",
+        "content": "Each amount is positive.",
+        "agent": "claude",
+        "model": "opus",
+    }
+
+
+def test_two_written_names_of_one_key_in_one_call_get_a_note(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas.
+    Act: declare the rules 'CK Orders' and 'ck_orders', which have one key, in one call.
+    Assert: the result notes the key and both names.
+    """
+    project = locate_project(call_tool, tmp_path)
+    declaration = rule_declaration(project, "rule:CK Orders")
+    declaration["statements"] = [
+        {"kind": "rule", "ref": "rule:CK Orders", "description": "Each amount is positive."},
+        {"kind": "rule", "ref": "rule:ck_orders", "description": "Each amount is positive."},
+    ]
+
+    declared = call_tool("atlas_declare", declaration)
+
+    assert (
+        "note: rule:ck-orders already holds the written name 'CK Orders'; this declaration writes 'ck_orders'. "
+        "Both are one rule under the one key."
+    ) in declared.splitlines()
+
+
+def test_a_system_that_is_part_of_itself_is_refused_in_words(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas that declares system:sales-db, the key that an earlier version made of 'Sales.DB'.
+    Act: track 'Sales.DB' as part of 'sales db', and declare system:Sales.DB as part of system:Sales DB.
+    Assert: both are refused in words, without a message of the parsing library.
+    """
+    project = locate_project(call_tool, tmp_path)
+    declare_concept(call_tool, project, {"kind": "system", "ref": "system:sales-db"})
+
+    tracked = refusal(call_tool, "atlas_track_source", {"project": project, "name": "Sales.DB", "part_of": "sales db"})
+    declaration = rule_declaration(project, "rule:x")
+    declaration["statements"] = [{"kind": "system", "ref": "system:Sales.DB", "part_of": "system:Sales DB"}]
+    declared = refusal(call_tool, "atlas_declare", declaration)
+
+    assert "a system cannot be part of itself" in tracked
+    assert "a system cannot be part of itself" in declared
+    assert all("Value error" not in text and "errors.pydantic.dev" not in text for text in (tracked, declared))

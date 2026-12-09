@@ -1,13 +1,18 @@
 import difflib
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
 from textwrap import shorten
 from typing import get_args, get_origin
 
+from fastmcp.exceptions import ValidationError
 from fastmcp.tools import ToolResult
 from fastmcp.tools.function_tool import FunctionTool
 from mcp.types import TextContent
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter
+from pydantic import ValidationError as PydanticValidationError
+
+from agent_skills_mcp.atlas.boundary import validation_problems
 
 
 def row_model(return_type: object) -> type[BaseModel]:
@@ -110,12 +115,20 @@ class RecordsTool(TextTool):
         return "\n\n".join(render_record(record) for record in TypeAdapter(list[BaseModel]).validate_python(value))
 
 
+@dataclass(frozen=True)
+class Ignored:
+    """The arguments of a call that the tool does not take, and a note on each."""
+
+    arguments: dict[str, object]
+    notes: tuple[str, ...]
+
+
 class LenientTool(FunctionTool):
     """
-    A tool of a worker. An argument that the tool does not take is not a refusal: the tool runs without it, and the
-    first text of its result ends with a note for each such argument. The note names the argument that the tool
-    takes in its place when one is missing and its name is close. A list or a mapping sent as a JSON string is read
-    as the list or the mapping.
+    A tool of a worker. An argument that the tool does not take is not a refusal: the tool runs without it, and
+    its result starts with a note for each such argument. The note names the argument that the tool takes in its
+    place when one is missing and its name is close. A list or a mapping sent as a JSON string is read as the list or
+    the mapping. Arguments that do not parse get a refusal in words, with the notes.
     """
 
     def parameter_types(self) -> dict[str, object]:
@@ -130,44 +143,60 @@ class LenientTool(FunctionTool):
                 adapter = TypeAdapter[object](list[object] if kind == "array" else dict[str, object])
                 try:
                     return adapter.validate_json(text)
-                except ValidationError:
+                except PydanticValidationError:
                     return value
             case _:
                 return value
 
-    def ignored_note(self, name: str, missing: list[str]) -> str:
-        """The note on an argument that the tool does not take."""
-        match difflib.get_close_matches(name, missing, n=1):
-            case [known]:
-                return f"note: {name} is not an argument of {self.name}, so it was ignored: use {known}."
-            case _:
-                return f"note: {name} is not an argument of {self.name}, so it was ignored."
+    def taken(self, arguments: dict[str, object]) -> dict[str, object]:
+        """The arguments that the tool takes, each decoded."""
+        taken = self.parameter_types()
+        return {name: self.decoded(name, value) for name, value in arguments.items() if name in taken}
+
+    def ignored(self, arguments: dict[str, object]) -> Ignored:
+        """The arguments that the tool does not take, with the note on each."""
+        taken = self.parameter_types()
+
+        def note(name: str) -> str:
+            match difflib.get_close_matches(name, list(taken), n=1):
+                case [known]:
+                    return f"note: {name} is not an argument of {self.name}, so it was ignored: use {known}."
+                case _:
+                    return f"note: {name} is not an argument of {self.name}, so it was ignored."
+
+        ignored = {name: value for name, value in sorted(arguments.items()) if name not in taken}
+        return Ignored(ignored, tuple(note(name) for name in ignored))
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
-        taken = self.parameter_types()
-        missing = [
-            name
-            for name in TypeAdapter(list[str]).validate_python(self.parameters.get("required", []))
-            if name not in arguments
-        ]
-        notes = [self.ignored_note(name, missing) for name in sorted(arguments) if name not in taken]
-        result = await self.run_taken(
-            {name: self.decoded(name, value) for name, value in arguments.items() if name in taken}
-        )
-        match result.content:
-            case [TextContent(text=text) as first, *rest] if notes:
-                return ToolResult(
-                    content=[first.model_copy(update={"text": "\n".join((text, *notes))}), *rest],
-                    structured_content=result.structured_content,
-                    meta=result.meta,
-                    is_error=result.is_error,
-                )
-            case _:
-                return result
+        ignored = self.ignored(arguments)
+        try:
+            result = await self.run_taken(self.taken(arguments))
+        except ValidationError as error:
+            match error.__cause__:
+                case PydanticValidationError() as cause:
+                    problems = validation_problems(cause)
+                case _:
+                    raise
+            return ToolResult(content="\n".join(("Refused:", *problems, *ignored.notes)), is_error=True)
+        return noted(result, ignored.notes)
 
     async def run_taken(self, arguments: dict[str, object]) -> ToolResult:
         """Run the tool on the arguments that it takes."""
         return await super().run(arguments)
+
+
+def noted(result: ToolResult, notes: Sequence[str]) -> ToolResult:
+    """The result with the notes before its first text."""
+    match result.content:
+        case [TextContent(text=text) as first, *rest] if notes:
+            return ToolResult(
+                content=[first.model_copy(update={"text": "\n".join((*notes, text))}), *rest],
+                structured_content=result.structured_content,
+                meta=result.meta,
+                is_error=result.is_error,
+            )
+        case _:
+            return result
 
 
 def plain_tool(fn: Callable[..., object]) -> FunctionTool:

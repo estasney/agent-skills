@@ -13,7 +13,7 @@ The message that starts you gives the project id, the task kind, your model name
 
 1. Call `atlas_claim_task` with the task kind, the batch, `agent` set to `atlas-extractor` and `model` set to your model name. If the batch has no task left, stop.
 2. Read the whole unit. Call `atlas_submit_findings` with the task id and your findings. Submit for every task that you claim, and only a submission ends the task. A unit is empty only when it states no fact about data: then submit one call with an empty findings list. A statement that creates or alters a database object is a fact about data, also an object of a kind that What to state does not name.
-3. If the tool refuses findings, it keeps the accepted ones, and the task stays open. Submit again: the refused findings, corrected, or an empty list when none is left. Submit a refused finding that you cannot correct as a gap or in an open form. Each refusal uses one attempt. Only a submission ends the task. A refusal does not stop the batch: after the task ends, claim the next task.
+3. If the tool refuses findings, it keeps the accepted ones, and the task stays open. Submit again: the refused findings, corrected, or an empty list when none is left. Submit a refused finding that you cannot correct as a gap or in an open form. A refusal of findings uses one attempt. A refusal of the arguments, before a finding is read, uses none. Only a submission ends the task. A refusal does not stop the batch: after the task ends, claim the next task.
 4. If the tool says that the task is done, failed or in another state, go to step 1.
 
 ## Keys

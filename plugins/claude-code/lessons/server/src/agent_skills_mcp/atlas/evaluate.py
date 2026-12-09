@@ -14,7 +14,7 @@ from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, State
 from agent_skills_mcp.atlas.db import open_engines
 from agent_skills_mcp.atlas.index import find_things, read_found
-from agent_skills_mcp.atlas.refs import CodebaseRef, ProcessRef, SystemRef, key_of, parse_key
+from agent_skills_mcp.atlas.refs import CodebaseRef, ProcessRef, SystemRef, key_of, stored_ref
 from agent_skills_mcp.atlas.render import describe
 from agent_skills_mcp.atlas.search import (
     ThingIndex,
@@ -147,7 +147,7 @@ def list_candidates(claims: Iterable[Claim]) -> list[Candidate]:
 
 def list_key_words(key: str, names: Iterable[str]) -> set[str]:
     """Keywords of key and names."""
-    ref = parse_key(key)
+    ref = stored_ref(key)
     match ref:
         case ProcessRef(home=SystemRef(system=home) | CodebaseRef(codebase=home)):
             container = [home]

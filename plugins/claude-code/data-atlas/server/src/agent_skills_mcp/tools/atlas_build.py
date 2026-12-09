@@ -46,6 +46,7 @@ from agent_skills_mcp.atlas.service import (
     CatalogImported,
     DatasetsAdded,
     Extracted,
+    FindingsHeld,
     FindingsRefused,
     JudgmentsRecorded,
     Planned,
@@ -434,7 +435,8 @@ def argument_problems(error: ValidationError) -> tuple[str, ...]:
 class SubmissionTool(FunctionTool):
     """
     A person's submission whose arguments do not parse never reaches the function. This tool still answers with one
-    short line per problem, and the refusal costs an attempt on the task when the call names a task id that parses.
+    short line per problem and records nothing. A person's submission belongs to no task, so its refusal costs no
+    attempt.
     """
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
@@ -442,21 +444,93 @@ class SubmissionTool(FunctionTool):
             return await super().run(arguments)
         except ValidationError as error:
             problems = argument_problems(error)
-        with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
-            return await asyncio.to_thread(
-                refuse_arguments, arguments, problems, settings, writer, index, inferences=False
-            )
+        with borrow_server_settings() as settings:
+            return refused(problems, settings.atlas.listed_problems)
+
+
+def hold_arguments(
+    arguments: Mapping[str, object],
+    notes: tuple[str, ...],
+    settings: ServerSettings,
+    writer: Engine,
+    index: ThingIndex | None,
+) -> ToolResult:
+    """
+    The answer to a submission that gave an argument that the tool does not take, with content: the findings that
+    parse are stored, and the task stays open.
+    """
+    limit = settings.atlas.listed_problems
+    try:
+        call = HeldCall.model_validate({name: arguments[name] for name in ("project", "task_id") if name in arguments})
+    except PydanticValidationError as error:
+        return refused((*validation_problems(error), *notes), limit)
+    match opened_service(call.project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    findings = arguments.get("findings", [])
+    parsed, _ = items_that_parse(findings, TypeAdapter(Finding))
+    try:
+        TypeAdapter(list[Finding]).validate_python(findings)
+        unparsed: tuple[str, ...] = ()
+    except PydanticValidationError as error:
+        unparsed = tuple(f"findings.{problem}" for problem in validation_problems(error))
+    outcome = service.hold(call.task_id, parsed, unparsed, datetime.now(UTC))
+    follow(index, service)
+    match outcome:
+        case FindingsHeld(task=task, accepted=accepted, problems=problems):
+            match task:
+                case ClaimedTask():
+                    head = f"The task is still open, and this call used no attempt. Accepted {accepted} findings."
+                    then = (
+                        "Submit the statements of the ignored argument in findings, or submit an empty findings "
+                        "list to end the task.",
+                        *(("Refused findings:", *problem_lines(problems, limit)) if problems else ()),
+                        *outcome.notes,
+                    )
+                case JudgingTask():
+                    head = "The task is still open, and this call used no attempt. No judgment was recorded."
+                    then = ("Submit one judgment for each listed claim in judgments.",)
+                case _:
+                    assert_never(task)
+            return ToolResult(content="\n".join((head, *notes, *then)))
+        case WrongTask() | EndedLease():
+            return refusal_result(outcome, limit)
+        case _:
+            assert_never(outcome)
+
+
+class HeldCall(Model):
+    """The task of a submission whose answer `hold_arguments` gives."""
+
+    project: ProjectId
+    task_id: SubmittedTaskId
 
 
 class WorkerSubmissionTool(LenientTool):
     """
-    A worker's submission whose arguments do not parse never reaches the function. This tool still answers with
-    one short line per problem. A call whose list is missing or is not a list fails before a finding is read, and
-    costs no attempt. Any other refusal costs an attempt on the task when the call names a task id that parses.
+    A worker's submission. An argument that the tool does not take and that holds a list or an object with content
+    keeps the task open: the findings that parse are stored, the call costs no attempt, and the answer says what to
+    submit (`hold_arguments`). A submission whose arguments do not parse never reaches the function; this tool still
+    answers with one short line per problem. A call whose list is missing or is not a list fails before a finding is
+    read, and costs no attempt. Any other refusal costs an attempt on the task when the call names a task id that
+    parses.
     """
 
     takes_inferences: ClassVar[bool] = False
     """The findings are the inferred findings of an infer task."""
+
+    async def run(self, arguments: dict[str, object]) -> ToolResult:
+        ignored = self.ignored(arguments)
+        if not any(value and isinstance(value, list | dict) for value in ignored.arguments.values()):
+            return await super().run(arguments)
+        with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
+            return await asyncio.to_thread(
+                hold_arguments, self.taken(arguments), ignored.notes, settings, writer, index
+            )
 
     async def run_taken(self, arguments: dict[str, object]) -> ToolResult:
         try:
@@ -465,8 +539,12 @@ class WorkerSubmissionTool(LenientTool):
             problems = argument_problems(error)
         lists = [name for name, kind in self.parameter_types().items() if kind == "array"]
         with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
-            if any(not isinstance(arguments.get(name), list) for name in lists):
-                return refused(problems, settings.atlas.listed_problems)
+            for name in lists:
+                match arguments.get(name):
+                    case list():
+                        continue
+                    case _:
+                        return refused(problems, settings.atlas.listed_problems)
             return await asyncio.to_thread(
                 refuse_arguments,
                 arguments,

@@ -31,12 +31,12 @@ from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease, TypeRegistry
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure, validate
 from agent_skills_mcp.atlas.claims import Found, StoredVerdict, UnrecognizedClaim, stored_claim, stored_verdict
 from agent_skills_mcp.atlas.coverage import PartFailed, PartRead, PartSkipped, SourceCoverage, read_coverage, status_of
-from agent_skills_mcp.atlas.refs import GlossaryRef, parse_key
+from agent_skills_mcp.atlas.refs import GlossaryRef, stored_ref
 from agent_skills_mcp.atlas.sources import StoredDocument, StoredTurn
 
 
 def parse_glossary_key(key: str) -> GlossaryRef:
-    match parse_key(key):
+    match stored_ref(key):
         case GlossaryRef() as glossary:
             return glossary
         case _:

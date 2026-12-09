@@ -158,9 +158,7 @@ from agent_skills_mcp.atlas.statements import (
     RuleScope,
     SystemDeclaration,
     comparison_key,
-    declared_home_name,
     named_concepts,
-    with_declared_homes,
 )
 from agent_skills_mcp.atlas.submission import (
     Checked,
@@ -329,6 +327,28 @@ class FindingsRefused:
     problems: tuple[str, ...]
     attempts_left: int
     notes: tuple[str, ...] = ()
+    """What the boundary changed in the accepted findings."""
+
+
+@dataclass(frozen=True)
+class StoredFindings:
+    """The findings of a claimed task, checked, and the claims that entered the atlas."""
+
+    checked: Checked
+    new_claims: tuple[Claim, ...]
+
+
+@dataclass(frozen=True)
+class FindingsHeld:
+    """
+    An argument that the tool does not take held content, so the task stays open and the call used no attempt. The
+    accepted findings entered the atlas. A judging task holds no finding.
+    """
+
+    task: ClaimedTask | JudgingTask
+    accepted: int
+    problems: tuple[str, ...]
+    notes: tuple[str, ...]
     """What the boundary changed in the accepted findings."""
 
 
@@ -1051,7 +1071,6 @@ class AtlasService:
             return Refused((f"{written!r} holds no letter or digit: pass a name with one",))
         script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
-            declaration = with_declared_homes(declaration, declared_keys(connection))
             codebase = declaration.ref
             key = key_of(codebase)
             report = Report(kind="report", origin="user", content=f"Track the repository at {root} as {key}.")
@@ -1079,14 +1098,13 @@ class AtlasService:
         """
         parent = None if part_of is None else {"kind": "system", "system": part_of}
         try:
-            written = SystemDeclaration.model_validate(
+            declaration = SystemDeclaration.model_validate(
                 {"kind": "system", "ref": {"kind": "system", "system": name}, "part_of": parent}
             )
         except ValidationError as error:
             return Refused(validation_problems(error))
         script = Script(kind="script", name="track")
         with self.writer.begin() as connection:
-            declaration = with_declared_homes(written, declared_keys(connection))
             system = declaration.ref
             key = key_of(system)
             report = Report(kind="report", origin="user", content=f"Track the source {key}.")
@@ -1793,9 +1811,6 @@ class AtlasService:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             declared = declared_keys(connection)
-            system = SystemRef.model_validate(
-                {"kind": "system", "system": declared_home_name("system", system.system, declared)}
-            )
             rows = RowsFile(
                 document=f"catalog/{system.system}/rows.jsonl", revision=document_revision(content), system=system
             )
@@ -2149,20 +2164,12 @@ class AtlasService:
                 case _ as unreachable:
                     assert_never(unreachable)
 
-    def take_findings(
-        self,
-        connection: Connection,
-        tasks: LedgerTransaction,
-        task: ClaimedTask,
-        findings: Mapping[int, Finding],
-        unparsed: tuple[str, ...],
-        unparsable: int,
-        now: AwareDatetime,
-    ) -> Extracted | Reviewed | FindingsRefused:
-        """Keep good findings. A refusal costs an attempt."""
+    def store_findings(
+        self, connection: Connection, task: ClaimedTask, findings: Mapping[int, Finding], now: AwareDatetime
+    ) -> StoredFindings:
+        """Check the findings. An extract task adds the claims of the accepted ones that the atlas does not hold."""
         grounding = grounding_of(connection, self.project, list(findings.values()), task.unit.document)
         checked = accept_extraction(findings, task.unit, grounding, task.worker, now)
-        problems = (*unparsed, *checked.problems)
         match task.kind:
             case TaskKind.extract:
                 new_claims = not_held(
@@ -2176,6 +2183,23 @@ class AtlasService:
                 raise ValueError(f"task {task.id} is an infer task; it takes inferences, not findings")
             case _:
                 assert_never(task.kind)
+        return StoredFindings(checked, new_claims)
+
+    def take_findings(
+        self,
+        connection: Connection,
+        tasks: LedgerTransaction,
+        task: ClaimedTask,
+        findings: Mapping[int, Finding],
+        unparsed: tuple[str, ...],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | Reviewed | FindingsRefused:
+        """Keep good findings. A refusal costs an attempt."""
+        stored = self.store_findings(connection, task, findings, now)
+        checked = stored.checked
+        problems = (*unparsed, *checked.problems)
+        new_claims = stored.new_claims
         accepted = (*(claim for claim in task.accepted if isinstance(claim, Claim)), *checked.claims)
         if problems and (task.attempts + 1 < self.settings.max_attempts or not accepted):
             return self.refuse_findings(tasks, task, problems, checked.claims, checked.notes)
@@ -2203,6 +2227,8 @@ class AtlasService:
                     tasks.complete(task, dropped_lines)
                     self.ended = True
                 return Reviewed(comparison, dropped=dropped, notes=checked.notes)
+            case TaskKind.infer:
+                raise ValueError(f"task {task.id} is an infer task; it takes inferences, not findings")
             case _:
                 assert_never(task.kind)
 
@@ -2381,6 +2407,29 @@ class AtlasService:
                 case _:
                     assert_never(result)
         return result
+
+    def hold(
+        self, lease: LeaseId, parsed: Mapping[int, Finding], unparsed: tuple[str, ...], now: AwareDatetime
+    ) -> FindingsHeld | WrongTask | EndedLease:
+        """
+        Takes the findings that parse and keeps the task open. Costs no attempt. `unparsed`: the problems of the
+        findings that do not parse.
+        """
+        with self.writer.begin() as connection:
+            tasks = self.ledger.transaction(connection)
+            match task_of_lease(tasks, lease):
+                case ClaimedTask() as task:
+                    checked = self.store_findings(connection, task, parsed, now).checked
+                    tasks.keep(task, checked.claims)
+                    return FindingsHeld(task, len(checked.claims), (*unparsed, *checked.problems), checked.notes)
+                case JudgingTask() as task:
+                    return FindingsHeld(task, 0, (), ())
+                case EndedLease() as ended:
+                    return ended
+                case PendingTask() | DoneTask() | FailedTask() | SupersededTask() | None as other:
+                    return WrongTask(lease, other)
+                case _ as unreachable:
+                    assert_never(unreachable)
 
     def refuse(
         self,

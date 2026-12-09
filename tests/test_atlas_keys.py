@@ -375,7 +375,7 @@ def test_a_catalog_states_the_system_kind_owners_keys_and_indexes() -> None:
                 "fields": ["region", "region"],
                 "unique": False,
             },
-            "line 4: index: Value error, a field must not repeat in one list",
+            "line 4: index: a field must not repeat in one list",
             id="an index that repeats a column",
         ),
         pytest.param(
@@ -392,12 +392,12 @@ def test_a_catalog_states_the_system_kind_owners_keys_and_indexes() -> None:
         ),
         pytest.param(
             {"kind": "system", "system": "shop"},
-            "line 4: system: Value error, a system row needs system_kind or owner",
+            "line 4: system: a system row needs system_kind or owner",
             id="a system row without a kind or an owner",
         ),
         pytest.param(
             {"kind": "system", "system": "shop", "product": "PostgreSQL", "owner": "platform team"},
-            "line 4: system: Value error, a system row with product needs system_kind",
+            "line 4: system: a system row with product needs system_kind",
             id="a system row with a product and no kind",
         ),
     ],

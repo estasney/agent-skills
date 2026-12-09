@@ -40,12 +40,10 @@ from agent_skills_mcp.atlas.refs import (
     ScopeRef,
     SystemRef,
     container_of,
-    escaped_name,
     key_of,
     known_kind_hint,
     unescaped_name,
 )
-from agent_skills_mcp.models.base import parse_slug
 
 
 @dataclass(frozen=True)
@@ -814,18 +812,23 @@ def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
 
 def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, AbstractSet[str]]) -> tuple[str, ...]:
     """
-    A note for each declaration that writes a name when its key already holds another name that somebody wrote: two
-    names with one key form are one element. A declaration that writes no name gets none, and one pair of names
-    gets one note.
+    A note for each declaration that writes a name when its key already holds another name that somebody wrote,
+    in the atlas or in a declaration before it in the same call: two names with one key form are one element. A
+    declaration that writes no name gets none, and one pair of names gets one note.
     """
-    notes = (
-        f"note: {key} already holds the written name {', '.join(repr(name) for name in others)}; this declaration "
-        f"writes {statement.name!r}. Both are one {statement.kind} under the one key."
-        for statement in statements
-        if isinstance(statement, NameKeptDeclaration)
-        and statement.name is not None
-        and (others := sorted(held.get(key := key_of(statement.ref), frozenset()) - {statement.name}))
-    )
+    written = {key: set(names) for key, names in held.items()}
+    notes: list[str] = []
+    for statement in statements:
+        if not isinstance(statement, NameKeptDeclaration) or statement.name is None:
+            continue
+        key = key_of(statement.ref)
+        others = sorted(written.setdefault(key, set()) - {statement.name})
+        written[key].add(statement.name)
+        if others:
+            notes.append(
+                f"note: {key} already holds the written name {', '.join(repr(other) for other in others)}; "
+                f"this declaration writes {statement.name!r}. Both are one {statement.kind} under the one key."
+            )
     return tuple(dict.fromkeys(notes))
 
 
@@ -864,21 +867,6 @@ def declared_by(statement: AnyStatement) -> Ref | None:
             assert_never(statement)
 
 
-def declared_home_name(kind: str, name: str, declared: AbstractSet[str]) -> str:
-    """
-    The name of a system or a codebase as the atlas declares it. A store made before names were taken as written
-    keys a system or a codebase by the slug of its name. When the key of the name is not declared and the key of
-    its slug is, the slug is the name.
-    """
-    if f"{kind}:{escaped_name(name)}" in declared:
-        return name
-    try:
-        slug = parse_slug(name)
-    except ValueError:
-        return name
-    return slug if f"{kind}:{slug}" in declared else name
-
-
 def with_refs_renamed[S: AtlasRecord](
     statement: S, renamed: Callable[[dict[str, JsonValue]], dict[str, JsonValue]]
 ) -> S:
@@ -899,24 +887,6 @@ def with_refs_renamed[S: AtlasRecord](
     dumped: JsonValue = statement.model_dump(mode="json")
     changed = walked(dumped)
     return statement if changed == dumped else type(statement).model_validate(changed, context=StoredRecord())
-
-
-def with_declared_homes[S: AtlasRecord](statement: S, declared: AbstractSet[str]) -> S:
-    """
-    The statement, with each system and codebase that it names keyed as the atlas declares it (`declared_home_name`).
-    This is the one place where a name of a system or a codebase meets the declared keys.
-    """
-
-    def renamed(fields: dict[str, JsonValue]) -> dict[str, JsonValue]:
-        match fields:
-            case {"kind": "system" | "namespace" | "dataset" | "field", "system": str() as system}:
-                return fields | {"system": declared_home_name("system", system, declared)}
-            case {"kind": "codebase", "codebase": str() as codebase}:
-                return fields | {"codebase": declared_home_name("codebase", codebase, declared)}
-            case _:
-                return fields
-
-    return with_refs_renamed(statement, renamed)
 
 
 def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -> list[str]:
