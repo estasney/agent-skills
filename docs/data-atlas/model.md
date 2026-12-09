@@ -470,7 +470,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
     1. For a file unit: the systems and codebases, the concepts whose name occurs in the unit text, and the other declared things that the unit names. Each listed dataset has its field names and the rules in scope, with key, status and expression.
     2. For a dataset rendering: all concepts, and the other declared things that the rendering names. It does not repeat the fields and rules of the rendered dataset.
     3. For a review task: also the processes and rules that the claims of the unit declared.
-    4. The names of the open forms that the store holds, so that an agent reuses them (section 4.7): each open element kind name, open relation kind and open field name with its count of claims in force, most used first, then by form and name. It lists at most `listed_open_names`, then one line with the count of the others and the name of the gap report, which lists them all. The claims in force give the names, not the thing rows.
+    4. For a unit of a repo whose system is mapped (section 8.1, item 8): the start of the key of each dataset that a statement reaches when it names no connection. Then the connections that hold for the repo and the scopes of each system.
+    5. The names of the open forms that the store holds, so that an agent reuses them (section 4.7): each open element kind name, open relation kind and open field name with its count of claims in force, most used first, then by form and name. It lists at most `listed_open_names`, then one line with the count of the others and the name of the gap report, which lists them all. The claims in force give the names, not the thing rows.
 
 ### 10.1 Task states
 
@@ -724,6 +725,14 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool ta
 6. Each worker takes one open batch and pulls its tasks until none is left. The orchestrator starts a worker for each next open batch when one finishes, so one worker at a time also finishes the build.
 7. Finding concepts runs only on the owner's ask: `atlas_concept_candidates`, a go for one small model pass, a proposal, the owner's pick, then `atlas_declare`.
 8. Written text outside a repo is added with `atlas_track_documents`. A transcript is added with `atlas_track_transcript`: the agent passes, for each speaker label, the person, role and authority that the owner gives, and never infers an authority. An ask about what a build read or left out goes to `atlas_coverage`.
+9. File summaries choose files only when the owner did not name them. Named files need no summaries: the steps that use summaries, the concept proposals and the search for connections, read the chosen files instead.
+10. A database project, whose SQL files name no connection, gets the system of its repo when it is tracked (section 8.1, item 8).
+11. The planner groups SQL files by the objects that each creates and uses, a creating file before and with the files that use its object.
+12. A connection that reaches a source that is not tracked stays unmapped. Its statements get gaps with cause `unknown_connection`, and the build goes on. The report at the end of the build names the source and the open questions about connections. No step waits for the owner.
+13. The extractor and the verifier submit for every claimed task. A unit that shows nothing gets a submission without findings, which ends the task.
+14. A worker records each statement of a source, also one that another source, unit or speaker contradicts. The review and the states weigh them; a worker never leaves one out.
+15. Before an open form, a worker uses the known statement: `index` for an index, `access` for a process that reads from or writes to a dataset, `derivation` for a target that a source populates, and `relationship` for datasets joined on fields.
+16. When code computes a field that means a concept, a worker states the concept's formula with the expression as the code writes it, and a description of the concept, on the same lines, that says in words what the expression computes.
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
