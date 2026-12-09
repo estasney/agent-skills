@@ -1210,7 +1210,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 48. The server refuses an inferred finding only for a claim that it names and that is missing or out of force. It does not check that the claims show the statement, or that the things that it mentions are declared.
 49. The plural rule of the exact inference removes only the endings `s`, `es` and `ies`. An irregular plural, such as `people` of `person`, does not match its singular, so such a dataset is no home of its key name.
 50. A claim that rests on an inferred claim of another dataset goes stale when a later run of that dataset no longer states that claim on the same basis. It stays stale until an infer task of its own dataset runs again.
-51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches.
+51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches. The stops of an upstream trace and the inference step read each dataset by its own key. A dataset whose only source is stated on an element merged into it shows as a stop, and an infer task of that dataset does not see that source.
 52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
 
 ## 18. Concepts and modules

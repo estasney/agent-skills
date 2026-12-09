@@ -763,6 +763,19 @@ def fact_pair(kind: str, kept: Payload, merged: Payload) -> tuple[Payload, ...]:
             "index:",
             id="index",
         ),
+        pytest.param(
+            tuple(
+                {
+                    "kind": "derivation",
+                    "target": dataset("dw", name),
+                    "source": dataset("dw", "raw"),
+                    "transformation": "identity",
+                }
+                for name in ("orders", "orders_old")
+            ),
+            "derivation:",
+            id="derivation",
+        ),
     ],
 )
 def test_a_fact_on_the_merged_and_on_the_kept_element_gives_one_entity(facts: tuple[Payload, ...], prefix: str) -> None:
