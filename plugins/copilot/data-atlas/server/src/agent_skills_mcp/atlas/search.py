@@ -256,7 +256,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
             case ClassificationDeclaration(ref=ref, name=name, description=description) if key_of(ref) == key:
                 names.append(name)
                 descriptions.append(description)
-            case PersonDeclaration(ref=ref, name=name) if key_of(ref) == key:
+            case PersonDeclaration(ref=ref, name=name) | OpenDeclaration(ref=ref, name=name) if key_of(ref) == key:
                 names.append(name)
             case PersonRole(subject=subject, role=role) if key_of(subject) == key:
                 details.append(role)

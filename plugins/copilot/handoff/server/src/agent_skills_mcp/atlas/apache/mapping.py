@@ -632,15 +632,9 @@ def declaration_slot(statement: Declaration, node: Node, placement: Placement) -
             return Slot(node, (("name", name), ("parentCategory", held_by)))
         case SystemDeclaration() | NamespaceDeclaration() | FieldDeclaration():
             return None
-        case PersonDeclaration(name=name):
+        case PersonDeclaration(name=name) | OpenDeclaration(name=name):
             return Slot(node, (("name", name),))
-        case (
-            CodebaseDeclaration()
-            | DatasetDeclaration()
-            | ProcessDeclaration()
-            | ClassificationDeclaration()
-            | OpenDeclaration()
-        ):
+        case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration() | ClassificationDeclaration():
             return None
         case _:
             raise TypeError(f"no declaration rule for {type(statement).__name__}")

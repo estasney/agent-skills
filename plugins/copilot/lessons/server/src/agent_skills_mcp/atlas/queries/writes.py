@@ -30,6 +30,7 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    OpenDeclaration,
     OpenFieldValue,
     OpenRelation,
     Owner,
@@ -103,13 +104,18 @@ def build_thing_insert(claim_id: str, statement: AnyDeclaration) -> Insert:
             container = part_of
         case _:
             container = container_of(statement.ref)
+    match statement:
+        case OpenDeclaration(name=written):
+            name = written
+        case _:
+            name = name_of(statement.ref)
     return (
         sqlite_insert(orm.Thing)
         .values(
             key=key_of(statement.ref),
             kind=declaration_kind(statement.ref),
             container=None if container is None else key_of(container),
-            name=name_of(statement.ref),
+            name=name,
             claim=claim_id,
         )
         .on_conflict_do_nothing()

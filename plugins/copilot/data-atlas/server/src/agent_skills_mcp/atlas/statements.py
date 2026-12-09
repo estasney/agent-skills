@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text
+from agent_skills_mcp.atlas.base import AtlasRecord, OpenList, OpenName, OtherName, Text, terse_schema
 from agent_skills_mcp.atlas.refs import (
     AnyRef,
     CategoryRef,
@@ -33,6 +33,7 @@ from agent_skills_mcp.atlas.refs import (
     SystemRef,
     container_of,
     key_of,
+    unescaped_name,
 )
 
 
@@ -329,11 +330,42 @@ class PersonDeclaration(Declaration):
     name: Text
 
 
+def name_from_key_schema(schema: dict[str, JsonValue]) -> None:
+    """The terse schema, in which the name is optional: the name of the key as written is its value."""
+    terse_schema(schema)
+    match schema.get("required"):
+        case list() as required:
+            schema["required"] = [name for name in required if name != "name"]
+        case _:
+            pass
+
+
 class OpenDeclaration(Declaration):
     """An element of a kind that no known kind fits. Use a known kind when one fits."""
 
+    model_config = ConfigDict(json_schema_extra=name_from_key_schema)
+
     kind: Literal["open_element"]
     ref: OpenRef
+    name: Text = Field(description="The name as the source writes it. Without it, the name of the key as written.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def name_as_written(cls, data: object) -> object:
+        """The key keeps the name in its one form. The element keeps the name as the input writes it."""
+        try:
+            fields = TypeAdapter(dict[str, object]).validate_python(data)
+        except ValidationError:
+            return data
+        match fields:
+            case {"name": _}:
+                return fields
+            case {"ref": str() as key} if ":" in key:
+                return fields | {"name": unescaped_name(key.split(":", 1)[1]).strip()}
+            case {"ref": {"name": str() as name}} | {"ref": OpenRef(name=name)}:
+                return fields | {"name": name}
+            case _:
+                return fields
 
 
 class AuthorityLevel(StrEnum):

@@ -295,3 +295,30 @@ def test_a_declaration_refuses_only_the_statements_that_name_an_undeclared_eleme
     assert "- statements.1: dataset:crm/public/customer is declared only by the refused statements.0" in lines
     assert "- statements.4: report:monthly_sales is not declared: add its declaration to the statements" in lines
     assert PRODUCT in things.splitlines()
+
+
+def test_an_open_element_keeps_its_name_as_written(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a project.
+    Act: declare an open element with the key written in plain words, look it up and export the store.
+    Assert: the key holds the one form of the name, and the lookup and the entity name show the name as written.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+    declared = call_tool(
+        "atlas_declare",
+        {
+            **base,
+            "statements": [{"kind": "open_element", "ref": "Data Product:Customer 360"}],
+            "origin": "user",
+            "content": "A data product of the growth team.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+
+    about = call_tool("atlas_about", {"key": PRODUCT})
+    entities = exported_entities(call_tool, tmp_path / "atlas.zip")
+
+    assert declared == "Recorded 1 claims."
+    assert "Customer 360" in about
+    assert entities[PRODUCT].attributes["name"] == "Customer 360"

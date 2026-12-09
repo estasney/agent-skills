@@ -65,7 +65,6 @@ def describe(statement: AnyStatement) -> str:
             | NamespaceDeclaration()
             | DatasetDeclaration()
             | ProcessDeclaration()
-            | OpenDeclaration()
         ):
             text = f"declared {key_of(statement.ref)}"
         case FieldDeclaration():
@@ -83,7 +82,7 @@ def describe(statement: AnyStatement) -> str:
             text = f"declared {key_of(statement.ref)} named {statement.name!r}{parent}"
         case ClassificationDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}: {statement.description}"
-        case PersonDeclaration():
+        case PersonDeclaration() | OpenDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}"
         case PersonRole():
             text = f"{key_of(statement.subject)} has the role {statement.role!r}"

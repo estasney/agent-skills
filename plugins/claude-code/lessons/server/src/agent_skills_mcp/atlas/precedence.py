@@ -191,9 +191,10 @@ def single_valued_field(statement: AnyStatement) -> SingleValuedField | None:
             | CategoryDeclaration(ref=ref)
             | PersonDeclaration(ref=ref)
             | ClassificationDeclaration(ref=ref)
+            | OpenDeclaration(ref=ref)
         ):
             return SingleValuedField((statement.kind, key_of(ref)), meaning)
-        case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration() | OpenDeclaration():
+        case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
             return None
         case Description(subject=subject):
             return SingleValuedField((statement.kind, key_of(subject)), meaning)
