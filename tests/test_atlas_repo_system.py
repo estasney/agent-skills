@@ -101,3 +101,75 @@ def test_the_system_of_a_repo_needs_the_repo_and_can_be_forgotten(tmp_path: Path
     assert "give the repo" in refused
     assert mapped.splitlines() == ["system of a unit that names no connection in codebase:etl = dataset:shop/"]
     assert forgotten.splitlines() == ["Forgot 1 connections.", "No connection is mapped."]
+
+
+def test_a_change_of_the_system_of_a_repo_reopens_only_the_units_that_rest_on_it(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a repo of three extracted files: a SQL file whose table rests on the system of the repo, a script whose
+    table runs on the mapped connection `erp`, and a script with a gap of an unknown connection that names none.
+    Act: state another system for the repo.
+    Assert: the SQL file and the file of the gap wait again, the script on `erp` does not, and the result counts two.
+    """
+    files = {
+        "orders.sql": SQL,
+        "load.py": "def load():\n    erp.execute('select id from orders')\n",
+        "run.py": "def run():\n    execute('select id from orders')\n",
+    }
+    root = write_files(tmp_path / "etl", files)
+    base = {"project": locate_project(call_tool, tmp_path)}
+    call_tool("atlas_track_repo", {**base, "path": str(root), "files": sorted(files)})
+    for name in ("shop", "lake", "erp"):
+        call_tool("atlas_track_source", {**base, "name": name})
+    call_tool("atlas_map_connections", {**base, "connections": [{"identifier": "erp", "system": "system:erp"}]})
+    call_tool("atlas_map_connections", {**base, "repo": "codebase:etl", "connections": [{"system": "system:shop"}]})
+    call_tool("atlas_read_tracked", base)
+    plan_all(call_tool, base)
+    for _ in files:
+        claimed = call_tool(
+            "atlas_claim_task",
+            {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "haiku"},
+        )
+        name = next(name for name in files if f"/{name}" in claimed.splitlines()[0])
+        process = {"kind": "process", "home": "codebase:etl", "path": [name]}
+        line = files[name].splitlines()[1].strip() if name != "orders.sql" else "insert into sales.orders"
+        statements: dict[str, dict[str, object]] = {
+            "orders.sql": {
+                "kind": "dataset",
+                "ref": {"kind": "dataset", "system": "shop", "path": ["sales", "orders"]},
+            },
+            "load.py": {"kind": "dataset", "ref": {"kind": "dataset", "system": "erp", "path": ["orders"]}},
+            "run.py": {"kind": "gap", "subject": process, "missing": "access", "cause": "unknown_connection"},
+        }
+        statement = statements[name]
+        cited = {"first_line": 1 if name == "orders.sql" else 2, "quote": line}
+        findings = [
+            {
+                "statement": {"kind": "process", "ref": process},
+                "first_line": 1,
+                "last_line": 1,
+                "quote": files[name].splitlines()[0],
+            },
+            {
+                "statement": statement,
+                "last_line": cited["first_line"],
+                "connections": ["erp"] if name == "load.py" else [],
+                **cited,
+            },
+        ]
+        submitted = call_tool(
+            "atlas_submit_findings",
+            {**base, "task_id": int(claimed.removeprefix("task ").split(":", 1)[0]), "findings": findings},
+        )
+        assert "refused" not in submitted
+
+    changed = call_tool(
+        "atlas_map_connections", {**base, "repo": "codebase:etl", "connections": [{"system": "system:lake"}]}
+    )
+    waiting = sorted(
+        document.rsplit("/", 1)[-1] for document, state in extract_states(tmp_path).items() if state == "pending"
+    )
+
+    assert waiting == ["orders.sql", "run.py"]
+    assert "2 extracted units (4 lines)" in changed

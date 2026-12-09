@@ -802,10 +802,11 @@ class LedgerTransaction:
         """
         Extract again the done units, on the latest revisions of their documents, whose lines name one of the
         identifiers given for the folder that holds the document. The empty identifier, the system of the repo,
-        reopens every done unit of the folder: a unit that names no connection runs on it. Each waits in its own
-        batch, and the done reviews of its document can be planned again. Returns the counts of reopened extract
-        tasks and of their lines.
+        reopens the done units of the folder that hold a claim that rests on it, or a gap with cause
+        `unknown_connection` that names no connection. Each waits in its own batch, and the done reviews of its
+        document can be planned again. Returns the counts of reopened extract tasks and of their lines.
         """
+        resting = self.resting_on_repo_system()
         done = self.connection.execute(
             select(orm.Task.id, orm.Task.document, orm.Task.first_line, orm.Task.last_line, orm.Document.text)
             .join(
@@ -818,7 +819,9 @@ class LedgerTransaction:
             (task, document, last - first + 1)
             for task, document, first, last, text in done
             if any(
-                not identifier or names_identifier(numbered_lines(text)[first - 1 : last], identifier)
+                task in resting
+                if not identifier
+                else names_identifier(numbered_lines(text)[first - 1 : last], identifier)
                 for folder, identifiers in changed.items()
                 if document.startswith(f"{folder}/")
                 for identifier in identifiers
@@ -828,6 +831,37 @@ class LedgerTransaction:
             self.connection.execute(reopen_extracts([task for task, _, _ in naming]))
             self.connection.execute(supersede_done_reviews(sorted({document for _, document, _ in naming})))
         return len(naming), sum(lines for _, _, lines in naming)
+
+    def resting_on_repo_system(self) -> frozenset[int]:
+        """
+        The done extract tasks that hold a claim that took the system of its repo, or a gap with cause
+        `unknown_connection` that took no connection from the map.
+        """
+        cited = and_(
+            orm.Claim.document == orm.Task.document,
+            orm.Claim.revision == orm.Task.revision,
+            orm.Claim.first_line >= orm.Task.first_line,
+            orm.Claim.last_line <= orm.Task.last_line,
+        )
+        took_repo_system = (
+            select(orm.Assumption.claim).where(orm.Assumption.claim == orm.Claim.id, orm.Assumption.identifier == "")
+        ).exists()
+        unnamed_gap = and_(
+            select(orm.Gap.claim).where(orm.Gap.claim == orm.Claim.id, orm.Gap.cause == "unknown_connection").exists(),
+            ~select(orm.Assumption.claim).where(orm.Assumption.claim == orm.Claim.id).exists(),
+        )
+        return frozenset(
+            self.connection.scalars(
+                select(orm.Task.id)
+                .join(orm.Claim, cited)
+                .where(
+                    orm.Task.kind == TaskKind.extract,
+                    orm.Task.state == TaskState.done,
+                    or_(took_repo_system, unnamed_gap),
+                )
+                .distinct()
+            )
+        )
 
     def open_batches(self) -> frozenset[str]:
         return frozenset(self.connection.scalars(select(orm.Task.batch).where(open_state()).distinct()))

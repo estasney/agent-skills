@@ -885,7 +885,7 @@ def atlas_map_connections(
     different systems: a connection mapped with `repo` holds for that repo's files only, and there it replaces
     the connection of the same identifier that was mapped without `repo`. A connection without an identifier, with
     `repo`, is the system of the repo: a unit of the repo that names no connection, such as a SQL file, runs its
-    statements on it, and changing it reopens every extracted unit of the repo. A unit that was extracted before, and
+    statements on it, and changing it reopens the extracted units of the repo that hold a statement that rests on it or a gap of an unknown connection that names none. A unit that was extracted before, and
     that names a connection whose system or scope this call adds, changes or forgets for the unit's repo, waits to
     be extracted again; no other unit does. Returns every mapped connection and the count of such units. Reads no
     file and starts no build.
