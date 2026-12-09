@@ -22,10 +22,14 @@ class ReaderVersions(Model):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    catalog_import: PositiveInt = 4
-    extractor: PositiveInt = 6
-    transcript_parser: PositiveInt = 6
+    catalog_import: PositiveInt = 3
+    extractor: PositiveInt = 5
+    transcript_parser: PositiveInt = 5
     reasoner: PositiveInt = 1
+    """
+    The version of the prompt of the reasoner agent. The reasoner reads no document: an infer task records the
+    version that planned it, and a new version plans the infer tasks again.
+    """
 
     def current(self, reader: ReaderName) -> ReaderVersion:
         match reader:
@@ -35,8 +39,6 @@ class ReaderVersions(Model):
                 version = self.extractor
             case ReaderName.transcript_parser:
                 version = self.transcript_parser
-            case ReaderName.reasoner:
-                version = self.reasoner
             case _:
                 assert_never(reader)
         return ReaderVersion(reader=reader, version=version)
@@ -44,16 +46,13 @@ class ReaderVersions(Model):
     def readers_of(self, kind: str, reader: Reader) -> tuple[ReaderVersion, ...]:
         """
         The current readers of a document of the kind: the catalog import for a document that a script reads whole,
-        the transcript parser and the extractor for a transcript, the extractor and the reasoner for a dataset
-        rendering, the extractor for any other document.
+        the transcript parser and the extractor for a transcript, the extractor for any other document.
         """
         match reader:
             case Reader.script:
                 return (self.current(ReaderName.catalog_import),)
             case Reader.agent if kind == SourceKind.transcript:
                 return (self.current(ReaderName.transcript_parser), self.current(ReaderName.extractor))
-            case Reader.agent if kind == SourceKind.rendering:
-                return (self.current(ReaderName.extractor), self.current(ReaderName.reasoner))
             case Reader.agent:
                 return (self.current(ReaderName.extractor),)
             case _:
@@ -69,7 +68,7 @@ class ReaderVersions(Model):
 
         def again(current: ReaderVersion) -> tuple[ReaderVersion, ...]:
             match current.reader:
-                case ReaderName.catalog_import | ReaderName.extractor | ReaderName.reasoner:
+                case ReaderName.catalog_import | ReaderName.extractor:
                     return (current,)
                 case ReaderName.transcript_parser:
                     return (parsed[current.reader],) if current.reader in parsed else ()
