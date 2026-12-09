@@ -221,7 +221,9 @@ def custom_types() -> TypesDef:
         end1: RelationshipEndDef,
         end2: RelationshipEndDef,
         *attributes: AttributeDef,
+        version: str = "1.0",
     ) -> RelationshipDef:
+        """`version`: the type version, raised at each change of the type."""
         return RelationshipDef(
             name=name,
             relationship_category=category,
@@ -230,7 +232,7 @@ def custom_types() -> TypesDef:
             end_def2=end2,
             attribute_defs=attributes,
             service_type="data_atlas",
-            type_version="1.0",
+            type_version=version,
         )
 
     many = Cardinality.set_of
@@ -499,11 +501,13 @@ def custom_types() -> TypesDef:
             relation(
                 CustomRelation.open_element_home,
                 RelationshipCategory.aggregation,
-                "A system, namespace, dataset or process holds an open element, such as a routine its parameter.",
+                "A system, namespace, dataset, process or open element holds an open element, such as a routine its "
+                "parameter.",
                 RelationshipEndDef(
                     type_name=StandardEntity.asset, name="openElements", cardinality=many, is_container=True
                 ),
                 RelationshipEndDef(type_name=CustomEntity.open_element, name="home", cardinality=one),
+                version="1.1",
             ),
             relation(
                 CustomRelation.derivation_process,

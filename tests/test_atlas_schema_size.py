@@ -105,11 +105,11 @@ def test_tool_schema_shows_each_reference_as_its_key(data_dir: Path) -> None:
     assert '"pattern"' not in schemas
     assert not any(f'"{name}": {{' in schemas for name in ("path", "system", "codebase", "field"))
     assert set(re.findall(r'"home": \{[^{}]*\}', schemas)) == {
-        '"home": {"description": "The system, namespace, dataset or process that holds it, such as the routine of a '
-        'parameter.", "type": "string"}'
+        '"home": {"description": "The system, namespace, dataset, process or open element that holds it.", '
+        '"type": "string"}'
     }
     assert schemas.count('"home": {') == schemas.count(
-        '"home": {"description": "The system, namespace, dataset or process that holds it'
+        '"home": {"description": "The system, namespace, dataset, process or open element that holds it'
     )
 
 

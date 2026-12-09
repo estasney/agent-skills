@@ -398,7 +398,7 @@ class OpenDeclaration(Declaration):
     name: Text = Field(description="The name as the source writes it. Without it, the name of the key as written.")
     home: ElementHomeRef | SkipJsonSchema[None] = Field(
         default=None,
-        description="The system, namespace, dataset or process that holds it, such as the routine of a parameter.",
+        description="The system, namespace, dataset, process or open element that holds it.",
     )
 
     @model_validator(mode="before")
@@ -418,6 +418,22 @@ class OpenDeclaration(Declaration):
                 return fields | {"name": name}
             case _:
                 return fields
+
+    @model_validator(mode="after")
+    def not_its_own_home(self, info: ValidationInfo) -> Self:
+        """An element never holds itself. A stored record is read as stored."""
+        match self.home, info.context:
+            case OpenRef(), StoredRecord():
+                return self
+            case OpenRef() as home, _ if home == self.ref:
+                raise ValueError(
+                    f"{key_of(self.ref)} is its own home: an element is never its own home. Give the system, "
+                    "namespace, dataset, process or other open element that holds it, or no home"
+                )
+            case SystemRef() | NamespaceRef() | DatasetRef() | ProcessRef() | OpenRef() | None, _:
+                return self
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 class AuthorityLevel(StrEnum):
@@ -915,6 +931,27 @@ def undeclared(statements: Iterable[AnyStatement], declared: AbstractSet[str]) -
     batch = list(statements)
     known = declared | {key_of(ref) for statement in batch if (ref := declared_by(statement)) is not None}
     return sorted({key for statement in batch for ref in mentioned_by(statement) if (key := key_of(ref)) not in known})
+
+
+def undeclared_home_words(statement: AnyStatement, key: str) -> str | None:
+    """
+    When `key` is the home of an open element declaration and has the form of an open element key: the problem that
+    the home is not declared. It prints the key without escapes and names the key form of each kind of home, so
+    that a home of a known kind in another word, such as `table:`, leads to the known kind. None otherwise.
+    """
+    match statement:
+        case OpenDeclaration(home=OpenRef(element_kind=kind, name=name) as home) if key_of(home) == key:
+            forms = " or ".join(
+                ref_type.key_form for ref_type in (SystemRef, NamespaceRef, DatasetRef, ProcessRef, OpenRef)
+            )
+            return (
+                f"the home {kind}:{name} is not declared: a home must be {forms}, and its declaration comes in the "
+                "same call or before"
+            )
+        case AtlasRecord():
+            return None
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def comparison_key(statement: AnyStatement) -> str:

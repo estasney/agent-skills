@@ -11,8 +11,9 @@ from agent_skills_mcp.atlas.apache.mapping import AtlasExport, StoredClaim
 from agent_skills_mcp.atlas.apache.validate import Failure, FailureKind
 from agent_skills_mcp.atlas.claims import UnrecognizedClaim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
-from agent_skills_mcp.atlas.inference import derivation_cycles
+from agent_skills_mcp.atlas.cycles import cycles_of
 from agent_skills_mcp.atlas.open_names import OpenNameCount, open_name_counts
+from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -154,7 +155,9 @@ class GapReport:
     open_names: tuple[OpenNameCount, ...]
     """Each name of an open form, with the count of its claims in force."""
     cycles: tuple[tuple[str, ...], ...]
-    """Each cycle that the derivations in force form, as the keys of its things (`derivation_cycles`)."""
+    """Each cycle that the derivations in force form, as the keys of its things (`cycles_of`)."""
+    home_cycles: tuple[tuple[str, ...], ...]
+    """Each chain of homes of open elements that returns to its start, as the keys of its elements."""
 
 
 @dataclass(frozen=True)
@@ -291,5 +294,8 @@ def gap_report(
         open_names=tuple(
             sorted(open_name_counts(stored.claim.statement for stored in claims if stored.state.in_force))
         ),
-        cycles=tuple(derivation_cycles(traced.derivations)),
+        cycles=tuple(
+            cycles_of((key_of(derivation.source), key_of(derivation.target)) for derivation in traced.derivations)
+        ),
+        home_cycles=export.home_cycles,
     )

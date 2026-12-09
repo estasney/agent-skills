@@ -413,7 +413,7 @@ def test_problem_list_is_bounded(tmp_path: Path, call_tool: ToolCaller) -> None:
     lines = numbered_lines(text)
     assert lines[0] == "Refused:"
     assert len(lines) == 22
-    assert lines[-1] == "- (5 more problems)"
+    assert lines[-1] == "- (5 more problem lines)"
 
 
 def test_submission_with_a_finding_that_does_not_parse_lists_every_problem(

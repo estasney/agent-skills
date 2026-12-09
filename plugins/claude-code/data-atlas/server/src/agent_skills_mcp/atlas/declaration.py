@@ -42,6 +42,7 @@ from agent_skills_mcp.atlas.statements import (
     Usage,
     declared_by,
     undeclared,
+    undeclared_home_words,
 )
 
 type ControlledStatement = Annotated[
@@ -85,6 +86,12 @@ def hint_of(key: str) -> str:
     return "" if hint is None else f"; {hint}"
 
 
+def undeclared_words(statement: ControlledStatement, key: str) -> str:
+    """The problem of a statement that names `key`, a thing that is not declared."""
+    home = undeclared_home_words(statement, key)
+    return f"{key} is not declared: add its declaration to the statements" if home is None else home
+
+
 def accept_declarations(
     statements: Mapping[int, ControlledStatement],
     report: Report,
@@ -118,7 +125,7 @@ def accept_declarations(
             position: [
                 f"{key} is declared only by the refused {', '.join(f'statements.{other}' for other in declarers[key])}"
                 if key in declarers
-                else f"{key} is not declared: add its declaration to the statements{hint_of(key)}"
+                else f"{undeclared_words(statement, key)}{hint_of(key)}"
                 for key in missing
             ]
             for position, statement in kept.items()
