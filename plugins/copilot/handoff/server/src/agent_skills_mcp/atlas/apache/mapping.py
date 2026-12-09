@@ -733,6 +733,39 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
     return Shape(links=(link,), supports=(subject, other))
 
 
+def gap_links(gap: Node, subject: AnyRef, placement: Placement) -> tuple[Link, ...]:
+    """
+    The link from the entity of the subject of a gap to the gap, or none when the subject is a classification,
+    which has no entity. A subject that is a glossary, a category or a term takes the glossary link, as an element
+    of an open statement does.
+    """
+    match subject:
+        case ClassificationRef():
+            return ()
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | PersonRef()
+            | OpenRef()
+        ):
+            held = placement.node(subject)
+            glossary_types = {StandardEntity.glossary, StandardEntity.category, StandardEntity.term}
+            relation = (
+                CustomRelation.gap_glossary_subject if held.type_name in glossary_types else CustomRelation.gap_subject
+            )
+            return (Link(relation, held, gap),)
+        case _:
+            assert_never(subject)
+
+
 def element_links(
     statement: Node, element: AnyRef, placement: Placement, plain: CustomRelation, glossary: CustomRelation
 ) -> tuple[Link, ...]:
@@ -1068,11 +1101,7 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
                     spec = NodeSpec(gap, attributes=(("missing", missing.value),), custom=(("cause", other),))
                 case _:
                     assert_never(cause)
-            return Shape(
-                nodes=(spec,),
-                links=(Link(CustomRelation.gap_subject, placement.node(subject), gap),),
-                supports=(gap,),
-            )
+            return Shape(nodes=(spec,), links=gap_links(gap, subject, placement), supports=(gap,))
         case OpenFieldValue(element=element, field_name=field, value=value):
             held = Node(CustomEntity.open_field_value, f"open_field:{key_of(element)}#{field}")
             return Shape(
@@ -1464,6 +1493,7 @@ def relationship_of(link: Link, collected: Collected) -> Relationship:
             | CustomRelation.rule_scopes
             | CustomRelation.rule_scope_target
             | CustomRelation.gap_subject
+            | CustomRelation.gap_glossary_subject
             | CustomRelation.source_evidence
             | CustomRelation.evidence_speakers
             | CustomRelation.evidence_supports

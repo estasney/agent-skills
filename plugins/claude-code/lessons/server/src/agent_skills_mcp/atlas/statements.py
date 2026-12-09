@@ -29,7 +29,6 @@ from agent_skills_mcp.atlas.refs import (
     Ref,
     RuleRef,
     ScopeRef,
-    SubjectRef,
     SystemRef,
     container_of,
     key_of,
@@ -667,7 +666,7 @@ class Gap(AtlasRecord):
     """Unit stops. Quote stop."""
 
     kind: Literal["gap"]
-    subject: SubjectRef
+    subject: Ref
     missing: Missing
     cause: CauseName
 

@@ -126,6 +126,7 @@ class CustomRelation(StrEnum):
     rule_scopes = "dataatlas_rule_scopes"
     rule_scope_target = "dataatlas_rule_scope_target"
     gap_subject = "dataatlas_gap_subject"
+    gap_glossary_subject = "dataatlas_gap_glossary_subject"
     source_evidence = "dataatlas_source_evidence"
     evidence_supports = "dataatlas_evidence_supports"
     evidence_supports_term = "dataatlas_evidence_supports_term"
@@ -338,7 +339,7 @@ def custom_types() -> TypesDef:
             entity(
                 CustomEntity.gap,
                 StandardEntity.referenceable,
-                "A trace stops at a dataset, field or process, with the cause.",
+                "A trace stops at an element of any kind, with the cause.",
                 AttributeDef(name="missing", type_name=CustomEnum.missing),
                 AttributeDef(
                     name="cause",
@@ -346,7 +347,7 @@ def custom_types() -> TypesDef:
                     is_optional=True,
                     description="A known cause. Another one is the custom attribute cause.",
                 ),
-                version="1.1",
+                version="1.2",
             ),
             entity(
                 CustomEntity.source,
@@ -562,9 +563,16 @@ def custom_types() -> TypesDef:
             relation(
                 CustomRelation.gap_subject,
                 RelationshipCategory.association,
-                "A gap is on a dataset, field or process.",
+                "A gap is on an element that is not a glossary type.",
                 RelationshipEndDef(type_name=StandardEntity.asset, name="gaps", cardinality=many),
                 RelationshipEndDef(type_name=CustomEntity.gap, name="subject", cardinality=one),
+            ),
+            relation(
+                CustomRelation.gap_glossary_subject,
+                RelationshipCategory.association,
+                "A gap is on a glossary, a category or a term.",
+                RelationshipEndDef(type_name=StandardEntity.internal, name="gaps", cardinality=many),
+                RelationshipEndDef(type_name=CustomEntity.gap, name="glossarySubject", cardinality=one),
             ),
             relation(
                 CustomRelation.source_evidence,

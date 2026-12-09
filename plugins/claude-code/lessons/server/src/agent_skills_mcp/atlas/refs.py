@@ -464,12 +464,6 @@ type ClassifiedRef = Annotated[
         mode="validation",
     ),
 ]
-type SubjectRef = Annotated[
-    DatasetRef | FieldRef | ProcessRef,
-    Field(discriminator="kind"),
-    WrapValidator(ref_from_key),
-    WithJsonSchema(key_schema("A dataset, field or process key.", DatasetRef, FieldRef, ProcessRef), mode="validation"),
-]
 type Ref = Annotated[
     SystemRef
     | CodebaseRef
