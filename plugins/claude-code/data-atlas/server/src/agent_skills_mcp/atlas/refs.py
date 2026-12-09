@@ -1,3 +1,4 @@
+import difflib
 import re
 import unicodedata
 from typing import Annotated, ClassVar, Literal, NewType, Self, assert_never
@@ -321,6 +322,27 @@ class ProcessRef(KeyedRef):
     )
 
 
+def known_key_forms() -> dict[str, str]:
+    """The key form of each known kind, by the kind."""
+    return {
+        ref_type.key_form.split(":", 1)[0]: ref_type.key_form
+        for ref_type in (
+            SystemRef,
+            CodebaseRef,
+            NamespaceRef,
+            DatasetRef,
+            FieldRef,
+            ProcessRef,
+            ConceptRef,
+            RuleRef,
+            GlossaryRef,
+            CategoryRef,
+            ClassificationRef,
+            PersonRef,
+        )
+    }
+
+
 class OpenRef(KeyedRef):
     """
     An element of a kind that no known kind fits. Its kind name and its name are in the one form of a name. A kind
@@ -338,23 +360,7 @@ class OpenRef(KeyedRef):
     def not_a_known_kind(cls, value: str, info: ValidationInfo) -> str:
         if isinstance(info.context, StoredRecord):
             return value
-        known = {
-            ref_type.key_form.split(":", 1)[0]: ref_type.key_form
-            for ref_type in (
-                SystemRef,
-                CodebaseRef,
-                NamespaceRef,
-                DatasetRef,
-                FieldRef,
-                ProcessRef,
-                ConceptRef,
-                RuleRef,
-                GlossaryRef,
-                CategoryRef,
-                ClassificationRef,
-                PersonRef,
-            )
-        }
+        known = known_key_forms()
         if value in known:
             raise ValueError(f"{value} is a known kind: use its key {known[value]}")
         return value
@@ -717,5 +723,36 @@ def kind_name(ref: AnyRef) -> str:
             | PersonRef()
         ):
             return ref.kind
+        case _:
+            assert_never(ref)
+
+
+def known_kind_hint(ref: AnyRef) -> str | None:
+    """
+    When the kind name of an open element is close to a known kind, as a misspelling is, the clause that names the
+    known kind and its key form. The key stays an open element. None for any other reference.
+    """
+    match ref:
+        case OpenRef(element_kind=kind):
+            forms = known_key_forms()
+            close = difflib.get_close_matches(kind, list(forms), n=1, cutoff=0.8)
+            if not close:
+                return None
+            return f"the kind {kind} is close to the known kind {close[0]}, whose key form is {forms[close[0]]}"
+        case (
+            SystemRef()
+            | CodebaseRef()
+            | NamespaceRef()
+            | DatasetRef()
+            | FieldRef()
+            | ProcessRef()
+            | ConceptRef()
+            | RuleRef()
+            | GlossaryRef()
+            | CategoryRef()
+            | ClassificationRef()
+            | PersonRef()
+        ):
+            return None
         case _:
             assert_never(ref)

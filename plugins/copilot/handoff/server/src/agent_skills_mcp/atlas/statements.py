@@ -33,6 +33,7 @@ from agent_skills_mcp.atlas.refs import (
     SystemRef,
     container_of,
     key_of,
+    known_kind_hint,
     unescaped_name,
 )
 
@@ -749,6 +750,20 @@ def declaration_kind(ref: AnyRef) -> str:
             return ref.kind
         case _:
             assert_never(ref)
+
+
+def kind_notes(statements: Iterable[AnyStatement]) -> tuple[str, ...]:
+    """A note for each open element that the statements name whose kind name is close to a known kind."""
+    named = {
+        key_of(ref): ref
+        for statement in statements
+        for ref in (*mentioned_by(statement), *filter(None, (declared_by(statement),)))
+    }
+    return tuple(
+        f"note: {key} is an open element: {hint}"
+        for key, ref in sorted(named.items())
+        if (hint := known_kind_hint(ref)) is not None
+    )
 
 
 def declared_by(statement: AnyStatement) -> Ref | None:

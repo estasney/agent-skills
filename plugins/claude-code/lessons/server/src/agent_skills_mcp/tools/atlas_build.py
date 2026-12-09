@@ -52,6 +52,7 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
+from agent_skills_mcp.atlas.statements import kind_notes
 from agent_skills_mcp.atlas.submission import Finding
 from agent_skills_mcp.deps import (
     GetServerSettingsDep,
@@ -136,7 +137,10 @@ def wrong_task_text(wrong: WrongTask) -> str:
             assert_never(wrong.task)
 
 
-def refusal_result(outcome: Refusal | FindingsRefused | WrongTask | EndedLease, limit: int) -> ToolResult:
+def refusal_result(
+    outcome: Refusal | FindingsRefused | WrongTask | EndedLease, limit: int, notes: tuple[str, ...] = ()
+) -> ToolResult:
+    """`notes`: lines after the problems, such as a known kind close to the kind of an open element."""
     match outcome:
         case Refusal(problems=problems, attempts_left=0) | FindingsRefused(problems=problems, attempts_left=0):
             head = "Refused, and the task failed. Go to the next task."
@@ -157,7 +161,7 @@ def refusal_result(outcome: Refusal | FindingsRefused | WrongTask | EndedLease, 
             )
         case _:
             assert_never(outcome)
-    return ToolResult(content="\n".join((head, *problem_lines(problems, limit))), is_error=True)
+    return ToolResult(content="\n".join((head, *problem_lines(problems, limit), *notes)), is_error=True)
 
 
 def dataset_line(dataset: NamedDataset) -> str:
@@ -281,17 +285,22 @@ def dropped_text(dropped: int) -> str:
 
 
 def findings_result(
-    outcome: Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease, limit: int
+    outcome: Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease,
+    limit: int,
+    notes: tuple[str, ...],
 ) -> ToolResult:
+    """`notes`: lines after the result, such as a known kind close to the kind of an open element."""
     match outcome:
         case Extracted(claims=claims, dropped=dropped):
-            return ToolResult(content=f"Accepted {claims} claims. {dropped_text(dropped)}Task done.")
+            return ToolResult(
+                content="\n".join((f"Accepted {claims} claims. {dropped_text(dropped)}Task done.", *notes))
+            )
         case Reviewed(comparison=comparison, dropped=dropped):
             head = (
                 f"{dropped_text(dropped)}Upheld {len(comparison.upheld)} claims and added {len(comparison.new_claims)}."
             )
             if not comparison.to_judge:
-                return ToolResult(content=f"{head} Task done.")
+                return ToolResult(content="\n".join((f"{head} Task done.", *notes)))
             new = (
                 ("Your new claims:", *(new_claim_line(claim) for claim in comparison.new_claims))
                 if comparison.new_claims
@@ -299,10 +308,17 @@ def findings_result(
             )
             return ToolResult(
                 content="\n".join(
-                    (f"{head} Judge each claim below:", *(judging_line(claim) for claim in comparison.to_judge), *new)
+                    (
+                        f"{head} Judge each claim below:",
+                        *(judging_line(claim) for claim in comparison.to_judge),
+                        *new,
+                        *notes,
+                    )
                 )
             )
-        case FindingsRefused() | Refusal() | WrongTask() | EndedLease():
+        case FindingsRefused():
+            return refusal_result(outcome, limit, notes)
+        case Refusal() | WrongTask() | EndedLease():
             return refusal_result(outcome, limit)
         case _:
             assert_never(outcome)
@@ -328,7 +344,7 @@ def refuse_arguments(
             parsed, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(Finding))
             outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
             follow(index, service)
-            return findings_result(outcome, limit)
+            return findings_result(outcome, limit, ())
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -392,9 +408,13 @@ def declared_result(
                 f"Recorded {len(claims)} claims and refused the statements below. Declare again only the refused "
                 "statements, corrected."
             )
-            return ToolResult(content="\n".join((head, *problem_lines((*unparsed, *problems), limit))), is_error=True)
+            notes = kind_notes(claim.statement for claim in claims)
+            return ToolResult(
+                content="\n".join((head, *problem_lines((*unparsed, *problems), limit), *notes)), is_error=True
+            )
         case Accepted(claims=claims):
-            return ToolResult(content=f"Recorded {len(claims)} claims.")
+            notes = kind_notes(claim.statement for claim in claims)
+            return ToolResult(content="\n".join((f"Recorded {len(claims)} claims.", *notes)))
         case Refused(problems=problems):
             return refused((*unparsed, *problems), limit)
         case _:
@@ -864,7 +884,9 @@ def atlas_submit_findings(
             assert_never(unreachable)
     outcome = service.submit_findings(task_id, findings, datetime.now(UTC))
     follow(index, service)
-    return findings_result(outcome, settings.atlas.listed_problems)
+    return findings_result(
+        outcome, settings.atlas.listed_problems, kind_notes(finding.statement for finding in findings)
+    )
 
 
 @SubmissionTool.from_function

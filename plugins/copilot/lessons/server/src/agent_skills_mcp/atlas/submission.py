@@ -25,6 +25,8 @@ from agent_skills_mcp.atlas.refs import (
     RuleRef,
     SystemRef,
     key_of,
+    known_kind_hint,
+    parse_key,
 )
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -203,7 +205,14 @@ def undeclared_problems(findings: Mapping[int, Finding], declared: AbstractSet[s
         )
         return f"; declared with that name: {', '.join(similar[:3])}" if similar else ""
 
-    return [Problem(tuple(found), f"{key} is not declared{suggestion(key)}") for key, found in mentioned_in.items()]
+    def hint(key: str) -> str:
+        known_kind = known_kind_hint(parse_key(key))
+        return "" if known_kind is None else f"; {known_kind}"
+
+    return [
+        Problem(tuple(found), f"{key} is not declared{suggestion(key)}{hint(key)}")
+        for key, found in mentioned_in.items()
+    ]
 
 
 def dependency_problems(

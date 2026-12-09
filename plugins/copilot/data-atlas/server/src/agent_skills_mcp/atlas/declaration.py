@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script, stated_by_a_person
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
-from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.refs import key_of, known_kind_hint, parse_key
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Authority,
@@ -79,6 +79,12 @@ type ControlledStatement = Annotated[
 ]
 
 
+def hint_of(key: str) -> str:
+    """The clause that names a known kind close to the kind of an undeclared open element, after `; `."""
+    hint = known_kind_hint(parse_key(key))
+    return "" if hint is None else f"; {hint}"
+
+
 def accept_declarations(
     statements: Mapping[int, ControlledStatement],
     report: Report,
@@ -112,7 +118,7 @@ def accept_declarations(
             position: [
                 f"{key} is declared only by the refused {', '.join(f'statements.{other}' for other in declarers[key])}"
                 if key in declarers
-                else f"{key} is not declared: add its declaration to the statements"
+                else f"{key} is not declared: add its declaration to the statements{hint_of(key)}"
                 for key in missing
             ]
             for position, statement in kept.items()

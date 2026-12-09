@@ -7,8 +7,9 @@ from agent_skills_mcp.atlas.claims import Person, Reason, Rejected
 from tests.atlas_db import build_test_project, fill, locate_project
 from tests.atlas_payloads import Payload, system
 from tests.conftest import ToolCaller
-from tests.test_atlas_build_tools import refusal
+from tests.test_atlas_build_tools import refusal, task_id_of
 from tests.test_atlas_export import from_user, moment, read_in, shop
+from tests.test_atlas_open_forms import claimed_extract, found, planned_shop
 from tests.test_atlas_open_lists import ExportedEntity, exported_entities
 
 PRODUCT = "data_product:customer_360"
@@ -322,3 +323,93 @@ def test_an_open_element_keeps_its_name_as_written(tmp_path: Path, call_tool: To
     assert declared == "Recorded 1 claims."
     assert "Customer 360" in about
     assert entities[PRODUCT].attributes["name"] == "Customer 360"
+
+
+def declare_with(call_tool: ToolCaller, base: dict[str, object], statements: list[Payload]) -> str:
+    return call_tool(
+        "atlas_declare",
+        {
+            **base,
+            "statements": statements,
+            "origin": "user",
+            "content": "The table tbl of the system sys.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+
+
+def test_an_open_kind_close_to_a_known_kind_is_stored_with_a_note(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a project.
+    Act: declare an open element whose kind name is a misspelling of dataset.
+    Assert: the claim is recorded under the key as written, and the result notes the known kind dataset.
+    """
+    base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
+
+    declared = declare_with(call_tool, base, [{"kind": "open_element", "ref": "datset:sys/tbl"}])
+    things = call_tool("atlas_query", {"sql": "select key from thing order by 1"})
+
+    lines = declared.splitlines()
+    assert lines[0] == "Recorded 1 claims."
+    assert "the kind datset is close to the known kind dataset" in lines[1]
+    assert "datset:sys%2Ftbl" in things.splitlines()
+
+
+def test_an_undeclared_element_of_a_kind_close_to_a_known_kind_is_named_in_the_problem(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a project with the system shop.
+    Act: declare the system and an open field value of an undeclared element whose kind name is a misspelling of
+    dataset.
+    Assert: the problem of the field value names the known kind dataset.
+    """
+    base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
+
+    declared = refusal(
+        call_tool,
+        "atlas_declare",
+        {
+            **base,
+            "statements": [
+                {"kind": "system", "ref": system("shop")},
+                {"kind": "open_field", "element": "datset:shop/tbl", "field_name": "refresh", "value": "daily"},
+            ],
+            "origin": "user",
+            "content": "The table tbl refreshes daily.",
+            "agent": "claude",
+            "model": "opus",
+        },
+    )
+
+    assert (
+        "- statements.1: datset:shop%2Ftbl is not declared: add its declaration to the statements; the kind datset is "
+        "close to the known kind dataset, whose key form is dataset:<system>/<name>/..."
+    ) in declared.splitlines()
+
+
+def test_a_finding_of_an_open_kind_close_to_a_known_kind_is_accepted_with_a_note(
+    tmp_path: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a claimed extract task of the shop.
+    Act: submit an open element whose kind name is a misspelling of rule.
+    Assert: the finding is accepted, and the result notes the known kind rule.
+    """
+    base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
+    planned_shop(call_tool, base, tmp_path)
+    task_id = task_id_of(claimed_extract(call_tool, base))
+
+    accepted = call_tool(
+        "atlas_submit_findings",
+        {
+            **base,
+            "task_id": task_id,
+            "findings": [found({"kind": "open_element", "ref": "rules:not deleted"}, 3, "where deleted_at is null")],
+        },
+    )
+
+    lines = accepted.splitlines()
+    assert lines[0] == "Accepted 1 claims. Task done."
+    assert "the kind rules is close to the known kind rule" in lines[1]
