@@ -548,8 +548,14 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
         case _:
             new = State.contested
     was_in_force = old in State.in_force_values
+    open_element: str | None = None
     match stored_claim(claim_id, kind, record, new):
         case Found(claim=held):
+            match held.statement:
+                case OpenDeclaration(ref=element):
+                    open_element = key_of(element)
+                case _:
+                    pass
             if was_in_force and not new.in_force:
                 for statement in statement_deletes(claim_id):
                     connection.execute(statement)
@@ -564,13 +570,8 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
         case _ as unreachable:
             assert_never(unreachable)
     connection.execute(update(orm.Claim).where(orm.Claim.id == claim_id).values(state=new))
-    match stored_claim(claim_id, kind, record, new):
-        case Found(claim=Claim(statement=OpenDeclaration(ref=element))):
-            place_open_element(connection, key_of(element))
-        case Found() | UnrecognizedClaim():
-            pass
-        case _ as unreachable:
-            assert_never(unreachable)
+    if open_element is not None:
+        place_open_element(connection, open_element)
     # A claim without a state is new, and no claim rests on it yet: a claim can rest only on a stored claim.
     if old is None or was_in_force == new.in_force:
         return []
@@ -1463,7 +1464,8 @@ def missing_containers(
 ) -> list[tuple[SystemRef | NamespaceRef | DatasetRef, Claim]]:
     """
     Each container on the key path of a declared thing of the project that no claim in force declares, with its
-    witness (`build_missing_containers_select`). Only the record of each witness is read.
+    witness (`build_missing_containers_select`). Only the record of each witness is read. A container whose witness
+    record this version does not recognize is left out, so that the rest of the run goes on.
     """
     missing: list[tuple[SystemRef | NamespaceRef | DatasetRef, Claim]] = []
     for container, claim_id, kind, record, state in connection.execute(
@@ -1472,7 +1474,9 @@ def missing_containers(
         match stored_ref(container), stored_claim(claim_id, kind, record, state):
             case SystemRef() | NamespaceRef() | DatasetRef() as ref, Found(claim=witness):
                 missing.append((ref, witness))
-            case ref, Found() | UnrecognizedClaim():
+            case SystemRef() | NamespaceRef() | DatasetRef(), UnrecognizedClaim():
+                pass
+            case ref, _:
                 raise ValueError(f"{key_of(ref)} is not a container that a witness of {claim_id} can hold")
     return missing
 

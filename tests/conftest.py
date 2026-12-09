@@ -6,6 +6,8 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextContent
 
+from agent_skills_mcp.atlas import index
+from agent_skills_mcp.atlas.claims import Found, UnrecognizedClaim, stored_claim
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings
 from tests.atlas_db import Atlases
@@ -55,3 +57,16 @@ def tool_caller(data_dir: Path) -> ToolCaller:
 def call_tool(data_dir: Path) -> ToolCaller:
     """Call one tool on a fresh in-memory server and return its text content."""
     return tool_caller(data_dir)
+
+
+@pytest.fixture
+def parsed_records(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """The id of each claim record that the index parses while the test runs."""
+    ids: list[str] = []
+
+    def counting(claim_id: str, kind: str, record: str, state: str | None) -> Found | UnrecognizedClaim:
+        ids.append(claim_id)
+        return stored_claim(claim_id, kind, record, state)
+
+    monkeypatch.setattr(index, "stored_claim", counting)
+    yield ids

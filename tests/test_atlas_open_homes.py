@@ -194,39 +194,40 @@ def test_a_worker_that_holds_a_task_gets_it_again(tmp_path: Path, call_tool: Too
     assert done.splitlines()[0] == "Accepted 1 new claim and 0 findings that the atlas held already. Task done."
 
 
-def test_a_key_of_a_wrong_kind_is_refused_in_words_that_name_the_key_forms(
+def test_a_key_of_a_wrong_kind_is_refused_in_words_at_the_place_the_worker_wrote(
     tmp_path: Path, call_tool: ToolCaller
 ) -> None:
     """
     Arrange: the shop with its catalog and an extract task.
-    Act: submit an open element whose home is a codebase, then a formula whose input is a dataset.
-    Assert: each is refused with a problem that names the key forms that the place takes and the kind of the key
-    given; no problem names the tag of a statement kind.
+    Act: submit an open element whose home is a codebase, a category whose parent is a field, and a formula whose
+    input is a dataset.
+    Assert: each is refused with one problem line. The line names the argument, the position and the field as the
+    worker wrote them, then the key forms that the place takes and the kind of the key given. No line holds a part
+    or a problem that the parsing library adds.
     """
     base: dict[str, object] = {"project": locate_project(call_tool, tmp_path)}
     planned_shop(call_tool, base, tmp_path)
     task = {**base, "task_id": task_id_of(claimed_extract(call_tool, base))}
-    home: Payload = {"kind": "open_element", "ref": "checkpoint:y", "home": "codebase:etl"}
-    formula: Payload = {
-        "kind": "formula",
-        "concept": "concept:x",
-        "expression": "1",
-        "inputs": ["dataset:shop/crm/customer"],
-    }
-
-    answers = [
-        refusal(call_tool, "atlas_submit_findings", {**task, "findings": [found(statement, 1, "select id")]})
-        for statement in (home, formula)
+    statements: list[Payload] = [
+        {"kind": "open_element", "ref": "checkpoint:y", "home": "codebase:etl"},
+        {"kind": "category", "ref": "category:g/c", "name": "C", "parent": "field:shop/crm/customer/id"},
+        {"kind": "formula", "concept": "concept:x", "expression": "1", "inputs": ["dataset:shop/crm/customer"]},
     ]
 
-    assert (
-        "home.function-wrap[from_key()]: must be system:<system> or namespace:<system>/<name>/... or "
-        "dataset:<system>/<name>/... or process:<system or codebase key>/<name>/..., not the key of a codebase"
-    ) in answers[0]
-    assert (
-        "inputs.0: must be field:<system>/<dataset names>/<field> or <kind>:<name>, not the key of a dataset"
-    ) in answers[1]
-    assert not any("tag" in answer or "'open'" in answer for answer in answers)
+    answer = refusal(
+        call_tool,
+        "atlas_submit_findings",
+        {**task, "findings": [found(statement, 1, "select id") for statement in statements]},
+    )
+
+    assert [line for line in answer.splitlines() if line.startswith("- ")] == [
+        "- findings.0.statement.open_element.home: must be system:<system> or namespace:<system>/<name>/... or "
+        "dataset:<system>/<name>/... or process:<system or codebase key>/<name>/..., not the key of a codebase",
+        "- findings.1.statement.category.parent: must be category:<glossary>/<category>, 'category:', the name of "
+        "its glossary, '/' and the name of the category, each as written, not the key of a field",
+        "- findings.2.statement.formula.inputs.0: must be field:<system>/<dataset names>/<field> or <kind>:<name>, "
+        "not the key of a dataset",
+    ]
 
 
 def test_an_open_element_with_two_homes_is_in_the_home_that_precedence_selects(
