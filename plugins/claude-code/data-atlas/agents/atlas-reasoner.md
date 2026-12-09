@@ -27,12 +27,15 @@ The message that starts you gives the project id, your model name and a batch. P
 ## What to state
 
 1. Description of the dataset, only when the task lists no description of it in force. Description of a field, only when the task shows that field. Say what one record holds and what the field holds, in plain words.
-2. Sources of a dataset whose upstream trace stops at it:
+2. Sources of a dataset whose upstream trace stops at it, in this order:
    1. A staging table of the same system whose fields match the fields of the dataset, and which a process reads while it writes the dataset: a derivation from the staging table to the dataset, with that process.
-   2. A routine that writes the dataset: a derivation from each dataset that the routine reads, with the routine as process.
+   2. A routine of the same system that writes the dataset: a derivation from each dataset that the routine reads, with the routine as process.
    3. A document claim that says where the data comes from: the statement that it shows, resting on that claim.
-   4. No claim shows a source: a gap with `missing` `derivation` and cause `no known source`. When a claim shows that an application enters the data, the cause is `entered by application`, resting on that claim.
-3. A join that the claims miss: a field whose name holds the role and the name of another dataset, such as `billing_customer`, joins the key of that dataset many to one. State it only when the data types agree.
+   4. No claim of the same system shows a source: search the other systems with `atlas_find` for a routine or a dataset whose name holds the name of the dataset without words such as staging, stage, stg, raw or load. A routine found this way that reads datasets: a derivation from each dataset that it reads to this dataset, with the routine as process, method `source_trace`, resting on the access claims of the routine and on each claim that links the two systems, such as an open relation of a package that moves data between them. A dataset found this way whose fields match the fields of this dataset: a derivation from it, resting on the declarations of the matching fields.
+   5. Only when the search finds nothing: a gap with `missing` `derivation` and the cause `no_known_source`, resting on the claim that declares the dataset and on each access claim that you read to reach this result. When a claim shows that an application enters the data, the cause is `entered_by_application`, and the gap also rests on that claim.
+3. A join that the claims miss, many to one, when the data types agree:
+   1. A field whose name holds a role and the name of another dataset joins the key of that dataset.
+   2. A field whose name or description shows that it holds the key of another dataset without its name joins that key, method `names_and_use`. A field for the person who last edited a record and a dataset of people is such a case.
 4. Meaning: a dataset or field that holds the instances of a declared concept, by its names, its description and its joins.
 
 ## Final message

@@ -306,15 +306,15 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 5. A stale claim holds no statement, and neither does a rejected claim whose quote is gone. A new revision can therefore state it again as a new claim.
 
 ### 7.2 Reader versions
-1. A reader turns the text of a source into claims or into stored text. The readers: the catalog import script (`catalog-import`), the prompt of the extractor agent (`atlas-extractor`), the transcript parser (`transcript-parser`) and the prompt of the reasoner agent (`atlas-reasoner`).
+1. A reader turns the text of a source into claims or into stored text. The readers: the catalog import script (`catalog-import`), the prompt of the extractor agent (`atlas-extractor`) and the transcript parser (`transcript-parser`). The reasoner reads no document, so it is no reader (section 19.4).
 2. Each reader has a version, a whole number from 1. The column `readers` of a reading holds the version of each reader of the revision, as a JSON object by reader name.
-3. A catalog rows file has the reader `catalog-import`. A transcript has `transcript-parser` and `atlas-extractor`. A dataset rendering has `atlas-extractor` and `atlas-reasoner`. Every other document has `atlas-extractor`.
+3. A catalog rows file has the reader `catalog-import`. A transcript has `transcript-parser` and `atlas-extractor`. Every other document, a dataset rendering included, has `atlas-extractor`.
 4. A document is due when its latest reading names an older version of one of its readers than the current one, or lacks one of them.
 5. `atlas_read_tracked` reads the due documents of each item again, after it reads the item. A due rows file is imported again from its stored text. Any other due document gets a new reading at its revision, with the current readers of its kind at their current versions, and every task of that revision ends as superseded, done and failed tasks included. The map then lists it, and a plan names its units again.
 6. A transcript is not read again for a new parser version: the store does not hold the labels and persons that the user gave at registration. Its new reading keeps the recorded version of the parser. `atlas_read_tracked` names such a transcript, and the user registers it again with its speakers.
 7. A second build on unchanged sources, with no new reader version, writes no reading, adds no claim and removes none.
 8. The current versions are the defaults of `ReaderVersions` in `atlas/readers.py`. The service takes them through its constructor.
-9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader are each file that changes its output: `atlas/catalog.py` and `atlas/units.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` and `atlas/units.py` for the extractor, `atlas/transcripts.py` and `atlas/units.py` for the transcript parser, `catalog/agents/atlas-reasoner.md.j2` and `atlas/units.py` for the reasoner. The digest is of the name and the bytes of each file, in that order. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
+9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader are each file that changes its output: `atlas/catalog.py` and `atlas/units.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` and `atlas/units.py` for the extractor, `atlas/transcripts.py` and `atlas/units.py` for the transcript parser. The file also keeps the versions of the prompt of the reasoner, `catalog/agents/atlas-reasoner.md.j2` alone. The digest is of the name and the bytes of each file, in that order. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
 
 ## 8. Projects and documents
 One database holds the atlas of every project. Systems and datasets are shared by projects.
@@ -432,7 +432,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     6. The tracking: the table `tracked` (section 8.1). No record points at it.
     7. The coverage: the table `coverage` (section 8.5). Agent SQL and the export can read it.
     8. The persons and turns: the tables `person`, `person_role`, `authority` (section 4.5) and `turn` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
-    9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id.
+    9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
     10. The open forms (section 4.7): an open element declaration adds a row of `thing` whose `kind` is `open_element` and whose `name` is the name as written. The key holds the kind name. An open field value adds a row of `open_field`, and an open relation a row of `open_relation`. Agent SQL can read them.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
@@ -448,6 +448,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 13. A reading whose revision has no document row gets version 1 of the extractor as its readers: the extractor reads every document that a script does not read whole.
 14. Migration 0015 adds the tables `open_field` and `open_relation` and their indexes. It moves no row and changes no row. The new tables start empty. Two migrations of one store give equal stores. It has no downgrade.
 15. Migration 0017 adds the tables `rests_on` and `inference_mark` and their indexes. It moves no row and changes no row. The new tables start empty. It has no downgrade.
+16. Migration 0018 adds the column `reasoner` of `task`, the reasoner version that planned an infer task, and the table `inferred_in` with its index. It moves no row and changes no row. The column of each earlier task is empty and the table starts empty. It has no downgrade.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -662,13 +663,13 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about. |
 | `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). |
 | `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
-| `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision, one batch per namespace (section 19.4). |
+| `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision and the current reasoner version, one batch per namespace (section 19.4). |
 | `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. |
 | `atlas_record_verdicts` | atlas skill | Record a person's verdicts on claims. |
 | `atlas_claim_task` | extractor, verifier, reasoner | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
-| `atlas_submit_inferences` | reasoner | Submit the inferred findings of an infer task. Returns the accepted count and the problems (section 19.4). |
+| `atlas_submit_inferences` | reasoner | Submit the inferred findings of an infer task. Refuses each finding with its problem and keeps the others; a refusal uses an attempt (section 19.4). |
 | `atlas_find` | atlas skill, subagents | Keys of things for words of a question, each with a reason (section 14.2). Optional `kind`. |
 | `atlas_about` | atlas skill | Every claim about one thing that is not rejected, then the things it contains, then the count of rejected claims that it left out. A system shows its kind and owner. An asset or a concept shows its owner and its classifications. A dataset also shows the joins of its fields, its primary key, its indexes, and the foreign keys from it and to it. Each foreign key in force also shows as a join (section 4.4). For a concept without a concept glossary statement in force, a line names the default glossary of the project of each declaration. Last, each claim about the thing that this version does not recognize (section 5.1). |
 | `atlas_upstream` | atlas skill | Derivations in force toward the origin, by step, and the gaps where the trace stops. The trace of a field follows the derivations of that field and the dataset-level derivations of its dataset. |
@@ -1093,13 +1094,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 45. A folder that the read does not enter is one part. The count of files below it is not known.
 46. Another name of an open list is kept in its form. Two agents can write two names for one kind, such as `data_lake` and `lake`. No check merges them.
 47. A reference key of a kind that this version does not know is the key of an open element at each boundary (section 4.7). So a kind that a later version adds is an open element for this version. A stored claim whose reference has a kind that this version does not know is read as an unrecognized claim.
-48. The exact inference takes a primary key named `id` as a match for every field whose name ends with `id`. Each such key is a candidate, and each candidate is stated.
-49. The exact inference compares the key form of names. It does not split a name written in camel case, so `CustomerId` and `customer_id` do not match.
-50. The reasoner's inferred claims leave force only by a claim that they rest on, by a person, or by a reset. A later infer task on a changed rendering does not withdraw what an earlier task inferred.
-51. A new version of the reasoner reads each dataset rendering again: its extract tasks end too, and its units are extracted again.
-52. A submission of inferences whose arguments do not parse costs no attempt. The task stays claimed until its lease ends.
-53. The server refuses an inferred finding only for a claim that it names and that is missing or out of force. It does not check that the claims show the statement, or that the things that it mentions are declared.
-54. The name of the reasoner is in `atlas/units.py`, which the digest of each reader covers. Its addition gave each reader a new version, so the first build after it reads every document again.
+48. The server refuses an inferred finding only for a claim that it names and that is missing or out of force. It does not check that the claims show the statement, or that the things that it mentions are declared.
+49. The plural rule of the exact inference removes only the endings `s`, `es` and `ies`. An irregular plural, such as `people` of `person`, does not match its singular, so such a dataset is no home of its key name.
 
 ## 18. Concepts and modules
 
@@ -1164,42 +1160,47 @@ An inferred claim states what other claims show. It never cites a source of its 
 ### 19.2 Order and force
 1. In each source order, an inference comes after every source kind (section 15.4, item 7). A written value comes before an inferred one.
 2. A person can uphold or reject an inferred claim. An inferred claim that a person upheld comes first by the person step.
-3. An inferred claim is stale while a claim that it rests on is not in force.
-4. When an inferred claim leaves force because a claim that it rests on did, it gets the mark `withdrawn`. It stays stale when that claim comes back into force.
+3. The state of an inferred claim follows its basis. It is stale while a claim that it rests on is not in force, and back in force when all of them are. A loss of basis writes no mark.
+4. The mark `withdrawn` is only for a run that no longer states the claim.
 5. An inference run that states the claim again gives it the mark `restated`. The claim then follows the other state rules again.
-6. An inference run that no longer derives one of its claims gives it the mark `withdrawn`.
+6. An inference run that no longer derives one of its claims, while each claim that it rests on is in force, gives it the mark `withdrawn`. A claim with a basis out of force follows its basis: the run neither restates nor withdraws it.
 7. The latest mark of a claim counts. A claim whose latest mark is `withdrawn` is stale.
 8. When a claim enters or leaves force, the state of each claim that rests on it is computed again, and so on along the claims that rest on those.
 9. The verifier never reviews an inferred claim. The review plan takes passages only.
 10. A rendering of a dataset leaves inferred claims out.
-11. A reset of the build removes the inferred claims of agents, and each claim that rests on a removed claim. The inferred claims of the exact inference stay.
+11. A reset of the build removes the claims of agents, the inferred ones included, and each claim that rests on a removed claim, along the whole chain. An inferred claim of the exact inference stays only when nothing that it rests on was removed.
+12. A later infer task of a dataset replaces an earlier one. When a run of an infer task ends the task as done, each inferred claim that an earlier run of an infer task of that dataset stated, and that this run does not state again, is withdrawn.
 
 ### 19.3 Exact inference
-1. `atlas_infer` reads the claims in force and states claims. It reads no file and asks no model. One set of claims in force gives one result.
+1. `atlas_infer` reads the claims in force of its project and states claims in it. It reads no file and asks no model. One set of claims in force gives one result.
 2. Only a primary key with one field is a target. Only a primary key that a claim in force states is used. No primary key is inferred from a name or an index.
-3. A field of dataset A joins the key field of dataset B when A and B are two datasets of one system, and the key form of the field's name equals the key form of the key field's name. The method is `key_name`.
-4. It also joins when the words of the key form of the field's name end with the words of the key field's name, and are more. The method is `key_name_ending`.
-5. A field that is itself the single field of the primary key of its own dataset joins nothing.
-6. The join is `many_to_one`, from the field to the key field.
-7. When both data types are known to the inference, they must be of one family: number, text, uuid, time, boolean or binary. The family of a data type is read from its first word, without its size. A data type that the inference does not know does not stop a join.
-8. Each candidate key is stated. A field can join more than one key.
-9. No join is stated where a relationship or a foreign key with one pair, whose evidence is not an inference, is in force on the same pair of fields.
-10. The claim rests on the declaration of the field, the primary key claim and the declaration of the key field. Of several declarations in force of one field, it takes the earliest that gives a data type, else the earliest.
-11. The producer is the script `infer`.
-12. A second run adds no claim that the atlas holds. A claim of an earlier run that the run derives again is restated. A claim of an earlier run that it no longer derives is withdrawn and goes stale.
+3. The words of a name are split at `_`, `-`, blanks and the borders of camel case, a run of capitals included, and compared without case. Two words are equal when they are equal after an ending `ies` becomes `y`, or after an ending `es` or `s` goes.
+4. The key name of a key field is its words when they hold a word of the name of its dataset. A key name that holds no such word is generic, such as `id`: the key name is then the words of the dataset's name followed by it.
+5. A dataset is the home of a key name when its words are the key name without its last word, or when the key name holds each word of the dataset's name.
+6. A field of another dataset of the same system joins the key field when the words of its name are the key name. The method is `key_name`. A field of any dataset of the system, its own included, joins it when its words end with the key name and are more. The method is `key_name_ending`. A key field never joins itself.
+7. Of the keys that a field matches, only those with the longest key name are joined: a field named for a whole key name does not also join a key whose name is its last words.
+8. When some of those keys are of a home of their name, the field joins only those. When none is, it joins each, and the reason says how many datasets of the system have a key with that name.
+9. A field that is itself the single field of the primary key of its own dataset joins only the key of the same name of a home, `one_to_one`, when its own dataset is not a home. Otherwise it joins nothing.
+10. Any other join is `many_to_one`, from the field to the key field.
+11. When both data types are known to the inference, they must be of one family: number, text, uuid, time, boolean or binary. The family of a data type is read from its first word, without its size. A data type that the inference does not know does not stop a join.
+12. No join is stated where a relationship or a foreign key with one pair, whose evidence is not an inference, is in force on the same pair of fields.
+13. The claim rests on the declaration of the field, the primary key claim and the declaration of the key field. Of several declarations in force of one field, it takes the earliest that gives a data type, else the earliest.
+14. The producer is the script `infer`.
+15. A second run adds no claim that the atlas holds. A claim of an earlier run that the run derives again is restated. A claim of an earlier run that it no longer derives is withdrawn and goes stale, unless a claim that it rests on is out of force (section 19.2, item 6).
 
 ### 19.4 Reasoned inference
 1. The reasoner is the agent `atlas-reasoner` on the mid model tier. It runs infer tasks.
-2. `atlas_plan_inference` plans one infer task for each dataset rendering at its latest revision that has no infer task, and pends again one that a newer reading ended. The unit is the whole rendering. The tasks of the datasets of one namespace form one batch, named after the namespace. A dataset outside namespaces is in the batch of its system.
+2. `atlas_plan_inference` plans one infer task for each dataset rendering at its latest revision that has no infer task of the current reasoner version, and pends again one that a newer reading ended. The task records the reasoner version that planned it. A new reasoner version ends the infer tasks of the earlier version as superseded and plans them again. It never ends an extract task or a review task. The unit is the whole rendering. The tasks of the datasets of one namespace form one batch, named after the namespace. A dataset outside namespaces is in the batch of its system.
 3. The claim-task result of an infer task gives the rendering, the claims in force about the dataset and its fields with their ids, and the keys where the upstream trace of the dataset stops (section 10, item 9).
 4. The trace of a dataset stops at itself when no derivation in force gives its data or the data of its fields. Otherwise it stops at each dataset upstream of it that no derivation feeds.
 5. The reasoner may call `atlas_find`, `atlas_about`, `atlas_upstream`, `atlas_downstream` and `atlas_concept`. It reads no file.
 6. The reasoner states names, descriptions, derivations, accesses, meanings, relationships, gaps and open relations. It declares nothing.
 7. It states a description of the dataset only when none is in force, and a description of a field only when the task shows the field.
-8. For a dataset whose trace stops, it states the source that a staging table, a routine or a document claim shows.
-9. When no claim shows a source, it states a gap with `missing` `derivation` and the cause `no_known_source`. When a claim shows that an application enters the data, the cause is `entered_by_application`, and the gap rests on that claim. The causes are other names of the open list of causes.
-10. It states a join that the claims miss, where a field's name holds a role and the name of another dataset, and a meaning of a dataset or field.
-11. It never states a fact without a claim to rest on.
-12. `atlas_submit_inferences` refuses a finding only when a claim that it names does not exist or is not in force. The problem names that claim. The other findings are accepted, as in section 10.2.
-13. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5).
-14. `atlas_submit_findings` refuses an infer task, and `atlas_submit_inferences` refuses every other task.
+8. For a dataset whose trace stops, it states the source that a staging table, a routine or a document claim of the same system shows, in that order.
+9. When no claim of the same system shows a source, it searches the other tracked systems with `atlas_find` for a routine or a dataset named for the dataset. A routine found so that reads datasets gives a derivation from each, resting on its access claims and on each claim that links the two systems. A dataset found so whose fields match gives a derivation from it.
+10. Only when that search finds nothing, it states a gap with `missing` `derivation` and the cause `no_known_source`. The gap rests on the claim that declares the dataset and on each access claim that the reasoner read to reach the result. When a claim shows that an application enters the data, the cause is `entered_by_application`, and the gap also rests on that claim. These two causes are names of the open list of causes.
+11. It states a join that the claims miss: a field whose name holds a role and the name of another dataset, or a field that holds the key of another dataset without its name, such as the person who last edited a record, by `names_and_use`. It also states a meaning of a dataset or field.
+12. It never states a fact without a claim to rest on.
+13. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts.
+14. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5).
+15. `atlas_submit_findings` refuses an infer task, and `atlas_submit_inferences` refuses every other task.
