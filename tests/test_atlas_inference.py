@@ -7,6 +7,9 @@ from pydantic import ValidationError
 from sqlalchemy import Connection, select
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.apache.mapping import NotExportedReason, build_export
+from agent_skills_mcp.atlas.apache.store import read_snapshot
+from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, validate
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import (
@@ -26,7 +29,13 @@ from agent_skills_mcp.atlas.claims import (
     Upheld,
     basis_of,
 )
-from agent_skills_mcp.atlas.index import add_records, describe_dataset, mark_inferences, remove_extracted_claims
+from agent_skills_mcp.atlas.index import (
+    add_records,
+    describe_dataset,
+    mark_inferences,
+    remove_extracted_claims,
+    subjects_of,
+)
 from agent_skills_mcp.atlas.inference import (
     InferredFinding,
     KeyNameFacts,
@@ -40,10 +49,10 @@ from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceO
 from agent_skills_mcp.atlas.statements import Cardinality, Derivation, Relationship
 from agent_skills_mcp.atlas.support import CitedInference, HeldClaim, Support, UnreadBasis, supports_of
 from tests.atlas_db import Atlases, build_test_project, fill
-from tests.atlas_payloads import Payload, dataset, field, parse, system
+from tests.atlas_payloads import Payload, dataset, field, parse, process, system
 from tests.conftest import ToolCaller
 from tests.test_atlas_build_tools import refusal, task_id_of
-from tests.test_atlas_export import entity, exported, held, registry
+from tests.test_atlas_export import entity, exported, held, reasons, registry
 from tests.test_atlas_lookup_tools import claims_of, lines_with, recorded
 
 
@@ -787,3 +796,134 @@ def test_an_infer_task_takes_no_findings_and_an_extract_task_takes_no_inferences
     answer = refusal(call_tool, "atlas_submit_findings", {**base, "task_id": task_id_of(claimed), "findings": []})
 
     assert answer == f"Task {task_id_of(claimed)} is an infer task. Call atlas_submit_inferences."
+
+
+def read_claim(payload: Payload, document: str, line: int, minutes: int = 0) -> Claim:
+    """A claim that the extractor read in one line of a document."""
+    return Claim.record(
+        parse(payload),
+        Passage(kind="passage", document=document, revision="r1", first_line=line, last_line=line, quote="read"),
+        Agent(kind="agent", name="atlas-extractor", model="small"),
+        recorded() + timedelta(minutes=minutes),
+    )
+
+
+def test_lookup_and_export_agree_on_each_inferred_fact_of_two_systems(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: a crm system with customers and orders and the customers key, a warehouse with a staging table, a
+    dimension and its key, a routine that reads the staging table and writes the dimension, a document that says
+    an application enters the customers and describes the dimension, and the reasoner's inferences: the source of
+    the dimension, the gap of the customers and a description of the dimension.
+    Act: run the exact inference, ask about each thing that an inferred claim mentions, and export.
+    Assert: each inferred claim of the atlas shows in the lookup with its method, its reason and each claim that it
+    rests on, and its evidence in the export has the same form, method, reason and claims, unless the lookup
+    shows it after the selected value of a field with one value, which the export leaves out as a conflict; the
+    written description of the dimension shows before the inferred one, and the export writes it.
+    """
+    routine = process(system("dw"), "load_customer_dim")
+    stage, dimension = dataset("dw", "customer_stage"), dataset("dw", "customer_dim")
+    declared = [
+        reported_claim({"kind": "system", "ref": system("crm")}),
+        reported_claim({"kind": "system", "ref": system("dw")}),
+        catalog_claim({"kind": "dataset", "ref": dataset("crm", "customers")}, 1),
+        catalog_claim({"kind": "dataset", "ref": dataset("crm", "orders")}, 2),
+        catalog_claim({"kind": "field", "ref": field("crm", "customers", "customer_id"), "data_type": "int"}, 3),
+        catalog_claim({"kind": "field", "ref": field("crm", "orders", "customer_id"), "data_type": "bigint"}, 4),
+        catalog_claim({"kind": "primary_key", "fields": [field("crm", "customers", "customer_id")]}, 5),
+        catalog_claim({"kind": "dataset", "ref": stage}, 6),
+        catalog_claim({"kind": "dataset", "ref": dimension}, 7),
+        catalog_claim({"kind": "field", "ref": field("dw", "customer_stage", "customer_id"), "data_type": "int"}, 8),
+        catalog_claim({"kind": "field", "ref": field("dw", "customer_dim", "customer_id"), "data_type": "int"}, 9),
+        catalog_claim({"kind": "primary_key", "fields": [field("dw", "customer_dim", "customer_id")]}, 10),
+        read_claim({"kind": "process", "ref": routine}, "dw/load_customer_dim.sql", 1),
+        read_claim(
+            {"kind": "access", "process": routine, "asset": stage, "mode": "read"}, "dw/load_customer_dim.sql", 2
+        ),
+        read_claim(
+            {"kind": "access", "process": routine, "asset": dimension, "mode": "write"}, "dw/load_customer_dim.sql", 3
+        ),
+        read_claim(
+            {"kind": "description", "subject": dataset("crm", "customers"), "text": "Entered by the sales app."},
+            "wiki/customers.md",
+            1,
+        ),
+        read_claim(
+            {"kind": "description", "subject": dimension, "text": "The customer dimension."}, "wiki/customers.md", 2, 5
+        ),
+    ]
+    reads, writes, entered = declared[13], declared[14], declared[15]
+    reasoned = [
+        inferred(
+            {
+                "kind": "derivation",
+                "target": dimension,
+                "source": stage,
+                "transformation": "identity",
+                "process": routine,
+            },
+            [reads, writes],
+            method="source_trace",
+        ),
+        inferred(
+            {
+                "kind": "gap",
+                "subject": dataset("crm", "customers"),
+                "missing": "derivation",
+                "cause": "entered by application",
+            },
+            [entered],
+            method="source_trace",
+        ),
+        inferred({"kind": "description", "subject": dimension, "text": "One row per customer."}, [declared[10]]),
+    ]
+    fill(data_dir, claims=[*declared, *reasoned])
+
+    call_tool("atlas_infer", {"project": build_test_project().id})
+    with atlas_databases.open(data_dir).reader.connect() as connection:
+        inferred_claims = [
+            Claim.model_validate_json(record)
+            for record in connection.scalars(
+                select(orm.Claim.record).where(orm.Claim.evidence_kind == "inference").order_by(orm.Claim.id)
+            )
+        ]
+        export = build_export(read_snapshot(connection), AtlasRelease())
+    lookups = {
+        key: call_tool("atlas_about", {"key": key})
+        for key in sorted({key for claim in inferred_claims for key in subjects_of(claim)})
+    }
+
+    assert len(inferred_claims) == 5
+    for claim in inferred_claims:
+        match claim.evidence:
+            case Inference(method=method, reason=reason, rests_on=rests_on):
+                pass
+            case _:
+                pytest.fail(f"{claim.id} is not inferred")
+        shown = [
+            line
+            for key in subjects_of(claim)
+            for line in lookups[key].splitlines()
+            if f"{claim.id} " in line and f'inferred by {method}: "{reason}"' in line
+        ]
+        assert shown, claim.id
+        assert all(basis in shown[0] for basis in rests_on), claim.id
+        if claim.id in reasons(export):
+            # A value that the lookup does not select is left out of the single value that the export writes.
+            assert reasons(export)[claim.id] is NotExportedReason.conflict, claim.id
+            continue
+        evidence = entity(export, claim.id).attributes
+        assert (evidence["evidence_kind"], evidence["method"], evidence["reason"], evidence["rests_on"]) == (
+            "inference",
+            str(method),
+            reason,
+            list(rests_on),
+        ), claim.id
+    assert entity(export, "dataset:dw/customer_dim").attributes["description"] == "The customer dimension."
+    assert [
+        line.split(" | ")[0] for line in lines_with(lookups["dataset:dw/customer_dim"], "dataset:dw/customer_dim: ")
+    ] == [
+        "dataset:dw/customer_dim: The customer dimension.",
+        "dataset:dw/customer_dim: One row per customer.",
+    ]
