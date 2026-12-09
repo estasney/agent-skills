@@ -1013,7 +1013,8 @@ def atlas_claim_task(
     runs on, the mapped connections, each an identifier that code uses for a connection and the start of the key
     of each dataset it reaches, and the parts of each system in use. An infer task then lists the claims in force
     about the dataset and its fields, each with its id and `(inferred)` for an inferred one, and the keys where the
-    dataset's upstream trace stops. Or says that your batch is done.
+    dataset's upstream trace stops. The list and the stops leave out what earlier infer tasks of the dataset
+    stated, unless a person upheld it: state the dataset anew. Or says that your batch is done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:

@@ -452,7 +452,7 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
     claim whose state this code does not know keeps it.
 
     An inferred claim is stale while a claim that it rests on is not in force, and while its latest inference mark
-    withdraws it: its state follows its basis. When a claim enters or leaves force, the state of each claim that
+    withdraws it unless a person's latest verdict upholds it: its state follows its basis. When a claim enters or leaves force, the state of each claim that
     rests on it is computed again. Returns the ids of those claims whose state changed.
     """
     kind, record, old, document, revision, project, evidence_kind = connection.execute(
@@ -485,7 +485,9 @@ def refresh_state(connection: Connection, claim_id: str) -> list[str]:
     )
     inferred = evidence_kind == "inference"
     basis_out = inferred and basis_out_of_force(connection, claim_id)
-    withdrawn = inferred and latest_mark(connection, claim_id) == "withdrawn"
+    # A person who upheld an inferred claim keeps it against a run that no longer states it, as a quote keeps a
+    # passage that a person upheld.
+    withdrawn = inferred and decided != "upheld" and latest_mark(connection, claim_id) == "withdrawn"
     match outcomes:
         case ["rejected"]:
             new = State.rejected
@@ -908,8 +910,37 @@ def seen_renderings(connection: Connection) -> list[SeenDocument]:
     ]
 
 
+def replaceable_by_infer_run(dataset_key: str) -> Select[str]:
+    """
+    The ids of the claims that the completion of an infer task of the dataset can withdraw: the inferred claims
+    that a run of an infer task of the dataset stated, without those whose latest person verdict upholds them. The
+    claim-task result hides them and the completion withdraws them, so the two never differ.
+    """
+    latest_person_outcome = (
+        select(orm.Verdict.outcome)
+        .where(
+            orm.Verdict.claim == orm.InferredIn.claim,
+            orm.Verdict.producer_kind == "person",
+            orm.Verdict.outcome.in_(["upheld", "rejected"]),
+        )
+        .order_by(orm.Verdict.recorded.desc(), orm.Verdict.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return (
+        select(orm.InferredIn.claim)
+        .distinct()
+        .where(orm.InferredIn.dataset == dataset_key, func.coalesce(latest_person_outcome, "") != "upheld")
+    )
+
+
 def inference_context(connection: Connection, dataset_key: str) -> InferenceContext:
-    """The claims in force about the dataset or one of its fields, oldest first, and where its upstream trace stops."""
+    """
+    The claims in force about the dataset or one of its fields, oldest first, and where its upstream trace stops.
+    A run of an infer task states the dataset anew: both are computed as if the claims that its completion can
+    withdraw (`replaceable_by_infer_run`) were not in force.
+    """
+    replaceable = set(connection.scalars(replaceable_by_infer_run(dataset_key)))
     fields = list(
         connection.scalars(
             select(orm.Thing.key)
@@ -928,9 +959,10 @@ def inference_context(connection: Connection, dataset_key: str) -> InferenceCont
     derivations = [
         found.claim.statement
         for found in upstream_of(connection, [dataset_key, *fields])
-        if isinstance(found.claim.statement, Derivation)
+        if isinstance(found.claim.statement, Derivation) and found.claim.id not in replaceable
     ]
-    return InferenceContext(facts=tuple(read_found(rows)), trace_stops=tuple(trace_stops(dataset_key, derivations)))
+    facts = tuple(found for found in read_found(rows) if found.claim.id not in replaceable)
+    return InferenceContext(facts=facts, trace_stops=tuple(trace_stops(dataset_key, derivations)))
 
 
 def seen_document(connection: Connection, document: str) -> SeenDocument | None:
@@ -1242,19 +1274,23 @@ def record_inferred_in(connection: Connection, lease: int, dataset: str, claim_i
         connection.execute(sqlite_insert(orm.InferredIn).on_conflict_do_nothing(), rows)
 
 
+def stated_by_infer_runs(connection: Connection, dataset: str) -> list[Claim]:
+    """The claims, in any state, that a run of an infer task of the dataset stated, oldest first."""
+    rows = connection.execute(
+        select(orm.Claim.id, orm.Claim.kind, orm.Claim.record, orm.Claim.state)
+        .where(orm.Claim.id.in_(select(orm.InferredIn.claim).where(orm.InferredIn.dataset == dataset)))
+        .order_by(orm.Claim.recorded, orm.Claim.id)
+    )
+    return [found.claim for found in read_found(rows)]
+
+
 def replaced_inferences(connection: Connection, lease: int, dataset: str) -> list[str]:
-    """The claims that an earlier run of an infer task of the dataset stated and that this run did not state."""
+    """The claims that the run of the lease withdraws: those of `replaceable_by_infer_run` that it did not state."""
     stated = select(orm.InferredIn.claim).where(orm.InferredIn.lease == lease)
+    replaceable = replaceable_by_infer_run(dataset).subquery()
     return list(
         connection.scalars(
-            select(orm.InferredIn.claim)
-            .distinct()
-            .where(
-                orm.InferredIn.dataset == dataset,
-                orm.InferredIn.lease != lease,
-                orm.InferredIn.claim.not_in(stated),
-            )
-            .order_by(orm.InferredIn.claim)
+            select(replaceable.c.claim).where(replaceable.c.claim.not_in(stated)).order_by(replaceable.c.claim)
         )
     )
 

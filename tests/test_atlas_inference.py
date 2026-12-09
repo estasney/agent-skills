@@ -842,7 +842,9 @@ def test_an_inferred_finding_is_refused_only_for_a_claim_that_is_missing_or_out_
     }
     reasoner = Agent(kind="agent", name="atlas-reasoner", model="mid")
 
-    checked = accept_inferences(findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, reasoner, recorded())
+    checked = accept_inferences(
+        findings, {shop[3].id: State.unverified, shop[4].id: State.stale}, [], reasoner, recorded()
+    )
 
     assert [basis_of(claim.evidence) for claim in checked.claims] == [(shop[3].id,)]
     assert checked.refused == (1, 2)
@@ -1288,3 +1290,218 @@ def test_an_inference_submission_of_a_wrong_shape_keeps_the_good_findings_and_co
     assert "Attempts left: 2." in answer
     assert "findings.1.method" in answer
     assert added.endswith("In the infer step, call atlas_plan_inference.")
+
+
+def rendered_shop(data_dir: Path, call_tool: ToolCaller) -> list[Claim]:
+    """The shop, rendered, with an infer task planned for each of its two datasets."""
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+    call_tool("atlas_plan_inference", base)
+    return shop
+
+
+def submit_inferences(call_tool: ToolCaller, claimed: str, findings: Sequence[dict[str, object]]) -> str:
+    return call_tool(
+        "atlas_submit_inferences",
+        {"project": build_test_project().id, "task_id": task_id_of(claimed), "findings": list(findings)},
+    )
+
+
+def render_orders_again(data_dir: Path, call_tool: ToolCaller) -> str:
+    """A new field of orders gives its rendering a new revision; the plan pends its infer task again. Returns the
+    claim-task result of that task."""
+    placed = catalog_claim({"kind": "field", "ref": field("shop", "orders", "placed_at"), "data_type": "date"}, 6)
+    fill(data_dir, claims=[placed])
+    base = {"project": build_test_project().id}
+    call_tool("atlas_add_datasets", {**base, "system": "system:shop"})
+    call_tool("atlas_plan_inference", base)
+    return claim_infer_task(call_tool, "system:shop")
+
+
+def inferred_descriptions_of_orders(data_dir: Path, atlas_databases: Atlases) -> list[str]:
+    """The texts of the inferred descriptions of orders in force."""
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        return list(
+            connection.scalars(
+                select(orm.Description.text)
+                .join(orm.Claim, orm.Claim.id == orm.Description.claim)
+                .where(orm.Description.subject == "dataset:shop/orders", orm.Claim.evidence_kind == "inference")
+                .order_by(orm.Description.text)
+            )
+        )
+
+
+def test_a_second_run_of_an_infer_task_does_not_see_what_the_first_run_stated_and_states_the_dataset_anew(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered; the infer task of orders describes it.
+    Act: a new field of orders renders it again; the second run of its infer task states another description.
+    Assert: the second claim-task result does not list the first description, and orders has one inferred
+    description in force, the second.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    submit_inferences(call_tool, claim_infer_task(call_tool, "system:shop"), [])
+    first = claim_infer_task(call_tool, "system:shop")
+    submit_inferences(call_tool, first, [description_finding("One row per order.", [shop[3].id])])
+
+    second = render_orders_again(data_dir, call_tool)
+    submit_inferences(call_tool, second, [description_finding("Each order of a customer.", [shop[3].id])])
+
+    assert "dataset:shop/orders" in first and "dataset:shop/orders" in second
+    assert "One row per order." not in second
+    assert inferred_descriptions_of_orders(data_dir, atlas_databases) == ["Each order of a customer."]
+
+
+def test_a_later_infer_task_keeps_and_lists_a_description_that_a_person_upheld(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered; the infer task of orders describes it, and the user upholds that description.
+    Act: a new field of orders renders it again; the second run states another description.
+    Assert: the second claim-task result lists the upheld description, and both descriptions are in force.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    submit_inferences(call_tool, claim_infer_task(call_tool, "system:shop"), [])
+    submit_inferences(
+        call_tool,
+        claim_infer_task(call_tool, "system:shop"),
+        [description_finding("One row per order.", [shop[3].id])],
+    )
+    with atlas_databases.open(data_dir).writer.begin() as connection:
+        upheld = connection.scalar(select(orm.InferredIn.claim))
+    call_tool(
+        "atlas_record_verdicts",
+        {
+            "project": build_test_project().id,
+            "judgments": [{"outcome": "upheld", "claim": upheld, "method": "stated"}],
+            "person": "user",
+        },
+    )
+
+    second = render_orders_again(data_dir, call_tool)
+    submit_inferences(call_tool, second, [description_finding("Each order of a customer.", [shop[3].id])])
+
+    assert "One row per order." in second
+    assert inferred_descriptions_of_orders(data_dir, atlas_databases) == [
+        "Each order of a customer.",
+        "One row per order.",
+    ]
+
+
+def test_an_exact_run_that_no_longer_derives_a_join_that_a_person_upheld_leaves_it_in_force(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop and the join that the exact inference states, which the user upholds.
+    Act: a source states a foreign key on the same pair, and the exact inference runs again.
+    Assert: the run withdraws the join, and it stays upheld.
+    """
+    shop = shop_claims()
+    fill(data_dir, claims=shop)
+    base = {"project": build_test_project().id}
+    call_tool("atlas_infer", base)
+    with atlas_databases.open(data_dir).writer.begin() as connection:
+        join = connection.scalar(select(orm.Claim.id).where(orm.Claim.producer_name == "infer"))
+    call_tool(
+        "atlas_record_verdicts",
+        {**base, "judgments": [{"outcome": "upheld", "claim": join, "method": "stated"}], "person": "user"},
+    )
+    foreign_key = reported_claim(
+        {
+            "kind": "foreign_key",
+            "fields": [field("shop", "orders", "customer_id")],
+            "references": [field("shop", "customers", "customer_id")],
+        }
+    )
+    fill(data_dir, claims=[foreign_key])
+
+    answer = call_tool("atlas_infer", base)
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        state = connection.scalar(select(orm.Claim.state).where(orm.Claim.id == join))
+
+    assert answer.startswith("Stated 0 new inferred joins. 0 earlier ones still follow and 1 no longer follow.")
+    assert state == "upheld"
+
+
+def test_two_runs_that_state_one_join_on_the_same_claims_keep_one_claim_and_what_rests_on_it(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered; the infer task of orders states a join, and the infer task of customers states a
+    description that rests on that join.
+    Act: a new field of orders renders it again; the second run states the join on the same claims with another
+    reason.
+    Assert: the store holds one claim for the join, in force with its first reason, and the description of
+    customers stays in force.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    customers = claim_infer_task(call_tool, "system:shop")
+    orders = claim_infer_task(call_tool, "system:shop")
+    basis = [shop[3].id, shop[5].id]
+    join = join_payload(field("shop", "orders", "customer_id"), field("shop", "customers", "customer_id"))
+
+    def join_finding(reason: str) -> dict[str, object]:
+        return {"statement": join, "rests_on": basis, "method": "names_and_use", "reason": reason}
+
+    submit_inferences(call_tool, orders, [join_finding("the names agree")])
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        join_id = connection.scalar(select(orm.Claim.id).where(orm.Claim.kind == "relationship"))
+    if join_id is None:
+        pytest.fail("the first run stated no join")
+    described: dict[str, object] = {
+        "statement": {"kind": "description", "subject": dataset("shop", "customers"), "text": "Buyers of orders."},
+        "rests_on": [join_id],
+        "method": "names_and_use",
+        "reason": "orders join it",
+    }
+    submit_inferences(call_tool, customers, [described])
+
+    submit_inferences(call_tool, render_orders_again(data_dir, call_tool), [join_finding("the key names match")])
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        joins = connection.execute(select(orm.Claim.id, orm.Claim.state).where(orm.Claim.kind == "relationship")).all()
+        description_state = connection.scalar(
+            select(orm.Claim.state).where(orm.Claim.kind == "description", orm.Claim.producer_name == "atlas-reasoner")
+        )
+        reason = connection.scalar(select(orm.Claim.record).where(orm.Claim.id == join_id))
+
+    assert [tuple(row) for row in joins] == [(join_id, "unverified")]
+    assert description_state == "unverified"
+    assert reason is not None and "the names agree" in reason
+
+
+def test_a_second_run_sees_the_trace_stop_that_the_first_run_filled_and_keeps_one_derivation(
+    data_dir: Path, call_tool: ToolCaller, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the shop, rendered; the trace of orders stops at orders, and the first run of its infer task states a
+    derivation of orders from customers.
+    Act: a new field of orders renders it again; the second run states the derivation again on the same claims.
+    Assert: the second claim-task result names orders as a stop again, and one derivation claim is in force.
+    """
+    shop = rendered_shop(data_dir, call_tool)
+    submit_inferences(call_tool, claim_infer_task(call_tool, "system:shop"), [])
+    first = claim_infer_task(call_tool, "system:shop")
+    source: dict[str, object] = {
+        "statement": {
+            "kind": "derivation",
+            "target": dataset("shop", "orders"),
+            "source": dataset("shop", "customers"),
+            "transformation": "copy",
+        },
+        "rests_on": [shop[1].id, shop[2].id],
+        "method": "source_trace",
+        "reason": "the names show it",
+    }
+    submit_inferences(call_tool, first, [source])
+
+    second = render_orders_again(data_dir, call_tool)
+    submit_inferences(call_tool, second, [source])
+    with atlas_databases.open(data_dir).writer.connect() as connection:
+        derivations = connection.scalars(select(orm.Claim.state).where(orm.Claim.kind == "derivation")).all()
+
+    assert first.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
+    assert second.splitlines()[-1] == "upstream trace stops at: dataset:shop/orders"
+    assert derivations == ["unverified"]

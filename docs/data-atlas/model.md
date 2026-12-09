@@ -1096,6 +1096,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 47. A reference key of a kind that this version does not know is the key of an open element at each boundary (section 4.7). So a kind that a later version adds is an open element for this version. A stored claim whose reference has a kind that this version does not know is read as an unrecognized claim.
 48. The server refuses an inferred finding only for a claim that it names and that is missing or out of force. It does not check that the claims show the statement, or that the things that it mentions are declared.
 49. The plural rule of the exact inference removes only the endings `s`, `es` and `ies`. An irregular plural, such as `people` of `person`, does not match its singular, so such a dataset is no home of its key name.
+50. A claim that rests on an inferred claim of another dataset goes stale when a later run of that dataset no longer states that claim on the same basis. It stays stale until an infer task of its own dataset runs again.
 
 ## 18. Concepts and modules
 
@@ -1164,12 +1165,12 @@ An inferred claim states what other claims show. It never cites a source of its 
 4. The mark `withdrawn` is only for a run that no longer states the claim.
 5. An inference run that states the claim again gives it the mark `restated`. The claim then follows the other state rules again.
 6. An inference run that no longer derives one of its claims, while each claim that it rests on is in force, gives it the mark `withdrawn`. A claim with a basis out of force follows its basis: the run neither restates nor withdraws it.
-7. The latest mark of a claim counts. A claim whose latest mark is `withdrawn` is stale.
+7. The latest mark of a claim counts. A claim whose latest mark is `withdrawn` is stale, unless the latest verdict of a person upholds it. A claim that a person upheld is stale only while a claim that it rests on is out of force. Its basis is to it what the quote is to a passage that a person upheld.
 8. When a claim enters or leaves force, the state of each claim that rests on it is computed again, and so on along the claims that rest on those.
 9. The verifier never reviews an inferred claim. The review plan takes passages only.
 10. A rendering of a dataset leaves inferred claims out.
 11. A reset of the build removes the claims of agents, the inferred ones included, and each claim that rests on a removed claim, along the whole chain. An inferred claim of the exact inference stays only when nothing that it rests on was removed.
-12. A later infer task of a dataset replaces an earlier one. When a run of an infer task ends the task as done, each inferred claim that an earlier run of an infer task of that dataset stated, and that this run does not state again, is withdrawn.
+12. A later infer task of a dataset replaces an earlier one. When a run of an infer task ends the task as done, each inferred claim that an earlier run of an infer task of that dataset stated, and that this run does not state again, is withdrawn. A claim whose latest person verdict upholds it is not withdrawn, and it stays in force (item 7).
 
 ### 19.3 Exact inference
 1. `atlas_infer` reads the claims in force of its project and states claims in it. It reads no file and asks no model. One set of claims in force gives one result.
@@ -1191,7 +1192,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 ### 19.4 Reasoned inference
 1. The reasoner is the agent `atlas-reasoner` on the mid model tier. It runs infer tasks.
 2. `atlas_plan_inference` plans one infer task for each dataset rendering at its latest revision that has no infer task of the current reasoner version, and pends again one that a newer reading ended. The task records the reasoner version that planned it. A new reasoner version ends the infer tasks of the earlier version as superseded and plans them again. It never ends an extract task or a review task. The unit is the whole rendering. The tasks of the datasets of one namespace form one batch, named after the namespace. A dataset outside namespaces is in the batch of its system.
-3. The claim-task result of an infer task gives the rendering, the claims in force about the dataset and its fields with their ids, and the keys where the upstream trace of the dataset stops (section 10, item 9).
+3. The claim-task result of an infer task gives the rendering, the claims in force about the dataset and its fields with their ids, and the keys where the upstream trace of the dataset stops (section 10, item 9). A run of an infer task states the dataset anew. The claims that the completion of the task can withdraw are the inferred claims that a run of an infer task of the same dataset stated, without those whose latest person verdict upholds them. Each part of the result, the list of claims and the stops of the trace, is computed as if those claims were not in force. The completion withdraws those of them that the run does not state (section 19.2, item 12). One set serves both, so what a task hides and what its completion withdraws never differ. The inferred claims of the exact inference and of the infer tasks of other datasets stay in the result.
 4. The trace of a dataset stops at itself when no derivation in force gives its data or the data of its fields. Otherwise it stops at each dataset upstream of it that no derivation feeds.
 5. The reasoner may call `atlas_find`, `atlas_about`, `atlas_upstream`, `atlas_downstream` and `atlas_concept`. It reads no file.
 6. The reasoner states names, descriptions, derivations, accesses, meanings, relationships, gaps and open relations. It declares nothing.
@@ -1202,5 +1203,5 @@ An inferred claim states what other claims show. It never cites a source of its 
 11. It states a join that the claims miss: a field whose name holds a role and the name of another dataset, or a field that holds the key of another dataset without its name, such as the person who last edited a record, by `names_and_use`. It also states a meaning of a dataset or field.
 12. It never states a fact without a claim to rest on.
 13. `atlas_submit_inferences` is a submission tool, as in section 10.2: it refuses each finding that does not parse or that names a claim that does not exist or is not in force, keeps the other findings, and counts the refusal as an attempt. The problem names that claim and says what to do: for a claim out of force, remove that id and rest on claims that the task lists, or drop the finding; for a claim that does not exist, copy each id from the task or a lookup line as written. Only a claim of the project of the task counts.
-14. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5).
+14. An accepted finding that the atlas holds as a claim is restated (section 19.2, item 5). A finding whose statement equals the statement of a claim that a run of an infer task of the same dataset stated, on an equal set of claims, restates that claim. No new claim is added, and the earlier claim keeps its id, its method and its reason. A statement on another set of claims is a new claim.
 15. `atlas_submit_findings` refuses an infer task, and `atlas_submit_inferences` refuses every other task.

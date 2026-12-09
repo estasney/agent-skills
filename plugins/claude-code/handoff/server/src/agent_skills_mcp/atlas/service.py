@@ -86,6 +86,7 @@ from agent_skills_mcp.atlas.index import (
     rules_in_scope,
     seen_document,
     seen_renderings,
+    stated_by_infer_runs,
     stored_text,
     things_named_in,
     unrecognized_of_document,
@@ -2239,7 +2240,13 @@ class AtlasService:
                 case _ as unreachable:
                     assert_never(unreachable)
             named = {claim_id for finding in findings.values() for claim_id in finding.rests_on}
-            checked = accept_inferences(findings, basis_states(connection, self.project, named), task.worker, now)
+            checked = accept_inferences(
+                findings,
+                basis_states(connection, self.project, named),
+                stated_by_infer_runs(connection, task.about),
+                task.worker,
+                now,
+            )
             held = held_claim_ids(connection, [claim.id for claim in checked.claims])
             new_claims = [claim for claim in checked.claims if claim.id not in held]
             self.add(connection, claims=new_claims, restated=sorted(held))

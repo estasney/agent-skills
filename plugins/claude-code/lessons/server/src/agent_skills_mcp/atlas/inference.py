@@ -9,7 +9,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, assert_never
 
 from pydantic import AwareDatetime, Field
 
@@ -40,6 +40,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenRelation,
     PrimaryKey,
     Relationship,
+    comparison_key,
 )
 from agent_skills_mcp.atlas.submission import Checked, Problem, dataset_of
 
@@ -400,11 +401,18 @@ def basis_problems(finding: InferredFinding, states: Mapping[str, State]) -> lis
 
 
 def accept_inferences(
-    findings: Mapping[int, InferredFinding], states: Mapping[str, State], producer: Agent, recorded: AwareDatetime
+    findings: Mapping[int, InferredFinding],
+    states: Mapping[str, State],
+    earlier: Iterable[Claim],
+    producer: Agent,
+    recorded: AwareDatetime,
 ) -> Checked:
     """
     Refuse each finding that names a claim that the atlas does not hold or holds out of force, and say which.
-    Accept the rest as inferred claims. `states`: the state of each held claim that a finding names.
+    Accept the rest as inferred claims. `states`: the state of each held claim that a finding names. `earlier`: the
+    claims that earlier runs of an infer task of the dataset stated. A finding with the statement of such a claim,
+    on the same set of claims, gives that claim, with its id, method and reason: one fact on one basis stays one
+    claim across runs.
     """
     problems = [
         Problem((position,), problem)
@@ -412,24 +420,33 @@ def accept_inferences(
         for problem in basis_problems(finding, states)
     ]
     refused = {position for problem in problems for position in problem.positions}
-    return Checked(
-        claims=tuple(
-            Claim.record(
+    kept: dict[tuple[str, tuple[str, ...]], Claim] = {}
+    for claim in earlier:
+        match claim.evidence:
+            case Inference(rests_on=rests_on):
+                kept.setdefault((comparison_key(claim.statement), rests_on), claim)
+            case Passage() | Report():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
+    accepted: list[Claim] = []
+    for position, finding in findings.items():
+        if position in refused:
+            continue
+        rests_on = tuple(sorted(set(finding.rests_on)))
+        same = kept.get((comparison_key(finding.statement), rests_on))
+        accepted.append(
+            same
+            if same is not None
+            else Claim.record(
                 finding.statement,
-                Inference(
-                    kind="inference",
-                    rests_on=tuple(sorted(set(finding.rests_on))),
-                    method=finding.method,
-                    reason=finding.reason,
-                ),
+                Inference(kind="inference", rests_on=rests_on, method=finding.method, reason=finding.reason),
                 producer,
                 recorded,
             )
-            for position, finding in findings.items()
-            if position not in refused
-        ),
-        refused=tuple(sorted(refused)),
-        problems=tuple(problem.line for problem in problems),
+        )
+    return Checked(
+        claims=tuple(accepted), refused=tuple(sorted(refused)), problems=tuple(problem.line for problem in problems)
     )
 
 
