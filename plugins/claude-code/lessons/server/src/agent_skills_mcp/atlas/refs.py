@@ -2,7 +2,7 @@ import difflib
 import re
 import unicodedata
 from contextvars import ContextVar
-from typing import Annotated, ClassVar, Literal, NewType, Protocol, Self, assert_never
+from typing import Annotated, ClassVar, Literal, NewType, Self, assert_never
 
 from pydantic import (
     AfterValidator,
@@ -44,14 +44,16 @@ class KeyedRef(AtlasRecord):
     @model_validator(mode="wrap")
     @classmethod
     def from_key(cls, value: object, handler: ModelWrapValidatorHandler[Self], info: ValidationInfo) -> Self:
-        match value:
-            case str():
-                ref = stored_ref(value) if isinstance(info.context, StoredRecord) else parse_key(value)
-                if isinstance(ref, cls):
-                    return ref
-                raise ValueError(f"must be {cls.key_form}, {cls.key_words}, not the key of a {kind_name(ref)}")
+        match value, info.context:
+            case str(), StoredRecord():
+                ref = stored_ref(value)
+            case str(), _:
+                ref = parse_key(value)
             case _:
                 return handler(value)
+        if isinstance(ref, cls):
+            return ref
+        raise ValueError(f"must be {cls.key_form}, {cls.key_words}, not the key of a {kind_name(ref)}")
 
     @classmethod
     def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
@@ -81,68 +83,72 @@ def key_schema(description: str, *ref_types: type[KeyedRef]) -> dict[str, str]:
 
 def ref_from_key(value: object, handler: ValidatorFunctionWrapHandler, info: ValidationInfo) -> object:
     """Key to ref."""
-    match value:
-        case str():
-            return handler(stored_ref(value) if isinstance(info.context, StoredRecord) else parse_key(value))
+    match value, info.context:
+        case str(), StoredRecord():
+            return handler(stored_ref(value))
+        case str(), _:
+            return handler(parse_key(value))
         case _:
             return handler(value)
 
 
-class DeclaredKeys(Protocol):
-    """The keys that the store declares, against which a tool call reads each name that a caller writes."""
-
-    def __contains__(self, key: object, /) -> bool: ...
-
-
-declared_in_store: ContextVar[DeclaredKeys | None] = ContextVar("declared_in_store", default=None)
+earlier_keys: ContextVar[frozenset[str]] = ContextVar("earlier_keys", default=frozenset())
 """
-Set by the server for the length of one tool call. Pydantic reads the arguments of a tool before the tool runs and
-takes no validation context from it, so the declared keys reach the name validator this way.
+The keys that an earlier version stored (table `earlier_key`), set by the server for the length of one tool call.
+Pydantic reads the arguments of a tool before the tool runs and takes no validation context from it, so the keys
+reach the name validator this way.
 """
 
 
 def earlier_forms(written: str) -> tuple[str, ...]:
     """
-    The names that earlier versions made of a written name: the slug of tracking and of bare names, lowercase letters
-    and digits with each other run one '-', and the concept form that kept ':'.
+    The names that earlier versions made of a written name, in the order that resolution tries them: the concept
+    form that kept ':', then the slug of tracking and of bare names, lowercase letters and digits with each other run
+    one '-'. The name of an earlier key is its own first form.
     """
     try:
         slug = (parse_slug(written),)
     except ValueError:
         slug = ()
-    return (*slug, name_form(written).replace("_", "-"))
+    return (name_form(written).replace("_", "-"), *slug)
 
 
 def bare_name(value: str, info: ValidationInfo) -> BareName:
     """
-    A name that a key holds whole, taken as written and put in its key form (`bare_name_form`), so that "Single
-    Row", "single_row" and "single-row" are one name. A stored name is read as written. Only a name that holds no
-    character but blanks, '-', '_' and ':', or that the caller writes with the prefix of its own kind, a colon and no
-    blank after it, is refused. In a tool call, a written name means the element that the store declares: its key
-    form, else a name of an earlier form (`earlier_forms`) whose key is declared.
+    A name that a key holds whole. A stored name is read as written; a name that a caller writes is read by
+    `written_bare_name`. The field name is the kind of the name.
     """
-    if isinstance(info.context, StoredRecord):
-        return BareName(value)
+    match info.context:
+        case StoredRecord():
+            return BareName(value)
+        case _:
+            glossary = info.data.get("glossary") if info.field_name == "category" else None
+            return written_bare_name(value, str(info.field_name), None if glossary is None else str(glossary))
+
+
+def written_bare_name(value: str, kind: str, glossary: str | None) -> BareName:
+    """
+    A name that a caller writes, put in its key form (`bare_name_form`), so that "Single Row", "single_row" and
+    "single-row" are one name. Only a name that holds no character but blanks, '-', '_' and ':', or that the caller
+    writes with the prefix of its own kind, a colon and no blank after it, is refused. The name means the element of
+    an earlier key (`earlier_keys`) that one of its earlier forms gives, else its key form. `glossary`: the glossary
+    of a category name.
+    """
     form = bare_name_form(value)
     if not form:
         raise ValueError(
             "holds nothing once blanks, '-', '_' and ':' are dropped: write a name with a letter or a digit"
         )
-    kind = info.field_name
     prefix, colon, rest = value.strip().partition(":")
     if colon and rest[:1].strip() and prefix.casefold() == kind and bare_name_form(rest):
         raise ValueError(f"must be the name alone, without the prefix '{prefix}:'")
-    match declared_in_store.get():
-        case None:
-            return BareName(form)
-        case keys:
-            glossary = info.data.get("glossary") if kind == "category" else None
-            container = "" if glossary is None else f"{escaped_name(str(glossary))}/"
-
-            def declared(name: str) -> bool:
-                return f"{kind}:{container}{escaped_name(name)}" in keys
-
-            return BareName(next((name for name in (form, *earlier_forms(value)) if declared(name)), form))
+    earlier = earlier_keys.get()
+    if not earlier:
+        return BareName(form)
+    container = "" if glossary is None else f"{escaped_name(glossary)}/"
+    return BareName(
+        next((name for name in earlier_forms(value) if f"{kind}:{container}{escaped_name(name)}" in earlier), form)
+    )
 
 
 type KeyName = Annotated[BareName, AfterValidator(bare_name)]
@@ -580,8 +586,9 @@ def key_of(ref: Ref) -> str:
 def corrected_key(key: str) -> str:
     """
     The key that the server makes of a key that breaks only the written form: the kind and the kind of a home in
-    lower case, the prefix of the kind of the first name dropped from that name and no other part of a name, each
-    name without blanks at its ends, each escape in upper case, each other '%' written '%25', no empty name, and the
+    lower case, the prefix of its own kind dropped from a name that holds one (the system of a namespace, a dataset
+    or a field, the glossary and the category of a category) and no other part of a name, each name without blanks
+    at its ends, each escape in upper case, each other '%' written '%25', no empty name, and the
     names of a kind that holds one name joined with '%2F'. A key without a colon stays.
     """
 
@@ -592,16 +599,9 @@ def corrected_key(key: str) -> str:
     written_kind, colon, body = key.partition(":")
     kind = written_kind.strip().casefold() if written_kind.strip().casefold() in known_key_forms() else written_kind
 
-    def unprefixed(body: str) -> str:
-        match kind:
-            case "namespace" | "dataset" | "field":
-                own = "system"
-            case "category":
-                own = "glossary"
-            case _:
-                own = kind
-        prefix, colon, rest = body.partition(":")
-        return rest if colon and prefix.strip().casefold() == own else body
+    def unprefixed(name: str, own: str) -> str:
+        prefix, colon, rest = name.partition(":")
+        return rest if colon and prefix.strip().casefold() == own else name
 
     match kind:
         case _ if not colon:
@@ -612,9 +612,14 @@ def corrected_key(key: str) -> str:
             written_home = f"{home_kind.strip().casefold()}{home_colon}{home_name}"
             return f"process:{written_home}{separator}{'/'.join(fixed(path.split('/')))}" if separator else key
         case "system" | "codebase" | "rule" | "glossary" | "classification":
-            return f"{kind}:{'%2F'.join(fixed(unprefixed(body).split('/')))}"
+            return f"{kind}:{'%2F'.join(fixed(unprefixed(body, kind).split('/')))}"
+        case "category":
+            glossary, *names = body.split("/")
+            return f"category:{'/'.join(fixed([unprefixed(glossary, 'glossary'), *(unprefixed(name, kind) for name in names)]))}"
+        case "namespace" | "dataset" | "field":
+            return f"{kind}:{'/'.join(fixed(unprefixed(body, 'system').split('/')))}"
         case _:
-            return f"{kind}:{'/'.join(fixed(unprefixed(body).split('/')))}"
+            return f"{kind}:{'/'.join(fixed(unprefixed(body, kind).split('/')))}"
 
 
 def parse_key(key: str) -> AnyRef:

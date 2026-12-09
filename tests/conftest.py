@@ -31,9 +31,8 @@ def run[T](coroutine: Coroutine[object, object, T]) -> T:
     return asyncio.run(coroutine)
 
 
-@pytest.fixture
-def call_tool(data_dir: Path) -> ToolCaller:
-    """Call one tool on a fresh in-memory server and return its text content."""
+def tool_caller(data_dir: Path) -> ToolCaller:
+    """Call one tool on a fresh in-memory server of the data directory and return its text content."""
 
     def call(name: str, arguments: Mapping[str, object]) -> str:
         async def once() -> str:
@@ -50,3 +49,9 @@ def call_tool(data_dir: Path) -> ToolCaller:
         return run(once())
 
     return call
+
+
+@pytest.fixture
+def call_tool(data_dir: Path) -> ToolCaller:
+    """Call one tool on a fresh in-memory server and return its text content."""
+    return tool_caller(data_dir)

@@ -78,7 +78,7 @@ from agent_skills_mcp.models.atlas import (
 from agent_skills_mcp.models.base import Model, parse_slug
 from agent_skills_mcp.models.names import Slug
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
-from agent_skills_mcp.text_tools import LenientTool, plain_tool
+from agent_skills_mcp.text_tools import LenientTool, noted, plain_tool
 
 
 def follow(index: ThingIndex | None, service: AtlasService) -> None:
@@ -457,13 +457,17 @@ def hold_arguments(
 ) -> ToolResult:
     """
     The answer to a submission that gave an argument that the tool does not take, with content: the findings that
-    parse are stored, and the task stays open.
+    parse are stored, and the task stays open unless a finding is refused (`AtlasService.hold`).
     """
     limit = settings.atlas.listed_problems
     try:
         call = HeldCall.model_validate({name: arguments[name] for name in ("project", "task_id") if name in arguments})
     except PydanticValidationError as error:
-        return refused((*validation_problems(error), *notes), limit)
+        return noted(refused(validation_problems(error), limit), notes)
+    try:
+        findings = TypeAdapter(list[object]).validate_python(arguments.get("findings", []))
+    except PydanticValidationError as error:
+        return noted(refused(validation_problems(error, ("findings",)), limit), notes)
     match opened_service(call.project, writer, settings.atlas):
         case ToolResult() as refusal:
             return refusal
@@ -471,34 +475,40 @@ def hold_arguments(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    findings = arguments.get("findings", [])
-    parsed, _ = items_that_parse(findings, TypeAdapter(Finding))
+    parsed, unparsable = items_that_parse(findings, TypeAdapter(Finding))
     try:
         TypeAdapter(list[Finding]).validate_python(findings)
         unparsed: tuple[str, ...] = ()
     except PydanticValidationError as error:
-        unparsed = tuple(f"findings.{problem}" for problem in validation_problems(error))
-    outcome = service.hold(call.task_id, parsed, unparsed, datetime.now(UTC))
+        unparsed = validation_problems(error, ("findings",))
+    outcome = service.hold(call.task_id, parsed, unparsed, unparsable, datetime.now(UTC))
     follow(index, service)
     match outcome:
-        case FindingsHeld(task=task, accepted=accepted, problems=problems):
-            match task:
-                case ClaimedTask():
-                    head = f"The task is still open, and this call used no attempt. Accepted {accepted} findings."
-                    then = (
+        case FindingsHeld(task=ClaimedTask(), accepted=accepted, notes=stored):
+            return ToolResult(
+                content="\n".join(
+                    (
+                        f"The task is still open, and this call used no attempt. Accepted {accepted} findings.",
+                        *notes,
                         "Submit the statements of the ignored argument in findings, or submit an empty findings "
                         "list to end the task.",
-                        *(("Refused findings:", *problem_lines(problems, limit)) if problems else ()),
-                        *outcome.notes,
+                        *stored,
                     )
-                case JudgingTask():
-                    head = "The task is still open, and this call used no attempt. No judgment was recorded."
-                    then = ("Submit one judgment for each listed claim in judgments.",)
-                case _:
-                    assert_never(task)
-            return ToolResult(content="\n".join((head, *notes, *then)))
-        case WrongTask() | EndedLease():
-            return refusal_result(outcome, limit)
+                )
+            )
+        case FindingsHeld():
+            return ToolResult(
+                content="\n".join(
+                    (
+                        "The task is still open, and this call used no attempt. No judgment was recorded: the "
+                        "judgments of a task are recorded as one complete set.",
+                        *notes,
+                        "Submit one judgment for each listed claim in judgments.",
+                    )
+                )
+            )
+        case Extracted() | Reviewed() | FindingsRefused() | WrongTask() | EndedLease():
+            return noted(findings_result(outcome, limit, ()), notes)
         case _:
             assert_never(outcome)
 
@@ -525,7 +535,7 @@ class WorkerSubmissionTool(LenientTool):
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         ignored = self.ignored(arguments)
-        if not any(value and isinstance(value, list | dict) for value in ignored.arguments.values()):
+        if self.takes_inferences or not ignored.hold_content:
             return await super().run(arguments)
         with borrow_server_settings() as settings, borrow_writer() as writer, borrow_thing_index() as index:
             return await asyncio.to_thread(

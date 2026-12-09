@@ -819,16 +819,18 @@ def written_name_notes(statements: Iterable[AnyStatement], held: Mapping[str, Ab
     written = {key: set(names) for key, names in held.items()}
     notes: list[str] = []
     for statement in statements:
-        if not isinstance(statement, NameKeptDeclaration) or statement.name is None:
-            continue
-        key = key_of(statement.ref)
-        others = sorted(written.setdefault(key, set()) - {statement.name})
-        written[key].add(statement.name)
-        if others:
-            notes.append(
-                f"note: {key} already holds the written name {', '.join(repr(other) for other in others)}; "
-                f"this declaration writes {statement.name!r}. Both are one {statement.kind} under the one key."
-            )
+        match statement:
+            case NameKeptDeclaration(name=str() as name):
+                key = key_of(statement.ref)
+                others = sorted(written.setdefault(key, set()) - {name})
+                written[key].add(name)
+                if others:
+                    notes.append(
+                        f"note: {key} already holds the written name {', '.join(repr(other) for other in others)}; "
+                        f"this declaration writes {name!r}. Both are one {statement.kind} under the one key."
+                    )
+            case _:
+                continue
     return tuple(dict.fromkeys(notes))
 
 

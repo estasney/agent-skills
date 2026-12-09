@@ -347,7 +347,6 @@ class FindingsHeld:
 
     task: ClaimedTask | JudgingTask
     accepted: int
-    problems: tuple[str, ...]
     notes: tuple[str, ...]
     """What the boundary changed in the accepted findings."""
 
@@ -2196,7 +2195,24 @@ class AtlasService:
         now: AwareDatetime,
     ) -> Extracted | Reviewed | FindingsRefused:
         """Keep good findings. A refusal costs an attempt."""
-        stored = self.store_findings(connection, task, findings, now)
+        return self.settle_findings(
+            connection, tasks, task, self.store_findings(connection, task, findings, now), unparsed, unparsable, now
+        )
+
+    def settle_findings(
+        self,
+        connection: Connection,
+        tasks: LedgerTransaction,
+        task: ClaimedTask,
+        stored: StoredFindings,
+        unparsed: tuple[str, ...],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> Extracted | Reviewed | FindingsRefused:
+        """
+        Refuse the findings with problems at the cost of an attempt, or end the task with the stored findings: done
+        or waiting for judgments.
+        """
         checked = stored.checked
         problems = (*unparsed, *checked.problems)
         new_claims = stored.new_claims
@@ -2409,21 +2425,30 @@ class AtlasService:
         return result
 
     def hold(
-        self, lease: LeaseId, parsed: Mapping[int, Finding], unparsed: tuple[str, ...], now: AwareDatetime
-    ) -> FindingsHeld | WrongTask | EndedLease:
+        self,
+        lease: LeaseId,
+        parsed: Mapping[int, Finding],
+        unparsed: tuple[str, ...],
+        unparsable: int,
+        now: AwareDatetime,
+    ) -> FindingsHeld | Extracted | Reviewed | FindingsRefused | WrongTask | EndedLease:
         """
-        Takes the findings that parse and keeps the task open. Costs no attempt. `unparsed`: the problems of the
-        findings that do not parse.
+        Takes the findings that parse of a call that gave an argument that the tool does not take, with content. The
+        argument costs no attempt and the lease stays as it is. Without a problem, the task stays open. A refused
+        finding costs an attempt, as in each other submission. `unparsed`: the problems of the findings that do not
+        parse, `unparsable` of them.
         """
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask() as task:
-                    checked = self.store_findings(connection, task, parsed, now).checked
-                    tasks.keep(task, checked.claims)
-                    return FindingsHeld(task, len(checked.claims), (*unparsed, *checked.problems), checked.notes)
+                    stored = self.store_findings(connection, task, parsed, now)
+                    if unparsed or stored.checked.problems:
+                        return self.settle_findings(connection, tasks, task, stored, unparsed, unparsable, now)
+                    tasks.keep(task, stored.checked.claims)
+                    return FindingsHeld(task, len(stored.checked.claims), stored.checked.notes)
                 case JudgingTask() as task:
-                    return FindingsHeld(task, 0, (), ())
+                    return FindingsHeld(task, 0, ())
                 case EndedLease() as ended:
                     return ended
                 case PendingTask() | DoneTask() | FailedTask() | SupersededTask() | None as other:

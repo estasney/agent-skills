@@ -50,13 +50,14 @@ from agent_skills_mcp.atlas.sources import SourceKind, SourceKindName
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 from agent_skills_mcp.atlas.tracking import FileCount, MappedConnection, TrackedItem, join_names
 from agent_skills_mcp.deps import GetServerSettingsDep, GetThingIndexDep, GetWriterDep
-from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile
+from agent_skills_mcp.models.atlas import AbsolutePath, ProjectId, RepoFile, ThingKey
 from agent_skills_mcp.settings import ResultLimit, ResultUnit, ServerSettings
 from agent_skills_mcp.text_tools import LenientTool, plain_tool
 from agent_skills_mcp.tools.atlas_build import follow, opened_service, refused
 
+type RepoKey = Annotated[CodebaseRef, Field(description="The key of a tracked repository, such as codebase:billing.")]
 type TrackedKeys = Annotated[
-    list[str] | None,
+    list[ThingKey] | None,
     Field(description="Keys of tracked things, such as codebase:billing. Leave out for all of them."),
 ]
 type Listed = Annotated[PositiveInt, Field(description="The most file paths to list.")]
@@ -416,7 +417,7 @@ def atlas_track_repo(
 @plain_tool
 def atlas_repo_files(
     project: ProjectId,
-    key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
+    key: RepoKey,
     folder: Annotated[
         RepoFile | None, Field(description="A folder relative to the directory. Leave out for the whole repo.")
     ] = None,
@@ -437,11 +438,13 @@ def atlas_repo_files(
         case _ as unreachable:
             assert_never(unreachable)
     below = None if folder is None else PurePosixPath(folder)
-    match service.list_repo_files(key, below):
+    match service.list_repo_files(key_of(key), below):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case RepoFiles() as found:
-            return ToolResult(content="\n".join((f"{key} {found.item.root}", *describe_repo_files(found, listed))))
+            return ToolResult(
+                content="\n".join((f"{key_of(key)} {found.item.root}", *describe_repo_files(found, listed)))
+            )
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -468,7 +471,7 @@ type SummaryFolder = Annotated[
 @plain_tool
 def atlas_file_texts(
     project: ProjectId,
-    key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
+    key: RepoKey,
     first: FirstFile,
     last: LastFile,
     folder: Annotated[
@@ -495,7 +498,7 @@ def atlas_file_texts(
         case _ as unreachable:
             assert_never(unreachable)
     below = None if folder is None else PurePosixPath(folder)
-    match service.file_texts(key, below, first, last, batch_tokens):
+    match service.file_texts(key_of(key), below, first, last, batch_tokens):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case list() as texts:
@@ -520,7 +523,7 @@ def paged(lines: Sequence[str], page: int, settings: ServerSettings) -> ToolResu
 @plain_tool
 def atlas_file_summaries(
     project: ProjectId,
-    key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
+    key: RepoKey,
     folder: SummaryFolder = None,
     page: Page = 1,
     *,
@@ -542,7 +545,7 @@ def atlas_file_summaries(
         case _ as unreachable:
             assert_never(unreachable)
     below = None if folder is None else PurePosixPath(folder)
-    match service.file_summaries(key, below, batch_tokens):
+    match service.file_summaries(key_of(key), below, batch_tokens):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case RepoSummaries() as found:
@@ -554,7 +557,7 @@ def atlas_file_summaries(
 @LenientTool.from_function
 def atlas_record_summaries(
     project: ProjectId,
-    key: Annotated[str, Field(description="The key of a tracked repository, such as codebase:billing.")],
+    key: RepoKey,
     summaries: Annotated[
         dict[RepoFile, Annotated[str, Field(min_length=1)]],
         Field(min_length=1, description="Each file's path, as atlas_file_texts gave it, and its summary."),
@@ -573,7 +576,7 @@ def atlas_record_summaries(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    match service.record_summaries(key, summaries, datetime.now(UTC)):
+    match service.record_summaries(key_of(key), summaries, datetime.now(UTC)):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case SummariesRecorded(recorded=recorded, not_read=()):
@@ -979,7 +982,7 @@ def atlas_tracked(
 @plain_tool
 def atlas_untrack(
     project: ProjectId,
-    key: Annotated[str, Field(description="The key of a tracked thing, such as codebase:billing.")],
+    key: Annotated[ThingKey, Field(description="The key of a tracked thing, such as codebase:billing.")],
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,

@@ -6,7 +6,7 @@ from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
 from agent_skills_mcp.atlas.search import ThingSearch
-from agent_skills_mcp.deps import DeclaredNames, build_server_lifespan
+from agent_skills_mcp.deps import EarlierKeys, build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
@@ -45,7 +45,7 @@ def build_server(settings: ServerSettings, thing_search: ThingSearch | None = No
     for group in sorted(settings.tool_groups):
         match group:
             case ToolGroup.atlas:
-                mcp.add_middleware(DeclaredNames())
+                mcp.add_middleware(EarlierKeys())
                 add_tools(ATLAS_BUILD_TOOLS)
                 add_tools(ATLAS_LOOKUP_TOOLS)
                 add_tools(ATLAS_TRACK_TOOLS)

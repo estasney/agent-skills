@@ -33,6 +33,10 @@
     {
       "digest": "a1982dd9aa1e8cf291b2d461aeecda89689f26de19209b5a1ed70cad428b9f40",
       "version": 2
+    },
+    {
+      "digest": "0b5f33874efc9769538fa1a065e188577265d01698bb07252d49331bb2e09c2e",
+      "version": 3
     }
   ],
   "catalog-import": [

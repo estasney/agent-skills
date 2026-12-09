@@ -120,7 +120,19 @@ class Ignored:
     """The arguments of a call that the tool does not take, and a note on each."""
 
     arguments: dict[str, object]
+    """Each value decoded as a taken value is (`LenientTool.decoded`)."""
     notes: tuple[str, ...]
+
+    @property
+    def hold_content(self) -> bool:
+        """An argument holds a list or an object that is not empty."""
+        for value in self.arguments.values():
+            match value:
+                case list() | dict() if value:
+                    return True
+                case _:
+                    continue
+        return False
 
 
 class LenientTool(FunctionTool):
@@ -137,16 +149,23 @@ class LenientTool(FunctionTool):
         return {name: schema.get("type") for name, schema in properties.items()}
 
     def decoded(self, name: str, value: object) -> object:
-        """The value, or the list or mapping that a JSON string holds where the argument takes one."""
+        """
+        The value, or the list or mapping that a JSON string holds where the argument takes one. An argument that
+        the tool does not take takes either.
+        """
         match self.parameter_types().get(name), value:
-            case ("array" | "object") as kind, str() as text:
-                adapter = TypeAdapter[object](list[object] if kind == "array" else dict[str, object])
-                try:
-                    return adapter.validate_json(text)
-                except PydanticValidationError:
-                    return value
+            case "array", str() as text:
+                adapter = TypeAdapter[object](list[object])
+            case "object", str() as text:
+                adapter = TypeAdapter[object](dict[str, object])
+            case None, str() as text:
+                adapter = TypeAdapter[object](list[object] | dict[str, object])
             case _:
                 return value
+        try:
+            return adapter.validate_json(text)
+        except PydanticValidationError:
+            return value
 
     def taken(self, arguments: dict[str, object]) -> dict[str, object]:
         """The arguments that the tool takes, each decoded."""
@@ -164,7 +183,7 @@ class LenientTool(FunctionTool):
                 case _:
                     return f"note: {name} is not an argument of {self.name}, so it was ignored."
 
-        ignored = {name: value for name, value in sorted(arguments.items()) if name not in taken}
+        ignored = {name: self.decoded(name, value) for name, value in sorted(arguments.items()) if name not in taken}
         return Ignored(ignored, tuple(note(name) for name in ignored))
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
@@ -177,7 +196,8 @@ class LenientTool(FunctionTool):
                     problems = validation_problems(cause)
                 case _:
                     raise
-            return ToolResult(content="\n".join(("Refused:", *problems, *ignored.notes)), is_error=True)
+            lines = (f"- {problem}" for problem in problems)
+            return ToolResult(content="\n".join((*ignored.notes, "Refused:", *lines)), is_error=True)
         return noted(result, ignored.notes)
 
     async def run_taken(self, arguments: dict[str, object]) -> ToolResult:

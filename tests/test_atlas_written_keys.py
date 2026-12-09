@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
+from typing import get_args
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from agent_skills_mcp.atlas.apache.custom import classification_type_name
-from agent_skills_mcp.atlas.refs import ClassificationRef, Ref, key_of, parse_key
+from agent_skills_mcp.atlas.base import AtlasRecord
+from agent_skills_mcp.atlas.refs import ClassificationRef, KeyName, Ref, key_of, parse_key
 from tests.atlas_db import locate_project
 from tests.conftest import ToolCaller
 from tests.test_atlas_build_tools import refusal
@@ -80,25 +82,41 @@ def test_a_key_and_its_object_are_refused_with_one_message(key: str, written_obj
 
 
 @pytest.mark.parametrize(
-    ("key", "corrected"),
+    ("key", "corrected", "read"),
     [
-        pytest.param("dataset:crm/100%/orders", "dataset:crm/100%25/orders", id="a percent sign"),
-        pytest.param("dataset:crm//orders", "dataset:crm/orders", id="an empty name"),
-        pytest.param("field:crm/orders/a%2fb", "field:crm/orders/a%2Fb", id="an escape in lower case"),
+        pytest.param(
+            "dataset:crm/100%/orders", "dataset:crm/100%25/orders", "dataset:crm/100%25/orders", id="a percent sign"
+        ),
+        pytest.param("dataset:crm//orders", "dataset:crm/orders", "dataset:crm/orders", id="an empty name"),
+        pytest.param(
+            "field:crm/orders/a%2fb", "field:crm/orders/a%2Fb", "field:crm/orders/a%2Fb", id="an escape in lower case"
+        ),
+        pytest.param(
+            "category:fin terms/category:x",
+            "category:fin terms/x",
+            "category:fin-terms/x",
+            id="the own prefix on a category",
+        ),
+        pytest.param(
+            "category:glossary:fin terms/x",
+            "category:fin terms/x",
+            "category:fin-terms/x",
+            id="the prefix of the glossary",
+        ),
     ],
 )
-def test_a_key_that_cannot_be_read_names_the_corrected_key(key: str, corrected: str) -> None:
+def test_a_key_that_cannot_be_read_names_the_corrected_key(key: str, corrected: str, read: str) -> None:
     """
     Arrange: a key that breaks the written form in a way that the server can correct.
-    Act: read it.
-    Assert: the refusal states the form in words and the corrected key, and the corrected key reads.
+    Act: read it, then read the corrected key.
+    Assert: the refusal states the form in words and the corrected key, and the corrected key reads to its key.
     """
     with pytest.raises(ValueError, match="the corrected key is") as refused:
         parse_key(key)
 
     assert str(refused.value).startswith(f"must be {key.split(':', maxsplit=1)[0]}:<")
     assert str(refused.value).endswith(f"the corrected key is {corrected}")
-    assert key_of(parse_key(corrected)) == corrected
+    assert key_of(parse_key(corrected)) == read
 
 
 def declare_rule(call_tool: ToolCaller, project: str, key: str) -> str:
@@ -232,33 +250,6 @@ def test_a_tracked_source_takes_its_name_as_written(tmp_path: Path, call_tool: T
     assert "named 'Sales.DB'" in about
 
 
-def test_a_name_whose_earlier_key_is_declared_takes_that_key(tmp_path: Path, call_tool: ToolCaller) -> None:
-    """
-    Arrange: an atlas that declares system:sales-db, the key that an earlier version made of 'Sales.DB'.
-    Act: track 'Sales.DB', import a rows file that names it, and declare a dataset of 'Sales.DB'.
-    Assert: each takes system:sales-db, and no system:sales.db is declared.
-    """
-    project = locate_project(call_tool, tmp_path)
-    declare_concept(call_tool, project, {"kind": "system", "ref": "system:sales-db"})
-
-    tracked = call_tool("atlas_track_source", {"project": project, "name": "Sales.DB"})
-    imported = import_rows_of(call_tool, project, tmp_path / "rows.jsonl", "Sales.DB")
-    declared = declare_concept(call_tool, project, {"kind": "dataset", "ref": "dataset:Sales.DB/dbo/Customers"})
-    systems = call_tool(
-        "atlas_query", {"sql": "select key from thing where kind = :kind", "parameters": {"kind": "system"}}
-    )
-    datasets = call_tool(
-        "atlas_query", {"sql": "select key from thing where kind = :kind", "parameters": {"kind": "dataset"}}
-    )
-
-    assert tracked.startswith("Tracked system:sales-db")
-    assert imported.startswith("Imported 1 new claims")
-    assert declared == "Recorded 1 claims."
-    assert "system:sales.db" not in systems
-    assert "dataset:sales-db/dbo/Orders" in datasets
-    assert "dataset:sales-db/dbo/Customers" in datasets
-
-
 @pytest.mark.parametrize(
     ("key", "problem"),
     [
@@ -350,20 +341,30 @@ def test_two_written_names_of_one_key_in_one_call_get_a_note(tmp_path: Path, cal
     ) in declared.splitlines()
 
 
-def test_a_system_that_is_part_of_itself_is_refused_in_words(tmp_path: Path, call_tool: ToolCaller) -> None:
+def test_each_field_of_a_bare_name_is_named_after_its_kind() -> None:
     """
-    Arrange: an atlas that declares system:sales-db, the key that an earlier version made of 'Sales.DB'.
-    Act: track 'Sales.DB' as part of 'sales db', and declare system:Sales.DB as part of system:Sales DB.
-    Assert: both are refused in words, without a message of the parsing library.
+    Arrange: each model of the atlas.
+    Act: find each field that holds a bare name of a key.
+    Assert: the field name is the kind of the name, as the name check and the earlier keys take it.
     """
-    project = locate_project(call_tool, tmp_path)
-    declare_concept(call_tool, project, {"kind": "system", "ref": "system:sales-db"})
 
-    tracked = refusal(call_tool, "atlas_track_source", {"project": project, "name": "Sales.DB", "part_of": "sales db"})
-    declaration = rule_declaration(project, "rule:x")
-    declaration["statements"] = [{"kind": "system", "ref": "system:Sales.DB", "part_of": "system:Sales DB"}]
-    declared = refusal(call_tool, "atlas_declare", declaration)
+    def models(root: type[BaseModel]) -> list[type[BaseModel]]:
+        return [root, *(model for sub in root.__subclasses__() for model in models(sub))]
 
-    assert "a system cannot be part of itself" in tracked
-    assert "a system cannot be part of itself" in declared
-    assert all("Value error" not in text and "errors.pydantic.dev" not in text for text in (tracked, declared))
+    named = {
+        (model.__name__, name)
+        for model in models(AtlasRecord)
+        for name, field in model.model_fields.items()
+        if KeyName in (field.annotation, *get_args(field.annotation))
+    }
+
+    assert named
+    assert {name for _, name in named} <= {
+        "system",
+        "codebase",
+        "concept",
+        "rule",
+        "glossary",
+        "category",
+        "classification",
+    }

@@ -25,7 +25,7 @@ class ReaderVersions(Model):
     catalog_import: PositiveInt = 4
     extractor: PositiveInt = 6
     transcript_parser: PositiveInt = 5
-    reasoner: PositiveInt = 2
+    reasoner: PositiveInt = 3
     """
     The version of the prompt of the reasoner agent. The reasoner reads no document: an infer task records the
     version that planned it, and a new version plans the infer tasks again.

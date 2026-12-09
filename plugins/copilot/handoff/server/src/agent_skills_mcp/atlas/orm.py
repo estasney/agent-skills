@@ -941,6 +941,19 @@ class FileSummary(Base):
     written: Mapped[str] = mapped_column(Text)
 
 
+class EarlierKey(Readable):
+    __tablename__ = "earlier_key"
+    __table_args__ = (
+        {
+            "sqlite_strict": True,
+            "comment": "Each key of a kind that holds a bare name, as the store held it when this table was made. No "
+            "later write adds a row. A store that the current version made holds none.",
+        },
+    )
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+
+
 def readable_tables() -> list[Table]:
     """FK order."""
     readable = {mapper.local_table for mapper in Base.registry.mappers if issubclass(mapper.class_, Readable)}

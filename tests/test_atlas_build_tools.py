@@ -8,6 +8,7 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 from pydantic import TypeAdapter
+from sqlalchemy.orm import Session
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.claims import Claim, Rejected, State, Upheld, Verdict
@@ -17,7 +18,7 @@ from agent_skills_mcp.atlas.units import SourceUnit, numbered_lines
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import AtlasSettings, ServerSettings
 from agent_skills_mcp.tools.atlas_build import progress_text
-from tests.atlas_db import locate_project, plan_all, records_by, whole_documents
+from tests.atlas_db import Atlases, locate_project, plan_all, records_by, whole_documents
 from tests.atlas_payloads import Payload, dataset, field, system
 from tests.conftest import run
 
@@ -213,8 +214,8 @@ def test_unparsed_submission_without_a_task_lists_its_problems(tmp_path: Path, c
 
     assert numbered_lines(text) == [
         "Refused:",
-        "- task_id: Input should be a valid integer, unable to parse string as an integer",
-        "- findings: Input should be a valid list",
+        "- task_id: must be a whole number",
+        "- findings: must be a list",
     ]
 
 
@@ -741,14 +742,23 @@ def claimed_extract(tmp_path: Path, call_tool: ToolCaller) -> dict[str, object]:
     return {**base, "task_id": task_id_of(claimed)}
 
 
+def task_record(directory: Path, task_id: object) -> orm.Task:
+    """The stored task, as the ledger keeps it."""
+    with Atlases() as atlases, Session(atlases.open(directory).writer) as session:
+        task = session.get_one(orm.Task, task_id)
+        session.expunge(task)
+        return task
+
+
 def test_an_ignored_argument_with_content_keeps_the_task_open(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
-    Act: submit an empty findings list with the findings under a misnamed argument, then one finding with a gap
-    under an argument that the tool does not take, then a text in place of a finding, then the gap in findings.
-    Assert: the first two calls keep the task open, store the finding that parses, and say so on their first line,
-    then name the ignored argument and say what to submit; neither costs an attempt, so the refusal of the text
-    leaves two of three; the last call closes the task.
+    Act: submit an empty findings list with the findings as a JSON string under a misnamed argument, then one
+    finding with a gap under an argument that the tool does not take, then a text in place of a finding, then the
+    gap in findings.
+    Assert: the first two calls keep the task open, keep the finding that parses in the stored task, and say so on
+    their first line, then name the ignored argument and say what to submit; neither costs an attempt, so the
+    refusal of the text leaves two of three; the last call closes the task and stores the kept finding and the gap.
     """
     task = claimed_extract(tmp_path, call_tool)
     findings = [finding(identity(), 1, "select id"), finding(soft_delete_filter(), 3, "deleted_at is null")]
@@ -763,10 +773,12 @@ def test_an_ignored_argument_with_content_keeps_the_task_open(tmp_path: Path, ca
         "select id",
     )
 
-    misnamed = call_tool("atlas_submit_findings", {**task, "findings": [], "finding": findings})
+    misnamed = call_tool("atlas_submit_findings", {**task, "findings": [], "finding": json.dumps(findings)})
     with_gaps = call_tool("atlas_submit_findings", {**task, "findings": findings[:1], "gaps": [gap]})
+    held = task_record(tmp_path, task["task_id"])
     refused = refusal(call_tool, "atlas_submit_findings", {**task, "findings": ["select id"]})
     closed = call_tool("atlas_submit_findings", {**task, "findings": [gap]})
+    stored = [TypeAdapter(Claim).validate_json(line) for line in records_by(tmp_path, orm.Claim, "atlas-extractor")]
 
     assert misnamed.splitlines() == [
         "The task is still open, and this call used no attempt. Accepted 0 findings.",
@@ -777,8 +789,50 @@ def test_an_ignored_argument_with_content_keeps_the_task_open(tmp_path: Path, ca
         "The task is still open, and this call used no attempt. Accepted 1 findings.",
         "note: gaps is not an argument of atlas_submit_findings, so it was ignored.",
     ]
+    assert (held.state, held.attempts, len(held.accepted or [])) == ("claimed", 0, 1)
     assert "Attempts left: 2." in refused
     assert closed.endswith("Task done.")
+    assert sorted(claim.statement.kind for claim in stored) == ["derivation", "gap"]
+
+
+def test_a_refused_finding_beside_an_ignored_argument_uses_one_attempt(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
+    Act: submit a finding that is refused together with an ignored argument that holds content, three times.
+    Assert: each call uses one attempt, so the third ends the task, failed, with no claim stored.
+    """
+    task = claimed_extract(tmp_path, call_tool)
+    leased_at = task_record(tmp_path, task["task_id"]).leased_at
+
+    answers = [
+        refusal(call_tool, "atlas_submit_findings", {**task, "findings": ["select id"], "extra": [1]}) for _ in range(3)
+    ]
+    ended = task_record(tmp_path, task["task_id"])
+
+    assert "Attempts left: 2." in answers[0]
+    assert "Attempts left: 1." in answers[1]
+    assert (ended.state, ended.attempts, ended.leased_at) == ("failed", 3, leased_at)
+    assert records_by(tmp_path, orm.Claim, "atlas-extractor") == []
+
+
+def test_findings_sent_again_are_kept_once(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an atlas with the shop catalog imported and the extract task of the view's SQL claimed.
+    Act: submit the same finding with an ignored argument that holds content, four times, then end the task.
+    Assert: the stored task keeps the finding once, the lease time stays as claimed, and the task stores one claim.
+    """
+    task = claimed_extract(tmp_path, call_tool)
+    leased_at = task_record(tmp_path, task["task_id"]).leased_at
+    good = [finding(identity(), 1, "select id")]
+
+    for _ in range(4):
+        call_tool("atlas_submit_findings", {**task, "findings": good, "extra": [1]})
+    held = task_record(tmp_path, task["task_id"])
+    closed = call_tool("atlas_submit_findings", {**task, "findings": []})
+
+    assert (held.state, held.attempts, len(held.accepted or []), held.leased_at) == ("claimed", 0, 1, leased_at)
+    assert closed.endswith("Task done.")
+    assert len(records_by(tmp_path, orm.Claim, "atlas-extractor")) == 1
 
 
 def test_a_worker_gets_the_problems_of_its_arguments_in_words(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -802,8 +856,34 @@ def test_a_worker_gets_the_problems_of_its_arguments_in_words(tmp_path: Path, ca
         "that states it, and the quote of those lines"
     ) in texts.splitlines()
     assert summaries.splitlines() == [
-        "Refused:",
-        "summaries: required, and not given",
         "note: summary is not an argument of atlas_record_summaries, so it was ignored: use summaries.",
+        "Refused:",
+        "- summaries: required, and not given",
     ]
     assert all("Value error" not in text and "pydantic" not in text for text in (texts, summaries))
+
+
+def test_each_kind_of_wrong_value_is_named_in_words(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: an empty atlas.
+    Act: record summaries given as a list, then summaries that are a number and an empty text.
+    Assert: each refusal line is a bullet that joins the location to the problem with a colon, and names the kind
+    of value that the argument takes.
+    """
+    project = locate_project(call_tool, tmp_path)
+
+    listed = refusal(
+        call_tool, "atlas_record_summaries", {"project": project, "key": "codebase:etl", "summaries": ["a.sql"]}
+    )
+    wrong_texts = refusal(
+        call_tool,
+        "atlas_record_summaries",
+        {"project": project, "key": "codebase:etl", "summaries": {"a.sql": 3, "b.sql": ""}},
+    )
+
+    assert listed.splitlines() == ["Refused:", "- summaries: must be an object"]
+    assert wrong_texts.splitlines() == [
+        "Refused:",
+        "- summaries.a.sql: must be a text",
+        "- summaries.b.sql: must be a text that is not empty",
+    ]

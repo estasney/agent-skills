@@ -10,7 +10,6 @@ from typing import assert_never
 from sqlalchemy import (
     ColumnElement,
     Connection,
-    Engine,
     Select,
     SQLColumnExpression,
     delete,
@@ -1233,15 +1232,9 @@ def declared_keys(connection: Connection) -> frozenset[str]:
     return frozenset(connection.scalars(select(orm.Thing.key)))
 
 
-@dataclass(frozen=True)
-class StoreKeys:
-    """The keys of `declared_keys`, read from the store one key at a time."""
-
-    engine: Engine
-
-    def __contains__(self, key: object, /) -> bool:
-        with self.engine.connect() as connection:
-            return connection.scalar(select(orm.Thing.key).where(orm.Thing.key == key)) is not None
+def read_earlier_keys(connection: Connection) -> frozenset[str]:
+    """The keys that an earlier version stored, of each kind whose key holds a bare name."""
+    return frozenset(connection.scalars(select(orm.EarlierKey.key)))
 
 
 @dataclass(frozen=True)

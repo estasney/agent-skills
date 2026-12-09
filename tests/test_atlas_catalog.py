@@ -185,7 +185,7 @@ def test_same_file_content_gives_the_same_claim_ids_and_a_new_revision_new_ones(
         ),
         pytest.param(
             {"kind": "field", "system": "shop", "path": ["crm", "store"], "field": "city", "description": ""},
-            "line 3: field.description: String should have at least 1 character",
+            "line 3: field.description: must be a text that is not empty",
             id="an empty comment",
         ),
         pytest.param(
