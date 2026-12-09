@@ -13,6 +13,7 @@ from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_setti
 from agent_skills_mcp.tools.atlas_build import ATLAS_BUILD_TOOLS
 from agent_skills_mcp.tools.atlas_export import ATLAS_EXPORT_TOOLS
 from agent_skills_mcp.tools.atlas_lookup import ATLAS_LOOKUP_TOOLS
+from agent_skills_mcp.tools.atlas_report import ATLAS_REPORT_TOOLS
 from agent_skills_mcp.tools.atlas_track import ATLAS_TRACK_TOOLS
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_TOOLS
@@ -53,6 +54,7 @@ def build_server(settings: ServerSettings, thing_search: ThingSearch | None = No
                 add_tools(ATLAS_LOOKUP_TOOLS)
                 add_tools(ATLAS_TRACK_TOOLS)
                 add_tools(ATLAS_EXPORT_TOOLS)
+                add_tools(ATLAS_REPORT_TOOLS)
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
