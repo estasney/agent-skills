@@ -1,7 +1,9 @@
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import assert_never
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import ErrorDetails
 
 from agent_skills_mcp.atlas.claims import Claim
@@ -44,17 +46,26 @@ def validation_problems(error: ValidationError, under: tuple[str, ...] = ()) -> 
             case _:
                 return problem["msg"].removeprefix("Value error, ")
 
+    def record_classes(model: type[BaseModel]) -> Iterator[str]:
+        """The name of each record class of this code base below `model`."""
+        for below in model.__subclasses__():
+            if below.__module__.split(".")[0] == __name__.split(".")[0]:
+                yield below.__name__
+            yield from record_classes(below)
+
+    library_names = {"none", "str", "int", "float", "bool", *record_classes(BaseModel)}
+
     def written(part: str | int) -> bool:
         """
-        A location part that names an argument, a position or a field as the caller wrote it. The parsing library
-        adds other parts: the name of a validator or of a union branch, such as `function-wrap[from_key()]`, `none`
-        or the name of a model class.
+        A location part that names an argument, a position, a field or a mapping key as the caller wrote it. The
+        parsing library adds other parts: a label such as `function-wrap[from_key()]` or `list[str]`, a scalar type
+        name such as `none`, or the name of a record class for a union branch.
         """
         match part:
             case int():
                 return True
             case str():
-                return not ("[" in part or part[:1].isupper() or part in {"none", "str", "int", "float", "bool"})
+                return part not in library_names and re.fullmatch(r"[a-z]+(-[a-z]+)*\[.*\]", part) is None
             case _:
                 assert_never(part)
 

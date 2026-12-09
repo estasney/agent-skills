@@ -1024,6 +1024,22 @@ def test_summaries_of_an_untracked_key_are_refused(tmp_path: Path, call_tool: To
     assert "codebase:etl" in stored
 
 
+@pytest.mark.parametrize("path", ["README.md", "Makefile", "Sales/Orders.sql", "pages/[id].tsx"])
+def test_an_empty_summary_is_refused_with_its_file_name(tmp_path: Path, call_tool: ToolCaller, path: str) -> None:
+    """
+    Arrange: a located project.
+    Act: store an empty summary for a file whose name holds a capital letter, a folder or brackets.
+    Assert: refused with one problem line that names the file as the worker wrote it.
+    """
+    base = {"project": locate_project(call_tool, tmp_path), "key": "codebase:etl"}
+
+    stored = refusal(call_tool, "atlas_record_summaries", {**base, "summaries": {path: ""}})
+
+    assert [line for line in stored.splitlines() if line.startswith("- ")] == [
+        f"- summaries.{path}: must be a text that is not empty"
+    ]
+
+
 def test_source_scopes_are_stored_kept_and_cleared(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: a located project.
