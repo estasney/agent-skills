@@ -908,7 +908,8 @@ def atlas_tracked(
 ) -> ToolResult:
     """
     List what the atlas tracks, from the database alone: each repository and source with its path, state
-    (tracked: nothing read yet, building: open tasks, built) and owner if any, the declared concepts with their
+    (tracked: nothing read yet, waiting: read, with lines that wait to be extracted, building: open tasks,
+    built: each read line extracted) and owner if any, the declared concepts with their
     definitions, and the claim counts by state. A source shows the parts of it in use, if set. Then each mapped
     connection: an identifier in code, the repo that uses it unless every repo does, and the start of the key of
     each dataset it reaches.

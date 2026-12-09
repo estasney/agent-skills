@@ -328,9 +328,13 @@ class BuildReset:
 
 
 class TrackState(StrEnum):
-    """From the database alone."""
+    """
+    From the database alone: tracked, with no document read; waiting, with lines of a document read that wait to be
+    extracted; building, with an open task; built, with each line of its documents extracted.
+    """
 
     tracked = "tracked"
+    waiting = "waiting"
     building = "building"
     built = "built"
 
@@ -1168,11 +1172,14 @@ class AtlasService:
         """From the database alone."""
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
+            waiting = [found.document for found in tasks.unplanned(withdrawn_folders(connection))]
 
             def state_of(item: TrackedItem) -> TrackState:
                 folders = list_document_folders(item.key)
                 if tasks.has_open_tasks_below(folders):
                     return TrackState.building
+                if any(document.startswith(f"{folder}/") for document in waiting for folder in folders):
+                    return TrackState.waiting
                 if any(documents_below(connection, folder) for folder in folders):
                     return TrackState.built
                 return TrackState.tracked
