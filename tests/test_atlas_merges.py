@@ -63,6 +63,7 @@ def merge(claim: str, merged: str, kept: str, *, by_person: bool = False, minute
         kept=kept,
         precedence=Precedence(
             by_person=by_person,
+            decided=at(minutes) if by_person else None,
             state=State.unverified,
             source=SourcePlace.of(None, SourceOrder.meaning),
             authority=AuthorityLevel.unknown,
@@ -76,6 +77,7 @@ def precedence_of(claim: Claim) -> Precedence:
     """The place of a claim of no person, from no source, in the usual order."""
     return Precedence(
         by_person=False,
+        decided=None,
         state=State.unverified,
         source=SourcePlace.of(None, SourceOrder.meaning),
         authority=AuthorityLevel.unknown,

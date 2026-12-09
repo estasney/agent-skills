@@ -31,7 +31,7 @@
 9. A boundary accepts a bare name as written, with blanks, capitals, `:`, `-` and `_`, and puts it in its key form. One mechanism makes the key form of every bare name. The key form and the object form take a bare name the same way.
 10. A boundary drops the blanks at the ends of every other name of a key, as the object form drops them. The other letters of such a name stay as written.
 11. Two written forms that give one key are one element. Two written names that give one key form, such as two spellings that case folding joins, are one thing.
-12. A declaration of a system, a codebase, a concept or a rule keeps the name as written when it differs from the key form. The result of `atlas_declare` carries a note when the declaration writes a name and the key already holds another name that somebody wrote: it gives the key and both names. A declaration that writes no name gets no note. One pair of names gets one note in each call.
+12. A declaration of a system, a codebase, a concept or a rule keeps the name as written when it differs from the key form. The result of `atlas_declare` carries a note when the declaration writes a name and the key already holds another name that somebody wrote: it gives the key and both names. A declaration that writes no name gets no note. One pair of names gets one note in each call. Each name that a declaration in force writes, of a system, a codebase, a concept, a rule or an open element, is a name of its element: the searches by name find the element by each such name, not only by the name of its oldest declaration.
 13. A bare name that holds nothing once blanks, `:`, `-` and `_` are dropped is refused. The problem says so and asks for a name with a letter or a digit. A bare name that the caller writes with the kind of its own element, a colon and a character that is not blank is refused too. The kind of its own element is the kind that the name is for: the system for the system of a namespace, a dataset or a field, the glossary for the glossary of a category, and the category for the name of a category. Another kind word before a colon is a part of the name. The problem names the prefix, and the key gives the corrected key without it. The check runs only on a name that a caller writes. A stored key is read as stored, so it never meets the check (item 16).
 14. A key that still cannot be read is refused. The problem states the key form, then the key form in words, then what breaks it in words. No message of the parsing library reaches a worker. When the server can make a key that reads, the problem also gives that corrected key. The server makes it by writing the kind in lower case, dropping the prefix of the kind of its own element from the first name, writing a lone `%` as `%25`, writing an escape in upper case, dropping an empty name, or joining the names of a kind that holds one name with `%2F`. A problem about a `/` inside a name names `%2F`. A corrected key drops no other part of a name.
 15. A reference written as an object and the same reference written as a key give one problem. The key adds the key form in words before it.
@@ -281,6 +281,20 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 20. One pure function computes the groups, their members, the kept element of each and the statements that join nothing, with why. The lookups and the export use it. The export reads the same facts from the claims (section 15.1, item 6).
 21. The gap report names each cycle of the same-as statements that joined (section 15.7).
 22. `atlas_infer` states the merges that exact rules show (section 19.7).
+
+### 4.10 Decisions of the user on names and concepts
+
+| The user decides | The statement or verdict that records it |
+|---|---|
+| Give or change the name of a concept | A concept declaration of the same key with the new `name`, reported by the user. A later name of the user replaces an earlier one (section 15.4). The key does not change. The earlier written names stay names of the concept. |
+| Select the name of a merged concept | A concept declaration of the kept key with the selected `name`, reported by the user. |
+| Merge two concepts | A `same_as` statement reported by the user. The direction that the user states decides the kept element. |
+| Undo a merge | A verdict of the user that rejects the same-as claim. The pair stays apart (section 4.9). |
+| Divide a concept | A declaration of each part as a concept, and a relation `narrower_than` from each part to the divided concept, reported by the user. The divided concept stays. `atlas_concept_links` and `atlas_relink` read the documents again for each part. |
+| Prefer one of two concepts that stay apart | A relation `preferred_term`. |
+| Confirm or reject a statement | A verdict with `atlas_record_verdicts`. |
+
+1. A run never overwrites one of these decisions. A source that states another value gives a conflict, and `atlas_report` lists it under the conflicts that a person decided.
 
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
@@ -913,7 +927,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Classification assignment | A classification on the entity of its target, with `propagate`. |
 | Process declaration | `Process`, linked to its system or codebase by `dataatlas_process_home`. |
 | Rule declaration | `dataatlas_rule`. The description is `description`; the expression is `expression`. The name as written, when given, is `name`. The qualified name stays the key. |
-| Name | The `customAttributes` key `names` of the entity: a JSON array of the names in sorted order. |
+| Name | The `customAttributes` key `names` of the entity: a JSON array in sorted order. It holds each name statement, each written name of an exported declaration and each declared name of a merged element. The written name of a declaration that the single-value choice did not select is in it too, and its claim is in the list of statements not exported (section 15.5). It does not hold the name of the entity itself. An entity without another name has no key `names`. |
 | Description | `description`. On a term, a glossary or a category, `shortDescription`. On a rule, `userDescription`. |
 | Derivation | `dataatlas_derivation`, a subtype of `Process`, for a dataset or a field at either end. Its `inputs` is the source and its `outputs` the target. It has `transformation` and `expression`. Another transformation is the custom attribute `transformation`, and the attribute `transformation` stays empty. Its qualified name is `derivation:<target key><-<source key>`. |
 | Derivation with a known process | As above. The qualified name ends with `@` and the process key. `dataatlas_derivation_process` links the process to it. The derivation adds no `inputs` or `outputs` to the process: access statements do that. |
@@ -1059,11 +1073,12 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 ### 15.4 One value for a single-valued field
 1. A single-valued field with more than one claim that is not rejected gets one value. Every claim that is not rejected competes, in a lookup and in the export. A stale claim comes after each claim in force by the state step. The single-value choice selects, in this order:
     1. A claim that a person stated or upheld. A person stated a claim when a person produced it, or when its evidence is a report with origin `user`. A person upheld a claim when the latest verdict of a person upholds it. A stale claim does not pass this step: the text that the person stated or upheld has changed.
-    2. The state, in the order `upheld`, `unverified`, `contested`, `stale`.
-    3. The source order of the field.
-    4. The authority of the speaker, in the order `authoritative`, `informed`, `unknown`.
-    5. The earliest recorded time.
-    6. The smallest claim id.
+    2. The decision: of two claims that pass the person step, the claim that the person decided later comes first. The time of the decision is the recorded time of the claim when a person stated it, and the recorded time of the latest verdict of a person that upholds it. When both exist, the later of the two counts. A claim that does not pass the person step has no decision, so this step never decides between two such claims.
+    3. The state, in the order `upheld`, `unverified`, `contested`, `stale`.
+    4. The source order of the field.
+    5. The authority of the speaker, in the order `authoritative`, `informed`, `unknown`.
+    6. The earliest recorded time.
+    7. The smallest claim id.
 2. The choice is a rule of precedence. It is not a score and not a measure of how likely a claim is correct.
 3. Evidence that is not a transcript passage, and each line of a transcript passage that no person speaks, count as authority `unknown`. A passage takes the lowest authority among its lines: one that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
 4. Each other claim with another value is not exported, with the reason conflict. Its entry names the claim that gave the value and the step that decided between the two: the first step at which they differ. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
@@ -1114,7 +1129,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 2. The list gives one reason for each claim:
     1. `rejected`: the claim is rejected.
     2. `conflict`: another claim gave the single-valued field another value (section 15.4), a concept category places the term in a category of another glossary than the glossary of the term in the export, or a category declaration closes a parent cycle (section 15.1, item 9). The entry says what decided it, as a closed list of causes:
-        1. `single-value choice`: the selected claim and the step of section 15.4 that decided.
+        1. `single-value choice`: the selected claim and the step of section 15.4 that decided. The written name of a declaration that the single-value choice did not select is in `names` of its element (section 15.1), and its claim is in this list.
         2. `standing`: the selected claim, the standing role or authority claim of the person (section 8.4).
         3. `parent cycle`: no claim is selected.
         4. `other glossary`: the glossary of the term. The anchor of a term may come from the default glossary without a claim, so the entry names the glossary and not a claim.
@@ -1245,7 +1260,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 32. Two project ids with one bare form share one default glossary.
 33. A concept declared in two projects has two default glossaries. The boundary accepts a category of either. The export anchors the term to one, and a categorization into the other is not exported, with the reason `conflict`.
 34. Migration 0012 has no downgrade. The earlier schema cannot hold the new statements.
-35. For a single-valued field, an earlier statement of a person wins over a later statement of a person: the single-value choice prefers the earliest time. A user who moves a term to another glossary must reject the earlier concept glossary statement. Until then, the boundary accepts a category of either glossary, and the export keeps only the selected glossary. A later change gives the latest statement of a person precedence.
+35. A store that an earlier version wrote holds no name row for the written name of a declaration. Only a declaration that is recorded after the upgrade, or that returns to force after it, gets the row. No migration adds the rows. Until then a search finds its element only by the name of its oldest declaration and by its other names.
 36. Migration 0013 has no downgrade. The earlier schema cannot hold the new statements.
 37. Joins that catalog imports before migration 0013 wrote from foreign keys stay in force while their quotes occur in the rows file. The same rows file then gives a foreign key and a join for one constraint.
 38. The owner of a tracked thing and an owner statement are two facts. Tracking with an owner writes no owner statement.

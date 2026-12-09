@@ -132,6 +132,7 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    NameKeptDeclaration,
     NamespaceDeclaration,
     OpenDeclaration,
     OpenFieldValue,
@@ -1118,6 +1119,14 @@ def shape_of(statement: AnyStatement, placement: Placement) -> Shape | None:
         case ClassificationDeclaration(ref=ref, name=name, description=description):
             definition = Definition(classification_type_name(ref))
             return Shape(slots=(Slot(definition, (("name", name), ("description", description))),))
+        case NameKeptDeclaration(name=str() as written) | OpenDeclaration(name=written):
+            spec = declaration_spec(statement.ref, placement)
+            return Shape(
+                nodes=(spec,),
+                slots=declaration_slots(statement, spec.node, placement),
+                supports=(spec.node,),
+                names=((spec.node, written),),
+            )
         case Declaration():
             spec = declaration_spec(statement.ref, placement)
             return Shape(
@@ -1522,18 +1531,19 @@ def entity_of(spec: NodeSpec, collected: Collected) -> Entity:
     if declaring:
         best = min(declaring, key=lambda candidate: Precedence.of(candidate.support, SourceOrder.structure).steps)
         custom["state"] = best.stored.state.value
-    names = collected.names.get(node, set())
-    if names:
-        custom["names"] = json.dumps(sorted(names), ensure_ascii=False)
+    attributes: dict[str, AttributeValue] = {
+        "qualifiedName": node.qualified_name,
+        **dict(spec.attributes),
+        **collected.attributes.get(node, {}),
+    }
+    other_names = sorted(name for name in collected.names.get(node, set()) if name != attributes.get("name"))
+    if other_names:
+        custom["names"] = json.dumps(other_names, ensure_ascii=False)
     tags = collected.tags.get(node, {})
     return Entity(
         type_name=node.type_name,
         guid=guid,
-        attributes={
-            "qualifiedName": node.qualified_name,
-            **dict(spec.attributes),
-            **collected.attributes.get(node, {}),
-        },
+        attributes=attributes,
         custom_attributes=dict(sorted(custom.items())),
         classifications=tuple(
             Classification(type_name=classification, entity_guid=guid, propagate=tags[classification])
@@ -2142,6 +2152,17 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
             case Declaration() as declaration if key_of(declaration.ref) in placement.present:
                 into = placement.kept[key_of(declaration.ref)]
                 collected.names[placement.node(into)].add(declared_name(declaration))
+            case AtlasRecord():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
+    # A declaration that lost the choice stays out of the export, but the name that it writes is a name of its element.
+    for item, _ in placed.shaped:
+        match item.stored.claim.statement:
+            case NameKeptDeclaration(ref=ref, name=str() as written) | OpenDeclaration(ref=ref, name=written) if (
+                item.stored.claim.id in conflicted and key_of(ref) in placement.present
+            ):
+                collected.names[placement.node(ref)].add(written)
             case AtlasRecord():
                 pass
             case _ as unreachable:

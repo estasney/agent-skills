@@ -11,6 +11,7 @@ from tests.atlas_db import Atlases, fill
 from tests.atlas_payloads import Payload, concept, dataset
 from tests.conftest import ToolCaller, tool_caller
 from tests.test_atlas_export import from_user, moment, read_in, shop
+from tests.test_atlas_merges import stated
 from tests.test_atlas_track_tools import refusal
 
 type Store = tuple[list[Claim], list[Upheld | Rejected]]
@@ -175,6 +176,29 @@ def test_a_value_that_a_person_upheld_is_selected_and_decided_by_a_person(
     assert lines[1] == "decided by a person, with the values that sources state against the decision:"
     assert lines[3].startswith(f"  selected: dataset:crm/public/customer: Every buyer of the shop. | {later.id} ")
     assert lines[4].startswith("  not selected (person): ")
+
+
+def test_of_two_values_that_the_user_states_the_later_is_selected_at_the_step_decision(
+    data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: the shop and two descriptions of the customer table that the user states, one after the other.
+    Act: ask for the report, and look up the table.
+    Assert: the lookup shows the later value first; the conflict is in the part decided by a person, the later value
+    is selected, and the other value names the step decision.
+    """
+    earlier = stated({"kind": "description", "subject": customer(), "text": "Each customer."}, 1, origin="user")
+    later = stated({"kind": "description", "subject": customer(), "text": "Every buyer."}, 2, origin="user")
+
+    lines = report(data_dir, call_tool, ([*shop(), earlier, later], []))
+    about = call_tool("atlas_about", {"key": "dataset:crm/public/customer"})
+
+    assert about.index("Every buyer.") < about.index("Each customer.")
+    assert lines[0].startswith("conflicts: 0 without a decision of a person, 1 decided by a person, ")
+    assert lines[3].startswith(f"  selected: dataset:crm/public/customer: Every buyer. | {later.id} ")
+    assert lines[4].startswith(
+        f"  not selected (decision): dataset:crm/public/customer: Each customer. | {earlier.id} "
+    )
 
 
 def test_a_rejected_claim_takes_no_part_in_a_conflict(data_dir: Path, call_tool: ToolCaller) -> None:

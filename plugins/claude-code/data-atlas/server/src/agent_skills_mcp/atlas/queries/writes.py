@@ -30,6 +30,7 @@ from agent_skills_mcp.atlas.statements import (
     KindOfSystem,
     Meaning,
     Name,
+    NameKeptDeclaration,
     OpenDeclaration,
     OpenFieldValue,
     OpenRelation,
@@ -155,6 +156,11 @@ def statement_inserts(claim: Claim) -> list[Insert]:
             return [
                 build_thing_insert(claim.id, statement),
                 insert(orm.Person).values(claim=claim.id, person=key_of(statement.ref), name=statement.name),
+            ]
+        case NameKeptDeclaration(name=str() as written) | OpenDeclaration(name=written):
+            return [
+                build_thing_insert(claim.id, statement),
+                insert(orm.Name).values(claim=claim.id, subject=key_of(statement.ref), name=written),
             ]
         case Declaration():
             return [build_thing_insert(claim.id, statement)]

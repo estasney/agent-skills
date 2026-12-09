@@ -358,7 +358,7 @@ def test_a_claim_whose_name_loses_and_whose_home_closes_a_chain_stays_in_the_exp
 ) -> None:
     """
     Arrange: the shop with its catalog; a user declares A with a name and B in A.
-    Act: a second call declares A with another name, in B.
+    Act: a second call declares A with another name, in B; then the user upholds the first name, a later decision.
     Assert: the export keeps the first name and gives A no home; the claim of the second call stays in the export
     as support of A: its evidence entity is in the archive, and no statement is left out.
     """
@@ -373,6 +373,10 @@ def test_a_claim_whose_name_loses_and_whose_home_closes_a_chain_stays_in_the_exp
     )
 
     declare(call_tool, base, [{"kind": "open_element", "ref": "part:a", "name": "Second", "home": "part:b"}])
+    with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
+        first = connection.scalar(select(orm.Name.claim).where(orm.Name.name == "First"))
+    upheld = {"outcome": "upheld", "claim": first, "method": "stated"}
+    call_tool("atlas_record_verdicts", {**base, "judgments": [upheld], "person": "jane-doe"})
     archive = tmp_path / "atlas.zip"
     entities = exported_entities(call_tool, archive)
     with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
