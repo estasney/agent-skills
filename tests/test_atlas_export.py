@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from pathlib import Path
 from typing import assert_never
 from uuid import UUID
 
@@ -74,7 +75,9 @@ from agent_skills_mcp.atlas.sources import (
     StoredTurn,
 )
 from agent_skills_mcp.atlas.statements import ConceptRelation, ConceptRelationKind
+from tests.atlas_db import build_test_project, fill
 from tests.atlas_payloads import Payload, category, concept, dataset, field, glossary, parse, process, rule, system
+from tests.conftest import ToolCaller
 
 
 def moment(minutes: int = 0) -> datetime:
@@ -1708,3 +1711,22 @@ def test_the_latest_role_and_authority_in_force_of_a_person_are_exported() -> No
     assert entity(export, "person:ann").attributes["role"] == "Data engineer"
     assert entity(export, "person:ann").attributes["authority"] == "informed"
     assert reasons(export) == {claim.id: NotExportedReason.conflict for claim in earlier}
+
+
+def test_an_export_without_a_path_writes_the_archive_beside_the_store(data_dir: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a store with the shop.
+    Act: export without a path, twice.
+    Assert: the result names the archive in the folder of the store, named after the project, and both exports
+    write the same bytes.
+    """
+    project = build_test_project().id
+    fill(data_dir, shop())
+    archive = data_dir / f"{project}-atlas-export.zip"
+
+    written = call_tool("atlas_export", {"project": project})
+    first = archive.read_bytes()
+    call_tool("atlas_export", {"project": project})
+
+    assert written.startswith(f"wrote {archive}:")
+    assert archive.read_bytes() == first
