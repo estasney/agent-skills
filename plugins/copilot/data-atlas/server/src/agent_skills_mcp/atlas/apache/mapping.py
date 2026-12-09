@@ -791,8 +791,8 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
     Standard glossary relations where the kind fits. A symmetric relation puts its ends in qualified name order.
     A directed relation follows its type definition: end 1 holds the attribute named by end 1, whose values are the
     end 2 terms. So the generic term of an `is a` relation, the term that a preferred or replacement term stands
-    for, a translation and a valid value are at end 1. Another kind is the generic term relation from the subject,
-    end 1, to the other, which carries the kind as written.
+    for, a translation and a valid value are at end 1. `distinct_from` and another kind are the generic term relation
+    from the subject, end 1, to the other, which carries the kind as written.
     """
     subject, other = placement.node(statement.subject), placement.node(statement.other)
     first, second = sorted((subject, other))
@@ -817,6 +817,8 @@ def concept_relation_shape(statement: ConceptRelation, placement: Placement) -> 
             link = Link(StandardRelation.valid_value, subject, other)
         case ConceptRelationKind.attribute:
             link = Link(CustomRelation.term_attribute, other, subject)
+        case ConceptRelationKind.distinct:
+            link = Link(CustomRelation.term_relation, subject, other, kind=statement.relation.value)
         case OtherName(value=kind):
             link = Link(CustomRelation.term_relation, subject, other, kind=kind)
         case _:

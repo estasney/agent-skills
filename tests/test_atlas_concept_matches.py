@@ -91,7 +91,8 @@ def test_without_proposals_each_unrelated_pair_of_declared_concepts_is_listed_on
     assert text.splitlines()[:-1] == [
         "concept:customer: A party that buys from the company.",
         "  concept:lost-customer | A customer who left. | name",
-        "Judge each pair as same, narrower, broader, related or distinct. Ask the user before you record any of them.",
+        "Judge each pair as same, narrower, broader, related, attribute or distinct. "
+        "The matcher records the pairs of declared concepts with atlas_submit_matches.",
     ]
 
 

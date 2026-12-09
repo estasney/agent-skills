@@ -1582,8 +1582,8 @@ def build_concept_match_lines(matches: ConceptMatches) -> list[str]:
         lines = ["No two declared concepts look alike."]
     elif any(found.candidates for found in shown):
         lines.append(
-            "Judge each pair as same, narrower, broader, related or distinct. "
-            "Ask the user before you record any of them."
+            "Judge each pair as same, narrower, broader, related, attribute or distinct. "
+            "The matcher records the pairs of declared concepts with atlas_submit_matches."
         )
     if not matches.by_meaning:
         lines.append("Search by meaning was not available: only names were compared.")

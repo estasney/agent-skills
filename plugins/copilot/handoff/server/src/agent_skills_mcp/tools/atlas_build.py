@@ -1,4 +1,5 @@
 import asyncio
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime
@@ -30,6 +31,7 @@ from agent_skills_mcp.atlas.ledger import (
     SupersededTask,
     TaskKind,
 )
+from agent_skills_mcp.atlas.matching import MatchAnswer, MatchJudgment
 from agent_skills_mcp.atlas.open_names import OpenNameCount
 from agent_skills_mcp.atlas.plan import Batch, line_ranges
 from agent_skills_mcp.atlas.projects import project_exists
@@ -1348,6 +1350,53 @@ def atlas_record_verdicts(
             assert_never(result)
 
 
+@SubmissionTool.from_function
+def atlas_submit_matches(
+    project: ProjectId,
+    judgments: Annotated[
+        list[MatchJudgment],
+        Field(min_length=1, description="One judgment for each pair of declared concepts, each pair once."),
+    ],
+    agent: AgentName,
+    model: ModelName,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    index: ThingIndex | None = GetThingIndexDep,
+) -> ToolResult:
+    """
+    Record how pairs of declared concepts relate. A judgment names two declared concepts and answers same (one
+    concept under two names, which merges them), narrower (subject is a kind of other), broader (other is a kind of
+    subject), related (linked otherwise), attribute (subject is a property of other) or distinct (not one concept).
+    Each judgment becomes a claim that rests on the declaration of each concept and leaves force with it. A pair
+    that a relation in force links already is refused. A person can reject a judgment with atlas_record_verdicts,
+    and a judgment that a person rejected is refused.
+    Returns the counts by answer, or the problems.
+    """
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    result = service.record_matches(judgments, Agent(kind="agent", name=agent, model=model), datetime.now(UTC))
+    follow(index, service)
+    match result:
+        case Accepted():
+            counts = Counter(judgment.answer for judgment in judgments)
+            answers = ", ".join(f"{counts[answer]} {answer}" for answer in MatchAnswer if counts[answer])
+            merged = [
+                f"merged: {key_of(judgment.subject)} and {key_of(judgment.other)} are one concept"
+                for judgment in judgments
+                if judgment.answer is MatchAnswer.same
+            ]
+            return ToolResult(content="\n".join((f"Recorded {len(judgments)} judgments: {answers}", *merged)))
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case _:
+            assert_never(result)
+
+
 @plain_tool
 def atlas_requeue_failed(
     project: ProjectId,
@@ -1426,6 +1475,7 @@ ATLAS_BUILD_TOOLS: list[Tool] = [
     atlas_submit_judgments,
     atlas_submit_inferences,
     atlas_record_verdicts,
+    atlas_submit_matches,
     atlas_requeue_failed,
     atlas_reset,
 ]

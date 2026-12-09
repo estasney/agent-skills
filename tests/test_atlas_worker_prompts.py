@@ -45,3 +45,17 @@ def test_the_worker_templates_say_that_a_refusal_of_the_arguments_uses_no_attemp
 
     assert all("Each refusal uses one attempt" not in text for text in texts)
     assert all("A refusal of the arguments, before a finding" in text for text in texts)
+
+
+def test_the_matcher_records_its_judgments_with_its_one_writing_tool() -> None:
+    """
+    Arrange: the matcher template.
+    Act: read its tools and its text.
+    Assert: it takes atlas_concept and atlas_submit_matches, and records only with atlas_submit_matches.
+    """
+    text = (Path(__file__).parent.parent / "catalog" / "agents" / "atlas-matcher.md.j2").read_text(encoding="utf-8")
+    tools = next(line for line in text.splitlines() if line.startswith("tools: "))
+
+    assert tools == "tools: {{ tool_prefix }}atlas_concept, {{ tool_prefix }}atlas_submit_matches"
+    assert "Record only with atlas_submit_matches." in text
+    assert "Never record anything." not in text

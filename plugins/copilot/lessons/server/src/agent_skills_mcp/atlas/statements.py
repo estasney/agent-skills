@@ -166,6 +166,7 @@ class ConceptRelationKind(StrEnum):
     valid_value: subject is a value of other.
     attribute_of: subject is a property of other.
     same_as: subject is merged into other.
+    distinct_from: subject and other are not one concept.
     """
 
     related = "related_to"
@@ -178,6 +179,7 @@ class ConceptRelationKind(StrEnum):
     valid_value = "valid_value"
     attribute = "attribute_of"
     same_as = "same_as"
+    distinct = "distinct_from"
 
 
 class SystemKind(StrEnum):

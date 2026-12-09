@@ -110,10 +110,12 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 | valid value | `valid_value` | The subject is one of the values that the other can take. | The subject is the valid value. |
 | attribute | `attribute_of` | The subject is a property of the other. | The subject is the attribute. |
 | same as | `same_as` | The subject is merged into the other: a merge (section 4.9). | The other is kept. |
+| distinct | `distinct_from` | The subject and the other are not one concept. | none |
 
 1. The values `related_to`, `narrower_than` and `attribute_of` are the values of the earlier kinds. A stored claim keeps its value and its meaning.
 2. A concept relation `same_as` is a same-as statement from the subject to the other (section 4.9). A stored claim keeps its kind.
 3. Another kind reads the same way: the subject relates to the other by the kind as written.
+4. A concept relation `distinct_from` links its pair as any other relation does. The pair is no candidate of `atlas_concept_matches` while the relation is in force (section 14.1.1). The export writes it as a relation of another kind (section 15.1).
 
 ### 4.2 Glossaries, categories and terms
 1. A concept is a term. A term belongs to one glossary.
@@ -619,6 +621,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
 | Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes, classification assignments and same-as statements, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
+| Judgments of the matcher | The matcher agent. | Judgments of pairs of declared concepts, each with one of six answers and a reason. Each becomes an inferred concept relation (section 14.1.1). The producer is the agent. | A judgment whose two concepts are one key. A concept without a concept declaration in force. A pair that one group of merges holds. A pair of groups of merges that a concept relation in force links. A pair of elements that the input names twice. A relation of the pair of elements that a claim states that a person rejected. |
 | Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a second system row, a second primary key of one dataset, a second index of one name on one dataset, a column named twice in one list, a mention of an undeclared thing. Each problem names its line. |
 
 1. A problem about an undeclared thing suggests up to three declared keys of the same kind with the same last name.
@@ -760,6 +763,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision and the current reasoner version, one batch per namespace (section 19.4). |
 | `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. With no open task it ends the run: a truncating checkpoint (section 9.2). |
 | `atlas_record_verdicts` | atlas skill | Record a person's verdicts on claims. |
+| `atlas_submit_matches` | matcher | Record the judgments of pairs of declared concepts as inferred concept relations (section 14.1.1). Returns the counts by answer and each pair judged the same, or the problems. |
 | `atlas_claim_task` | extractor, verifier, reasoner | Claim the next task of a batch. Returns the lease id, the unit as numbered lines and the declared things that section 10, item 9 lists. A worker that holds a claimed task of the batch gets that task again (section 10.2, item 14). |
 | `atlas_submit_findings` | extractor, verifier | Submit findings. Returns the accepted count, the problems, or the claims to judge. |
 | `atlas_submit_judgments` | verifier | Submit one judgment per listed claim. |
@@ -798,6 +802,33 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 3. Each claim that is not rejected is shown, a stale claim with its state: the export lets it compete (section 15.4). The last line counts the rejected claims about the concept.
 4. Parts 6 and 7 list at most `listed_facts` lines. A cut list says to select from `meaning` with `atlas_query` and the concept key in parameters.
 5. One reader transaction.
+
+#### 14.1.1 Judgments of the matcher
+1. The matcher agent judges pairs of declared concepts from their definitions. `atlas_concept_matches` gives it the pairs. No step asks the user.
+2. A judgment names two declared concepts, `subject` and `other`, an answer and a reason. The two concepts are two keys.
+3. Each answer gives one concept relation:
+    1. `same`: `same_as`, a merge (section 4.9).
+    2. `narrower`: the subject `narrower_than` the other.
+    3. `broader`: the other `narrower_than` the subject.
+    4. `related`: `related_to`.
+    5. `attribute`: the subject `attribute_of` the other. The subject is the property.
+    6. `distinct`: `distinct_from`.
+4. A relation of `same`, `related` or `distinct` goes from the concept with the smaller key to the other. So one pair gives one statement in either order.
+5. The claim rests on one claim of each concept, its basis claim. The basis claim is the oldest concept declaration claim in force of the concept that gives a definition, by recorded time, then id. When none gives a definition, it is the oldest concept declaration claim in force. It is the claim whose definition `atlas_concept_matches` shows.
+6. The evidence is an inference with the method `concept_match` and the reason of the judgment. The producer is the agent.
+7. `atlas_submit_matches` checks each judgment, in the order of the input, and each check in this order. Each problem line starts with the position of its judgment. Checks 2 to 5 compare elements, not keys as written. The element of a key is the kept element of its group of merges (section 4.9). Inside one input, an earlier `same` judgment without a problem joins its two groups for the judgments after it.
+    1. Each of the two keys, as written, has a concept declaration claim in force. Else: `<key> is not a declared concept`.
+    2. The two keys have two elements. Else: `<subject> and <other> are one concept already`.
+    3. No concept relation in force, of any kind, links a member of the group of one key with a member of the group of the other, either way. Else: `a relation links <subject> and <other> already: <claim ids>`.
+    4. No earlier judgment of the same input names the same pair of elements. Else: `the pair <subject> and <other> repeats`.
+    5. No claim that a person rejected states the relation of the judgment for the same pair of elements. Else, with the oldest such claim: `a person rejected <claim id>, which states this: give another answer or leave the pair out`. A person rejected a claim when it is rejected and the latest verdict among the verdicts of persons is a rejection. A verdict of an agent or a script is not read for this. The claim states the relation of the judgment when it is a concept relation of the relation of item 3 whose ends have the elements of the two keys. For `related_to`, `distinct_from` and `same_as` the order of the ends does not matter. For `narrower_than` and `attribute_of` it does. For `same`, a same-as statement of the pair in either direction counts too. The evidence of the rejected claim does not matter.
+8. One problem refuses the whole input, and nothing is recorded. All problems come back in one pass.
+9. The claims are stored as each inferred claim is, with their index rows, in one writer transaction. No infer task states them, so `inferred_in` does not hold them and no run withdraws them.
+10. The state of the claim follows its basis (section 19.2, item 3). When a declaration of the pair leaves force, such as when its document is read again with another definition, the judgment leaves force with it and the pair is a candidate again.
+11. A pair that a `distinct_from` relation in force links is no candidate of `atlas_concept_matches`, as a pair that any relation in force links.
+12. A person rejects a judgment with a verdict through `atlas_record_verdicts`. A rejected judgment is out of force, so its pair is a candidate again. A rejection by a person stands, so a run does not state the relation again (item 7.5).
+13. A rejected `same_as` judgment keeps the pair apart by the rule of section 4.9, item 8. `atlas_infer` states no merge of the pair by an exact rule (section 19.7, item 14).
+14. The result counts the judgments by answer, in the order of the answers of item 3, and names each pair judged the same in its own line.
 
 ### 14.2 Search by meaning
 1. The index is one vexicon space, `atlas-things`, one entry per declared thing. Cache of the database. Store `<data_dir>/atlas-search/`, apart from the vexicon tool group.
@@ -838,7 +869,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 15. Before an open form, a worker uses the known statement: `index` for an index, `access` for a process that reads from or writes to a dataset, `derivation` for a target that a source populates, and `relationship` for datasets joined on fields.
 16. When code computes a field that means a concept, a worker states the concept's formula with the expression as the code writes it, and a description of the concept, on the same lines, that says in words what the expression computes.
 17. The verifier takes the system of a statement by the extractor's steps: the system of the repo holds for a statement that names no connection unless the unit shows another system. It rejects a person claim whose name is a heading and not the name of a person, such as the title of a list.
-18. After the review, the build runs `atlas_infer`, renders the datasets of each tracked system again, plans the infer tasks and runs reasoners on the mid model until no infer batch is open. Then it runs `atlas_infer` again until it states nothing new, as joins that reasoners state can complete others. No step of it waits for the owner. The verifier never reviews an inferred claim.
+18. After the review, the build runs `atlas_infer`, matches the declared concepts (section 14.1.1), renders the datasets of each tracked system again, plans the infer tasks and runs reasoners on the mid model until no infer batch is open. Then it runs `atlas_infer` again until it states nothing new, as joins that reasoners state can complete others. No step of it waits for the owner. The verifier never reviews an inferred claim.
 19. An answer names each inferred fact as inferred, with its method and the claims that it rests on.
 20. A refusal does not stop a batch. After a refusal, the worker submits again: the refused findings, corrected, or an empty list when none is left. A refused finding that the worker cannot correct is submitted as a gap or in an open form. Then the worker claims the next task.
 21. A process that a finding mentions and that the atlas does not hold is declared in the same submission, also when the unit shows no access and no derivation of it.
@@ -900,6 +931,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 | Concept relation `narrower_than` | `AtlasGlossaryIsARelationship`. The other concept is end 1, the generic term, whose `classifies` lists the subject. |
 | Concept relation `valid_value` | `AtlasGlossaryValidValue`. The subject is end 1, whose `validValuesFor` lists the other concept. |
 | Concept relation `attribute_of` | `dataatlas_term_attribute`. The other concept is end 1. |
+| Concept relation `distinct_from` | `dataatlas_term_relation`, with `kind` `distinct_from`, as a relation of another kind. |
 | Concept relation of another kind | `dataatlas_term_relation`, with `kind` the kind as written. The subject is end 1, whose `relatesTo` lists the other concept. The kind is part of the identifier of the relationship, so two kinds between two terms are two relationships. |
 | Relationship | `dataatlas_join`, with `cardinality`. `dataatlas_join_left` and `dataatlas_join_right` link it to each field of a side once, with `positions`: the places of the field in that side, from 1, in ascending order. A field can be at several places of one side. |
 | Rule scope | `dataatlas_rule_scope`, with `status` and `having_field`, linked by `dataatlas_rule_scopes` and `dataatlas_rule_scope_target`. |
@@ -1231,6 +1263,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 50. A claim that rests on an inferred claim of another dataset goes stale when a later run of that dataset no longer states that claim on the same basis. It stays stale until an infer task of its own dataset runs again.
 51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches. A field merged into a field of a dataset of another group counts for the group of its own container only. A merged dataset can still have its own infer task. Its context is then the context of its group.
 52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
+53. A merge that an exact rule or a person states can join two concepts that a concept relation in force links, and the export then writes a relation of the term with itself.
 
 ## 18. Concepts and modules
 
@@ -1244,6 +1277,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Accepted or refused: the result of a boundary, and the problem lines of input that does not parse | `atlas/boundary.py` |
 | Extraction boundary, rule check | `atlas/submission.py` |
 | Review and judgments, a person's verdicts | `atlas/review.py` |
+| Judgments of the matcher: answers, their statements, basis claims and checks | `atlas/matching.py` |
 | Controlled declarations | `atlas/declaration.py` |
 | The glossaries of a term at a boundary, category cycles, terms in a category of another glossary | `atlas/glossary.py` |
 | Catalog import, file names of catalog documents | `atlas/catalog.py` |
@@ -1287,7 +1321,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 
 ### 19.1 Inference evidence
 1. Inference evidence holds the ids of the claims that the statement rests on, at least one, each once. They are stored in id order, so one set of claims gives one claim id.
-2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, `same_name`, `same_concept_name`, `same_person_name`, `same_key_path`, or another name in its form. Only the atlas states a claim of the method `path_container` (section 19.5), `same_name` (section 19.3), `same_concept_name`, `same_person_name` or `same_key_path` (section 19.7).
+2. It holds a method. The method is a name of an open list: `key_name`, `key_name_ending`, `index_name`, `names_and_use`, `source_trace`, `path_container`, `same_name`, `same_concept_name`, `same_person_name`, `same_key_path`, `concept_match`, or another name in its form. The matcher states a claim of the method `concept_match`: the definitions of two concepts show how they relate (section 14.1.1). Only the atlas states a claim of the method `path_container` (section 19.5), `same_name` (section 19.3), `same_concept_name`, `same_person_name` or `same_key_path` (section 19.7).
 3. It holds a reason: a few plain words on why the claims show the statement.
 4. A statement of any kind can have inference evidence.
 5. The support of an inferred claim lists its method, its reason and the support of each claim that it rests on, in claim id order. It holds no number.
