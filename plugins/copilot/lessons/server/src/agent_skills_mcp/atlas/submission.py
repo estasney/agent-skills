@@ -36,7 +36,11 @@ from agent_skills_mcp.atlas.statements import (
     AnyStatement,
     CategoryDeclaration,
     ClassificationAssignment,
+    ClassificationDeclaration,
+    CodebaseDeclaration,
     ConceptCategory,
+    ConceptDeclaration,
+    ConceptGlossary,
     ConceptRelation,
     DatasetDeclaration,
     DatasetIndex,
@@ -46,6 +50,7 @@ from agent_skills_mcp.atlas.statements import (
     ForeignKey,
     Formula,
     Gap,
+    GlossaryDeclaration,
     KindOfSystem,
     Meaning,
     Name,
@@ -54,12 +59,14 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PersonDeclaration,
     PersonRole,
     PrimaryKey,
     ProcessDeclaration,
     Relationship,
     RuleDeclaration,
     RuleScope,
+    SystemDeclaration,
     Usage,
     comparison_key,
     declared_by,
@@ -71,21 +78,27 @@ from agent_skills_mcp.atlas.statements import (
 )
 from agent_skills_mcp.atlas.units import SourceUnit
 
-# Agents cannot declare systems, codebases, concepts, glossaries, classifications or persons, put a concept in a
-# glossary, or state an authority.
+# An agent cannot state an authority or a merge, and cannot declare a codebase of another project.
 type ExtractedStatement = Annotated[
-    NamespaceDeclaration
+    SystemDeclaration
+    | CodebaseDeclaration
+    | NamespaceDeclaration
     | DatasetDeclaration
     | FieldDeclaration
     | ProcessDeclaration
     | RuleDeclaration
+    | ConceptDeclaration
+    | GlossaryDeclaration
     | CategoryDeclaration
+    | ClassificationDeclaration
+    | PersonDeclaration
     | Name
     | Description
     | Derivation
     | Access
     | Meaning
     | ConceptRelation
+    | ConceptGlossary
     | ConceptCategory
     | Abbreviation
     | Usage
@@ -123,6 +136,18 @@ class Finding(AtlasRecord):
                     "must be a finding: an object with a statement, the first_line and last_line of the passage that "
                     "states it, and the quote of those lines"
                 )
+            case _:
+                return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def states_no_authority_or_merge(cls, value: object) -> object:
+        """A finding cannot state the authority of a person or a merge of two keys."""
+        match value:
+            case {"statement": {"kind": "authority"}}:
+                raise ValueError("a finding cannot state an authority: only the user states the authority of a person")
+            case {"statement": {"kind": "same_as"}}:
+                raise ValueError("a finding cannot state a same_as merge: a reader does not merge two keys")
             case _:
                 return value
 
@@ -219,6 +244,20 @@ class Grounding:
     """The system that the statements of the unit's repo run on when they name no connection. None: not mapped."""
     standing: Standing
     """What the document holds of the statements that the findings repeat."""
+    codebases_of_others: AbstractSet[str]
+    """The key of each codebase that another project declared. A finding cannot declare one."""
+
+
+def codebase_problems(findings: Mapping[int, Finding], codebases_of_others: AbstractSet[str]) -> list[Problem]:
+    """A codebase belongs to the project that declared it."""
+    problems: list[Problem] = []
+    for position, finding in findings.items():
+        match finding.statement:
+            case CodebaseDeclaration(ref=ref) if key_of(ref) in codebases_of_others:
+                problems.append(Problem((position,), f"{key_of(ref)} belongs to another project"))
+            case _:
+                continue
+    return problems
 
 
 def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
@@ -522,6 +561,7 @@ def boundary_problems(
             if (problem := citation_problem(finding, unit)) is not None
         ),
         *process_path_problems(findings, unit.document),
+        *codebase_problems(findings, grounding.codebases_of_others),
         *undeclared_problems(findings, grounding.declared, lapsed),
         *rule_problems(findings, grounding),
         *repeated_rule_problems(findings, grounding),

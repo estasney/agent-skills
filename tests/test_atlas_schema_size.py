@@ -59,7 +59,9 @@ def task_id_of(claimed: str) -> int:
         # nullability and the default value of a field, which a worker stated before as a rule scope per column and
         # an open field value. Grew by the home of an open element and by an open element as an input of a formula,
         # which a routine parameter needs.
-        pytest.param("atlas_submit_findings", 14_847, id="findings"),
+        # Grew by the system, codebase, concept, glossary, classification and person declarations and the concept
+        # glossary statement, which a build without a person needs.
+        pytest.param("atlas_submit_findings", 17_143, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
         # then by the classification, system kind with its product, owner, primary key, foreign key, index and
         # classification assignment statements, then by the person, person role and authority statements. Measured

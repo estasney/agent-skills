@@ -118,16 +118,6 @@ def test_an_agent_states_a_system_kind_an_owner_keys_an_index_and_a_classificati
     )
 
 
-def test_an_agent_cannot_declare_a_classification() -> None:
-    """
-    Arrange: a classification declaration as a finding.
-    Act: parse it.
-    Assert: parsing fails, so only a person declares a classification.
-    """
-    with pytest.raises(ValidationError, match="does not match any of the expected tags"):
-        submit([on_line_one(pii())])
-
-
 def test_a_person_declares_a_classification_and_puts_it_on_a_field() -> None:
     """
     Arrange: a declared field.
