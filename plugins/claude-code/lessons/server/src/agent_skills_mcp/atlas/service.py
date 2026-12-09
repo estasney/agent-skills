@@ -934,6 +934,7 @@ def grounding_of(
         ),
         repo_system=repo_system_of(connection, project, unit.document),
         standing=standing,
+        codebases_of_others=codebases_of_others(connection, project),
     )
 
 

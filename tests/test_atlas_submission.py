@@ -19,7 +19,7 @@ from agent_skills_mcp.atlas.submission import (
     accept_extraction,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
-from tests.atlas_payloads import Payload, category, concept, dataset, field, glossary, process, rule_scope, system
+from tests.atlas_payloads import Payload, category, concept, dataset, field, process, rule_scope, system
 
 
 def load_script() -> SourceUnit:
@@ -69,6 +69,7 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
         glossaries=no_glossaries(),
         repo_system=None,
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+        codebases_of_others=frozenset(),
     )
 
 
@@ -104,6 +105,7 @@ def submit(findings: list[Payload], grounding: Grounding | None = None) -> Check
             glossaries=no_glossaries(),
             repo_system=None,
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+            codebases_of_others=frozenset(),
         )
         if grounding is None
         else grounding,
@@ -169,10 +171,10 @@ def test_quote_may_differ_from_the_lines_in_spacing_only() -> None:
         pytest.param(
             {
                 **region_finding(),
-                "statement": {"kind": "concept", "ref": concept("client"), "definition": "A customer of the company."},
+                "statement": {"kind": "copy", "ref": concept("client")},
             },
-            "findings.0.statement: Input tag 'concept' found using 'kind' does not match any of the expected tags",
-            id="a concept declared by an extracting agent",
+            "findings.0.statement: Input tag 'copy' found using 'kind' does not match any of the expected tags",
+            id="a statement kind that does not exist",
         ),
     ],
 )
@@ -294,17 +296,17 @@ def test_derivation_whose_scope_is_refused_is_refused_too() -> None:
     assert result.problems == ("findings.1: the quote is not in lines 5-5: 'deleted is null'", missing_scope(0))
 
 
-def test_form_of_the_return_is_one_json_schema_without_the_controlled_declarations() -> None:
+def test_form_of_the_return_is_one_json_schema_without_authority_or_merge() -> None:
     """
     Arrange: the extraction type.
     Act: build its JSON schema, which the harness gives to the agent as the required form of its return.
-    Assert: the schema offers no declaration of a system, a codebase or a concept.
+    Assert: the schema offers the declarations of a system, a codebase and a concept, and no authority or merge.
     """
     schema = TypeAdapter(Extraction).json_schema()
 
     kinds = set(schema["$defs"]["ExtractedStatement"]["discriminator"]["mapping"])
-    assert kinds.isdisjoint({"system", "codebase", "concept"})
-    assert {"derivation", "access", "meaning", "rule_scope", "gap"} <= kinds
+    assert kinds.isdisjoint({"authority", "same_as"})
+    assert {"system", "codebase", "concept", "derivation", "access", "meaning", "rule_scope", "gap"} <= kinds
 
 
 def scope_finding(status: str) -> Payload:
@@ -486,6 +488,7 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
             glossaries=no_glossaries(),
             repo_system=None,
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+            codebases_of_others=frozenset(),
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -548,6 +551,7 @@ def test_a_routine_that_a_sql_file_creates_is_stored_in_the_system_of_its_repo(
             glossaries=no_glossaries(),
             repo_system=repo_system,
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+            codebases_of_others=frozenset(),
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -613,6 +617,7 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
         glossaries=no_glossaries(),
         repo_system=None,
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+        codebases_of_others=frozenset(),
     )
 
     result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
@@ -635,6 +640,7 @@ def glossary_grounding() -> Grounding:
         ),
         repo_system=None,
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+        codebases_of_others=frozenset(),
     )
 
 
@@ -684,26 +690,6 @@ def test_an_agent_states_categories_term_fields_and_each_relation_kind() -> None
 
     assert result.problems == ()
     assert len(result.claims) == len(findings)
-
-
-@pytest.mark.parametrize(
-    "statement",
-    [
-        pytest.param({"kind": "glossary", "ref": glossary("sales"), "name": "Sales"}, id="a glossary"),
-        pytest.param(
-            {"kind": "concept_glossary", "concept": concept("customer"), "glossary": glossary("shop-0000")},
-            id="the glossary of a concept",
-        ),
-    ],
-)
-def test_an_agent_cannot_state_a_glossary_or_the_glossary_of_a_concept(statement: Payload) -> None:
-    """
-    Arrange: a glossary declaration, or a statement that puts a concept in a glossary.
-    Act: parse it as a finding.
-    Assert: parsing fails, so only a person or a script states it.
-    """
-    with pytest.raises(ValidationError, match="does not match any of the expected tags"):
-        by_position([on_line_one(statement)])
 
 
 def test_a_finding_whose_category_chain_returns_to_itself_or_whose_term_is_in_another_glossary_is_refused() -> None:
