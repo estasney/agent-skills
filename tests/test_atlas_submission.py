@@ -72,6 +72,7 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
         transcript=None,
+        rendering=False,
     )
 
 
@@ -109,6 +110,7 @@ def submit(findings: list[Payload], grounding: Grounding | None = None) -> Check
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
             codebases_of_others=frozenset(),
             transcript=None,
+            rendering=False,
         )
         if grounding is None
         else grounding,
@@ -493,6 +495,7 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
             codebases_of_others=frozenset(),
             transcript=None,
+            rendering=False,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -557,6 +560,7 @@ def test_a_routine_that_a_sql_file_creates_is_stored_in_the_system_of_its_repo(
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
             codebases_of_others=frozenset(),
             transcript=None,
+            rendering=False,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -624,6 +628,7 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
         transcript=None,
+        rendering=False,
     )
 
     result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
@@ -648,6 +653,7 @@ def glossary_grounding() -> Grounding:
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
         transcript=None,
+        rendering=False,
     )
 
 
@@ -741,6 +747,7 @@ def spoken_grounding(transcript: Transcript | None) -> Grounding:
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
         transcript=transcript,
+        rendering=False,
     )
 
 

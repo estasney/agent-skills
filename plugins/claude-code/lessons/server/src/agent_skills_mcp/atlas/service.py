@@ -71,6 +71,7 @@ from agent_skills_mcp.atlas.index import (
     dataset_keys,
     declared_keys,
     describe_dataset,
+    document_kind,
     documents_below,
     exact_facts,
     held_claim_ids,
@@ -893,6 +894,7 @@ def grounding_of(
         standing=standing,
         codebases_of_others=codebases_of_others(connection, project),
         transcript=transcript_of(connection, unit.document, unit.revision),
+        rendering=document_kind(connection, unit.document, unit.revision) == SourceKind.rendering,
     )
 
 

@@ -309,3 +309,67 @@ def test_the_atlas_build_ends_on_a_report_of_eight_parts(built: Path, harness: s
     section = text.split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
 
     assert re.findall(r"^(\d+)\. ", section, re.MULTILINE) == [str(number) for number in range(1, 9)]
+
+
+def built_agent(repo_root: Path, built: Path, harness_name: str, agent: str) -> str:
+    """The text of a data-atlas subagent file that a fresh build wrote for the harness."""
+    harness = load_yaml(Harness, repo_root / f"catalog/harnesses/{harness_name}.yaml")
+    directory = built / harness.plugins_dir / "data-atlas" / harness.agents.directory
+    return (directory / f"{agent}{harness.agents.suffix}").read_text()
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_built_matcher_answers_unclear_and_not_distinct_for_a_pair_that_is_not_clear(
+    repo_root: Path, built: Path, harness: str
+) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the matcher file of the harness.
+    Assert: it lists the answer unclear, says that a pair still not clear is not distinct, and no longer tells the
+    matcher to answer distinct for such a pair.
+    """
+    text = built_agent(repo_root, built, harness, "atlas-matcher")
+
+    assert "   - unclear: the definitions do not show how the two relate. Nothing is recorded." in text
+    assert "A pair that is still not clear is not distinct." in text
+    assert "Still not clear: answer distinct" not in text
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_built_extractor_states_only_meanings_from_a_rendering(repo_root: Path, built: Path, harness: str) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the extractor file of the harness.
+    Assert: a section on the rendering of a dataset stands before the rules for each finding, and says to state
+    only meanings, one for each field line that stores a declared concept.
+    """
+    text = built_agent(repo_root, built, harness, "atlas-extractor")
+
+    section = text.split("\n## A rendering of a dataset\n", 1)[1].split("\n## ", 1)
+    assert section[1].startswith("Rules for each finding\n")
+    assert "State only meanings from it." in section[0]
+    assert "Go through every field line." in section[0]
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_built_atlas_skill_gives_the_form_of_scopes_the_product_row_and_the_report_lines(
+    built: Path, harness: str
+) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the atlas SKILL.md and the section Report of build.md of the harness.
+    Assert: SKILL.md gives the form of scopes and a routing row for the product of a source; part 3 of the report
+    names the terms without a dataset or field, and part 7 asks for the product of a tracked system.
+    """
+    skill = built / f"plugins/{harness}/data-atlas/skills/atlas"
+    routing = (skill / "SKILL.md").read_text()
+    report = (skill / "build.md").read_text().split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
+    parts = {match[0]: match[1] for match in re.findall(r"^(\d+)\. (.*)$", report, re.MULTILINE)}
+
+    assert 'such as `[["sales"]]` for the schema sales' in routing
+    assert (
+        '| The kind or the product of a source ("the warehouse is PostgreSQL") | `atlas_declare` with one `system_kind`'
+        in routing
+    )
+    assert "terms without a dataset or field" in parts["3"]
+    assert "which database product it is" in parts["7"]

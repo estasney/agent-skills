@@ -22,7 +22,7 @@ class ReaderVersions(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     catalog_import: PositiveInt = 5
-    extractor: PositiveInt = 9
+    extractor: PositiveInt = 10
     reasoner: PositiveInt = 4
     """
     The version of the prompt of the reasoner agent. The reasoner reads no document: an infer task records the

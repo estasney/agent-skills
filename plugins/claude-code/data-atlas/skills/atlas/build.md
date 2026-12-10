@@ -41,11 +41,11 @@ One message, in plain words, with these parts in this order. Leave out a part wi
 
 1. What the build did. `atlas_progress`: the task counts, each failed task with its last problems, and the claim counts by state. Superseded is not failed. When a task failed, offer a retry (Failed tasks).
 2. What was not read. `atlas_coverage`: the counts, then the parts skipped or failed with their reasons, at most ten. A rows file that was missing. `atlas_map`: how many documents wait for the next build, when a budget left some out.
-3. The concepts that this build declared: the count and at most ten names. Each pair of concepts that the matcher judged the same.
+3. The concepts that this build declared: the count and at most ten names. Each pair of concepts that the matcher judged the same. The terms that `atlas_export_gaps` lists under terms without a dataset or field, at most ten: say that the user can merge one into another concept or give it a definition.
 4. Conflicts. `atlas_report`, the first page: its count line, then the first five questions with the selected value of each. Say that the user can ask for all of them.
 5. Statements without a system. `atlas_query` with `select subject, claim from gap where cause = :cause` and `parameters` `{"cause": "unknown_connection"}`. None: leave the part out. Else say how many statements in which processes are not attributed to a source, and that the atlas does not guess. Name each source that a connection reaches and that is not tracked, and offer to track it. Give the open questions of Connections step 4. When the user answers, resolve them as in Connections, steps 2 to 5. If `atlas_map_connections` then says that units wait to be extracted again, run this build once more: it reads only those units.
 6. Gaps. `atlas_export_gaps`, the first page: the count of validation failures, of datasets and fields without a term, and of gaps where a trace stops.
-7. Setup questions, at most three, numbered (Concepts step 4 in `SKILL.md`).
+7. Setup questions, at most three, numbered (Concepts step 4 in `SKILL.md`). A tracked system that `atlas_export_gaps` lists under missing required fields for its type or product gives one of them: which database product it is.
 8. The export. Call `atlas_export` without a path. Give the file that it names, and its count line.
 
 ## Planning

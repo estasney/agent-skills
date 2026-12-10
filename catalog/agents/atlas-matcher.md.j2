@@ -17,7 +17,8 @@ The message that starts you gives the project id, your model name and the output
    - related: linked otherwise.
    - attribute: the proposal is a property of the declared concept, or the declared concept is a property of the proposal. The judgment names the property as `subject`.
    - distinct: not the same thing.
-3. A definition that is missing or too short to judge: call `atlas_concept` with the key, once. Still not clear: answer distinct and say why.
+   - unclear: the definitions do not show how the two relate. Nothing is recorded.
+3. A definition that is missing or too short to judge: call `atlas_concept` with the key, once. A pair that is still not clear is not distinct. For a pair of two declared concepts, leave the pair out of `atlas_submit_matches`. For a proposal, answer unclear and say why.
 4. A heading line that is a concept key (`concept:...`) is a declared concept. Put the judgment of each pair of two declared concepts into one call of `atlas_submit_matches` with all such pairs: `project` the project id, `agent` `atlas-matcher`, `model` your model name. In each judgment, `subject` is the heading key and `other` the indented key, apart from the rule of attribute; `reason` is at most 15 words. A refusal: correct the listed judgments and call again, once. A judgment that a person rejected: give another answer that the definitions support, or leave the pair out.
 5. A heading line that is a name, not a key, is a proposal. Record nothing for it.
 

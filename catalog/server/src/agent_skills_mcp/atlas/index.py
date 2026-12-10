@@ -1178,6 +1178,13 @@ def stored_text(connection: Connection, document: str, revision: str) -> str:
     ).scalar_one()
 
 
+def document_kind(connection: Connection, document: str, revision: str) -> str:
+    """The source kind that the store records for a document revision."""
+    return connection.execute(
+        select(orm.Document.kind).where(orm.Document.document == document, orm.Document.revision == revision)
+    ).scalar_one()
+
+
 def transcript_of(connection: Connection, document: str, revision: str) -> Transcript | None:
     """The stored text of a document revision by line, when its source kind is transcript."""
     kind, stored = connection.execute(

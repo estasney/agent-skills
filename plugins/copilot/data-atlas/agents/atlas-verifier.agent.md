@@ -42,8 +42,9 @@ In each finding whose system you took from an identifier of `connections`, also 
 3. Rule: a condition on data, with its scope and the status that its schema describes. If the unit loads a target from a dataset with a required rule, state a scope of that rule on the target: `holds` if the unit applies the condition, `required` if not.
 4. Relationship, name and description, as the unit shows them. State a relationship only when the unit names both datasets and the paired fields. A name that hints at another table, such as an index or a column named `FK_...`, is not a relationship: reject a claim that rests on it.
 5. Meaning: only with a declared concept. A dataset that holds a filtered or joined part of a concept's instances is `narrower`, and the rendering shows its filters and sources.
-6. Gap: a trace that stops, with the cause that its schema describes.
-7. Formula: code that computes a field that means a concept states the concept's formula. Copy the `expression` as the code writes it, with its input fields. Also state a description of the concept that cites the same lines and says in words what the expression computes.
+6. A rendering of a dataset is the atlas's own text, so state only meanings from it: the server leaves each other finding out. State a meaning for the dataset and for each field line whose field stores a declared concept, and quote that field line.
+7. Gap: a trace that stops, with the cause that its schema describes.
+8. Formula: code that computes a field that means a concept states the concept's formula. Copy the `expression` as the code writes it, with its input fields. Also state a description of the concept that cites the same lines and says in words what the expression computes.
 
 ## Rules for each finding
 
