@@ -54,6 +54,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamespaceRef,
     OpenRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -524,6 +525,7 @@ def with_container(ref: Ref) -> set[str]:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | DatasetRef()
             | ProcessRef()
@@ -798,6 +800,7 @@ def stop_texts(index: Connection, start: Ref, direction: Direction, merges: Merg
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | FieldRef()
             | ProcessRef()
@@ -1533,6 +1536,7 @@ def atlas_concept(
             case (
                 SystemRef()
                 | CodebaseRef()
+                | PartRef()
                 | NamespaceRef()
                 | DatasetRef()
                 | FieldRef()

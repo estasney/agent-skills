@@ -44,6 +44,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -212,6 +213,8 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
             )
         case CodebaseDeclaration(ref=ref, name=str()):
             return (SingleValuedField((statement.kind, key_of(ref), "name"), structure),)
+        case PartDeclaration(ref=ref):
+            return (SingleValuedField((statement.kind, key_of(ref)), structure),)
         case RuleDeclaration(ref=ref, name=name):
             written = () if name is None else (SingleValuedField((statement.kind, key_of(ref), "name"), meaning),)
             return (SingleValuedField((statement.kind, key_of(ref)), meaning), *written)

@@ -104,9 +104,34 @@ def whole_documents(listed: str) -> list[dict[str, object]]:
     ]
 
 
+def declare_whole_parts(call_tool: Callable[[str, Mapping[str, object]], str], base: Mapping[str, object]) -> None:
+    """One part over all files of each repo whose waiting files belong to no part, as an agent declares it."""
+    repos = sorted(
+        {
+            line.split(" ", 1)[0].removeprefix("codebase:").split("/", 1)[0]
+            for line in call_tool("atlas_map", base).splitlines()
+            if line.endswith(", in no part")
+        }
+    )
+    if repos:
+        statements = [{"kind": "part", "ref": f"part:{repo}/all", "prefixes": [""]} for repo in repos]
+        call_tool(
+            "atlas_declare",
+            {
+                **base,
+                "statements": statements,
+                "origin": "the survey",
+                "content": "all files",
+                "agent": "a",
+                "model": "m",
+            },
+        )
+
+
 def plan_all(
     call_tool: Callable[[str, Mapping[str, object]], str], base: Mapping[str, object], batch: str = "all"
 ) -> str:
-    """Each waiting document whole, in one batch."""
+    """Each waiting document whole, in one batch, after one part is declared over each repo without parts."""
+    declare_whole_parts(call_tool, base)
     slices = whole_documents(call_tool("atlas_map", base))
     return call_tool("atlas_plan", {**base, "batches": [{"name": batch, "slices": slices}]})

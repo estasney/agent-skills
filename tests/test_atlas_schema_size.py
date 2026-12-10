@@ -78,7 +78,8 @@ def task_id_of(claimed: str) -> int:
         # Grew by the home of an open element and by an open element as an input of a formula.
         # Grew by the same-as statement, which merges one element into another, and by the sentence that names it.
         # Grew by the concept relation kind distinct_from.
-        pytest.param("atlas_declare", 14_698, id="declarations"),
+        # Grew by the part declaration, which gives a part of a codebase its path prefixes.
+        pytest.param("atlas_declare", 15_260, id="declarations"),
         pytest.param("atlas_submit_judgments", 2_100, id="judgments"),
         pytest.param("atlas_record_verdicts", 2_100, id="verdicts"),
         pytest.param("atlas_submit_matches", 2_200, id="matches"),

@@ -35,6 +35,7 @@ def declare(
         Report(kind="report", origin="data steward", content="The CRM holds customers in public.customer."),
         declared,
         glossaries or grounding(),
+        {},
         Person(kind="person", name="steward"),
         datetime(2026, 12, 1, tzinfo=UTC),
     )

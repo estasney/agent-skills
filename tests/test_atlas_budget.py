@@ -8,7 +8,7 @@ import pytest
 from agent_skills_mcp.atlas.ledger import Unplanned
 from agent_skills_mcp.atlas.plan import Batch, Slice, plan_problems, within_budget
 from agent_skills_mcp.settings import AtlasSettings
-from tests.atlas_db import locate_project, plan_all
+from tests.atlas_db import declare_whole_parts, locate_project, plan_all
 from tests.conftest import ToolCaller
 from tests.test_atlas_build_tools import refusal, task_id_of
 from tests.test_atlas_lookup_tools import call_with_settings
@@ -20,11 +20,13 @@ def budget_caller(data_dir: Path, lines: int) -> ToolCaller:
 
 
 def read_repo(call_tool: ToolCaller, working_dir: Path, files: Mapping[str, str]) -> dict[str, str]:
-    """Track the files in the repo `etl` and read them. The base arguments of the project."""
+    """Track the files in the repo `etl`, read them and declare one part over all of them. The base arguments of the
+    project."""
     etl = write_files(working_dir / "etl", files)
     base = {"project": locate_project(call_tool, working_dir)}
     call_tool("atlas_track_repo", {**base, "path": str(etl), "files": sorted(files)})
     call_tool("atlas_read_tracked", base)
+    declare_whole_parts(call_tool, base)
     return base
 
 
@@ -64,9 +66,9 @@ def test_without_a_budget_the_map_has_no_budget_line_and_the_plan_takes_every_do
     planned = plan_all(call_tool, base)
 
     assert listed.splitlines() == [
-        "codebase:etl/a.sql 2 lines about codebase:etl",
-        "codebase:etl/b.sql 2 lines about codebase:etl",
-        "codebase:etl/c.sql 2 lines about codebase:etl",
+        "codebase:etl/a.sql 2 lines about codebase:etl, part part:etl/all",
+        "codebase:etl/b.sql 2 lines about codebase:etl, part part:etl/all",
+        "codebase:etl/c.sql 2 lines about codebase:etl, part part:etl/all",
     ]
     assert planned == "Planned 3 extract tasks in 1 batches."
 
@@ -83,11 +85,11 @@ def test_the_map_lists_the_documents_within_the_budget_then_the_budget_line_then
     listed = call_tool("atlas_map", base)
 
     assert listed.splitlines() == [
-        "codebase:etl/a.sql 2 lines about codebase:etl",
-        "codebase:etl/b.sql 2 lines about codebase:etl",
+        "codebase:etl/a.sql 2 lines about codebase:etl, part part:etl/all",
+        "codebase:etl/b.sql 2 lines about codebase:etl, part part:etl/all",
         "budget: 4 lines for one run. The 2 documents above hold 4 lines. 1 more documents with 2 lines are over "
         "the budget and wait for the next run:",
-        "codebase:etl/c.sql 2 lines about codebase:etl",
+        "codebase:etl/c.sql 2 lines about codebase:etl, part part:etl/all",
     ]
 
 
@@ -168,7 +170,7 @@ def test_after_the_run_the_document_left_out_is_listed_and_planned(data_dir: Pat
     planned = plan_whole(call_tool, base, "next", {"c.sql": 2})
 
     assert listed.splitlines() == [
-        "codebase:etl/c.sql 2 lines about codebase:etl",
+        "codebase:etl/c.sql 2 lines about codebase:etl, part part:etl/all",
         "budget: 4 lines for one run. The 1 documents above hold 2 lines.",
     ]
     assert planned == "Planned 1 extract tasks in 1 batches."
@@ -187,10 +189,10 @@ def test_a_first_document_larger_than_the_budget_is_listed_within_it_and_planned
     planned = plan_whole(call_tool, base, "run", {"a.sql": 3})
 
     assert listed.splitlines() == [
-        "codebase:etl/a.sql 3 lines about codebase:etl",
+        "codebase:etl/a.sql 3 lines about codebase:etl, part part:etl/all",
         "budget: 2 lines for one run. The 1 documents above hold 3 lines. 1 more documents with 2 lines are over "
         "the budget and wait for the next run:",
-        "codebase:etl/b.sql 2 lines about codebase:etl",
+        "codebase:etl/b.sql 2 lines about codebase:etl, part part:etl/all",
     ]
     assert planned == "Planned 1 extract tasks in 1 batches."
 
@@ -211,10 +213,10 @@ def test_a_document_left_out_by_an_earlier_run_is_listed_before_a_document_read_
     listed = call_tool("atlas_map", base)
 
     assert listed.splitlines() == [
-        "codebase:etl/z.sql 2 lines about codebase:etl",
+        "codebase:etl/z.sql 2 lines about codebase:etl, part part:etl/all",
         "budget: 2 lines for one run. The 1 documents above hold 2 lines. 1 more documents with 2 lines are over "
         "the budget and wait for the next run:",
-        "codebase:etl/a.sql 2 lines about codebase:etl",
+        "codebase:etl/a.sql 2 lines about codebase:etl, part part:etl/all",
     ]
 
 
@@ -274,7 +276,7 @@ def test_plan_problems_refuses_any_plan_with_a_budget_while_extract_tasks_are_op
     """
     document = waiting("a", 2)
 
-    problems = plan_problems(whole(document), {"a": document}, (), budget=10, extract_open=True)
+    problems = plan_problems(whole(document), {"a": document}, 0, (), budget=10, extract_open=True)
 
     assert problems == [
         "a budget is set and extract tasks are open: with a budget, one call of atlas_plan plans the whole run"
@@ -289,7 +291,7 @@ def test_plan_problems_refuses_a_plan_of_two_documents_over_the_budget() -> None
     """
     first, second = waiting("a", 3), waiting("b", 3)
 
-    problems = plan_problems(whole(first, second), {"a": first, "b": second}, (), budget=4, extract_open=False)
+    problems = plan_problems(whole(first, second), {"a": first, "b": second}, 0, (), budget=4, extract_open=False)
 
     assert problems == [
         "the plan holds 6 lines: the budget of one run is 4 lines. Plan only the documents that atlas_map lists "
@@ -305,7 +307,7 @@ def test_plan_problems_accepts_one_document_over_the_budget() -> None:
     """
     document = waiting("a", 5)
 
-    problems = plan_problems(whole(document), {"a": document}, (), budget=2, extract_open=False)
+    problems = plan_problems(whole(document), {"a": document}, 0, (), budget=2, extract_open=False)
 
     assert problems == []
 
@@ -318,7 +320,7 @@ def test_plan_problems_without_a_budget_accepts_a_plan_while_extract_tasks_are_o
     """
     first, second = waiting("a", 5), waiting("b", 5)
 
-    problems = plan_problems(whole(first, second), {"a": first, "b": second}, (), budget=None, extract_open=True)
+    problems = plan_problems(whole(first, second), {"a": first, "b": second}, 0, (), budget=None, extract_open=True)
 
     assert problems == []
 
@@ -331,6 +333,6 @@ def test_plan_problems_reports_the_existing_problems_before_the_budget() -> None
     """
     document = waiting("a", 2)
 
-    problems = plan_problems(whole(document), {}, (), budget=1, extract_open=True)
+    problems = plan_problems(whole(document), {}, 0, (), budget=1, extract_open=True)
 
     assert problems == ["a is not waiting for a plan: call atlas_map"]

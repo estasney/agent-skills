@@ -43,6 +43,10 @@
     {
       "digest": "d32e93bcb26ade4092de8d052fa8e99aea0d0863ea9006586e7bff340f780b35",
       "version": 11
+    },
+    {
+      "digest": "3d604541b8a75a6c8780a4a808fcf89eea458f642ece96f1058c43d5bf1d8298",
+      "version": 12
     }
   ],
   "atlas-reasoner": [

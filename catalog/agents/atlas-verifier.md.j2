@@ -22,6 +22,10 @@ The message that starts you gives the project id, the task kind, your model name
 
 `atlas_claim_task` names what the unit is about and lists the declared things that the unit names, by key, with the rules in scope for each listed dataset, and the processes and rules that claims of this unit declared. Use those keys, and a listed rule for its condition. For another name, call `atlas_find`. Declare a thing only if neither has it. Write each reference as its key: the kind, a colon, and the names joined by `/`. Inside a name, `/` is written `%2F` and `%` is written `%25`. A process in code has the codebase as home and as names the segments of the file's relative path, then the function or class names, such as `process:codebase:etl/jobs/load_orders.py/load_orders`. A file that runs as a whole has its path alone. A routine that a file creates in a database, such as a function or a procedure that a SQL file creates, has the system as home and its qualified name, split at the dots, as path: a SQL file defines no function or class in code. A process that a finding mentions and that neither the task result nor `atlas_find` has needs a declaration in the same submission, also when the unit shows no access and no derivation of it: a finding with statement `process`, its key as `ref`, and the line that defines or names it. Each schema that the code creates is a namespace with `level` `schema`: declare it, also when the code creates no object in it.
 
+## Context
+
+`atlas_claim_task` can give context for a file of a codebase: what the codebase does and what the part of the codebase that holds the file does. The context helps you read the unit. It is no evidence: a finding still needs lines of the unit that state it, and never cites the context.
+
 ## Which system
 
 Code often shows the system of a statement only by the connection it runs on, and defines that connection in another file. Never take the system from the look of the SQL, from a name that resembles a system, or from what other units use.

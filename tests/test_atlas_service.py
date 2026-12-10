@@ -114,12 +114,14 @@ def declare(service: AtlasService, *statements: Payload) -> None:
 
 
 def declared_atlas(atlas: Path, databases: Atlases) -> AtlasService:
-    """An atlas that declares the system shop, the codebase etl and the concept customer."""
+    """An atlas that declares the system shop, the codebase etl with one part over all its files, and the concept
+    customer."""
     service = open_service(atlas, databases)
     declare(
         service,
         {"kind": "system", "ref": system("shop")},
         {"kind": "codebase", "ref": {"kind": "codebase", "codebase": "etl"}},
+        {"kind": "part", "ref": "part:etl/all", "prefixes": [""]},
         {"kind": "concept", "ref": concept("customer"), "definition": "A person who buys."},
     )
     return service

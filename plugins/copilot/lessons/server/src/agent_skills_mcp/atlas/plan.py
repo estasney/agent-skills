@@ -80,12 +80,16 @@ def within_budget(unplanned: Sequence[Unplanned], budget: int | None) -> int:
 def plan_problems(
     batches: Sequence[Batch],
     unplanned: Mapping[str, Unplanned],
+    without_part: int,
     open_batches: Iterable[str],
     *,
     budget: int | None,
     extract_open: bool,
 ) -> list[str]:
-    """Empty when the plan is good. With a budget, one plan holds the whole run: at most the budget, or one document."""
+    """
+    Empty when the plan is good. With a budget, one plan holds the whole run: at most the budget, or one document.
+    `without_part`: the count of the waiting files of tracked repos that belong to no part.
+    """
     names = [batch.name for batch in batches]
     problems = [f"batch {name} is named twice" for name in sorted({name for name in names if names.count(name) > 1})]
     still_open = set(open_batches)
@@ -100,6 +104,11 @@ def plan_problems(
                 problems.append(f"{document} is not waiting for a plan: call atlas_map")
             case Unplanned() as found:
                 problems.extend(slice_problems(found, slices))
+    if without_part:
+        problems.append(
+            f"{without_part} waiting files of tracked repos belong to no part: declare the parts that cover them "
+            "with atlas_declare; atlas_survey counts the files that no part covers"
+        )
     if problems or budget is None:
         return problems
     if extract_open:

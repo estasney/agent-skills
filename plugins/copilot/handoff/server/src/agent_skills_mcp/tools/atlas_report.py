@@ -3,10 +3,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import assert_never
+from pathlib import Path, PurePosixPath
+from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
+from pydantic import Field
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.apache.gaps import GapReport
@@ -41,11 +42,12 @@ from agent_skills_mcp.atlas.index import read_merges, read_supports
 from agent_skills_mcp.atlas.ledger import Unplanned
 from agent_skills_mcp.atlas.precedence import FieldChoice, FieldContent, Precedence, SingleValuedField
 from agent_skills_mcp.atlas.queries.writes import utc_text
-from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.refs import CodebaseRef, key_of
 from agent_skills_mcp.atlas.render import counted, describe
 from agent_skills_mcp.atlas.service import AtlasService, MissingRowsFile
 from agent_skills_mcp.atlas.statements import Cause, Gap, mentioned_by
 from agent_skills_mcp.atlas.support import Support
+from agent_skills_mcp.atlas.survey import SourceSurvey
 from agent_skills_mcp.atlas.tracking import MappedConnection, TrackedItem
 from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetStorePathDep, GetWriterDep
 from agent_skills_mcp.models.atlas import AnyProjectId, ProjectId
@@ -508,7 +510,6 @@ def unattributed_lines(
                 subjects.append(key_of(subject))
             case _:
                 continue
-    open_scopes = [item for item in connections if item.identifier and item.scope is None]
     return [
         *(
             (
@@ -524,10 +525,19 @@ def unattributed_lines(
             for item in connections
             if item.system not in tracked
         ),
-        *(
-            f"{number}. {describe_connection(item)}: which parts of {item.system} does it reach?"
-            for number, item in enumerate(open_scopes, start=1)
-        ),
+        *connection_questions(connections),
+    ]
+
+
+def connection_questions(connections: Sequence[MappedConnection]) -> list[str]:
+    """
+    One numbered question for each mapped connection with an identifier whose scope is not known. The system of a
+    repo has no identifier and no scope: its units run on the whole system, so it is no question.
+    """
+    open_scopes = [item for item in connections if item.identifier and item.scope is None]
+    return [
+        f"{number}. {describe_connection(item)}: which parts of {item.system} does it reach?"
+        for number, item in enumerate(open_scopes, start=1)
     ]
 
 
@@ -618,4 +628,108 @@ def atlas_build_report(
     return ToolResult(content="\n".join(line for header, lines in parts if lines for line in (header, *lines)))
 
 
-ATLAS_REPORT_TOOLS: list[Tool] = [atlas_report, atlas_build_report]
+def folder_lines(survey: SourceSurvey, limit: int) -> list[str]:
+    """Each folder with its counts and languages, then at most `limit` summaries of its files."""
+    lines: list[str] = []
+    for folder in survey.folders:
+        lines.append(
+            f"  {folder.folder}: {counted(len(folder.files), 'file')}, {counted(folder.lines, 'line')}, "
+            f"{', '.join(folder.languages)}"
+        )
+        summarized = [found for found in folder.files if found.summary is not None]
+        lines.extend(f"    {PurePosixPath(found.path).name}: {found.summary}" for found in summarized[:limit])
+        if len(summarized) > limit:
+            lines.append(
+                f"    ({counted(len(summarized) - limit, 'more summary line', 'more summary lines')} left out)"
+            )
+    return lines
+
+
+def part_lines(survey: SourceSurvey) -> list[str]:
+    """Each part with its prefixes and description, then the count of the files that no part holds."""
+    return [
+        *(
+            f"  {part.key} over {', '.join(repr(prefix) for prefix in part.prefixes)}"
+            + ("" if part.description is None else f": {part.description}")
+            for part in survey.picture.parts
+        ),
+        f"  {counted(survey.without_part, 'tracked file')} in no part",
+    ]
+
+
+def survey_text(survey: SourceSurvey, questions: Sequence[str], limit: int) -> str:
+    """The parts of the survey, each with its header line; a part with nothing to show says none."""
+    parts = [
+        ("folders, each with its files, lines, languages and stored summaries:", folder_lines(survey, limit)),
+        (
+            "held datasets that another source declares and that the text names, with the files that name each:",
+            [f"  {named.key}: {counted(named.files, 'file')}" for named in survey.datasets],
+        ),
+        (
+            "held concepts that the text names by a name or an abbreviation, with the files that name each:",
+            [f"  {named.key}: {counted(named.files, 'file')}" for named in survey.concepts],
+        ),
+        (
+            "other codebases of the project that name the same datasets:",
+            [f"  {other.codebase}: {counted(other.datasets, 'shared dataset')}" for other in survey.sharing],
+        ),
+        ("parts:", part_lines(survey)),
+        ("setup questions:", [f"  {question}" for question in questions]),
+    ]
+    return "\n".join(
+        (
+            f"survey of {survey.codebase}",
+            *(line for header, lines in parts for line in (header, *(lines or ["  none"]))),
+        )
+    )
+
+
+@plain_tool
+def atlas_survey(
+    project: ProjectId,
+    codebase: Annotated[CodebaseRef, Field(description="The key of a tracked repo, codebase:<codebase>.")],
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    reader: Engine = GetReaderDep,
+    store: Path = GetStorePathDep,
+) -> ToolResult:
+    """
+    The survey of a tracked repo, when it is added and before each plan: of its chosen files, or before a choice of
+    the files that atlas_track_repo lists, by their stored text or else their text on disk. Writes nothing. Its
+    parts: each folder with its count of files and lines, its languages and the stored summaries of
+    its files, a fixed number for each folder; the held datasets that another source declares and that the text
+    names; the held concepts that the text names by a name or an abbreviation; the other repos of the project that
+    name the same datasets; the parts of the repo with their prefixes and descriptions, and the count of files in no
+    part; the setup questions that atlas_build_report asks too. Names match as atlas_find matches text.
+    """
+    listed = 10
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match service.survey(store, reader, codebase):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case SourceSurvey() as survey:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    match service.select_tracked(None):
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case list() as tracked:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    gaps = read_export(reader, AtlasRelease()).gaps
+    questions = [
+        *connection_questions(service.list_connections()),
+        *setup_lines(gaps, frozenset(item.key for item in tracked)),
+    ]
+    return ToolResult(content=survey_text(survey, questions, listed))
+
+
+ATLAS_REPORT_TOOLS: list[Tool] = [atlas_report, atlas_build_report, atlas_survey]

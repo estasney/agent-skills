@@ -39,6 +39,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -135,6 +136,7 @@ def submitted_glossary_facts(statements: Mapping[int, AnyStatement]) -> Submitte
                 | KindOfSystem()
                 | Owner()
                 | PersonDeclaration()
+                | PartDeclaration()
                 | PersonRole()
                 | Authority()
                 | PrimaryKey()

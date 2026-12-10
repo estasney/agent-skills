@@ -155,6 +155,17 @@ def same_word(first: str, second: str) -> bool:
     return bool(word_forms(first) & word_forms(second))
 
 
+def words_equal_to(word: str) -> frozenset[str]:
+    """Each word that `same_word` holds equal to the word: its forms, and each of them with a plural ending."""
+    forms = word_forms(word)
+    return (
+        forms
+        | {f"{form}s" for form in forms}
+        | {f"{form}es" for form in forms}
+        | {f"{form[:-1]}ies" for form in forms if form.endswith("y")}
+    )
+
+
 def same_words(first: Sequence[str], second: Sequence[str]) -> bool:
     return len(first) == len(second) and all(map(same_word, first, second))
 

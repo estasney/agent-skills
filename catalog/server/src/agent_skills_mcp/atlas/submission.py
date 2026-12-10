@@ -21,6 +21,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamespaceRef,
     OpenRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -523,6 +524,7 @@ def dataset_named_by(ref: Ref) -> DatasetRef | None:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | ProcessRef()
             | ConceptRef()

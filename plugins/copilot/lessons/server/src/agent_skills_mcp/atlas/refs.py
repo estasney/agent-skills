@@ -188,6 +188,21 @@ class CodebaseRef(KeyedRef):
     codebase: KeyName = Field(description="The name of a declared codebase as written, without 'codebase:'.")
 
 
+class PartRef(KeyedRef):
+    """A part of a codebase: the files below its path prefixes, with one role in the source."""
+
+    key_form = "part:<codebase>/<part>"
+    key_words = "'part:', the name of its codebase, '/' and the name of the part, each as written"
+
+    kind: Literal["part"]
+    codebase: KeyName = Field(description="The name of the declared codebase that holds it, without 'codebase:'.")
+    part: KeyName = Field(description="The name of the part in its codebase, as written.")
+
+    @property
+    def container(self) -> CodebaseRef:
+        return CodebaseRef(kind="codebase", codebase=self.codebase)
+
+
 class NamespaceRef(KeyedRef):
     """A database, schema or folder inside a system, holding datasets."""
 
@@ -382,6 +397,7 @@ def known_key_forms() -> dict[str, str]:
         for ref_type in (
             SystemRef,
             CodebaseRef,
+            PartRef,
             NamespaceRef,
             DatasetRef,
             FieldRef,
@@ -434,6 +450,7 @@ def unescaped_kind(text: str) -> str:
 type AnyRef = (
     SystemRef
     | CodebaseRef
+    | PartRef
     | NamespaceRef
     | DatasetRef
     | FieldRef
@@ -515,6 +532,7 @@ type ClassifiedRef = Annotated[
 type Ref = Annotated[
     SystemRef
     | CodebaseRef
+    | PartRef
     | NamespaceRef
     | DatasetRef
     | FieldRef
@@ -531,6 +549,7 @@ type Ref = Annotated[
         ref_from_key(
             SystemRef,
             CodebaseRef,
+            PartRef,
             NamespaceRef,
             DatasetRef,
             FieldRef,
@@ -549,6 +568,7 @@ type Ref = Annotated[
             "A key of any kind.",
             SystemRef,
             CodebaseRef,
+            PartRef,
             NamespaceRef,
             DatasetRef,
             FieldRef,
@@ -567,6 +587,7 @@ type Ref = Annotated[
 type NamedRef = Annotated[
     SystemRef
     | CodebaseRef
+    | PartRef
     | NamespaceRef
     | DatasetRef
     | FieldRef
@@ -582,6 +603,7 @@ type NamedRef = Annotated[
         ref_from_key(
             SystemRef,
             CodebaseRef,
+            PartRef,
             NamespaceRef,
             DatasetRef,
             FieldRef,
@@ -599,6 +621,7 @@ type NamedRef = Annotated[
             "Any key but a classification.",
             SystemRef,
             CodebaseRef,
+            PartRef,
             NamespaceRef,
             DatasetRef,
             FieldRef,
@@ -627,6 +650,8 @@ def key_of(ref: Ref) -> str:
             return f"system:{joined(ref.system)}"
         case CodebaseRef():
             return f"codebase:{joined(ref.codebase)}"
+        case PartRef():
+            return f"part:{joined(ref.codebase, ref.part)}"
         case NamespaceRef():
             return f"namespace:{joined(ref.system, *ref.path)}"
         case DatasetRef():
@@ -683,6 +708,9 @@ def corrected_key(key: str) -> str:
             return f"process:{written_home}{separator}{'/'.join(fixed(path.split('/')))}" if separator else key
         case "system" | "codebase" | "rule" | "glossary" | "classification":
             return f"{kind}:{'%2F'.join(fixed(unprefixed(body, kind).split('/')))}"
+        case "part":
+            codebase, *names = body.split("/")
+            return f"part:{'/'.join(fixed([unprefixed(codebase, 'codebase'), *(unprefixed(name, kind) for name in names)]))}"
         case "category":
             glossary, *names = body.split("/")
             return f"category:{'/'.join(fixed([unprefixed(glossary, 'glossary'), *(unprefixed(name, kind) for name in names)]))}"
@@ -787,6 +815,9 @@ def exact_ref(key: str, context: StoredRecord | None) -> AnyRef:
         case "codebase":
             (codebase,) = names(CodebaseRef, body, 1, 1)
             return built(CodebaseRef, kind, {"codebase": codebase}, context)
+        case "part":
+            codebase, part = names(PartRef, body, 2, 2)
+            return built(PartRef, kind, {"codebase": codebase, "part": part}, context)
         case "namespace":
             system, *path = names(NamespaceRef, body, 2)
             return built(NamespaceRef, kind, {"system": system, "path": path}, context)
@@ -836,7 +867,7 @@ def exact_ref(key: str, context: StoredRecord | None) -> AnyRef:
 def container_of(ref: Ref) -> SystemRef | CodebaseRef | NamespaceRef | DatasetRef | GlossaryRef | None:
     """The thing to declare first."""
     match ref:
-        case NamespaceRef() | DatasetRef() | FieldRef() | CategoryRef():
+        case PartRef() | NamespaceRef() | DatasetRef() | FieldRef() | CategoryRef():
             return ref.container
         case ProcessRef():
             return ref.home
@@ -862,6 +893,8 @@ def name_of(ref: Ref) -> str:
             return ref.system
         case CodebaseRef():
             return ref.codebase
+        case PartRef():
+            return ref.part
         case NamespaceRef() | DatasetRef() | ProcessRef():
             return ref.path[-1]
         case FieldRef():
@@ -904,6 +937,7 @@ def path_containers(ref: Ref) -> tuple[SystemRef | NamespaceRef | DatasetRef, ..
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | ConceptRef()
             | RuleRef()
             | GlossaryRef()
@@ -930,6 +964,7 @@ def enclosing_of(ref: Ref) -> SystemRef | NamespaceRef | DatasetRef | None:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | ConceptRef()
             | RuleRef()
             | GlossaryRef()
@@ -952,6 +987,7 @@ def kind_name(ref: AnyRef) -> str:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | DatasetRef()
             | FieldRef()
@@ -983,6 +1019,7 @@ def known_kind_hint(ref: AnyRef) -> str | None:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | DatasetRef()
             | FieldRef()

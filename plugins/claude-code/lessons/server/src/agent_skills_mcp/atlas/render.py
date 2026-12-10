@@ -37,6 +37,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -101,6 +102,9 @@ def describe(statement: AnyStatement) -> str:
             text = f"declared {key_of(statement.ref)} named {statement.name!r}: {statement.description}"
         case PersonDeclaration():
             text = f"declared {key_of(statement.ref)} named {statement.name!r}"
+        case PartDeclaration():
+            prefixes = ", ".join(repr(prefix) for prefix in statement.prefixes)
+            text = f"declared {key_of(statement.ref)} over {prefixes}"
         case OpenDeclaration():
             home = "" if statement.home is None else f" in {key_of(statement.home)}"
             text = f"declared {key_of(statement.ref)} named {statement.name!r}{home}"

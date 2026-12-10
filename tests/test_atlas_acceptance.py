@@ -32,6 +32,7 @@ class FixedRun:
     data_dir: Path
     working_dir: Path
     project: str
+    survey: str
     report: str
     gaps: str
     export: str
@@ -59,7 +60,8 @@ def claimed_tasks(call_tool: ToolCaller, base: dict[str, object], kind: str, bat
 def run_without_guidance(root: Path) -> FixedRun:
     """
     Copy the fixture corpus, then run a whole build through the tools, with the fixed output of the workers in place
-    of agents: track, read, extract, review, infer, then the report, the gap report and the export.
+    of agents: track, read, survey and declare the picture as the agent, extract, review, infer, then the report, the
+    gap report and the export.
     """
     corpus = root / "corpus"
     shutil.copytree(fixture_corpus(), corpus)
@@ -79,6 +81,22 @@ def run_without_guidance(root: Path) -> FixedRun:
     call_tool("atlas_track_transcript", {**base, "path": str(corpus / "transcript.txt")})
     call_tool("atlas_map_connections", {**base, "repo": "codebase:repo", "connections": [{"system": "system:shopdb"}]})
     call_tool("atlas_read_tracked", base)
+    survey = call_tool("atlas_survey", {**base, "codebase": "codebase:repo"})
+    call_tool(
+        "atlas_declare",
+        {
+            **base,
+            "statements": [
+                {"kind": "description", "subject": "codebase:repo", "text": "The schema and the jobs of the shop."},
+                {"kind": "part", "ref": "part:repo/all", "prefixes": [""]},
+                {"kind": "description", "subject": "part:repo/all", "text": "Creates and loads the shop tables."},
+            ],
+            "origin": str(repo),
+            "content": "the folders and the files of the survey",
+            "agent": "atlas-orchestrator",
+            "model": "m",
+        },
+    )
     # The glossary declares the concepts that the other documents name, so its slice comes first.
     slices = sorted(
         whole_documents(call_tool("atlas_map", base)),
@@ -113,6 +131,7 @@ def run_without_guidance(root: Path) -> FixedRun:
         data_dir=data_dir,
         working_dir=working_dir,
         project=project,
+        survey=survey,
         report=call_tool("atlas_report", base),
         gaps=call_tool("atlas_export_gaps", base),
         export=call_tool("atlas_export", base),
@@ -176,10 +195,11 @@ def section_items(text: str, header: str) -> list[str]:
 def test_a_run_without_user_guidance_reaches_the_report_and_the_export(fixed_run: FixedRun) -> None:
     """
     Arrange: a copy of the fixture corpus.
-    Act: track, read, extract, review and infer through the tools with the fixed output of the workers, then ask for
-    the report, the gap report and the export.
-    Assert: no task is open or failed; no claim has a person as producer; the report starts with its count line; the
-    export passes validation, or each failure that it counts is a line of the gap report.
+    Act: track, read, survey and declare the picture as the agent, extract, review and infer through the tools with
+    the fixed output of the workers, then ask for the report, the gap report and the export.
+    Assert: the survey of the repo without a picture counts its files in no part; no task is open or failed; no
+    claim has a person as producer; the report starts with its count line; the export passes validation, or each
+    failure that it counts is a line of the gap report.
     """
     # The reader engine does not read the task table.
     with Atlases() as atlases, atlases.open(fixed_run.data_dir).writer.connect() as connection:
@@ -193,6 +213,8 @@ def test_a_run_without_user_guidance_reaches_the_report_and_the_export(fixed_run
         *section_items(fixed_run.gaps, "missing required fields:"),
     ]
 
+    assert fixed_run.survey.splitlines()[0] == "survey of codebase:repo"
+    assert re.search(r"^  [1-9]\d* tracked files? in no part$", fixed_run.survey, re.MULTILINE)
     assert states.isdisjoint({TaskState.pending, TaskState.claimed, TaskState.judging, TaskState.failed})
     assert by_person == []
     assert fixed_run.report.splitlines()[0].startswith(("conflicts: ", "no conflict: "))

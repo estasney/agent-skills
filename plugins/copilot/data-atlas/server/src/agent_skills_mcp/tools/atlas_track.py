@@ -730,12 +730,50 @@ class SpeakerGiven(BaseModel):
     )
 
 
+def registered_lines(registered: TranscriptRegistered) -> list[str]:
+    """The transcript and its revision, each given label with its person, and what the store did not record."""
+    return [
+        f"Tracked {registered.key} and stored {registered.document}@{registered.revision}.",
+        *(
+            [
+                "Listed labels, each with its person:",
+                *(f"  {person.label}: {person.person}" for person in registered.given),
+            ]
+            if registered.given
+            else []
+        ),
+        *(
+            [
+                "Listed labels without a person:",
+                *(f"  {speaker.label}: {speaker.person}, {speaker.reason}" for speaker in registered.without_person),
+            ]
+            if registered.without_person
+            else []
+        ),
+        *(
+            ["Statements of the user not recorded:", *(f"  {problem}" for problem in registered.unrecorded)]
+            if registered.unrecorded
+            else []
+        ),
+    ]
+
+
 @plain_tool
 def atlas_track_transcript(
     project: ProjectId,
-    path: Annotated[AbsolutePath, Field(description="Absolute path of the transcript, a UTF-8 text file.")],
+    path: Annotated[
+        AbsolutePath,
+        Field(
+            description="Absolute path of the transcript, a UTF-8 text file, or of a folder: each UTF-8 text file "
+            "below it is one transcript."
+        ),
+    ],
     name: Annotated[
-        str | None, Field(description="The transcript name. Leave out to use the file name without its suffix.")
+        str | None,
+        Field(
+            description="The transcript name. Leave out to use the file name without its suffix. A transcript of a "
+            "folder takes its path below the folder without its suffix."
+        ),
     ] = None,
     speakers: Annotated[
         dict[Annotated[str, Field(pattern=r"\S")], SpeakerGiven] | None,
@@ -752,7 +790,8 @@ def atlas_track_transcript(
     """
     Track a transcript and store its text now, as written. Its lines wait to be extracted like any document; the
     extractor names the speaker of each quote. Records the person, role and authority that the user gives for
-    each listed label. Again for a tracked transcript: reads the file again. Refuses the file of the atlas store.
+    each listed label. Again for a tracked transcript: reads the file again. A folder: tracks each UTF-8 text file
+    below it as one transcript, and lists each file left out with the reason. Refuses the file of the atlas store.
     """
     if (refusal := holding_store_refusal(path, store)) is not None:
         return refusal
@@ -767,43 +806,31 @@ def atlas_track_transcript(
         label: GivenSpeaker(speaker.person, speaker.role, speaker.authority)
         for label, speaker in (speakers or {}).items()
     }
+    if path.is_dir():
+        found = service.track_transcripts(path, given, datetime.now(UTC))
+        follow(index, service)
+        lines = [
+            f"Tracked {counted(len(found.registered), 'transcript')} below {path}. Call atlas_map, then atlas_plan, "
+            "to extract them.",
+            *(line for registered in found.registered for line in registered_lines(registered)),
+            *(
+                [
+                    f"Left out {counted(len(found.left_out), 'file')}:",
+                    *(f"  {left.path}: {left.reason}" for left in found.left_out),
+                ]
+                if found.left_out
+                else []
+            ),
+        ]
+        return ToolResult(content="\n".join(lines))
     result = service.track_transcript(path, name, given, datetime.now(UTC))
     follow(index, service)
     match result:
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
-        case TranscriptRegistered(
-            key=key,
-            document=document,
-            revision=revision,
-            given=given_persons,
-            without_person=without_person,
-            unrecorded=unrecorded,
-        ):
-            lines = [
-                f"Tracked {key} and stored {document}@{revision}. Call atlas_map, then atlas_plan, to extract it.",
-                *(
-                    [
-                        "Listed labels, each with its person:",
-                        *(f"  {person.label}: {person.person}" for person in given_persons),
-                    ]
-                    if given_persons
-                    else []
-                ),
-                *(
-                    [
-                        "Listed labels without a person:",
-                        *(f"  {speaker.label}: {speaker.person}, {speaker.reason}" for speaker in without_person),
-                    ]
-                    if without_person
-                    else []
-                ),
-                *(
-                    ["Statements of the user not recorded:", *(f"  {problem}" for problem in unrecorded)]
-                    if unrecorded
-                    else []
-                ),
-            ]
+        case TranscriptRegistered() as registered:
+            lines = registered_lines(registered)
+            lines[0] += " Call atlas_map, then atlas_plan, to extract it."
             return ToolResult(content="\n".join(lines))
         case _ as unreachable:
             assert_never(unreachable)

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import Annotated
 
@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, Field
 from agent_skills_mcp.atlas.boundary import Accepted, Refused
 from agent_skills_mcp.atlas.claims import Agent, Claim, Person, Report, Script, stated_by_a_person
 from agent_skills_mcp.atlas.glossary import GlossaryGrounding, glossary_problems
+from agent_skills_mcp.atlas.parts import HeldPart, shared_prefix_problems
 from agent_skills_mcp.atlas.refs import key_of, known_kind_hint, stored_ref
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -32,6 +33,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -49,6 +51,7 @@ from agent_skills_mcp.atlas.statements import (
 type ControlledStatement = Annotated[
     SystemDeclaration
     | CodebaseDeclaration
+    | PartDeclaration
     | DatasetDeclaration
     | FieldDeclaration
     | ProcessDeclaration
@@ -99,13 +102,15 @@ def accept_declarations(
     report: Report,
     declared: AbstractSet[str],
     glossaries: GlossaryGrounding,
+    parts: Mapping[str, Sequence[HeldPart]],
     producer: Script | Agent | Person,
     recorded: AwareDatetime,
 ) -> Accepted | Refused:
     """
     Accept each direct statement, by its position, that has no problem. Refuse a statement that names a thing that
     is not declared, and then each statement that names a thing that only a refused statement declares. Only the
-    user states an authority: an agent's own is refused. Refused when no statement is accepted.
+    user states an authority: an agent's own is refused. A part takes no prefix that another part of its codebase holds: `parts`, by the
+    key of each codebase, its parts in force. Refused when no statement is accepted.
     """
     claims = {
         position: Claim.record(statement, report, producer, recorded) for position, statement in statements.items()
@@ -113,6 +118,8 @@ def accept_declarations(
     problems: defaultdict[int, list[str]] = defaultdict(list)
     for problem in glossary_problems(dict(statements), glossaries):
         problems[problem.position].append(problem.text)
+    for position, text in shared_prefix_problems(dict(statements), parts):
+        problems[position].append(text)
     for position, claim in claims.items():
         if isinstance(claim.statement, Authority) and not stated_by_a_person(claim):
             problems[position].append("only the user states an authority: record the user's words with the origin user")

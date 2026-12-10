@@ -261,7 +261,7 @@ def test_a_chain_of_homes_that_returns_ends_in_each_lookup_and_has_no_home_in_th
     search within A and the rules of C answer; the export passes validation, gives A and B no home, keeps the home
     of C and leaves out no statement; the gap report names the chain once.
     """
-    first, second, third = "part:a", "part:b", "part:c"
+    first, second, third = "piece:a", "piece:b", "piece:c"
     base = shop(call_tool, tmp_path)
     declare(
         call_tool,
@@ -277,7 +277,7 @@ def test_a_chain_of_homes_that_returns_ends_in_each_lookup_and_has_no_home_in_th
     held = containers(tmp_path)
     about_first = call_tool("atlas_about", {**base, "key": first})
     about_second = call_tool("atlas_about", {**base, "key": second})
-    within = call_tool("atlas_find", {**base, "text": "part", "within": first})
+    within = call_tool("atlas_find", {**base, "text": "piece", "within": first})
     rules = call_tool("atlas_rules", {**base, "key": third})
     homes = homes_in_export(call_tool, tmp_path / "atlas.zip")
 
@@ -300,11 +300,11 @@ def test_a_chain_of_homes_that_returns_inside_one_declaration_call(tmp_path: Pat
     """
     base = shop(call_tool, tmp_path)
 
-    answer = declare(call_tool, base, a_cycle("part:a", "part:b"))
+    answer = declare(call_tool, base, a_cycle("piece:a", "piece:b"))
 
     assert answer.startswith("Recorded 2 claims")
     assert homes_in_export(call_tool, tmp_path / "atlas.zip") == set()
-    assert home_chains(call_tool, base) == ["part:a, part:b"]
+    assert home_chains(call_tool, base) == ["piece:a, piece:b"]
 
 
 def test_a_chain_of_homes_that_returns_inside_one_submission(tmp_path: Path, call_tool: ToolCaller) -> None:
@@ -316,13 +316,13 @@ def test_a_chain_of_homes_that_returns_inside_one_submission(tmp_path: Path, cal
     """
     base = shop(call_tool, tmp_path)
 
-    answer = submitted(call_tool, base, a_cycle("part:a", "part:b"))
+    answer = submitted(call_tool, base, a_cycle("piece:a", "piece:b"))
     held = containers(tmp_path)
 
     assert answer.startswith("Accepted 2 new claims")
-    assert (held["part:a"], held["part:b"]) == ("part:b", "part:a")
+    assert (held["piece:a"], held["piece:b"]) == ("piece:b", "piece:a")
     assert homes_in_export(call_tool, tmp_path / "atlas.zip") == set()
-    assert home_chains(call_tool, base) == ["part:a, part:b"]
+    assert home_chains(call_tool, base) == ["piece:a, piece:b"]
 
 
 def test_a_chain_of_three_that_returns_keeps_the_home_of_a_member_outside(
@@ -339,18 +339,18 @@ def test_a_chain_of_three_that_returns_keeps_the_home_of_a_member_outside(
         call_tool,
         base,
         [
-            {"kind": "open_element", "ref": "part:a"},
-            {"kind": "open_element", "ref": "part:b", "home": "part:a"},
-            {"kind": "open_element", "ref": "part:c", "home": "part:b"},
-            {"kind": "open_element", "ref": "part:d", "home": "part:a"},
+            {"kind": "open_element", "ref": "piece:a"},
+            {"kind": "open_element", "ref": "piece:b", "home": "piece:a"},
+            {"kind": "open_element", "ref": "piece:c", "home": "piece:b"},
+            {"kind": "open_element", "ref": "piece:d", "home": "piece:a"},
         ],
     )
 
-    declare(call_tool, base, [{"kind": "open_element", "ref": "part:a", "home": "part:c"}])
+    declare(call_tool, base, [{"kind": "open_element", "ref": "piece:a", "home": "piece:c"}])
 
-    assert homes_in_export(call_tool, tmp_path / "atlas.zip") == {frozenset({"part:d", "part:a"})}
+    assert homes_in_export(call_tool, tmp_path / "atlas.zip") == {frozenset({"piece:d", "piece:a"})}
     assert listed(tmp_path / "atlas.zip") == []
-    assert home_chains(call_tool, base) == ["part:a, part:b, part:c"]
+    assert home_chains(call_tool, base) == ["piece:a, piece:b, piece:c"]
 
 
 def test_a_claim_whose_name_loses_and_whose_home_closes_a_chain_stays_in_the_export(
@@ -367,12 +367,12 @@ def test_a_claim_whose_name_loses_and_whose_home_closes_a_chain_stays_in_the_exp
         call_tool,
         base,
         [
-            {"kind": "open_element", "ref": "part:a", "name": "First"},
-            {"kind": "open_element", "ref": "part:b", "home": "part:a"},
+            {"kind": "open_element", "ref": "piece:a", "name": "First"},
+            {"kind": "open_element", "ref": "piece:b", "home": "piece:a"},
         ],
     )
 
-    declare(call_tool, base, [{"kind": "open_element", "ref": "part:a", "name": "Second", "home": "part:b"}])
+    declare(call_tool, base, [{"kind": "open_element", "ref": "piece:a", "name": "Second", "home": "piece:b"}])
     with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
         first = connection.scalar(select(orm.Name.claim).where(orm.Name.name == "First"))
     upheld = {"outcome": "upheld", "claim": first, "method": "stated"}
@@ -382,8 +382,8 @@ def test_a_claim_whose_name_loses_and_whose_home_closes_a_chain_stays_in_the_exp
     with Atlases() as atlases, atlases.open(tmp_path).reader.connect() as connection:
         claims = set(connection.scalars(select(orm.Claim.id).where(orm.Claim.kind == "open_element")))
 
-    assert entities["part:a"].attributes["name"] == "First"
-    assert not any(link.relationship_type == "dataatlas_open_element_home" for link in related(entities["part:a"]))
+    assert entities["piece:a"].attributes["name"] == "First"
+    assert not any(link.relationship_type == "dataatlas_open_element_home" for link in related(entities["piece:a"]))
     assert claims <= set(entities)
     assert listed(archive) == []
 
@@ -397,15 +397,15 @@ def test_two_homes_of_one_element_give_the_thing_row_and_the_export_one_home(
     Assert: the thing row and the export both give B as the home of A, the home that a person stated.
     """
     base = shop(call_tool, tmp_path)
-    declare(call_tool, base, [{"kind": "open_element", "ref": "part:b", "home": "system:shop"}])
-    submitted(call_tool, base, [{"kind": "open_element", "ref": "part:a", "home": "dataset:shop/crm/customer"}])
+    declare(call_tool, base, [{"kind": "open_element", "ref": "piece:b", "home": "system:shop"}])
+    submitted(call_tool, base, [{"kind": "open_element", "ref": "piece:a", "home": "dataset:shop/crm/customer"}])
 
-    declare(call_tool, base, [{"kind": "open_element", "ref": "part:a", "home": "part:b"}])
+    declare(call_tool, base, [{"kind": "open_element", "ref": "piece:a", "home": "piece:b"}])
 
-    assert containers(tmp_path)["part:a"] == "part:b"
+    assert containers(tmp_path)["piece:a"] == "piece:b"
     assert homes_in_export(call_tool, tmp_path / "atlas.zip") == {
-        frozenset({"part:a", "part:b"}),
-        frozenset({"part:b", "system:shop"}),
+        frozenset({"piece:a", "piece:b"}),
+        frozenset({"piece:b", "system:shop"}),
     }
 
 
@@ -421,9 +421,9 @@ def test_the_counts_of_the_export_add_up_to_the_claims_with_a_chain_of_homes(
     declare(
         call_tool,
         base,
-        [{"kind": "open_element", "ref": "part:a"}, {"kind": "open_element", "ref": "part:b", "home": "part:a"}],
+        [{"kind": "open_element", "ref": "piece:a"}, {"kind": "open_element", "ref": "piece:b", "home": "piece:a"}],
     )
-    declare(call_tool, base, [{"kind": "open_element", "ref": "part:a", "home": "part:b"}])
+    declare(call_tool, base, [{"kind": "open_element", "ref": "piece:a", "home": "piece:b"}])
 
     answer = call_tool("atlas_export", {"path": str(tmp_path / "atlas.zip")})
     counts = re.search(r"^statements: (\d+) exported, (\d+) not exported", answer, re.MULTILINE)

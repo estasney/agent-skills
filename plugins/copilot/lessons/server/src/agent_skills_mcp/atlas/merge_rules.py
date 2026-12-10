@@ -24,6 +24,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamespaceRef,
     OpenRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -218,6 +219,7 @@ def key_path(ref: Ref) -> KeyPath | None:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | ProcessRef()
             | ConceptRef()
             | RuleRef()

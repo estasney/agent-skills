@@ -44,6 +44,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -219,6 +220,7 @@ def trace_claims_in_force(claims: Iterable[StoredClaim]) -> TraceClaims:
                 | RuleScope()
                 | Formula()
                 | OpenDeclaration()
+                | PartDeclaration()
                 | OpenFieldValue()
                 | OpenRelation()
                 | SameAs()

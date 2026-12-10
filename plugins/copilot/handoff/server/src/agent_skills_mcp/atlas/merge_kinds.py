@@ -18,6 +18,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamespaceRef,
     OpenRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -78,6 +79,7 @@ def merge_kind(ref: Ref) -> MergeKind:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | DatasetRef()
             | FieldRef()

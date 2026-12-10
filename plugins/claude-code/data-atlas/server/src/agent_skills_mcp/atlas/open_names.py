@@ -36,6 +36,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -93,6 +94,7 @@ def open_name_counts(statements: Iterable[AnyStatement]) -> list[OpenNameCount]:
                 | CategoryDeclaration()
                 | ClassificationDeclaration()
                 | PersonDeclaration()
+                | PartDeclaration()
                 | KindOfSystem()
                 | Owner()
                 | PersonRole()
