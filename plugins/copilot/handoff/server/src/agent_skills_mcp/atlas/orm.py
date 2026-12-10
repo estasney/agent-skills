@@ -43,7 +43,7 @@ alembic_version = Table(
     Column(
         "version_num",
         String(32),
-        comment="The revision of the newest migration that the store has: the schema version, such as 0022.",
+        comment="The revision of the newest migration that the store has: the schema version, such as 0023.",
     ),
     comment="The schema version of the store. Alembic writes it; one row.",
 )
@@ -71,8 +71,10 @@ def row_id() -> Mapped[int]:
     return mapped_column(Integer, primary_key=True, comment="The number of the row.")
 
 
-def claim_key() -> Mapped[str]:
-    return mapped_column(Text, ForeignKey("claim.id"), comment="The claim that states the row.")
+def claim_key(*, primary_key: bool = False) -> Mapped[str]:
+    return mapped_column(
+        Text, ForeignKey("claim.id"), primary_key=primary_key, comment="The claim that states the row."
+    )
 
 
 class Project(Readable):
@@ -564,23 +566,18 @@ class Authority(Readable):
     authority: Mapped[str] = mapped_column(Text, comment="authoritative, informed or unknown.")
 
 
-class Turn(Readable):
-    __tablename__ = "turn"
+class Speaker(Readable):
+    __tablename__ = "speaker"
     __table_args__ = (
-        ForeignKeyConstraint(["document", "revision"], ["document.document", "document.revision"]),
         {
             "sqlite_strict": True,
-            "comment": "A turn of a transcript revision: the lines from a labelled line to the line before the next.",
+            "comment": "The person who says the passage of a claim, as its reader named them. The latest accepted "
+            "submission of a claim decides its row.",
         },
     )
 
-    document: Mapped[str] = mapped_column(Text, primary_key=True, comment="The transcript document.")
-    revision: Mapped[str] = mapped_column(Text, primary_key=True, comment="The revision of the transcript.")
-    first_line: Mapped[int] = mapped_column(
-        Integer, primary_key=True, comment="The labelled line that starts the turn."
-    )
-    last_line: Mapped[int] = mapped_column(Integer, comment="The last line of the turn.")
-    person: Mapped[str] = mapped_column(Text, comment="person:<name>: who speaks in the turn.")
+    claim: Mapped[str] = claim_key(primary_key=True)
+    person: Mapped[str] = mapped_column(Text, comment="person:<name>: who says the passage.")
 
 
 class PrimaryKey(Readable):

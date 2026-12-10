@@ -173,8 +173,8 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 3. Without an authority statement a person has the authority `unknown`.
 4. The role and the authority are single-valued statements. Section 8.4 says which claim gives each.
 5. Only the user states an authority. The boundary refuses an authority statement that a person did not state (section 15.4).
-6. The user and an agent with evidence state a role. The registration of a transcript states, by a script, the role that a header line gives a name, with the line as a passage (section 8.4).
-7. The user declares a person through `atlas_declare`. An extractor and a verifier declare a person as a finding with a passage. They never state an authority. The registration of a transcript declares, by a script, a person for each label that names an undeclared person, with the label as its name, and for each name of a header line that names no speaker (section 8.4).
+6. The user and an agent with evidence state a role. The registration of a transcript records the role that the user gives for a label as a statement of the user (section 8.4).
+7. The user declares a person through `atlas_declare`. An extractor and a verifier declare a person as a finding with a passage. They never state an authority. The registration of a transcript declares, by a script, the person of each label that the user gives and that no claim declares, with the label as its name. A submission of findings declares the person of a speaker label that names no declared person (section 8.4).
 
 ### 4.6 Open and closed lists
 1. A list of names that describes the world of the organization is open. The open lists: the kind of a system (section 4.3), the kind of a concept relation (section 4.1), the transformation of a derivation (section 4), the cause of a gap, and the kind of a source (section 8.2).
@@ -374,15 +374,15 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 5. A stale claim holds no statement, and neither does a rejected claim whose quote is gone. A new revision can therefore state it again as a new claim.
 
 ### 7.2 Reader versions
-1. A reader turns the text of a source into claims or into stored text. The readers: the catalog import script (`catalog-import`), the prompt of the extractor agent (`atlas-extractor`) and the transcript parser (`transcript-parser`). The reasoner reads no document, so it is no reader (section 19.4).
+1. A reader turns the text of a source into claims or into stored text. The readers: the catalog import script (`catalog-import`) and the prompt of the extractor agent (`atlas-extractor`). The reasoner reads no document, so it is no reader (section 19.4).
 2. Each reader has a version, a whole number from 1. The column `readers` of a reading holds the version of each reader of the revision, as a JSON object by reader name.
-3. A catalog rows file has the reader `catalog-import`. A transcript has `transcript-parser` and `atlas-extractor`. Every other document, a dataset rendering included, has `atlas-extractor`.
+3. A catalog rows file has the reader `catalog-import`. Every other document, a transcript included, a dataset rendering included, has `atlas-extractor`.
 4. A document is due when its latest reading names an older version of one of its readers than the current one, or lacks one of them.
 5. `atlas_read_tracked` reads the due documents of each item again, after it reads the item. A due rows file is imported again from its stored text. Any other due document gets a new reading at its revision, with the current readers of its kind at their current versions, and every task of that revision ends as superseded, done and failed tasks included. The map then lists it, and a plan names its units again.
-6. A transcript is not read again for a new parser version: the store does not hold the labels and persons that the user gave at registration. Its new reading keeps the recorded version of the parser. `atlas_read_tracked` names such a transcript, and the user registers it again with its speakers.
+6. A reading can name a reader that this version does not know, such as the transcript parser of an earlier version. The store still opens. Such a name counts for nothing: a document is due by the readers of this version only.
 7. A second build on unchanged sources, with no new reader version, writes no reading, adds no claim and removes none.
 8. The current versions are the defaults of `ReaderVersions` in `atlas/readers.py`. The service takes them through its constructor.
-9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader are each file that changes its output: `atlas/catalog.py` and `atlas/units.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` and `atlas/units.py` for the extractor, `atlas/transcripts.py` and `atlas/units.py` for the transcript parser. The file also keeps the versions of the prompt of the reasoner, `catalog/agents/atlas-reasoner.md.j2` alone. The digest is of the name and the bytes of each file, in that order. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
+9. The file `tests/reader_versions.json` keeps, for each reader, the SHA-256 digest of its files at each version. The files of a reader are each file that changes its output: `atlas/catalog.py` and `atlas/units.py` for the catalog import, `catalog/agents/atlas-extractor.md.j2` and `atlas/units.py` for the extractor. The file also keeps the versions of the prompt of the reasoner, `catalog/agents/atlas-reasoner.md.j2` alone. The digest is of the name and the bytes of each file, in that order. A test fails when the files of a reader do not have the digest of its current version, or when two versions share a digest. A change to a reader therefore comes with a new version and a new digest line in the same diff.
 
 ## 8. Projects and documents
 One database holds the atlas of every project. Systems and datasets are shared by projects.
@@ -437,39 +437,34 @@ One database holds the atlas of every project. Systems and datasets are shared b
 
 ### 8.4 Transcripts
 1. A transcript is a UTF-8 text file. Its locations are line numbers.
-2. `atlas_track_transcript` takes an absolute file path, an optional name and, for each speaker label, an optional person key, role and authority. The key is `transcript:` and the name, or the file name without its suffix made into a bare name. The document is the key, `/` and the file name. The tracked row keeps the path.
+2. `atlas_track_transcript` takes an absolute file path, an optional name and, for each speaker label that the user speaks of, an optional person key, role and authority. The key is `transcript:` and the name, or the file name without its suffix made into a bare name. The document is the key, `/` and the file name. The tracked row keeps the path.
 3. The tool reads the file and stores it at once, unlike the other tracking tools. Registering the transcript again reads the file again.
-4. The store keeps the text with its speaker labels unchanged. The parser puts it in Unicode normalization form C, splits lines at line feeds, removes the carriage return of a CRLF ending and ends each line with a line feed. The revision is computed on that text.
-5. A labelled line starts with a lead, then the label, then a colon that a space, a tab or the end of the line follows.
-6. The lead is optional spaces, tabs and quote markers `>`, then an optional time.
-7. A time is digits, `:`, `.` and `,` in square brackets, or hours and minutes with optional seconds and fraction followed by a blank.
-8. Labels that differ only in letter case, in spaces or in Unicode composition are one label. The label key is the label in that one form.
-9. The parser matches the labels that the user listed first, by their label keys. A listed label matches at any length and with any character. When listed labels of more than one length match a line, the longest is its label.
-10. A line that starts with no listed label has a label when the label fits the general grammar.
-11. Under the general grammar a label starts with a letter or a digit and has at most 60 letters, digits, spaces, `_`, `.`, `,`, `'`, `&`, `/` or `-`. A colon that no blank follows, as in a time of day, ends no label.
-12. Under the general grammar a label has at most six words.
-13. A label may be in square brackets. A note in parentheses may follow it before the colon. A label may be bold: `**` before it and `**` before or after its colon. A listed label may include its note.
-14. A line whose start has the form of a label is a labelled line, even when it is spoken text, such as a line that starts with `Note:`.
-15. A labelled line starts a turn. The lines after it without a label belong to the same turn. A line before the first label belongs to no turn and has no speaker.
-16. The table `turn` holds the turns of each transcript revision: the first line, the last line and the person.
-17. The person of a label is the person key that the user gives for it, else `person:` and the person name of the label key. Two labels, or the labels of two transcripts, name one person when they have one key.
-18. A person name holds each letter and digit of the label key, of any script. It holds the words of the label key with `-` between them. Inside a word, `%` is written `%25`, `/` is written `%2F` and `-` is written `%2D`. A bare name that holds only letters, digits and `-` is a person name.
-19. Two labels with different label keys give two persons, unless the user gives them one person key. No label makes the registration fail.
-20. The role and authority given at registration are statements of the user. A label that the user does not list gets its person with no role and no authority statement.
-21. A label that the user listed and that no line has still gets its person, with the role and authority that the user gave.
-22. A person rejected the declaration of a person when its declaration claim has a verdict of rejection. The person key of a label may name such a person. The registration then records no role and no authority for the label. The label still ends the turn before it. Its lines belong to no turn and have no speaker.
-23. A registration writes the tracked row, the reading, the person claims, the turns and the coverage in one transaction. A label without a declared person stops none of these writes.
-24. The standing name of a person is the name of its latest declaration in force. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
-25. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
-26. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. Its entry names the claim of the standing value as the selected claim. A person without a role or authority claim in force takes the value of its latest stale claim. A lookup orders the role claims and the authority claims of a person the same way: the standing claim, then the other claims in force from the latest, then the stale claims from the latest.
-27. The parser is pure: the same file and the same listed labels give the same text, revision and turns.
-28. The tool result lists each speaker label found, with its person key and its count of turns. It lists each listed label that no line has. It lists each label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
-29. A known limit: a line of prose that starts with a short word and a colon, such as a note, becomes a speaker with the authority `unknown`. This is the safe side. A false speaker has the authority `unknown`. A missed speaker would give its words the authority of the person before it.
-30. A header is a labelled line that passes each of these tests. Its label is not one the user listed, and it labels no other line of the transcript. The line comes before the first turn of every other label. Its text, or, when its text is empty, the lines after it up to the first blank line or the first labelled line, is a list of at least two items: apart by `,` or `;`, or one on each line with an optional bullet mark. On one line, `and` or `&` between blanks before the last item also separates it, with or without a comma before it. Each item is a name of the general grammar of at most six words, with an optional role in parentheses or after ` - `, an en dash or an em dash. More than half of the items name a speaker of the transcript: the label of the speaker is the full name, its first word, its last word or its initials. A title that ends with `.`, such as `Dr.`, stays part of the written name and is left out of the match.
-31. A header starts no turn, and its label names no person. Its lines belong to no turn and have no speaker. A line that fails a test stays a turn of its label, so speech that names another speaker stays speech, and a header of one item stays a speaker: a missed header fails soft.
-32. Each item of a header is a person of the transcript. An item that names a speaker is the person of that speaker. Any other item is the person of its person name, declared by the script as a label is, with the name as written.
-33. The role of an item is the role of that person. The script records the role with the passage of the line that holds the item, and the item as written as the quote. An item that names a speaker by another spelling, such as the full name of a speaker whose label is the first name, is a name statement of the person with the same passage. When the user gives a role for the label of that person at the same registration, the script records no role from the header: the user's word decides.
-34. The tool result lists each name of a header, with its line, its person and its role.
+4. The store keeps the text as written. The tool puts it in Unicode normalization form C, splits lines at line feeds, removes the carriage return of a CRLF ending and ends each line with a line feed. The revision is computed on that text.
+5. The tool parses nothing. No grammar of labels finds the speakers of a transcript. The reader of a transcript names the speaker of each passage that it cites.
+6. A label is the name of a speaker as the transcript writes it.
+7. A person name holds the words of a name in Unicode normalization form C and without letter case, of any script, with `-` between them. Inside a word, `%` is written `%25`, `/` is written `%2F` and `-` is written `%2D`. A bare name that holds only letters, digits and `-` is a person name.
+8. Two labels that differ only in letter case, in blanks or in Unicode composition have one person name.
+9. The person of a label that the user gives is the person key that the user gives for it, else `person:` and the person name of the label.
+10. The script declares the person of a given label when no claim declares it, with the label as its name.
+11. When the given person key differs from the key that the label alone gives, the registration states the label as a name of the person. A later label of a finding then finds the person by that name.
+12. The name statement, the role and the authority of a given label are statements of the user.
+13. A person rejected the declaration of a person when its declaration claim has a verdict of rejection. A given label may name such a person. The registration then records no name, no role and no authority for the label.
+14. A registration writes the tracked row, the reading, the person claims and the coverage in one transaction. A label without a declared person stops none of these writes.
+15. The tool result names the transcript, its document and its revision. It lists each given label with its person. It lists each given label without a declared person, with its person key and the reason. It lists each statement of the user that the store refused, with the problem.
+16. A finding has an optional field `speaker`: the label of the person who says the quoted lines, as the transcript writes it. It is a field of the finding, not of its passage. The claim id does not depend on it.
+17. The extraction boundary refuses a finding with a speaker whose evidence is not a passage of a transcript.
+18. The extraction boundary refuses a finding with a speaker whose label is in no line of the stored text of the cited revision at or before the last cited line. The comparison takes each run of blanks as one space and ignores letter case. The problem names the label and the line.
+19. The person of a speaker label is the first of these persons. First, the declared person in force whose key holds the person name of the label. Second, the declared person in force with a name in force whose person name is the person name of the label. Among several such persons, it is the person with the smallest key. Third, the person `person:` and the person name of the label, which the submission declares.
+20. A name in force of a person is the name of a declaration in force of the person or the name of a name statement in force of the person.
+21. A person that a submission declares for a label has the label as its name. Its producer is the agent of the submission. Its evidence is the passage of the finding. A submission declares one person once, with the passage of the first finding that names it.
+22. A person whose declaration a person rejected stays undeclared. The finding is then kept without a speaker.
+23. The table `speaker` holds at most one person for each claim: the person who says the passage of the claim, as its reader named them.
+24. The latest accepted submission of a claim decides its row. A finding without a speaker leaves an existing row as it is. A finding whose person stays undeclared leaves it as it is too.
+25. The speaker and its checks hold for the findings of an extract task and of a review task. A review task writes the speakers that the findings of its last call name, when it compares its findings (section 11.1).
+26. The standing name of a person is the name of its latest declaration in force. The standing role of a person is the role of its latest role claim in force. The standing authority is the authority of its latest authority claim in force. The latest claim has the latest recorded time, then the largest claim id.
+27. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
+28. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. Its entry names the claim of the standing value as the selected claim. A person without a role or authority claim in force takes the value of its latest stale claim. A lookup orders the role claims and the authority claims of a person the same way: the standing claim, then the other claims in force from the latest, then the stale claims from the latest.
+29. A list of the persons of a meeting, such as a header that names each attendee with a role, is not parsed. The reader states each person and its role as findings with a passage.
 
 ### 8.5 Coverage
 1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.
@@ -499,7 +494,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     5. The ledger: the tables `task`, `lease` and `source_match`. A task points at its document revision. No record points at the ledger.
     6. The tracking: the table `tracked` (section 8.1). No record points at it.
     7. The coverage: the table `coverage` (section 8.5). Agent SQL and the export can read it.
-    8. The persons and turns: the tables `person`, `person_role`, `authority` (section 4.5) and `turn` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
+    8. The persons and speakers: the tables `person`, `person_role`, `authority` (section 4.5) and `speaker` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
     9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
     10. The open forms (section 4.7): an open element declaration adds a row of `thing` whose `kind` is `open_element` and whose `name` is the name as written. The key holds the kind name. An open field value adds a row of `open_field`, and an open relation a row of `open_relation`. Agent SQL can read them.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
@@ -520,6 +515,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 17. Migration 0020 changes one comment only: an input of a formula can be an open element. It moves no row and changes no row.
 18. Migration 0021 adds the table `schema_description`. It moves no row and changes no row. Its downgrade drops the table.
 19. The default of `task.retries` is 0 in the store and in `orm.py` alike. Migration 0003 gave each store the default 0, so no store holds another default. The schema of a migrated store equals the schema that `orm.py` creates, column defaults included.
+20. Migration 0023 adds the table `speaker` and drops the table `turn`. A claim whose passage lies in one turn of its revision gets the person of that turn as its speaker. A passage that lies in more than one turn, or outside every turn, gets no row. The migration loses no claim. Its downgrade adds an empty table `turn` and drops the table `speaker`.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -541,7 +537,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 11. `atlas_copy` refuses a path at which a file exists, and names the path. It never replaces a file.
 12. The answer of `atlas_copy` names the file, its size in bytes and its count of claims.
 13. Any SQLite client opens a copy and reads each record. The server opens a copy as a store.
-14. A copy holds every table of the store file: the records, the index, the ledger, the tracking, the coverage, the persons and turns, the inferences and the open forms of section 9.1. Only the index for search by meaning (section 14.2) is outside the store and outside a copy; a server that opens a copy builds it again from the copy when its stamp differs.
+14. A copy holds every table of the store file: the records, the index, the ledger, the tracking, the coverage, the persons and speakers, the inferences and the open forms of section 9.1. Only the index for search by meaning (section 14.2) is outside the store and outside a copy; a server that opens a copy builds it again from the copy when its stamp differs.
 
 ### 9.3 Schema version and description
 1. The schema version is the revision in the table `alembic_version`. Alembic writes it. No other number states it.
@@ -557,7 +553,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     2. A definition of a view or routine from a catalog import.
     3. A rendering of one dataset. The document name is the dataset's key.
     4. A file of a document source (section 8.3).
-    5. A transcript, with its labels (section 8.4).
+    5. A transcript (section 8.4).
 3. The `document` table keeps each revision with its text, the key of the thing it is about, its kind (section 8.2) and its reader. A script reads a catalog rows file whole, so its reader is `script` and it gets no task. Every other document's reader is `agent`.
 4. The planner decides the units. `atlas_map` lists each document whose reader is `agent`, whose latest revision has text and no extract task that is not superseded. `atlas_plan` takes named batches of slices. Each named document must be in the map, and its slices must be in range, apart, and cover each non-blank line. A batch name with open tasks is refused. Line numbers are the document's own line numbers.
 5. A task is one unit, a kind (`extract`, `review` or `infer`), a batch and a position in it. One agent works one batch in position order. A review task takes the batch and position of its extract task.
@@ -636,7 +632,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 
 | Boundary | Caller | Accepts | Refuses |
 |---|---|---|---|
-| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of every kind of thing, and all other statement types apart from an authority and a same-as statement. A declaration whose key path holds a container that no claim declares: the atlas states the container (section 19.5). | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A mention of an undeclared thing that no declaration of the submission holds on its key path. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). An authority. A same-as statement. A declaration of a codebase that another project declared. A category check of section 11.5. |
+| Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of every kind of thing, and all other statement types apart from an authority and a same-as statement. A declaration whose key path holds a container that no claim declares: the atlas states the container (section 19.5). | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A speaker on a passage that is not of a transcript, or whose label is not in the text up to the last cited line (section 8.4). A mention of an undeclared thing that no declaration of the submission holds on its key path. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). An authority. A same-as statement. A declaration of a codebase that another project declared. A category check of section 11.5. |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
 | Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes, classification assignments and same-as statements, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
@@ -763,7 +759,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_repo_files` | atlas skill | The layout of a tracked repo by file suffix and folder, and its patterns. Reads no file content. |
 | `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file and the parts in use. Reads no file. |
 | `atlas_track_documents` | atlas skill | Track a file or a folder of written text outside every repo as a document source, with its kind (section 8.3). Reads no file. Refuses a folder that holds the store. |
-| `atlas_track_transcript` | atlas skill | Track a transcript, store it now with its labels and turns, and record the person, role and authority that the user gives for each label (section 8.4). Refuses the file of the store. |
+| `atlas_track_transcript` | atlas skill | Track a transcript, store its text now, and record the person, name, role and authority that the user gives for each label (section 8.4). Refuses the file of the store. |
 | `atlas_coverage` | atlas skill | The parts of each tracked source at its latest read, by status, with counts first, paged (section 8.5). Writes nothing. |
 | `atlas_map_connections` | atlas skill | Record which system and scope each connection identifier in code reaches, for every repo or for one, and the system of a repo for units that name no connection. |
 | `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
@@ -801,7 +797,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7), with the claims that this version does not recognize. Writes nothing. |
 | `atlas_report` | atlas skill | Each conflict of the atlas, paged, the questions first (section 15.9). Each value shows its support. Writes nothing. |
 
-1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, or the method, the reason and the support of each claim that an inference rests on, the speakers of a transcript passage with their role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
+1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, or the method, the reason and the support of each claim that an inference rests on, the speaker of a transcript passage with its role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
 3. The schema of findings and judgments reaches the agent through the tool definition. A prompt does not repeat it.
 4. Agent SQL runs in `text()`. Each value is a `:name` bound parameter. A single quote is refused. A double-quoted word is only a name.
@@ -1020,7 +1016,7 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 
 1. The custom enums are `dataatlas_transformation`, `dataatlas_cardinality`, `dataatlas_rule_status`, `dataatlas_missing`, `dataatlas_cause` and `dataatlas_system_kind`. Their members are the members of the closed lists and the known names of the open lists of the model. An enum attribute of an open list is optional: another name is a custom attribute of the same key (section 4.6).
 2. The custom relationship types: `dataatlas_system_parts`, `dataatlas_system_namespaces`, `dataatlas_namespace_namespaces`, `dataatlas_system_datasets`, `dataatlas_namespace_datasets`, `dataatlas_dataset_fields`, `dataatlas_process_home`, `dataatlas_derivation_process`, `dataatlas_process_field_inputs`, `dataatlas_process_field_outputs`, `dataatlas_term_attribute`, `dataatlas_term_relation`, `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_formula_term`, `dataatlas_formula_inputs`, `dataatlas_rule_scopes`, `dataatlas_rule_scope_target`, `dataatlas_gap_subject`, `dataatlas_gap_glossary_subject`, `dataatlas_source_evidence`, `dataatlas_evidence_supports`, `dataatlas_evidence_supports_term`, `dataatlas_evidence_supports_glossary`, `dataatlas_evidence_supports_category`, `dataatlas_instance_tables`, `dataatlas_database_namespaces`, `dataatlas_dataset_primary_key`, `dataatlas_primary_key_fields`, `dataatlas_dataset_foreign_keys`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_references`, `dataatlas_foreign_key_referenced_fields`, `dataatlas_dataset_indexes`, `dataatlas_index_fields`, `dataatlas_evidence_speakers`, `dataatlas_open_element_home`, `dataatlas_formula_parameters` and the six open link types of item 10.
-7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to each person who speaks in its lines, when the person is in the export.
+7. `dataatlas_evidence_speakers` links the evidence entity of a claim with a transcript passage to the speaker of the claim, when the person is in the export.
 3. The glossary types are not `Referenceable`. Each has its own evidence relation, so that evidence can support it.
 4. `dataatlas_term_attribute` has the attributes of a standard glossary relation. `dataatlas_term_relation` has them too, and `kind`, a required string.
 5. `dataatlas_join_left`, `dataatlas_join_right`, `dataatlas_primary_key_fields`, `dataatlas_foreign_key_fields`, `dataatlas_foreign_key_referenced_fields` and `dataatlas_index_fields` have `positions`, an `array<int>`, required.
@@ -1065,10 +1061,10 @@ The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0
 ### 15.2 Support
 The atlas gives no score and no level to a claim. The answer to the question "why does the atlas say this" is the support of the claim.
 
-1. The support lists the evidence of the claim. A passage shows the source, the kind of the cited revision, the revision, the lines and the quote. A passage of a transcript also shows each person who speaks in its lines, with the name, the role and the authority of the standing of the person (section 8.4). A person without an authority claim in force shows the authority `unknown`. A report shows who reported it and their words. An inference shows its method, its reason, and the support of each claim that it rests on, with its state; a claim that the read did not reach shows only its id (section 19.1).
+1. The support lists the evidence of the claim. A passage shows the source, the kind of the cited revision, the revision, the lines and the quote. A passage of a transcript also shows the speaker of the claim, with the name, the role and the authority of the standing of the person (section 8.4). A person without an authority claim in force shows the authority `unknown`. A report shows who reported it and their words. An inference shows its method, its reason, and the support of each claim that it rests on, with its state; a claim that the read did not reach shows only its id (section 19.1).
 2. The support lists each verdict on the claim, in the order the atlas recorded them: who gave it, what it decided, and its method or its reason.
 3. The support shows the state of the claim.
-4. One pure function builds the support from stored values: the claim, its state, its verdicts, the kinds of the document revisions, the turns of the transcripts and the standing of each person.
+4. One pure function builds the support from stored values: the claim, its state, its verdicts, the kinds of the document revisions, the speakers of the claims and the standing of each person.
 5. Each lookup that shows a fact shows the support of each claim that states it (section 14, item 1).
 6. In the export, each evidence entity and each source entity is related to the entity that it supports (section 15.1). The export writes the support, not a measure of it.
 7. The Atlas attribute `confidence` of a term assignment stays empty. The atlas has no measured value for it, and a guessed value would state a precision that no source gives.
@@ -1095,7 +1091,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     6. The earliest recorded time.
     7. The smallest claim id.
 2. The choice is a rule of precedence. It is not a score and not a measure of how likely a claim is correct.
-3. Evidence that is not a transcript passage, and each line of a transcript passage that no person speaks, count as authority `unknown`. A passage takes the lowest authority among its lines: one that spans turns of more than one person takes the lowest authority among them. The authority of a person is its standing authority (section 8.4).
+3. Evidence that is not a transcript passage, and a transcript passage without a speaker, count as authority `unknown`. A passage with a speaker has the standing authority of its speaker (section 8.4).
 4. Each other claim with another value is not exported, with the reason conflict. Its entry names the claim that gave the value and the step that decided between the two: the first step at which they differ. A claim with the same value is exported. Text values are the same when they differ only in whitespace. Other values are the same when they are equal.
 5. A field that the selected claim leaves empty takes the value of the next claim in agreement that gives one.
 6. There are two source orders. Each is a rule of precedence, not a measure of how likely a source is correct:
@@ -1285,7 +1281,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 41. The extractor is one prompt for every kind that an agent reads. A new version of it reads every document of an agent again, of every kind. The verifier prompt has no version.
 42. A transcript whose file changes is read only when it is registered again. `atlas_read_tracked` says so for each transcript.
 43. The keys of document sources and transcripts are not things. Two projects that track a source under one key share its documents, as no declaration claims the key for one project.
-44. A parse of a transcript cannot tell spoken text that starts like a label from a label. Such a line starts a turn of a person named by its first words.
+44. A transcript is not parsed. A passage has a speaker only when the finding that cites it names one.
 45. A folder that the read does not enter is one part. The count of files below it is not known.
 46. Another name of an open list is kept in its form. Two agents can write two names for one kind, such as `data_lake` and `lake`. No check merges them.
 47. A reference key of a kind that this version does not know is the key of an open element at each boundary (section 4.7). So a kind that a later version adds is an open element for this version. A stored claim whose reference has a kind that this version does not know is read as an unrecognized claim.
@@ -1297,6 +1293,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 53. A merge that an exact rule or a person states can join two concepts that a concept relation in force links, and the export then writes a relation of the term with itself.
 54. The store holds no record of a run. The budget holds for one call of `atlas_plan`. A second plan after the extract tasks of the earlier plan are done starts a new budget. `atlas_relink` opens tasks outside the budget.
 55. The fixed run of the acceptance tests does not extract the dataset renderings that `atlas_add_datasets` writes. Its second run thus does not check that `atlas_map` lists no document. The fixed inferences cite claim ids that the content of the fixture files fixes. A change to a cited fixture file needs new ids in the fixed inferences.
+56. A reader can name a wrong speaker whose label is in the text. The check does not find that. A wrong speaker changes only the authority step of the order of sources.
+57. A claim of an older store whose passage lay in more than one turn has no speaker after the migration, until its unit is extracted again.
 
 ## 18. Concepts and modules
 
@@ -1330,10 +1328,9 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Question set | `atlas/evaluate.py` |
 | Support of a claim | `atlas/support.py` |
 | Single-value choice, its steps, and the single-valued field of a statement | `atlas/precedence.py` |
-| Source kinds, the source orders, the standing of a person, the kind of a file of a repo | `atlas/sources.py` |
+| Source kinds, the source orders, the standing of a person, the person of a speaker label, the kind of a file of a repo | `atlas/sources.py` |
 | Reader names and versions, due readers | `atlas/units.py`, `atlas/readers.py` |
 | Exact inference of joins, type families, inferred findings and their check, where a trace stops | `atlas/inference.py` |
-| Transcript parser: labels and turns | `atlas/transcripts.py` |
 | Coverage of a read: parts, statuses, reasons, the table | `atlas/coverage.py` |
 | The packaged Atlas model files, type definition models | `atlas/apache/typedefs.py`, `atlas/apache/models/` |
 | Atlas instance models: entities, relationships, export info | `atlas/apache/instances.py` |

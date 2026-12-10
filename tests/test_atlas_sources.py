@@ -3,7 +3,6 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
 from sqlalchemy import func, select
 
 from agent_skills_mcp.atlas import orm
@@ -11,12 +10,12 @@ from agent_skills_mcp.atlas.apache.gaps import UnreadPart, gap_report
 from agent_skills_mcp.atlas.apache.mapping import Chosen
 from agent_skills_mcp.atlas.claims import Claim
 from agent_skills_mcp.atlas.coverage import CoverageStatus, FailReason, SkipReason
+from agent_skills_mcp.atlas.index import parse_readers
 from agent_skills_mcp.atlas.precedence import Step
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.service import AtlasService, MissingRowsFile, SourcesAdded, TrackedRead
-from agent_skills_mcp.atlas.sources import SourceKind, Standing, Stated, StoredTurn, standings
+from agent_skills_mcp.atlas.sources import SourceKind, Standing, Stated, standings
 from agent_skills_mcp.atlas.statements import AuthorityLevel
-from agent_skills_mcp.atlas.transcripts import Turn, parse_transcript
 from agent_skills_mcp.atlas.units import Reader, ReaderName, ReaderVersion
 from agent_skills_mcp.tools.atlas_export import gap_lines
 from tests.atlas_db import Atlases, locate_project
@@ -48,210 +47,217 @@ MEETING = (
 )
 
 
-def test_a_transcript_is_stored_with_its_labels_and_its_turns() -> None:
-    """
-    Arrange: a transcript with a line before the first label, a label with a time, a line without a label, a
-    carriage return before a line feed and one label in two spellings.
-    Act: parse it twice.
-    Assert: the text is unchanged but for its line ends; each labelled line starts a turn that holds the lines
-    after it without a label; the line before the first label is in no turn; both parses are equal.
-    """
-    parsed = parse_transcript(MEETING, frozenset())
-    again = parse_transcript(MEETING, frozenset())
-
-    assert parsed.text == MEETING.replace("\r\n", "\n")
-    assert parsed.turns == (Turn(2, 3, "ann smith"), Turn(4, 4, "bob"), Turn(5, 6, "ann smith"))
-    assert dict(parsed.labels) == {"ann smith": "Ann Smith", "bob": "Bob"}
-    assert again == parsed
-
-
-@pytest.mark.parametrize(
-    ("line", "label"),
-    [
-        pytest.param("[Alice]: Hello.", "alice", id="square brackets"),
-        pytest.param("Alice (PM): Hello.", "alice", id="note in parentheses"),
-        pytest.param("Smith, John: Hello.", "smith, john", id="comma"),
-        pytest.param("**Alice:** Hello.", "alice", id="bold with its colon"),
-        pytest.param("**Alice**: Hello.", "alice", id="bold before its colon"),
-        pytest.param("00:01:02 Alice: Hello.", "alice", id="time without brackets"),
-        pytest.param("one two three four five six: Hello.", "one two three four five six", id="six words"),
-        pytest.param("Alice:", "alice", id="alone on its line"),
-    ],
-)
-def test_each_label_form_starts_a_turn(line: str, label: str) -> None:
-    """
-    Arrange: a line of one label form.
-    Act: parse it.
-    Assert: the line is one turn of the label, and the text is unchanged.
-    """
-    parsed = parse_transcript(f"{line}\n", frozenset())
-
-    assert parsed.turns == (Turn(1, 1, label),)
-    assert parsed.text == f"{line}\n"
-
-
-def test_a_label_of_seven_words_is_a_label_only_when_listed() -> None:
-    """
-    Arrange: a line that starts with seven words and a colon.
-    Act: parse it without listed labels and with the seven words listed.
-    Assert: no turn without the listing, one turn with it.
-    """
-    text = "a b c d e f g: Spoken.\n"
-
-    assert parse_transcript(text, frozenset()).turns == ()
-    assert parse_transcript(text, frozenset({"a b c d e f g"})).turns == (Turn(1, 1, "a b c d e f g"),)
-
-
-def test_a_decomposed_accent_keeps_one_label() -> None:
-    """
-    Arrange: one label written with a combining accent and with a composed accent.
-    Act: parse it.
-    Assert: the stored text is composed, and both turns have one label.
-    """
-    parsed = parse_transcript("Renée: First.\nRenée: Second.\n", frozenset())
-
-    assert parsed.text == "Renée: First.\nRenée: Second.\n"
-    assert {turn.label for turn in parsed.turns} == {"renée"}
-
-
-def test_a_listed_label_matches_at_any_length_and_with_any_character_before_the_grammar() -> None:
-    """
-    Arrange: a line that starts with a listed label of a character outside the grammar, and a line that starts
-    with a listed label that holds a colon, whose first word the grammar alone takes as a label.
-    Act: parse it with both labels listed.
-    Assert: each line is a turn of its listed label.
-    """
-    text = "Q&A host #1: Welcome.\nChair: Vice: Next item.\n"
-
-    parsed = parse_transcript(text, frozenset({"q&a host #1", "chair: vice"}))
-
-    assert parsed.turns == (Turn(1, 1, "q&a host #1"), Turn(2, 2, "chair: vice"))
-    assert dict(parsed.labels) == {"q&a host #1": "Q&A host #1", "chair: vice": "Chair: Vice"}
-
-
-@pytest.mark.parametrize(
-    ("line", "label"),
-    [
-        pytest.param("AT&T: Hello.", "at&t", id="ampersand"),
-        pytest.param("R/D lead: Hello.", "r/d lead", id="slash"),
-        pytest.param("2nd caller: Hello.", "2nd caller", id="digit first"),
-    ],
-)
-def test_a_label_may_hold_an_ampersand_or_a_slash_and_start_with_a_digit(line: str, label: str) -> None:
-    """
-    Arrange: a line after a turn of Ann, that starts with a label that is not listed.
-    Act: parse it.
-    Assert: the line starts a turn of its own label.
-    """
-    parsed = parse_transcript(f"Ann: Hi.\n{line}\n", frozenset())
-
-    assert parsed.turns == (Turn(1, 1, "ann"), Turn(2, 2, label))
-
-
-def test_a_quote_marker_before_a_label_is_part_of_the_lead() -> None:
-    """
-    Arrange: lines that start with quote markers and blanks before a label.
-    Act: parse them.
-    Assert: each line starts a turn of its label.
-    """
-    parsed = parse_transcript("> Ann: Hi.\n  >> Bob: Hello.\n", frozenset())
-
-    assert parsed.turns == (Turn(1, 1, "ann"), Turn(2, 2, "bob"))
-
-
 def registered(path: Path, text: str, call_tool: ToolCaller, project: str, speakers: Payload) -> str:
     """Write the transcript and register it with the listed speakers."""
     path.write_text(text, encoding="utf-8")
     return call_tool("atlas_track_transcript", {"project": project, "path": str(path), "speakers": speakers})
 
 
-def test_a_label_of_any_script_gives_a_person_of_its_letters_and_two_label_keys_give_two_persons(
+def extract_one(call_tool: ToolCaller, base: Payload, findings: list[Payload]) -> str:
+    """Plan each waiting document, claim the first extract task and submit the findings for it."""
+    plan_with_tools(call_tool, base)
+    call_tool("atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "m"})
+    return call_tool("atlas_submit_findings", {**base, "task_id": 1, "findings": findings})
+
+
+def customer_table(line: int, quote: str, speaker: str | None) -> Payload:
+    """A finding that declares the customer table of crm, with the speaker label when one is given."""
+    found = finding({"kind": "dataset", "ref": dataset("crm", "customer")}, line, quote)
+    return found if speaker is None else {**found, "speaker": speaker}
+
+
+def speaker_rows(data_dir: Path) -> list[tuple[str, str]]:
+    """Each speaker row: the claim and the person."""
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        return [(claim, person) for claim, person in connection.execute(select(orm.Speaker.claim, orm.Speaker.person))]
+
+
+def test_a_transcript_is_stored_as_written_and_the_tool_records_what_the_user_says_of_each_label(
     tmp_path: Path, data_dir: Path, call_tool: ToolCaller
 ) -> None:
     """
-    Arrange: a transcript with labels in Chinese and Cyrillic script, and labels that differ in an accent or in a
-    full stop.
+    Arrange: a transcript with labels, a carriage return before a line feed and one label in two spellings; the
+    user's words: Ann Smith is the person ann, a data engineer with authority, and Carol, who says nothing in it,
+    is a data steward.
     Act: register it.
-    Assert: each label gives a person that keeps each of its letters and digits, and no two labels give one person.
+    Assert: the text is stored but for its line ends; the persons are declared with the labels as names, Ann Smith
+    also as a name of ann; the roles and authorities are the user's; the result lists each listed label with its
+    person and names no label that only the text holds.
     """
-    text = "李明: 我们开始\nОльга: да\nJosé: Hola.\nJos: Hallo.\nDr. Ng: Hello.\nDr Ng: Hi.\n"
+    ann = {"person": "person:ann", "role": "Data engineer", "authority": "authoritative"}
+    carol = {"role": "Data steward", "authority": "informed"}
+    project = locate_project(call_tool, data_dir)
 
-    result = registered(tmp_path / "meeting.txt", text, call_tool, locate_project(call_tool, data_dir), {})
+    result = registered(tmp_path / "meeting.txt", MEETING, call_tool, project, {"Ann Smith": ann, "Carol": carol})
 
     with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
-        turns = connection.execute(select(orm.Turn.first_line, orm.Turn.person).order_by(orm.Turn.first_line)).all()
-    assert [person for _, person in turns] == [
-        "person:李明",
-        "person:ольга",
-        "person:josé",
-        "person:jos",
-        "person:dr.-ng",
-        "person:dr-ng",
-    ]
-    assert "with 6 speakers" in result
-
-
-def test_a_listed_label_that_no_line_has_keeps_its_person_role_and_authority_and_is_named(
-    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
-) -> None:
-    """
-    Arrange: a transcript of Ann, and the user's words on Carol, who says nothing in it.
-    Act: register it.
-    Assert: Carol is a declared person with the role and authority of the user, and the result names her label.
-    """
-    carol = {"role": "Data steward", "authority": "authoritative"}
-
-    result = registered(
-        tmp_path / "meeting.txt", "Ann: Hi.\n", call_tool, locate_project(call_tool, data_dir), {"Carol": carol}
-    )
-
-    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
-        names = dict(connection.execute(select(orm.Person.person, orm.Person.name)).all())
+        [(revision, text)] = connection.execute(select(orm.Document.revision, orm.Document.text)).all()
+        persons = dict(connection.execute(select(orm.Person.person, orm.Person.name)).all())
+        names = connection.execute(select(orm.Name.subject, orm.Name.name)).all()
         roles = connection.execute(select(orm.PersonRole.person, orm.PersonRole.role)).all()
         authorities = connection.execute(select(orm.Authority.person, orm.Authority.authority)).all()
-    assert names == {"person:ann": "Ann", "person:carol": "Carol"}
-    assert [tuple(role) for role in roles] == [("person:carol", "Data steward")]
-    assert [tuple(found) for found in authorities] == [("person:carol", "authoritative")]
-    assert result.splitlines()[-2:] == ["Listed labels that no line has, recorded with their persons:", "  Carol"]
+    assert text == MEETING.replace("\r\n", "\n")
+    assert persons == {"person:ann": "Ann Smith", "person:carol": "Carol"}
+    assert [tuple(name) for name in names] == [("person:ann", "Ann Smith")]
+    assert sorted(tuple(role) for role in roles) == [("person:ann", "Data engineer"), ("person:carol", "Data steward")]
+    assert sorted(tuple(found) for found in authorities) == [
+        ("person:ann", "authoritative"),
+        ("person:carol", "informed"),
+    ]
+    assert result.splitlines() == [
+        f"Tracked transcript:meeting and stored transcript:meeting/meeting.txt@{revision}. Call atlas_map, then "
+        "atlas_plan, to extract it.",
+        "Listed labels, each with its person:",
+        "  Ann Smith: person:ann",
+        "  Carol: person:carol",
+    ]
+    assert "Bob" not in result
 
 
-def test_a_label_whose_person_declaration_a_person_rejected_ends_the_turn_and_speaks_in_no_turn(
+def test_a_finding_with_a_speaker_names_the_person_of_its_label_and_the_lookup_says_who_said_it(
     tmp_path: Path, data_dir: Path, call_tool: ToolCaller
 ) -> None:
     """
-    Arrange: a registered transcript of Ann and Bob, and a person who rejects the declaration of Bob.
-    Act: register a new revision of it, with a role for Bob.
-    Assert: the new revision is stored with its reading and coverage; Ann's turn ends before Bob's label, whose
-    lines belong to no turn; the result names Bob's label and the reason.
+    Arrange: a tracked system crm, and a transcript whose label Ann Smith the user gave as the person ann, a data
+    engineer with authority.
+    Act: extract a dataset from Ann's line with the speaker label as the transcript writes it, and look it up.
+    Assert: the claim's speaker is ann, whom the label finds by the name that the user gave, and the citation names
+    the speaker with the role and authority.
     """
-    project = locate_project(call_tool, data_dir)
+    base: Payload = {"project": locate_project(call_tool, data_dir)}
+    call_tool("atlas_track_source", {**base, "name": "crm"})
+    ann = {"person": "person:ann", "role": "Data engineer", "authority": "authoritative"}
+    registered(tmp_path / "meeting.txt", MEETING, call_tool, str(base["project"]), {"Ann Smith": ann})
+
+    extract_one(call_tool, base, [customer_table(2, "We keep the customer table in crm.", "ann  SMITH")])
+    about = call_tool("atlas_about", {"key": "dataset:crm/customer"})
+
+    assert [person for _, person in speaker_rows(data_dir)] == ["person:ann"]
+    assert "said by Ann Smith (Data engineer, authoritative)" in about
+
+
+def test_a_label_that_the_user_gave_with_another_person_key_names_that_person(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a tracked system crm, a person Ann Lee whom the user declared, and a transcript whose label Ann the
+    user gave as that person.
+    Act: extract a dataset from Ann's line with the speaker label Ann.
+    Assert: the label is a name of Ann Lee, and the claim's speaker is Ann Lee: no person of the label alone exists.
+    """
+    base: Payload = {"project": locate_project(call_tool, data_dir)}
+    call_tool("atlas_track_source", {**base, "name": "crm"})
+    declared = {"statements": [{"kind": "person", "ref": "person:ann-lee", "name": "Ann Lee"}], "origin": "user"}
+    call_tool("atlas_declare", {**base, **declared, "content": "Ann Lee.", "agent": "Claude", "model": "opus"})
+    text = "Ann: We keep the customer table in crm.\n"
+    registered(tmp_path / "meeting.txt", text, call_tool, str(base["project"]), {"Ann": {"person": "person:ann-lee"}})
+
+    extract_one(call_tool, base, [customer_table(1, "We keep the customer table in crm.", "Ann")])
+
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        names = connection.execute(select(orm.Name.subject, orm.Name.name)).all()
+        persons = connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "person")).all()
+    assert [tuple(name) for name in names] == [("person:ann-lee", "Ann")]
+    assert persons == ["person:ann-lee"]
+    assert [person for _, person in speaker_rows(data_dir)] == ["person:ann-lee"]
+
+
+def test_a_label_that_no_person_has_declares_a_person_with_the_passage_as_evidence(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a tracked system crm, and a transcript registered without listed labels.
+    Act: extract a dataset from Bob's line with the speaker label Bob.
+    Assert: the extractor declares the person bob with the label as its name and the passage of the finding as its
+    evidence, and the claim's speaker is bob.
+    """
+    base: Payload = {"project": locate_project(call_tool, data_dir)}
+    call_tool("atlas_track_source", {**base, "name": "crm"})
+    text = "Ann: Hello.\nBob: We keep the customer table in crm.\n"
+    registered(tmp_path / "meeting.txt", text, call_tool, str(base["project"]), {})
+
+    extract_one(call_tool, base, [customer_table(2, "We keep the customer table in crm.", "Bob")])
+
+    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
+        declared = connection.execute(
+            select(
+                orm.Person.person,
+                orm.Person.name,
+                orm.Claim.producer_name,
+                orm.Claim.evidence_kind,
+                orm.Claim.first_line,
+                orm.Claim.last_line,
+            ).join(orm.Claim, orm.Claim.id == orm.Person.claim)
+        ).all()
+    assert [tuple(row) for row in declared] == [("person:bob", "Bob", "atlas-extractor", "passage", 2, 2)]
+    assert [person for _, person in speaker_rows(data_dir)] == ["person:bob"]
+
+
+def test_a_finding_sent_again_with_another_speaker_replaces_it_and_one_without_a_speaker_keeps_it(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a tracked system crm, and a transcript of Ann and Bob.
+    Act: submit the same finding three times to one task, beside a refused finding the first two times: with the
+    speaker Ann, then Bob, then without a speaker.
+    Assert: after each submission the claim has the speaker of the latest submission that named one.
+    """
+    base: Payload = {"project": locate_project(call_tool, data_dir)}
+    call_tool("atlas_track_source", {**base, "name": "crm"})
+    text = "Ann: We keep the customer table in crm.\nBob: Yes, we keep the customer table in crm.\n"
+    registered(tmp_path / "meeting.txt", text, call_tool, str(base["project"]), {})
+    quote = "we keep the customer table in crm."
+    refused = customer_table(1, "We keep the customer table in crm.", "Zed")
+
+    plan_with_tools(call_tool, base)
+    call_tool("atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "m"})
+    task = {**base, "task_id": 1}
+
+    refusal(call_tool, "atlas_submit_findings", {**task, "findings": [customer_table(2, quote, "Ann"), refused]})
+    first = speaker_rows(data_dir)
+    refusal(call_tool, "atlas_submit_findings", {**task, "findings": [customer_table(2, quote, "Bob"), refused]})
+    second = speaker_rows(data_dir)
+    call_tool("atlas_submit_findings", {**task, "findings": [customer_table(2, quote, None)]})
+    third = speaker_rows(data_dir)
+
+    assert [person for _, person in first] == ["person:ann"]
+    assert [person for _, person in second] == ["person:bob"]
+    assert third == second
+
+
+def test_a_label_whose_person_declaration_a_person_rejected_gives_no_person_and_no_speaker(
+    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
+) -> None:
+    """
+    Arrange: a registered transcript with the listed label Bob, and a person who rejects the declaration of Bob.
+    Act: register it again, with a role for Bob, then extract a dataset from Bob's line with the speaker Bob.
+    Assert: no role is recorded and the result names Bob's label and the reason; the claim is kept without a
+    speaker, and Bob stays undeclared.
+    """
+    base: Payload = {"project": locate_project(call_tool, data_dir)}
+    call_tool("atlas_track_source", {**base, "name": "crm"})
     path = tmp_path / "meeting.txt"
-    registered(path, "Ann: Hi.\nBob: Hello.\n", call_tool, project, {})
+    text = "Ann: Hi.\nBob: We keep the customer table in crm.\n"
+    registered(path, text, call_tool, str(base["project"]), {"Bob": {}})
     with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
         bob = connection.scalar(select(orm.Person.claim).where(orm.Person.person == "person:bob"))
     rejected = {"outcome": "rejected", "claim": bob, "reason": "wrong_thing"}
-    call_tool("atlas_record_verdicts", {"project": project, "judgments": [rejected], "person": "jane-doe"})
+    call_tool("atlas_record_verdicts", {**base, "judgments": [rejected], "person": "jane-doe"})
 
-    result = registered(path, "Ann: Hi.\nMore.\nBob: Hello.\nAgain.\n", call_tool, project, {"Bob": {"role": "Lead"}})
+    result = registered(path, text, call_tool, str(base["project"]), {"Bob": {"role": "Lead"}})
+    submitted = extract_one(call_tool, base, [customer_table(2, "We keep the customer table in crm.", "Bob")])
 
     with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
-        [revision] = connection.scalars(
-            select(orm.Document.revision).where(
-                orm.Document.document == "transcript:meeting/meeting.txt", orm.Document.text.contains("Again.")
-            )
-        ).all()
-        turns = connection.execute(
-            select(orm.Turn.first_line, orm.Turn.last_line, orm.Turn.person).where(orm.Turn.revision == revision)
-        ).all()
         roles = connection.execute(select(orm.PersonRole.person)).all()
-    coverage = call_tool("atlas_coverage", {"project": project})
-    assert [tuple(turn) for turn in turns] == [(1, 2, "person:ann")]
+        persons = connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "person")).all()
     assert roles == []
-    assert "read transcript:meeting/meeting.txt" in coverage
     assert result.splitlines()[-2:] == [
-        "Labels whose lines belong to no turn:",
+        "Listed labels without a person:",
         "  Bob: person:bob, its person is not declared: a person rejected the declaration",
     ]
+    assert submitted.startswith("Accepted 1 new claim")
+    assert speaker_rows(data_dir) == []
+    assert persons == []
 
 
 def test_the_latest_role_and_authority_in_force_of_each_person_are_its_standing() -> None:
@@ -273,66 +279,6 @@ def test_the_latest_role_and_authority_in_force_of_each_person_are_its_standing(
             None, Stated("Data engineer", claims[2].id), Stated(AuthorityLevel.informed, claims[3].id)
         )
     }
-
-
-def test_a_registered_transcript_keeps_its_labels_maps_two_labels_to_one_person_and_cites_its_speaker(
-    tmp_path: Path, data_dir: Path, call_tool: ToolCaller
-) -> None:
-    """
-    Arrange: a transcript file, a tracked system crm, and the user's words: the labels Ann Smith and Ann name one
-    person, a data engineer with authority.
-    Act: register the transcript, plan it, claim its task, submit a dataset that Ann's first turn states, and look
-    up the dataset.
-    Assert: the store holds the text with its labels; the turns name the persons; the persons are declared with
-    the labels as names; the role and authority are the user's statements; the result lists each speaker with its
-    person and turn count; the citation names the speaker with the role and authority.
-    """
-    path = tmp_path / "files" / "meeting.txt"
-    path.parent.mkdir()
-    path.write_text(MEETING + "Ann: Done.\n", encoding="utf-8")
-    base = {"project": locate_project(call_tool, data_dir)}
-    call_tool("atlas_track_source", {**base, "name": "crm"})
-    ann = {"person": "person:ann", "role": "Data engineer", "authority": "authoritative"}
-
-    registered = call_tool(
-        "atlas_track_transcript",
-        {**base, "path": str(path), "speakers": {"Ann Smith": ann, "Ann": {"person": "person:ann"}}},
-    )
-    plan_with_tools(call_tool, base)
-    call_tool("atlas_claim_task", {**base, "kind": "extract", "batch": "all", "agent": "atlas-extractor", "model": "m"})
-    quote = "We keep the customer table in crm."
-    finding_payload = finding({"kind": "dataset", "ref": dataset("crm", "customer")}, 2, quote)
-    call_tool("atlas_submit_findings", {**base, "task_id": 1, "findings": [finding_payload]})
-    about = call_tool("atlas_about", {"key": "dataset:crm/customer"})
-
-    with Atlases() as atlases, atlases.open(data_dir).reader.connect() as connection:
-        [(revision, text)] = connection.execute(
-            select(orm.Document.revision, orm.Document.text).where(
-                orm.Document.document == "transcript:meeting/meeting.txt"
-            )
-        ).all()
-        turns = connection.execute(select(orm.Turn.first_line, orm.Turn.last_line, orm.Turn.person)).all()
-        names = dict(connection.execute(select(orm.Person.person, orm.Person.name)).all())
-        roles = connection.execute(select(orm.PersonRole.person, orm.PersonRole.role)).all()
-        authorities = connection.execute(select(orm.Authority.person, orm.Authority.authority)).all()
-    assert text == (MEETING + "Ann: Done.\n").replace("\r\n", "\n")
-    assert [tuple(turn) for turn in turns] == [
-        (2, 3, "person:ann"),
-        (4, 4, "person:bob"),
-        (5, 6, "person:ann"),
-        (7, 7, "person:ann"),
-    ]
-    assert names == {"person:ann": "Ann Smith", "person:bob": "Bob"}
-    assert [tuple(role) for role in roles] == [("person:ann", "Data engineer")]
-    assert [tuple(found) for found in authorities] == [("person:ann", "authoritative")]
-    assert registered.splitlines() == [
-        f"Tracked transcript:meeting and stored transcript:meeting/meeting.txt@{revision} with 3 speakers. Call "
-        "atlas_map, then atlas_plan, to extract it.",
-        "  Ann Smith: person:ann, 2 turns",
-        "  Bob: person:bob, 1 turns",
-        "  Ann: person:ann, 1 turns",
-    ]
-    assert "said by Ann Smith (Data engineer, authoritative)" in about
 
 
 def test_an_authority_from_an_agent_is_refused_and_from_the_user_is_kept(data_dir: Path, call_tool: ToolCaller) -> None:
@@ -367,7 +313,8 @@ def spoken_by(person: str, minutes: int) -> Claim:
 def test_the_authoritative_speaker_gives_the_single_value_when_the_earlier_steps_are_equal() -> None:
     """
     Arrange: two descriptions of one dataset by agents, each in a transcript passage, the earlier spoken
-    by an informed person and the later by an authoritative one; both persons declared by the user.
+    by an informed person and the later by an authoritative one, as the speaker rows say; both persons declared by
+    the user.
     Act: export.
     Assert: the authoritative speaker's description is the value, the other claim is listed as a conflict decided by
     the authority step, and the evidence of the value is linked to its speaker, who is a person entity with the
@@ -382,12 +329,9 @@ def test_the_authoritative_speaker_gives_the_single_value_when_the_earlier_steps
     by_bob, by_ann = spoken_by("bob", 1), spoken_by("ann", 2)
     claims = [*(held(claim) for claim in (*shop(), *people)), held(by_bob), held(by_ann)]
     documents = [replace(found, kind=SourceKind.transcript) for found in documents_of(claims)]
-    turns = [
-        StoredTurn(found.document, found.revision, 1, 2, f"person:{found.document.split('/')[1].removesuffix('.txt')}")
-        for found in documents
-    ]
+    speakers: dict[str, str] = {by_bob.id: "person:bob", by_ann.id: "person:ann"}
 
-    export = exported(*claims, documents=documents, turns=turns)
+    export = exported(*claims, documents=documents, speakers=speakers)
 
     assert entity(export, "dataset:crm/public/customer").attributes["description"] == "ann"
     assert causes(export) == {by_bob.id: Chosen(by_ann.id, Step.authority)}
@@ -658,7 +602,6 @@ def test_a_reader_version_names_the_digest_of_its_files() -> None:
     files = {
         ReaderName.catalog_import.value: (server / "catalog.py", server / "units.py"),
         ReaderName.extractor.value: (agents / "atlas-extractor.md.j2", server / "units.py"),
-        ReaderName.transcript_parser.value: (server / "transcripts.py", server / "units.py"),
         "atlas-reasoner": (agents / "atlas-reasoner.md.j2",),
     }
     current = ReaderVersions()
@@ -678,20 +621,16 @@ def test_a_reader_version_names_the_digest_of_its_files() -> None:
     assert all(sorted(versions) == list(range(1, len(versions) + 1)) for versions in recorded.values())
 
 
-def test_a_reader_that_a_kind_gained_after_a_reading_is_due_and_the_parser_keeps_its_version() -> None:
+def test_a_stored_reading_of_the_transcript_parser_reads_and_only_the_readers_of_this_version_count() -> None:
     """
-    Arrange: a reading of a transcript that recorded only the transcript parser, at version 1, and current
-    versions with a newer parser.
-    Act: take the readers of the stored text read again, and the readers due.
-    Assert: the extractor joins at its current version and is due; the parser keeps version 1 and is not due.
+    Arrange: the stored readers of a transcript that an earlier version read with the transcript parser and an
+    older extractor.
+    Act: read them, and take the readers due for the current versions.
+    Assert: the reading reads without the parser, which no version reads with any more, and the extractor is due.
     """
-    recorded = (ReaderVersion(reader=ReaderName.transcript_parser, version=1),)
-    current = ReaderVersions(extractor=1, transcript_parser=2)
+    stored = '{"atlas-extractor": 1, "transcript-parser": 5}'
 
-    renewed = current.renewed(SourceKind.transcript, Reader.agent, recorded)
+    readers = parse_readers(stored)
 
-    assert renewed == (
-        ReaderVersion(reader=ReaderName.transcript_parser, version=1),
-        ReaderVersion(reader=ReaderName.extractor, version=1),
-    )
-    assert due_readers(recorded, renewed) == (ReaderName.extractor,)
+    assert readers == (ReaderVersion(reader=ReaderName.extractor, version=1),)
+    assert due_readers(readers, ReaderVersions(extractor=2).readers_of(Reader.agent)) == (ReaderName.extractor,)

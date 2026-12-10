@@ -28,7 +28,7 @@ from agent_skills_mcp.atlas.claims import (
 )
 from agent_skills_mcp.atlas.index import add_records
 from agent_skills_mcp.atlas.precedence import Precedence
-from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, Standing, Stated, StoredTurn
+from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, Standing, Stated
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 from agent_skills_mcp.atlas.support import CitedPassage, CitedReport, HeldClaim, Speaker, Support, supports_of
 from agent_skills_mcp.settings import AtlasSettings
@@ -46,11 +46,11 @@ def support_of(
     state: State,
     verdicts: Sequence[StoredVerdict],
     kinds: Mapping[DocumentRevision, str],
-    turns: Sequence[StoredTurn],
+    speakers: Mapping[str, str],
     standing: Mapping[str, Standing],
 ) -> Support:
-    """The support of one claim that rests on no other claim."""
-    return supports_of({claim.id: HeldClaim(claim, state, tuple(verdicts))}, kinds, turns, standing)[claim.id]
+    """The support of one claim that rests on no other claim. `speakers`: the speaker rows, by claim id."""
+    return supports_of({claim.id: HeldClaim(claim, state, tuple(verdicts))}, kinds, speakers, standing)[claim.id]
 
 
 def described(text: str, minutes: int) -> Claim:
@@ -63,13 +63,13 @@ def described(text: str, minutes: int) -> Claim:
     )
 
 
-def test_the_support_of_a_passage_lists_its_source_its_speakers_its_verdicts_and_its_state() -> None:
+def test_the_support_of_a_passage_lists_its_source_its_speaker_its_verdicts_and_its_state() -> None:
     """
-    Arrange: a claim cited in a transcript passage that Ann and Bob speak in, a standing that gives Ann a name, a
-    role and an authority and Bob nothing, and a verdict that upholds the claim and one that rejects it.
+    Arrange: a claim cited in a transcript passage whose speaker is Ann, a standing that gives Ann a name, a role
+    and an authority, and a verdict that upholds the claim and one that rejects it.
     Act: build the support of the claim.
-    Assert: the support names the source, its kind, the revision, the lines and the quote, each speaker with name,
-    role and authority (Bob's unknown), each verdict in order, and the state.
+    Assert: the support names the source, its kind, the revision, the lines and the quote, the speaker with name,
+    role and authority, each verdict in order, and the state.
     """
     claim = described("The customer table.", 0)
     verdicts = [
@@ -88,10 +88,6 @@ def test_the_support_of_a_passage_lists_its_source_its_speakers_its_verdicts_and
             reason=Reason.wrong_detail,
         ),
     ]
-    turns = [
-        StoredTurn("transcript:sync/a.txt", "r1", 1, 1, "person:ann"),
-        StoredTurn("transcript:sync/a.txt", "r1", 2, 3, "person:bob"),
-    ]
     standing = {
         "person:ann": Standing(
             Stated("Ann Smith", ClaimId("c-0000000000000001")),
@@ -105,7 +101,7 @@ def test_the_support_of_a_passage_lists_its_source_its_speakers_its_verdicts_and
         State.rejected,
         verdicts,
         {DocumentRevision("transcript:sync/a.txt", "r1"): SourceKind.transcript},
-        turns,
+        {claim.id: "person:ann"},
         standing,
     )
 
@@ -116,11 +112,7 @@ def test_the_support_of_a_passage_lists_its_source_its_speakers_its_verdicts_and
         first_line=1,
         last_line=2,
         quote="The customer table.",
-        speakers=(
-            Speaker("person:ann", "Ann Smith", "Data engineer", AuthorityLevel.authoritative),
-            Speaker("person:bob", None, None, AuthorityLevel.unknown),
-        ),
-        lines_without_speaker=False,
+        speaker=Speaker("person:ann", "Ann Smith", "Data engineer", AuthorityLevel.authoritative),
     )
     assert support.verdicts == tuple(verdicts)
     assert (support.state, support.decided_by) == (State.rejected, "jane")
@@ -139,7 +131,7 @@ def test_the_support_of_a_report_shows_who_reported_it_and_their_words() -> None
         recorded(),
     )
 
-    support = support_of(claim, State.unverified, [], {}, [], {})
+    support = support_of(claim, State.unverified, [], {}, {}, {})
 
     assert (support.evidence, support.verdicts, support.state, support.decided_by) == (
         CitedReport(origin="the data team", content="stated in a meeting"),
@@ -206,7 +198,7 @@ def test_a_lookup_shows_the_latest_role_of_a_person_first() -> None:
         for role, minutes in (("Analyst", 0), ("Data engineer", 1))
     ]
     found = [Found(claim, State.unverified) for claim in roles]
-    supports = {item.claim.id: support_of(item.claim, item.state, [], {}, [], {}) for item in found}
+    supports = {item.claim.id: support_of(item.claim, item.state, [], {}, {}, {}) for item in found}
 
     ordered = by_precedence(facts(("", item) for item in found), supports)
 
@@ -384,29 +376,26 @@ def test_a_declaration_without_a_data_type_does_not_compete_with_one_that_gives_
     typed = reported({"kind": "field", "ref": column, "data_type": "bigint"})
     untyped = said_by_user({"kind": "field", "ref": column}, 1)
     found = [Found(claim, State.unverified) for claim in (typed, untyped)]
-    supports = {item.claim.id: support_of(item.claim, item.state, [], {}, [], {}) for item in found}
+    supports = {item.claim.id: support_of(item.claim, item.state, [], {}, {}, {}) for item in found}
 
     ordered = by_precedence(facts(("", item) for item in found), supports)
 
     assert [line.stated[0].found.claim.id for line in ordered] == [typed.id, untyped.id]
 
 
-def test_a_passage_with_a_line_that_no_person_speaks_has_authority_unknown() -> None:
+def test_a_transcript_passage_without_a_speaker_has_authority_unknown() -> None:
     """
-    Arrange: a description in the first two lines of a transcript, the first line before the first turn and the
-    second spoken by an authoritative person.
-    Act: read what the single-value choice reads of the claim.
-    Assert: its authority is unknown.
+    Arrange: a description in the first two lines of a transcript, without a speaker row, and an authoritative
+    person.
+    Act: read what the single-value choice reads of the claim, without a speaker and with the person as speaker.
+    Assert: its authority is unknown without a speaker, and the person's with one.
     """
     claim = described("The customer table.", 0)
     standing = {"person:ann": Standing(None, None, Stated(AuthorityLevel.authoritative, ClaimId("c-0000000000000001")))}
-    support = support_of(
-        claim,
-        State.unverified,
-        [],
-        {DocumentRevision("transcript:sync/a.txt", "r1"): SourceKind.transcript},
-        [StoredTurn("transcript:sync/a.txt", "r1", 2, 3, "person:ann")],
-        standing,
-    )
+    kinds = {DocumentRevision("transcript:sync/a.txt", "r1"): SourceKind.transcript}
 
-    assert Precedence.of(support, SourceOrder.meaning).authority is AuthorityLevel.unknown
+    unspoken = support_of(claim, State.unverified, [], kinds, {}, standing)
+    spoken = support_of(claim, State.unverified, [], kinds, {claim.id: "person:ann"}, standing)
+
+    assert Precedence.of(unspoken, SourceOrder.meaning).authority is AuthorityLevel.unknown
+    assert Precedence.of(spoken, SourceOrder.meaning).authority is AuthorityLevel.authoritative

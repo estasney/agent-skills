@@ -376,7 +376,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0022"
+    assert version == "0023"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -682,7 +682,7 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
         orm.Person.__tablename__,
         orm.PersonRole.__tablename__,
         orm.Authority.__tablename__,
-        orm.Turn.__tablename__,
+        orm.Speaker.__tablename__,
         orm.OpenField.__tablename__,
         orm.OpenRelation.__tablename__,
         orm.RestsOn.__tablename__,
@@ -817,7 +817,7 @@ def test_migration_to_source_kinds_records_the_kind_and_readers_that_the_store_i
     assert column_shapes(first / "atlas.sqlite") == column_shapes(created_by_orm(tmp_path / "orm.sqlite"))
     assert [
         row
-        for table in (orm.Coverage, orm.Person, orm.PersonRole, orm.Authority, orm.Turn)
+        for table in (orm.Coverage, orm.Person, orm.PersonRole, orm.Authority, orm.Speaker)
         for row in after[table.__tablename__]
     ] == []
     assert [row[:5] for row in after["document"]] == before["document"]
@@ -851,3 +851,58 @@ def test_a_concept_relation_same_as_of_a_store_at_0021_merges_after_the_migratio
         merges = read_merges(connection)
 
     assert merges.kept_of == {"concept:buyer": "concept:customer"}
+
+
+def test_migration_to_speakers_gives_a_passage_in_one_turn_its_person_and_drops_the_turns(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before speakers, with a transcript revision of two turns, and a claim in one
+    turn, a claim over both turns and a claim on the line before the first turn.
+    Act: open the store, which migrates it to the head.
+    Assert: only the claim in one turn has a speaker, the person of that turn; the table of turns is gone, and every
+    claim stays.
+    """
+    path = atlas_dir(tmp_path)
+    shop = Project(id="shop-0000", origin="example.com/acme/shop")
+    document = "transcript:sync/sync.txt"
+    lines = ["Agenda.", "Ann: The customer table.", "It holds customers.", "More.", "Bob: The orders.", "Done."]
+
+    def said(first: int, last: int) -> Claim:
+        return Claim.record(
+            parse({"kind": "description", "subject": dataset("crm", "customer"), "text": f"Lines {first}-{last}."}),
+            Passage(
+                kind="passage",
+                document=document,
+                revision="r1",
+                first_line=first,
+                last_line=last,
+                quote=lines[first - 1],
+            ),
+            Agent(kind="agent", name="atlas-extractor", model="small"),
+            datetime(2026, 12, 1, tzinfo=UTC),
+        )
+
+    inside, across, before_turns = said(2, 3), said(3, 5), said(1, 1)
+    store_at(path / "atlas.sqlite", "0022", [shop], {})
+    with sqlite3.connect(path / "atlas.sqlite") as connection:
+        connection.execute(
+            "insert into document (document, revision, text, about, reader, kind) "
+            "values (?, 'r1', ?, 'transcript:sync', 'agent', 'transcript')",
+            (document, "".join(f"{line}\n" for line in lines)),
+        )
+        connection.executemany(
+            "insert into turn (document, revision, first_line, last_line, person) values (?, 'r1', ?, ?, ?)",
+            [(document, 2, 4, "person:ann"), (document, 5, 6, "person:bob")],
+        )
+    engine = create_engine(f"sqlite:///{path / 'atlas.sqlite'}")
+    with engine.begin() as connection:
+        add_records(connection, shop.id, [inside, across, before_turns])
+    engine.dispose()
+    claims = rows_by_table(path / "atlas.sqlite")["claim"]
+
+    with Atlases() as databases:
+        databases.open(path)
+    after = rows_by_table(path / "atlas.sqlite")
+
+    assert after["speaker"] == [(inside.id, "person:ann")]
+    assert "turn" not in after
+    assert after["claim"] == claims
