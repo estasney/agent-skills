@@ -709,7 +709,7 @@ def atlas_survey(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    match service.survey(codebase):
+    match service.survey(reader, codebase):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case SourceSurvey() as survey:

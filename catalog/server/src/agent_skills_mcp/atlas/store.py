@@ -1,13 +1,13 @@
 """The store file as a whole: where it may be, its checkpoint and its copy."""
 
 import sqlite3
-from collections.abc import Sequence
-from contextlib import closing
+from collections.abc import Generator, Sequence
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from sqlalchemy import create_engine
+from sqlalchemy import Connection, create_engine
 from sqlalchemy.pool import NullPool
 
 from agent_skills_mcp.atlas.db import read_only_url
@@ -43,14 +43,24 @@ def refuse_inside_source(location: Path, sources: Sequence[SourcePath]) -> str |
     return None
 
 
-def read_tracked_paths(store: Path) -> list[SourcePath]:
-    """The tracked source paths of every project, read without a lock: no wait for a writer."""
+@contextmanager
+def lockless_connection(store: Path) -> Generator[Connection]:
+    """
+    A read-only connection to the store that reads every table and holds no write lock: no wait for a writer. For
+    the tables that the reader engine does not read.
+    """
     engine = create_engine(read_only_url(store), poolclass=NullPool)
     try:
         with engine.connect() as connection:
-            return read_source_paths(connection)
+            yield connection
     finally:
         engine.dispose()
+
+
+def read_tracked_paths(store: Path) -> list[SourcePath]:
+    """The tracked source paths of every project, read without a lock: no wait for a writer."""
+    with lockless_connection(store) as connection:
+        return read_source_paths(connection)
 
 
 def checkpoint(store: Path) -> bool:

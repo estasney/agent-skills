@@ -17,7 +17,7 @@ from agent_skills_mcp.atlas.base import Text
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
 from agent_skills_mcp.atlas.claims import Agent, Claim, Found, Inference, Person, Report, State
 from agent_skills_mcp.atlas.declaration import ControlledStatement
-from agent_skills_mcp.atlas.index import NamedDataset
+from agent_skills_mcp.atlas.index import NamedDataset, document_parts
 from agent_skills_mcp.atlas.inference import InferenceContext, InferredFinding, Writer
 from agent_skills_mcp.atlas.ledger import (
     ClaimedTask,
@@ -62,10 +62,13 @@ from agent_skills_mcp.atlas.service import (
     SourcesAdded,
     WrongTask,
 )
+from agent_skills_mcp.atlas.sources import SourceKind
 from agent_skills_mcp.atlas.statements import NameKeptDeclaration, kind_notes, written_name_notes
-from agent_skills_mcp.atlas.store import checkpoint, unfinished_checkpoint_line
+from agent_skills_mcp.atlas.store import checkpoint, lockless_connection, unfinished_checkpoint_line
 from agent_skills_mcp.atlas.submission import Finding
+from agent_skills_mcp.atlas.tracking import read_tracked
 from agent_skills_mcp.deps import (
+    GetReaderDep,
     GetServerSettingsDep,
     GetStorePathDep,
     GetThingIndexDep,
@@ -1091,13 +1094,15 @@ def atlas_map(
     project: ProjectId,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
+    reader: Engine = GetReaderDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     List the documents that wait for a plan, one per line: document, line count and the thing it is about. A
-    document that is planned in part also lists its waiting lines. A file of a tracked repo names its part. Refused while a tracked repo or source has
-    sources that atlas_read_tracked has not read. The documents come in the order of their oldest reading, so a
-    document that an earlier run left out comes first. With a budget, a budget line follows the documents that one
-    run holds, and the documents after it wait for the next run.
+    document that is planned in part also lists its waiting lines. A file of a tracked repo names its part. Refused
+    while a tracked repo or source has sources that atlas_read_tracked has not read. The documents come in the order
+    of their oldest reading, so a document that an earlier run left out comes first. With a budget, a budget line
+    follows the documents that one run holds, and the documents after it wait for the next run.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -1112,7 +1117,10 @@ def atlas_map(
     unplanned = service.unplanned()
     if not unplanned:
         return ToolResult(content="No document waits for a plan.")
-    parts = service.parts_of(found.document for found in unplanned)
+    with lockless_connection(store) as connection:
+        repos = [item.key for item in read_tracked(connection, service.project) if item.kind == SourceKind.code]
+    with reader.begin() as connection:
+        parts = document_parts(connection, [found.document for found in unplanned], repos)
 
     def part_text(document: str) -> str:
         if document not in parts:

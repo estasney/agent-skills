@@ -544,6 +544,22 @@ def read_picture(connection: Connection, codebase: str) -> PartPicture:
     return PartPicture(codebase, described(codebase), tuple(parts))
 
 
+def document_parts(connection: Connection, documents: Iterable[str]) -> dict[str, str | None]:
+    """
+    By each document that is a file of a codebase, the key of its part, or None when no part holds it. A document
+    of another source is left out.
+    """
+    listed = list(documents)
+    codebases = sorted({document.split("/", 1)[0] for document in listed if document.startswith("codebase:")})
+    pictures = [read_picture(connection, codebase) for codebase in codebases]
+    return {
+        document: None if context.part is None else context.part.key
+        for document in listed
+        for picture in pictures
+        if (context := picture.context_of(document)) is not None
+    }
+
+
 def names_of(connection: Connection, keys: Iterable[str]) -> dict[str, list[str]]:
     """
     By key, the names that find the thing by text: the last name of its key, the name of its thing row, the names

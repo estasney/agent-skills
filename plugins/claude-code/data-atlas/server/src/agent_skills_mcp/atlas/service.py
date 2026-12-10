@@ -83,6 +83,7 @@ from agent_skills_mcp.atlas.index import (
     declared_keys,
     describe_dataset,
     document_kind,
+    document_parts,
     documents_below,
     exact_facts,
     held_claim_ids,
@@ -992,6 +993,25 @@ def task_of_lease(tasks: LedgerTransaction, lease: LeaseId) -> Task | EndedLease
         return tasks.task_of_lease(lease)
     except KeyError:
         return None
+
+
+def repo_texts(item: TrackedItem, stored: Mapping[str, str], generated_names: frozenset[str]) -> dict[str, str]:
+    """
+    By its path below the root, the text of each tracked file of a repo: its chosen files, or before a choice the
+    files that its listing gives. The stored text where the store holds the file, else the text on disk.
+    """
+    if item.root is None:
+        return {}
+    paths = (
+        list_files_below(item.root, None, generated_names).files
+        if item.patterns is None
+        else chosen_files(item.root, item.patterns)
+    )
+    texts = {
+        path.as_posix(): stored[path.as_posix()] if path.as_posix() in stored else text_of_file(item.root / path)
+        for path in sorted(set(paths))
+    }
+    return {path: text for path, text in texts.items() if text is not None}
 
 
 class AtlasService:
@@ -2117,10 +2137,12 @@ class AtlasService:
         with self.writer.begin() as connection:
             return self.ledger.transaction(connection).unplanned(withdrawn_folders(connection))
 
-    def survey(self, codebase: CodebaseRef) -> SourceSurvey | Refused:
+    def survey(self, reader: Engine, codebase: CodebaseRef) -> SourceSurvey | Refused:
         """
-        The survey of a tracked codebase of the project, also before its first read. Reads files, writes nothing.
-        Refused for a codebase that the project does not track.
+        The survey of a tracked codebase of the project, also before its first read. Writes nothing. The tracked
+        repos and the summaries come from the writer, as the reader engine does not read their tables; the claims
+        and the stored texts come from the reader engine; the files come from disk after both transactions. Refused
+        for a codebase that the project does not track.
         """
         key = key_of(codebase)
         with self.writer.begin() as connection:
@@ -2129,53 +2151,23 @@ class AtlasService:
                 for item in read_tracked(connection, self.project)
                 if item.kind == SourceKind.code and item.root is not None
             }
-            if key not in repos:
-                return Refused((f"{key} is not a tracked repo of this project: atlas_tracked lists them",))
-            return survey_of(
-                read_picture(connection, key),
-                self.repo_texts(connection, repos[key]),
-                {path: stored.summary for path, stored in read_summaries(connection, key).items()},
-                names_of(connection, datasets_declared_outside(connection, key)),
-                names_of(connection, declared_concepts(connection)),
-                {other: self.repo_texts(connection, item) for other, item in repos.items() if other != key},
-            )
-
-    def repo_texts(self, connection: Connection, item: TrackedItem) -> dict[str, str]:
-        """
-        By its path below the root, the text of each tracked file of a repo: its chosen files, or before a choice the
-        files that its listing gives. The stored text where the store holds the file, else the text on disk.
-        """
-        if item.root is None:
-            return {}
-        stored = stored_texts(connection, item.key)
-        paths = (
-            list_files_below(item.root, None, self.settings.generated_names).files
-            if item.patterns is None
-            else chosen_files(item.root, item.patterns)
+            summaries = {path: stored.summary for path, stored in read_summaries(connection, key).items()}
+        if key not in repos:
+            return Refused((f"{key} is not a tracked repo of this project: atlas_tracked lists them",))
+        with reader.begin() as connection:
+            picture = read_picture(connection, key)
+            stored = {repo: stored_texts(connection, repo) for repo in repos}
+            datasets = names_of(connection, datasets_declared_outside(connection, key))
+            concepts = names_of(connection, declared_concepts(connection))
+        texts = {repo: repo_texts(item, stored[repo], self.settings.generated_names) for repo, item in repos.items()}
+        return survey_of(
+            picture,
+            texts[key],
+            summaries,
+            datasets,
+            concepts,
+            {repo: files for repo, files in texts.items() if repo != key},
         )
-        texts = {
-            path.as_posix(): stored[path.as_posix()] if path.as_posix() in stored else text_of_file(item.root / path)
-            for path in sorted(set(paths))
-        }
-        return {path: text for path, text in texts.items() if text is not None}
-
-    def parts_of(self, documents: Iterable[str]) -> dict[str, str | None]:
-        """By each document that is a file of a tracked codebase, the key of its part, or None when no part holds it."""
-        with self.writer.begin() as connection:
-            return self.parts_in(connection, documents)
-
-    def parts_in(self, connection: Connection, documents: Iterable[str]) -> dict[str, str | None]:
-        pictures = [
-            read_picture(connection, item.key)
-            for item in read_tracked(connection, self.project)
-            if item.kind == SourceKind.code
-        ]
-        return {
-            document: None if context.part is None else context.part.key
-            for document in documents
-            for picture in pictures
-            if (context := picture.context_of(document)) is not None
-        }
 
     def plan(self, batches: Sequence[Batch]) -> Planned | Refused:
         """Extract tasks for the planner's batches. Refused while a tracked thing has sources that are not read."""
@@ -2188,7 +2180,7 @@ class AtlasService:
             problems = plan_problems(
                 batches,
                 unplanned,
-                sum(part is None for part in self.parts_in(connection, unplanned).values()),
+                sum(part is None for part in document_parts(connection, unplanned).values()),
                 tasks.open_batches(),
                 budget=self.settings.run_budget_lines,
                 extract_open=tasks.has_open_extracts(),

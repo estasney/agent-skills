@@ -691,6 +691,7 @@ def atlas_survey(
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     reader: Engine = GetReaderDep,
+    store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
     The survey of a tracked repo, when it is added and before each plan: of its chosen files, or before a choice of
@@ -709,7 +710,7 @@ def atlas_survey(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    match service.survey(codebase):
+    match service.survey(store, reader, codebase):
         case Refused(problems=problems):
             return refused(problems, settings.atlas.listed_problems)
         case SourceSurvey() as survey:
