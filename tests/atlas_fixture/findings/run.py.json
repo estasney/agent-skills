@@ -1,0 +1,8 @@
+[
+  {
+    "statement": {"kind": "derivation", "target": "dataset:shopdb/shop/order_totals", "source": "dataset:shopdb/tmp_order_work", "transformation": "aggregation"},
+    "first_line": 12,
+    "last_line": 17,
+    "quote": "query = order_totals_query(table) load_order_totals(session, query)"
+  }
+]

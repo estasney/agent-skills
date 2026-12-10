@@ -1,0 +1,10 @@
+Analyst: We need to agree on what an active customer is.
+Engineer: An active customer is a customer who is not deleted.
+Analyst: So the view keeps the customers where deleted_at is null?
+Engineer: Yes. A deleted customer has a value in deleted_at.
+Analyst: And what is the net order value?
+Engineer: The net order value is the gross amount minus the discount.
+Analyst: Can the discount be larger than the gross amount?
+Engineer: No. The shop never gives a discount above the price.
+Analyst: Then the totals table holds the net order value of each customer.
+Engineer: Yes. It sums the net amount of all orders of the customer.

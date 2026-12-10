@@ -1,0 +1,15 @@
+{
+  "dataset:shopdb/shop/order_totals": [
+    {
+      "statement": {
+        "kind": "derivation",
+        "target": "dataset:shopdb/shop/order_totals",
+        "source": "dataset:shopdb/shop/orders",
+        "transformation": "aggregation"
+      },
+      "rests_on": ["c-8b1a4c173d90d6a1", "c-642acfeb961299f3"],
+      "method": "source_trace",
+      "reason": "The work table copies the orders, and the totals sum the work table."
+    }
+  ]
+}
