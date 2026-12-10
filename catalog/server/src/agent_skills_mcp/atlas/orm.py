@@ -43,7 +43,7 @@ alembic_version = Table(
     Column(
         "version_num",
         String(32),
-        comment="The revision of the newest migration that the store has: the schema version, such as 0023.",
+        comment="The revision of the newest migration that the store has: the schema version, such as 0024.",
     ),
     comment="The schema version of the store. Alembic writes it; one row.",
 )
@@ -1035,6 +1035,26 @@ class FileSummary(Base):
     digest: Mapped[str] = mapped_column(Text, comment="SHA-256 of the file's bytes when it was summarized.")
     summary: Mapped[str] = mapped_column(Text, comment="The summary text.")
     written: Mapped[str] = mapped_column(Text, comment="When it was written, UTC ISO 8601.")
+
+
+class Build(Base):
+    __tablename__ = "build"
+    __table_args__ = (
+        Index("build_project", "project", "id"),
+        {
+            "sqlite_strict": True,
+            "comment": "A build of a project, as its report saw it. Its window is the time after since up to until.",
+        },
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, comment="Increases with each build of the store.")
+    project: Mapped[str] = mapped_column(Text, ForeignKey("project.id"), comment="The project of the build.")
+    since: Mapped[str | None] = mapped_column(
+        Text,
+        comment="The end of the window of the build before, UTC ISO 8601. Null for the first build of the project: "
+        "its window starts with the first claim.",
+    )
+    until: Mapped[str] = mapped_column(Text, comment="The time of the report that recorded the build, UTC ISO 8601.")
 
 
 class SchemaDescription(Base):

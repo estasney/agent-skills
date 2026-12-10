@@ -1,11 +1,15 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import assert_never
 
 from fastmcp.tools import Tool, ToolResult
 from sqlalchemy import Engine
 
+from agent_skills_mcp.atlas.apache.gaps import GapReport
 from agent_skills_mcp.atlas.apache.mapping import (
     Chosen,
     ConflictCause,
@@ -21,18 +25,34 @@ from agent_skills_mcp.atlas.apache.mapping import (
 from agent_skills_mcp.atlas.apache.store import read_snapshot
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.base import ClaimId
+from agent_skills_mcp.atlas.boundary import Refused
+from agent_skills_mcp.atlas.builds import BuildFacts
 from agent_skills_mcp.atlas.claims import Found, State
+from agent_skills_mcp.atlas.coverage import (
+    CoverageStatus,
+    FailReason,
+    PartFailed,
+    PartRead,
+    PartSkipped,
+    SourceCoverage,
+    status_of,
+)
 from agent_skills_mcp.atlas.index import read_merges, read_supports
+from agent_skills_mcp.atlas.ledger import Unplanned
 from agent_skills_mcp.atlas.precedence import FieldChoice, FieldContent, Precedence, SingleValuedField
+from agent_skills_mcp.atlas.queries.writes import utc_text
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import counted, describe
-from agent_skills_mcp.atlas.statements import mentioned_by
+from agent_skills_mcp.atlas.service import AtlasService, MissingRowsFile
+from agent_skills_mcp.atlas.statements import Cause, Gap, mentioned_by
 from agent_skills_mcp.atlas.support import Support
-from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep
-from agent_skills_mcp.models.atlas import AnyProjectId
+from agent_skills_mcp.atlas.tracking import MappedConnection, TrackedItem
+from agent_skills_mcp.deps import GetReaderDep, GetServerSettingsDep, GetStorePathDep, GetWriterDep
+from agent_skills_mcp.models.atlas import AnyProjectId, ProjectId
 from agent_skills_mcp.settings import ServerSettings
 from agent_skills_mcp.text_tools import plain_tool
-from agent_skills_mcp.tools.atlas_build import unknown_project
+from agent_skills_mcp.tools.atlas_build import budget_line, opened_service, progress_text, refused, unknown_project
+from agent_skills_mcp.tools.atlas_export import default_export_name, read_export, written_export
 from agent_skills_mcp.tools.atlas_lookup import (
     Line,
     Stated,
@@ -42,7 +62,14 @@ from agent_skills_mcp.tools.atlas_lookup import (
     facts,
     rendered,
 )
-from agent_skills_mcp.tools.atlas_track import Page, paged
+from agent_skills_mcp.tools.atlas_track import (
+    Page,
+    coverage_line,
+    coverage_lines,
+    describe_connection,
+    describe_outcome,
+    paged,
+)
 
 
 @dataclass(frozen=True)
@@ -182,15 +209,22 @@ def cause_words(cause: ConflictCause) -> str:
             assert_never(cause)
 
 
-def conflict_lines(conflict: Conflict, supports: Mapping[ClaimId, Support]) -> list[str]:
-    """The field and its count of mentions, then each value with its support, the selected value first."""
-    lines = [
+def selected_lines(conflict: Conflict) -> list[Line]:
+    """The field and its count of mentions, then the selected value."""
+    return [
         Line(
             f"{' '.join(conflict.field.identity)} "
             f"({counted(conflict.mentions, 'statement')} mention {conflict.element})",
             (),
         ),
         replace(conflict.selected, text=f"  selected: {conflict.selected.text}"),
+    ]
+
+
+def conflict_lines(conflict: Conflict, supports: Mapping[ClaimId, Support]) -> list[str]:
+    """The field and its count of mentions, then each value with its support, the selected value first."""
+    lines = [
+        *selected_lines(conflict),
         *(
             replace(other.line, text=f"  not selected ({other.decided_at}): {other.line.text}")
             for other in conflict.others
@@ -199,13 +233,18 @@ def conflict_lines(conflict: Conflict, supports: Mapping[ClaimId, Support]) -> l
     return rendered(lines, supports).splitlines()
 
 
-def report_lines(
-    conflicts: Sequence[Conflict], others: Sequence[OtherEntry], supports: Mapping[ClaimId, Support]
-) -> list[str]:
-    """
-    The counts, then the parts: the questions, the conflicts that a person decided, the descriptions with more than
-    one wording that no person decided, the other entries. A question is a fact conflict that no person decided.
-    """
+@dataclass(frozen=True)
+class ConflictParts:
+    """The conflicts of the report by part. A question is a fact conflict that no person decided."""
+
+    questions: tuple[Conflict, ...]
+    decided: tuple[Conflict, ...]
+    wordings: tuple[Conflict, ...]
+    """The descriptions with more than one wording that no person decided."""
+
+
+def conflict_parts(conflicts: Iterable[Conflict]) -> ConflictParts:
+    """The conflicts by part, each part in the order of the conflicts."""
     questions: list[Conflict] = []
     wordings: list[Conflict] = []
     decided: list[Conflict] = []
@@ -220,32 +259,62 @@ def report_lines(
                 wordings.append(conflict)
             case _:
                 assert_never(conflict.field.content)
-    if not conflicts and not others:
-        return [
+    return ConflictParts(tuple(questions), tuple(decided), tuple(wordings))
+
+
+@dataclass(frozen=True)
+class ConflictReport:
+    """What the report of conflicts reads: the conflicts in report order, the other entries, the support of each."""
+
+    conflicts: tuple[Conflict, ...]
+    others: tuple[OtherEntry, ...]
+    supports: Mapping[ClaimId, Support]
+
+
+def count_line(report: ConflictReport) -> str:
+    """
+    The first line of the report: the count of each part, or, without any conflict or other entry, the line that
+    says so.
+    """
+    if not report.conflicts and not report.others:
+        return (
             "no conflict: no single-valued field has two values, and the export leaves no statement out because of "
             "a conflict"
-        ]
-    parts = [
+        )
+    parts = conflict_parts(report.conflicts)
+    return (
+        f"conflicts: {len(parts.questions)} without a decision of a person, {len(parts.wordings)} descriptions with "
+        f"more than one wording, {len(parts.decided)} decided by a person, {len(report.others)} other statements not "
+        "exported because of a conflict"
+    )
+
+
+def report_lines(report: ConflictReport) -> list[str]:
+    """The count line, then the parts: the questions, the conflicts that a person decided, the descriptions with
+    more than one wording that no person decided, the other entries."""
+    parts = conflict_parts(report.conflicts)
+    supports = report.supports
+    shown = [
         (
             "without a decision of a person, the most mentioned element first. To decide one, uphold the claim of a "
             "value with atlas_record_verdicts, or state the value with atlas_declare:",
-            [line for conflict in questions for line in conflict_lines(conflict, supports)],
+            [line for conflict in parts.questions for line in conflict_lines(conflict, supports)],
         ),
         (
             "decided by a person, with the values that sources state against the decision:",
-            [line for conflict in decided for line in conflict_lines(conflict, supports)],
+            [line for conflict in parts.decided for line in conflict_lines(conflict, supports)],
         ),
         (
             "descriptions with more than one wording, without a decision of a person, the most mentioned element "
             "first. The atlas shows and exports the selected wording, so no decision is necessary. To choose another "
             "wording, uphold its claim with atlas_record_verdicts:",
-            [line for conflict in wordings for line in conflict_lines(conflict, supports)],
+            [line for conflict in parts.wordings for line in conflict_lines(conflict, supports)],
         ),
         (
             "other statements not exported because of a conflict:",
             [
                 line
-                for entry in others
+                for entry in report.others
                 for line in rendered(
                     [
                         Line(
@@ -258,15 +327,10 @@ def report_lines(
             ],
         ),
     ]
-    return [
-        f"conflicts: {len(questions)} without a decision of a person, {len(wordings)} descriptions with more than "
-        f"one wording, {len(decided)} decided by a person, {len(others)} other statements not exported because of "
-        "a conflict",
-        *(line for header, shown in parts if shown for line in (header, *shown)),
-    ]
+    return [count_line(report), *(line for header, lines in shown if lines for line in (header, *lines))]
 
 
-def read_report(reader: Engine) -> list[str]:
+def read_report(reader: Engine) -> ConflictReport:
     """
     One reader transaction. The claims not rejected, as they read for the kept elements, give the conflicts, as the
     export and the lookups read them. The export gives the other conflict entries.
@@ -288,7 +352,7 @@ def read_report(reader: Engine) -> list[str]:
                 *(entry.found for entry in others),
             ],
         )
-    return report_lines(build_conflicts(fields, supports, mention_counts(kept)), others, supports)
+    return ConflictReport(tuple(build_conflicts(fields, supports, mention_counts(kept))), tuple(others), supports)
 
 
 @plain_tool
@@ -316,7 +380,242 @@ def atlas_report(
         return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
-    return paged(read_report(reader), page, settings)
+    return paged(report_lines(read_report(reader)), page, settings)
 
 
-ATLAS_REPORT_TOOLS: list[Tool] = [atlas_report]
+def cut(items: Sequence[str], limit: int, lister: str) -> list[str]:
+    """At most `limit` items, then, when the list is cut, a line with the count of the others and the tool that
+    lists them all."""
+    more = len(items) - limit
+    return [*items[:limit], *((f"  ({more} more; {lister} lists them all)",) if more > 0 else ())]
+
+
+def done_lines(progress: str, facts: BuildFacts) -> list[str]:
+    """The text of `atlas_progress`, then the claims of the window and the earlier claims that left force."""
+    since = "the first claim" if facts.window.since is None else utc_text(facts.window.since)
+    return [
+        *progress.splitlines(),
+        f"this build, from {since} to {utc_text(facts.window.until)}: {counted(facts.recorded, 'claim')} recorded; "
+        f"{counted(facts.left_force, 'claim')} recorded before it stale or rejected now",
+    ]
+
+
+def unread_lines(
+    coverage: Sequence[SourceCoverage],
+    tracked: Sequence[TrackedItem],
+    unplanned: Sequence[Unplanned],
+    budget: int | None,
+    limit: int,
+) -> list[str]:
+    """
+    The coverage counts, the parts skipped or failed, each tracked system whose rows file is missing, and the
+    documents that wait for a plan with the budget line.
+    """
+    not_read = [
+        coverage_line(covered)
+        for source in coverage
+        for covered in source.parts
+        if status_of(covered)[0] is not CoverageStatus.read
+    ]
+    missing: set[str] = set()
+    for source in coverage:
+        for covered in source.parts:
+            match covered:
+                case PartFailed(reason=FailReason.missing):
+                    missing.add(source.source)
+                case PartFailed() | PartRead() | PartSkipped():
+                    continue
+                case _:
+                    assert_never(covered)
+    rows_files = [
+        describe_outcome(item.key, MissingRowsFile(item.catalog_path))
+        for item in tracked
+        if item.catalog_path is not None and item.key in missing
+    ]
+    waiting = (
+        [
+            f"{counted(len(unplanned), 'document waits', 'documents wait')} for a plan",
+            *(() if budget is None else (budget_line(unplanned, budget),)),
+        ]
+        if unplanned
+        else []
+    )
+    return [
+        *(coverage_lines(coverage)[:1] if coverage else []),
+        *cut(not_read, limit, "atlas_coverage"),
+        *rows_files,
+        *waiting,
+    ]
+
+
+def concept_lines(facts: BuildFacts, terms: Sequence[str], limit: int) -> list[str]:
+    """The concepts new in the window, the pairs that the matcher judged the same in it, the terms without assets."""
+    return [
+        *(
+            [
+                f"{counted(len(facts.new_concepts), 'new concept')}:",
+                *cut([f"  {key}" for key in facts.new_concepts], limit, "atlas_tracked"),
+            ]
+            if facts.new_concepts
+            else []
+        ),
+        *(
+            [
+                "judged the same by the matcher:",
+                *cut([f"  {pair.subject} and {pair.other}" for pair in facts.same_pairs], limit, "atlas_query"),
+            ]
+            if facts.same_pairs
+            else []
+        ),
+        *(
+            [
+                "terms without a dataset or field. The user can merge one into another concept or give it a "
+                "definition:",
+                *cut([f"  {key}" for key in terms], limit, "atlas_export_gaps"),
+            ]
+            if terms
+            else []
+        ),
+    ]
+
+
+def question_lines(report: ConflictReport, limit: int) -> list[str]:
+    """The count line of `atlas_report`, then its first questions with the selected value of each."""
+    if not report.conflicts and not report.others:
+        return []
+    questions = conflict_parts(report.conflicts).questions
+    return [
+        count_line(report),
+        *rendered(
+            [line for conflict in questions[:limit] for line in selected_lines(conflict)], report.supports
+        ).splitlines(),
+        "atlas_report lists all of them, each with every value.",
+    ]
+
+
+def unattributed_lines(
+    gaps: GapReport, tracked: AbstractSet[str], connections: Sequence[MappedConnection]
+) -> list[str]:
+    """
+    The gaps of an unknown connection, each mapped connection whose system is not tracked, and each mapped
+    connection with an identifier whose scope is not known, as an open question. The system of a repo has no
+    identifier and no scope: its units run on the whole system, so it is no question.
+    """
+    subjects: list[str] = []
+    for stored in gaps.gaps:
+        match stored.claim.statement:
+            case Gap(subject=subject, cause=Cause.unknown_connection):
+                subjects.append(key_of(subject))
+            case _:
+                continue
+    open_scopes = [item for item in connections if item.identifier and item.scope is None]
+    return [
+        *(
+            (
+                f"{counted(len(subjects), 'statement')} in {counted(len(set(subjects)), 'process', 'processes')} "
+                "name a connection that reaches no tracked source, so they are not attributed to a source. The "
+                "atlas does not guess a system.",
+            )
+            if subjects
+            else ()
+        ),
+        *(
+            f"{describe_connection(item)}: {item.system} is not tracked. Track it with atlas_track_source."
+            for item in connections
+            if item.system not in tracked
+        ),
+        *(
+            f"{number}. {describe_connection(item)}: which parts of {item.system} does it reach?"
+            for number, item in enumerate(open_scopes, start=1)
+        ),
+    ]
+
+
+def gap_count_lines(gaps: GapReport) -> list[str]:
+    counts = (len(gaps.failures), len(gaps.assets_without_term), len(gaps.gaps))
+    if not any(counts):
+        return []
+    failures, without_term, stops = counts
+    return [
+        f"{counted(failures, 'validation failure')}, {counted(without_term, 'dataset or field', 'datasets and fields')} "
+        f"without a term, {counted(stops, 'gap')} where a trace stops; atlas_export_gaps lists them"
+    ]
+
+
+def setup_lines(gaps: GapReport, tracked: AbstractSet[str]) -> list[str]:
+    """One question for each tracked system that lacks a required field of its type or product."""
+    systems = sorted({failure.element for failure in gaps.missing_required if failure.element in tracked})
+    return [
+        f"{number}. Which database product is {system}?"
+        for number, system in enumerate((key for key in systems if key.startswith("system:")), start=1)
+    ]
+
+
+@plain_tool
+def atlas_build_report(
+    project: ProjectId,
+    settings: ServerSettings = GetServerSettingsDep,
+    writer: Engine = GetWriterDep,
+    reader: Engine = GetReaderDep,
+    store: Path = GetStorePathDep,
+) -> ToolResult:
+    """
+    The report of the last build of the project, in parts, each with a header line; a part with nothing to say is
+    left out. What the build did: the text of atlas_progress, then the claims recorded in the window of the build
+    and the earlier claims that are stale or rejected now. What was not read: the coverage counts, the parts
+    skipped or failed, each missing rows file, and the documents that wait for a plan. Concepts: those new in the
+    window, the pairs that the matcher judged the same in it, and the terms without a dataset or field. Conflicts:
+    the count line of atlas_report and its first questions. Statements without a system: the gaps of an unknown
+    connection, the connections to sources that are not tracked, and the open questions of the connection map.
+    Gaps: the counts of the gap report. Setup questions: the database product of each tracked system that lacks
+    one. The export: written as atlas_export writes it without a path. A list holds at most ten items, and says
+    which tool lists them all. The window of a build is the time after the build before up to the call that
+    recorded it. A call writes a new build when a claim or a verdict of the project was recorded after the latest
+    one, or when the project has none; else it gives the latest build again and writes nothing.
+    """
+    listed, questions = 10, 5
+    match opened_service(project, writer, settings.atlas):
+        case ToolResult() as refusal:
+            return refusal
+        case AtlasService() as service:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    if refusal := empty_atlas_refusal(reader):
+        return refusal
+    match service.select_tracked(None):
+        case []:
+            return paged(report_lines(read_report(reader)), 1, settings)
+        case Refused(problems=problems):
+            return refused(problems, settings.atlas.listed_problems)
+        case list() as tracked:
+            pass
+        case _ as unreachable:
+            assert_never(unreachable)
+    facts = service.record_build(datetime.now(UTC))
+    gaps = read_export(reader, AtlasRelease()).gaps
+    tracked_keys = frozenset(item.key for item in tracked)
+    match written_export(store.parent / default_export_name(project), reader, store):
+        case Refused(problems=problems):
+            export = list(problems)
+        case list() as lines:
+            export = lines[:1]
+        case _ as unreachable:
+            assert_never(unreachable)
+    parts = [
+        ("what the build did:", done_lines(progress_text(service.progress(), listed), facts)),
+        (
+            "what was not read:",
+            unread_lines(service.coverage(None), tracked, service.unplanned(), settings.atlas.run_budget_lines, listed),
+        ),
+        ("concepts:", concept_lines(facts, gaps.terms_without_asset, listed)),
+        ("conflicts:", question_lines(read_report(reader), questions)),
+        ("statements without a system:", unattributed_lines(gaps, tracked_keys, service.list_connections())),
+        ("gaps:", gap_count_lines(gaps)),
+        ("setup questions:", setup_lines(gaps, tracked_keys)),
+        ("export:", export),
+    ]
+    return ToolResult(content="\n".join(line for header, lines in parts if lines for line in (header, *lines)))
+
+
+ATLAS_REPORT_TOOLS: list[Tool] = [atlas_report, atlas_build_report]

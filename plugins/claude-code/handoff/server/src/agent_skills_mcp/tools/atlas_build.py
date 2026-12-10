@@ -30,6 +30,7 @@ from agent_skills_mcp.atlas.ledger import (
     ReviewsPlanned,
     SupersededTask,
     TaskKind,
+    Unplanned,
 )
 from agent_skills_mcp.atlas.matching import MatchAnswer, MatchJudgment
 from agent_skills_mcp.atlas.open_names import OpenNameCount
@@ -1056,6 +1057,18 @@ def atlas_relink(
             assert_never(unreachable)
 
 
+def budget_line(unplanned: Sequence[Unplanned], budget: int) -> str:
+    """The line that `atlas_map` puts after the documents of one run: their lines, and the documents that wait."""
+    count = within_budget(unplanned, budget)
+    within_lines = sum(len(found.waiting) for found in unplanned[:count])
+    line = f"budget: {budget} lines for one run. The {count} documents above hold {within_lines} lines."
+    over = unplanned[count:]
+    if over:
+        over_lines = sum(len(found.waiting) for found in over)
+        line += f" {len(over)} more documents with {over_lines} lines are over the budget and wait for the next run:"
+    return line
+
+
 @plain_tool
 def atlas_map(
     project: ProjectId,
@@ -1091,15 +1104,7 @@ def atlas_map(
     if budget is None:
         return ToolResult(content="\n".join(listed))
     count = within_budget(unplanned, budget)
-    within_lines = sum(len(found.waiting) for found in unplanned[:count])
-    budget_line = f"budget: {budget} lines for one run. The {count} documents above hold {within_lines} lines."
-    over = unplanned[count:]
-    if over:
-        over_lines = sum(len(found.waiting) for found in over)
-        budget_line += (
-            f" {len(over)} more documents with {over_lines} lines are over the budget and wait for the next run:"
-        )
-    return ToolResult(content="\n".join([*listed[:count], budget_line, *listed[count:]]))
+    return ToolResult(content="\n".join([*listed[:count], budget_line(unplanned, budget), *listed[count:]]))
 
 
 @plain_tool

@@ -1,7 +1,7 @@
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
 from pydantic import Field
@@ -12,6 +12,7 @@ from agent_skills_mcp.atlas.apache.mapping import NotExportedReason
 from agent_skills_mcp.atlas.apache.store import Exported, export_store, write_archive
 from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.apache.validate import CustomAttributeLimits, Failure
+from agent_skills_mcp.atlas.boundary import Refused
 from agent_skills_mcp.atlas.render import counted, describe, one_line
 from agent_skills_mcp.atlas.store import (
     checkpoint,
@@ -36,15 +37,11 @@ def read_export(reader: Engine, release: AtlasRelease) -> Exported:
         return export_store(connection, release, CustomAttributeLimits())
 
 
-def target_refusal(path: Path, store: Path) -> ToolResult | None:
+def target_refusal(path: Path, store: Path) -> str | None:
     """The refusal of a file path to write whose folder does not exist, or that a tracked source holds."""
     if path.is_dir() or not path.parent.is_dir():
-        return ToolResult(
-            content=f"{path} is a folder, or its folder does not exist. Give the path of a file in a folder that exists.",
-            is_error=True,
-        )
-    refusal = refuse_inside_source(path, read_tracked_paths(store))
-    return None if refusal is None else ToolResult(content=refusal, is_error=True)
+        return f"{path} is a folder, or its folder does not exist. Give the path of a file in a folder that exists."
+    return refuse_inside_source(path, read_tracked_paths(store))
 
 
 def describe_export(exported: Exported, path: str, listed: str, release: AtlasRelease) -> list[str]:
@@ -116,6 +113,29 @@ def gap_lines(report: GapReport) -> list[str]:
     ]
 
 
+def default_export_name(project: str | None) -> str:
+    """The file name of an archive without a path, in the folder of the store."""
+    return f"{project}-atlas-export.zip" if project else "atlas-export.zip"
+
+
+def written_export(path: Path, reader: Engine, store: Path) -> list[str] | Refused:
+    """
+    Write the archive at the path after a truncating checkpoint, and return its lines: the file and the counts,
+    then a line when the log is not truncated. Refused: the path is no file in a folder outside every tracked
+    source.
+    """
+    if (refusal := target_refusal(path, store)) is not None:
+        return Refused((refusal,))
+    truncated = checkpoint(store)
+    release = AtlasRelease()
+    exported = read_export(reader, release)
+    listed = write_archive(exported, path)
+    return [
+        *describe_export(exported, str(path), str(listed), release),
+        *(() if truncated else (unfinished_checkpoint_line(store),)),
+    ]
+
+
 @plain_tool
 def atlas_export(
     path: Annotated[
@@ -143,22 +163,13 @@ def atlas_export(
         return refusal
     if refusal := empty_atlas_refusal(reader):
         return refusal
-    if path is None:
-        path = store.parent / (f"{project}-atlas-export.zip" if project else "atlas-export.zip")
-    if (refusal := target_refusal(path, store)) is not None:
-        return refusal
-    truncated = checkpoint(store)
-    release = AtlasRelease()
-    exported = read_export(reader, release)
-    listed = write_archive(exported, path)
-    return ToolResult(
-        content="\n".join(
-            (
-                *describe_export(exported, str(path), str(listed), release),
-                *(() if truncated else (unfinished_checkpoint_line(store),)),
-            )
-        )
-    )
+    match written_export(store.parent / default_export_name(project) if path is None else path, reader, store):
+        case Refused(problems=problems):
+            return ToolResult(content="\n".join(problems), is_error=True)
+        case list() as lines:
+            return ToolResult(content="\n".join(lines))
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 @plain_tool
@@ -178,7 +189,7 @@ def atlas_copy(
     builds the index again. Returns the file, its size and its count of claims. Changes no record.
     """
     if (refusal := target_refusal(path, store)) is not None:
-        return refusal
+        return ToolResult(content=refusal, is_error=True)
     if path.exists():
         return ToolResult(content=f"{path} exists. Give the path of a file that does not exist.", is_error=True)
     copied = copy_store(store, path)

@@ -498,6 +498,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     8. The persons and speakers: the tables `person`, `person_role`, `authority` (section 4.5) and `speaker` (section 8.4). Agent SQL, `atlas_query`, `atlas_schema` and the export can read them.
     9. The inferences (section 19): `rests_on` holds one row for each claim that an inferred claim rests on. `inference_mark` holds the marks of inference runs on inferred claims, `withdrawn` or `restated`, in the order of its id. `inferred_in` holds, for each run of an infer task, the lease of the run, the dataset of the task and each inferred claim that the run stated.
     10. The open forms (section 4.7): an open element declaration adds a row of `thing` whose `kind` is `open_element` and whose `name` is the name as written. The key holds the kind name. An open field value adds a row of `open_field`, and an open relation a row of `open_relation`. Agent SQL can read them.
+    11. The builds: the table `build` (section 9.4). No record points at it. Agent SQL does not read it.
 2. All SQL in Python goes through SQLAlchemy 2. Tables are declarative ORM classes in one module, with a naming convention and explicit SQL types. Statements are Core statements built from these classes and run on a `Connection`. No `Session` is used.
 3. Statement builders are pure functions. Functions that take a `Connection` run the statements and map rows to dataclasses or Pydantic models.
 4. Each column whose meaning is not clear from its name has a comment. The schema tool prints the tables, columns and comments from the metadata.
@@ -517,6 +518,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 18. Migration 0021 adds the table `schema_description`. It moves no row and changes no row. Its downgrade drops the table.
 19. The default of `task.retries` is 0 in the store and in `orm.py` alike. Migration 0003 gave each store the default 0, so no store holds another default. The schema of a migrated store equals the schema that `orm.py` creates, column defaults included.
 20. Migration 0023 adds the table `speaker` and drops the table `turn`. A claim whose passage lies in one turn of its revision gets the person of that turn as its speaker. A passage that lies in more than one turn, or outside every turn, gets no row. The migration loses no claim. Its downgrade adds an empty table `turn` and drops the table `speaker`.
+21. Migration 0024 adds the table `build` and its index. It moves no row and changes no row. The table starts empty. Its downgrade drops the table and loses only the builds.
 
 ### 9.1 Transactions
 1. A build tool runs its reads and its writes in one immediate transaction of the writer engine. Records, index rows and task state change together.
@@ -532,7 +534,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
 5. Tracking a repo, a document source or a transcript whose directory or file is or holds the store is refused with the same words. It names the location of the store and the path of the source.
 6. A path of a copy or of an export inside a tracked source is refused with the same words.
 7. These checks read the tracked sources through a read-only connection, so that no check waits for a writer.
-8. The end of a run is an `atlas_progress` call that finds no open task. The build's report step makes this call after the last write of the build. A call before a build also finds no open task; a checkpoint then does no harm.
+8. The end of a run is an `atlas_progress` call that finds no open task, or the export of `atlas_build_report` (section 15.10). The build's report step calls `atlas_build_report` after the last write of the build. A call before a build also finds no open task; a checkpoint then does no harm.
 9. At the end of a run and before each export, the server runs a truncating checkpoint of the write-ahead log. It waits one second at most for other connections. When a reader or a writer still holds the log, the tool does not fail: its answer ends with a line that says that the log is not truncated. The store loses nothing: the log holds the rest.
 10. `atlas_copy` writes the whole store as one SQLite file at an absolute path that the user gives. It runs `VACUUM INTO` in one read transaction, so the copy is the store at one moment while other connections write. The copy is in rollback journal mode: one file, without a log.
 11. `atlas_copy` refuses a path at which a file exists, and names the path. It never replaces a file.
@@ -546,6 +548,14 @@ One database holds the atlas of every project. Systems and datasets are shared b
 3. The comments of `orm.py` are the one source of the description. Each table, view and column has a comment there. A test fails when one has none.
 4. When the server opens a store, after the migration step, it compares the stored description with the description of the code through a read-only connection. It writes the description only when they differ. An open of a store with equal words writes nothing.
 5. A change of a comment needs no migration: the next open writes the new words. A change of a table or a column still needs a migration, by the repository rule.
+
+### 9.4 The record of a build
+1. The table `build` holds one row for each build of a project: an increasing id, the project, `since` and `until`. Both times have the form of the recorded time of a claim.
+2. The window of a build is the time after `since` up to `until`, `until` included. The first build of a project has no `since`, so its window starts with the first claim.
+3. `atlas_build_report` writes the rows. A call reads the latest build of the project. It writes a new build when the project has none, or when a claim of the project, or a verdict on a claim of the project, was recorded after the `until` of the latest build. The new build has the `until` of the latest build as its `since`, and the time of the call as its `until`. Else the call takes the latest build and writes nothing.
+4. So a second call without a change between the two gives the same report and writes nothing.
+5. The time of the call comes into the service as the time of a claim does: the tool reads the clock and passes it.
+6. A claim recorded in a window belongs to that build. A concept is new in a build when no claim about it was recorded before the window, and a claim about it was recorded in it.
 
 ## 10. Units and tasks
 1. A unit is a window of numbered lines of one document at one revision.
@@ -805,6 +815,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_copy` | atlas skill | Write the whole store as one SQLite file at an absolute path outside every tracked source where no file is. Returns the file, its size and its count of claims (section 9.2). Changes no record. |
 | `atlas_export_gaps` | atlas skill | The gap report of the export, paged (section 15.7), with the claims that this version does not recognize. Writes nothing. |
 | `atlas_report` | atlas skill | Each conflict of the atlas, paged, the questions first (section 15.9). Each value shows its support. Writes nothing. |
+| `atlas_build_report` | atlas skill | The report of the last build of a project, in parts (section 15.10). Records the build (section 9.4) and writes the export beside the store. |
 
 1. Results are lines of text. A fact that several claims state is one line, with the support of each claim (section 15.2): its id, its state, its citation with the kind of the source and the quote, or the reporter and their words, or the method, the reason and the support of each claim that an inference rests on, the speaker of a transcript passage with its role and authority, and each verdict with who gave it and its method or reason. A state that a person's verdict decided names the person. An unverified state names its producer.
 2. A citation gives the revision of a document only at its first use in a result.
@@ -890,7 +901,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 9. File summaries choose files only when the owner did not name them. Named files need no summaries: the steps that use summaries, the concept proposals and the search for connections, read the chosen files instead.
 10. A database project, whose SQL files name no connection, gets the system of its repo when it is tracked (section 8.1, item 8).
 11. The planner groups SQL files by the objects that each creates and uses, a creating file before and with the files that use its object.
-12. A connection that reaches a source that is not tracked stays unmapped. Its statements get gaps with cause `unknown_connection`, and the build goes on. The report at the end of the build names the source and the open questions about connections. No step waits for the owner.
+12. A connection that reaches a source that is not tracked stays unmapped. Its statements get gaps with cause `unknown_connection`, and the build goes on. The report at the end of the build counts these statements and gives the open questions about connections. No step waits for the owner.
 13. The extractor and the verifier submit for every claimed task. A unit is empty only when it states no fact about data. An empty unit gets a submission without findings, which ends the task. A statement that creates or alters a database object of a kind that the model does not know states a fact: the worker states the object as an open element.
 14. A worker records each statement of a source, also one that another source, unit or speaker contradicts. The review and the states weigh them; a worker never leaves one out.
 15. Before an open form, a worker uses the known statement: `index` for an index, `access` for a process that reads from or writes to a dataset, `derivation` for a target that a source populates, and `relationship` for datasets joined on fields.
@@ -909,9 +920,9 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 28. The owner never has to name a concept. After the file summaries, the agent proposes concepts, matches them with the declared concepts (section 14.1.1), and declares each proposal that the matcher did not judge the same as a declared concept.
 29. A concept that the agent declares is a statement of the agent. Its origin is the path of the repo, its content the paths of at most five files that suggest it, and it has no definition. The readers take each definition from the sources.
 30. The owner can add a concept, give a concept another name, merge two concepts or divide one at any time. Another name keeps the key, and the earlier names stay names of the concept. A merge is a same-as statement of the owner. A rejection of a merge by the owner keeps the two concepts apart. A divided concept is broader than each of its parts.
-31. During a build the agent asks nothing. Each question goes into the report at the end of the build. The agent keeps at most three questions about the setup, which the files do not show, for that report.
-32. The report at the end of a build is one message with these parts in this order: what the build did; what it did not read; the concepts that it declared and the pairs that the matcher judged the same; the conflicts; the statements without a system; the gaps of the export; the setup questions; and the export. A part with nothing to say is left out. Nothing in the report waits for an answer.
-33. A build ends with `atlas_export` without a path, so each build leaves an archive beside the store (section 15.6).
+31. During a build the agent asks nothing. Each question goes into the report at the end of the build. The agent adds at most two questions about the setup, which the files do not show, to the setup questions of that report.
+32. The report at the end of a build is the text of `atlas_build_report` (section 15.10), which the agent gives in one message, in plain words, in its order. The agent lists no claim. Nothing in the report waits for an answer.
+33. A build ends with `atlas_build_report`, which exports as `atlas_export` does without a path, so each build leaves an archive beside the store (section 15.6).
 34. With a run budget, the plan of one build holds only the documents that `atlas_map` lists above its budget line. The other documents wait for the next build, and the report says how many.
 
 ## 15. Export to Apache Atlas
@@ -1240,6 +1251,21 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 9. Each value shows the support of each of its claims (section 14, item 1). Each conflict cites its documents on its own lines, so each conflict gives the revision of a document at its first citation.
 10. A run does not wait for an answer to a question.
 
+### 15.10 Report of a build
+1. `atlas_build_report` gives the report of the last build of a project as one text. It records the build first (section 9.4).
+2. The report has eight parts, in this order. Each part has a header line. A part with nothing to say is left out.
+    1. What the build did: the text of `atlas_progress`, with its task counts, its failed tasks with their last problem, its line that offers a retry, and its claim counts by state. Then one line for the window: the claims of the project recorded in it, and the claims of the project recorded before it that are stale or rejected now.
+    2. What was not read: the counts of `atlas_coverage`, then each part skipped or failed with its reason. Each tracked system whose rows file is missing, with the path. The count of documents that wait for a plan, as `atlas_map` lists them, and the budget line of `atlas_map` when a budget is set.
+    3. Concepts: the count and the keys of the concepts new in the build. Each pair of concepts that the matcher judged the same in the window, from a claim that is not rejected. The terms that the gap report lists as terms without a dataset or field, with the sentence that the user can merge one into another concept or give it a definition.
+    4. Conflicts: the count line of `atlas_report`, then its first questions with the selected value of each, in its order, then the sentence that `atlas_report` lists all of them.
+    5. Statements without a system: the count of gap statements in force with the cause `unknown_connection`, and of their subjects, with the sentence that the atlas does not guess a system. Each mapped connection whose system is not tracked, with the offer to track it. Each mapped connection with an identifier whose scope is not known, as a numbered question in the words of `atlas_map_connections`. The system of a repo has no identifier, and it is no question.
+    6. Gaps: the counts of validation failures, of datasets and fields without a term, and of gap statements in force, from the gap report.
+    7. Setup questions: one numbered question for each tracked system that the gap report lists under missing required fields: which database product it is. No other question.
+    8. The export: the tool exports as `atlas_export` does without a path, and gives its first line, the file and the counts. A refused export gives the refusal.
+3. Each part takes its facts from the function that the tool of that fact uses, so the report and that tool cannot differ.
+4. The limits are fixed: ten items in a list, five questions. A cut list says how many more exist and which tool lists them all.
+5. A project that tracks nothing gets the answer of `atlas_report`, and no build is recorded.
+
 ## 16. How each question is answered
 
 | Question | Statements | Tools |
@@ -1306,12 +1332,15 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 51. A trace and the rules resolve merges at the elements of the group of the start and at the ends of each derivation. The rule walk of `atlas_rules` does not go on from an element merged into a container or a source that the walk reaches. A field merged into a field of a dataset of another group counts for the group of its own container only. A merged dataset can still have its own infer task. Its context is then the context of its group.
 52. The kept element of a group depends on the declarations and the merges of a person only. A later declaration in force that is earlier by its recorded time, such as one that a reset restores, can change it. Each key still answers, as a key of a merged element answers for the kept element.
 53. A merge that an exact rule or a person states can join two concepts that a concept relation in force links, and the export then writes a relation of the term with itself.
-54. The store holds no record of a run. The budget holds for one call of `atlas_plan`. A second plan after the extract tasks of the earlier plan are done starts a new budget. `atlas_relink` opens tasks outside the budget.
+54. The budget does not read the record of a build (section 9.4). The budget holds for one call of `atlas_plan`. A second plan after the extract tasks of the earlier plan are done starts a new budget. `atlas_relink` opens tasks outside the budget.
 55. The fixed run of the acceptance tests does not extract the dataset renderings that `atlas_add_datasets` writes. Its second run thus does not check that `atlas_map` lists no document. The fixed inferences cite claim ids that the content of the fixture files fixes. A change to a cited fixture file needs new ids in the fixed inferences.
 56. A reader can name a wrong speaker whose label is in the text. The check does not find that. A wrong speaker changes only the authority step of the order of sources.
 57. A claim of an older store whose passage lay in more than one turn has no speaker after the migration, until its unit is extracted again.
 58. A pair of declared concepts that the matcher leaves out as unclear gets no relation, so `atlas_concept_matches` lists it again at the next match step. Each such listing costs one judgment of the matcher.
 59. Two wordings of one field can differ in substance, such as two definitions of a concept with different rules. The report lists them as a wording conflict and does not ask the user. The class of a conflict comes from the field, so the report cannot tell such a pair from two wordings of one meaning.
+60. The window of a build rests on recorded times. A store that two machines write with clocks that differ can show a claim in the window of another build, or start no new build for a claim that is recorded with an earlier time.
+61. A mapped connection with an identifier and without a scope is an open question in each report of a build, also when the user meant all of its source. The map cannot tell a scope that is not known from all of a source.
+62. The list of failed tasks in the report of a build is the list of `atlas_progress`. Its cut line counts the other failed tasks and names no tool, as no tool lists every failed task.
 
 ## 18. Concepts and modules
 
@@ -1356,6 +1385,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Validation against the type definitions | `atlas/apache/validate.py` |
 | Archive layout and bytes | `atlas/apache/archive.py` |
 | Gap report | `atlas/apache/gaps.py` |
+| The record of a build, its window, and what the window shows | `atlas/builds.py` |
 | The names of open forms with their counts | `atlas/open_names.py` |
 | Read the store for the export, write the archive | `atlas/apache/store.py` |
 | Groups of keys that pairs lead from each one to each other one: cycles of derivations and of homes | `atlas/cycles.py` |
@@ -1505,7 +1535,7 @@ An inferred claim states what other claims show. It never cites a source of its 
 ## 20. Acceptance conditions
 The implementation is correct when each condition below holds, and the tests named with each condition check it.
 
-1. A run with no user guidance reaches the report and writes it. Tests: `test_atlas_acceptance.py::test_a_run_without_user_guidance_reaches_the_report_and_the_export`.
+1. A run with no user guidance reaches the report and writes it. Tests: `test_atlas_acceptance.py::test_a_run_without_user_guidance_reaches_the_report_and_the_export`, `test_atlas_build_report.py::test_the_report_of_the_fixed_run_has_each_part_with_something_to_say_in_order`.
 2. Each passage points to a location in the stored text of a registered source. Tests: `test_atlas_submission.py::test_finding_outside_the_form_is_refused_with_its_place`, `test_atlas_service.py::test_plan_needs_each_non_blank_line_once`.
 3. Each quote is in the stored text of the cited revision, with each run of whitespace counted as one space. Tests: `test_atlas_submission.py::test_quote_may_differ_from_the_lines_in_spacing_only`, `test_atlas_service.py::test_changed_line_makes_only_its_claim_stale`.
 4. The coverage report lists each part of each source as read, skipped with a reason, or failed. Tests: `test_atlas_sources.py::test_coverage_lists_each_part_of_a_repo_with_its_status_and_the_gap_report_lists_the_unread`.

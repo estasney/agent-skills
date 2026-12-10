@@ -376,7 +376,7 @@ def test_registry_opens_each_directory_once(tmp_path: Path) -> None:
             version = connection.execute(text("select version_num from alembic_version")).scalar_one()
 
     assert again is first
-    assert version == "0023"
+    assert version == "0024"
 
 
 def test_second_process_reads_ledger_rows(tmp_path: Path) -> None:
@@ -702,6 +702,7 @@ def test_migration_to_keys_and_classifications_keeps_every_row_of_a_populated_st
         orm.EarlierKey.__tablename__,
         orm.SchemaDescription.__tablename__,
         orm.SameAs.__tablename__,
+        orm.Build.__tablename__,
     }
     assert not [row for table in added for row in after[table]]
     assert sorted(after[orm.EarlierKey.__tablename__]) == sorted(
@@ -906,3 +907,41 @@ def test_migration_to_speakers_gives_a_passage_in_one_turn_its_person_and_drops_
     assert after["speaker"] == [(inside.id, "person:ann")]
     assert "turn" not in after
     assert after["claim"] == claims
+
+
+def test_migration_to_the_record_of_builds_moves_a_store_forward_and_back_without_loss(tmp_path: Path) -> None:
+    """
+    Arrange: a store at the revision before the record of builds, with a project and a claim.
+    Act: open it, which migrates it to the head; then migrate it back to that revision.
+    Assert: at the head the table of builds is empty and every other row stays; back at that revision the table is
+    gone and every row is as it was before.
+    """
+    path = atlas_dir(tmp_path)
+    shop = Project(id="shop-0000", origin="example.com/acme/shop")
+    claim = Claim.record(
+        parse({"kind": "concept", "ref": concept("churn"), "definition": "A customer who left."}),
+        Report(kind="report", origin="user", content="The user said so."),
+        Person(kind="person", name="ann"),
+        datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    store_at(path / "atlas.sqlite", "0023", [shop], {shop.id: [claim]})
+    before = rows_by_table(path / "atlas.sqlite")
+
+    with Atlases() as databases:
+        databases.open(path)
+    at_head = rows_by_table(path / "atlas.sqlite")
+    engine = create_engine(f"sqlite:///{path / 'atlas.sqlite'}")
+    config = migration_config()
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0023")
+    engine.dispose()
+    back = rows_by_table(path / "atlas.sqlite")
+
+    unchanged = set(before) - {"alembic_version", "schema_description"}
+    assert at_head["build"] == []
+    assert set(at_head) - set(before) == {"build"}
+    assert {table: at_head[table] for table in unchanged} == {table: before[table] for table in unchanged}
+    assert set(back) == set(before)
+    assert {table: back[table] for table in unchanged} == {table: before[table] for table in unchanged}
+    assert back["alembic_version"] == [("0023",)]
