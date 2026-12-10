@@ -40,10 +40,17 @@ A batch named after a concept key, such as `concept:churn`, extracts a unit agai
 2. Access: a process that the unit defines reads or writes a dataset or field. A model class that maps columns reads each mapped field.
 3. Rule: a condition on data, such as a soft-delete filter, and its scope. Status `required`: readers of the scope must apply it. Status `holds`: the data in the scope already satisfies it. If the unit loads a target from a dataset with a required rule, also a rule that you declare, state a scope of that rule on the target: `holds` if the unit applies the condition, `required` if not.
 4. Relationship: two datasets whose records match on paired fields. State it only when the unit names both datasets and the paired fields, such as in a join condition or a foreign key. A name that hints at another table, such as an index or a column named `FK_...`, is not a relationship: do not state one from it.
-5. Meaning: a declared concept that a dataset or field stores. A dataset that holds a filtered or joined part of a concept's instances is `narrower`, and the rendering shows its filters and sources. Never invent a concept.
+5. Meaning: a declared concept that a dataset or field stores. Never invent a concept. For a rendering of a dataset, see the next section.
 6. Name and description of a thing, as the unit writes them.
 7. Gap: a trace that stops, with the cause that its schema describes.
 8. Formula: code that computes a field that means a concept states the concept's formula. Copy the `expression` as the code writes it, with its input fields. Also state a description of the concept that cites the same lines and says in words what the expression computes.
+
+## A rendering of a dataset
+
+1. The unit is the atlas's own text about one dataset. State only meanings from it. Each other line repeats a claim that the atlas holds, and the server leaves such a finding out.
+2. The dataset: one meaning for each declared concept whose instances its rows are. The match is `narrower` when the rendering shows a filter or a join that keeps a part of them.
+3. Each field line: one meaning of the field for a declared concept that the field stores. The name of the field, its description, a formula, or the description of the dataset shows it. Go through every field line. A field that stores no declared concept gets none.
+4. Quote the field line for a meaning of a field.
 
 ## Rules for each finding
 

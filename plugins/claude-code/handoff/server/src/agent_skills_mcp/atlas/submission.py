@@ -259,6 +259,30 @@ class Grounding:
     """The key of each codebase that another project declared. A finding cannot declare one."""
     transcript: Transcript | None
     """The text of the unit's revision when its source kind is transcript. None: no finding can name a speaker."""
+    rendering: bool
+    """The source kind of the unit's revision is rendering: the unit is the atlas's own text about one dataset."""
+
+
+def rendering_meanings(findings: Mapping[int, Finding]) -> tuple[Mapping[int, Finding], tuple[str, ...]]:
+    """
+    The findings of a rendering of a dataset that count. The rendering is the atlas's own text, so it gives only
+    meanings: each other finding repeats a claim that the atlas holds. Such a finding is left out without a problem,
+    and one note says how many were left out.
+    """
+    meanings: dict[int, Finding] = {}
+    for position, finding in findings.items():
+        match finding.statement:
+            case Meaning():
+                meanings[position] = finding
+            case _:
+                continue
+    left_out = len(findings) - len(meanings)
+    if not left_out:
+        return findings, ()
+    return meanings, (
+        f"note: {left_out} findings were left out, because a rendering of a dataset gives only meanings: the atlas "
+        "holds each other claim that it shows.",
+    )
 
 
 def codebase_problems(findings: Mapping[int, Finding], codebases_of_others: AbstractSet[str]) -> list[Problem]:
@@ -638,9 +662,12 @@ def accept_extraction(
     findings: Mapping[int, Finding], unit: SourceUnit, grounding: Grounding, producer: Agent, recorded: AwareDatetime
 ) -> Checked:
     """
-    Refuse findings with problems and those that need them. Accept the rest.
+    Leave out each finding of a rendering that is not a meaning. Refuse findings with problems and those that need
+    them. Accept the rest.
     """
-    findings, notes = routine_homes(findings, unit.document, grounding.repo_system)
+    findings, left_out = rendering_meanings(findings) if grounding.rendering else (findings, ())
+    findings, moved = routine_homes(findings, unit.document, grounding.repo_system)
+    notes = (*left_out, *moved)
     claims = {position: finding_claim(finding, unit, producer, recorded) for position, finding in findings.items()}
     lapsed = {
         position: cause for position, claim in claims.items() if (cause := grounding.standing.lapse(claim)) is not None

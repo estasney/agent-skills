@@ -1081,6 +1081,115 @@ def test_new_rendering_keeps_the_meaning_of_an_unchanged_field(tmp_path: Path, a
     assert claim_states(service)[claim.id] is State.unverified
 
 
+def rendering_task(service: AtlasService) -> ClaimedTask:
+    """The extract task of the rendering of the view active_customer: line 1 names the view, line 2 its field id."""
+    extracted(service, [])
+    service.add_datasets(shop(), now())
+    task = claimed(service, TaskKind.extract, extractor())
+    if task.unit.lines != ("dataset:shop/crm/active_customer", "field:shop/crm/active_customer/id"):
+        pytest.fail(f"expected the rendering of the view, got {task.unit.lines}")
+    return task
+
+
+def active_customer_id_meaning() -> Payload:
+    return {
+        "kind": "meaning",
+        "asset": field("shop", "crm", "active_customer", "id"),
+        "concept": concept("customer"),
+        "match": "exact",
+    }
+
+
+def test_rendering_keeps_only_its_meanings_and_notes_what_it_left_out(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: the extract task of the rendering of a view.
+    Act: submit a meaning of its field, a declaration of that field and a description of the view.
+    Assert: the task is done with the meaning as its only claim, no attempt is used, and the result notes that two
+    findings were left out because a rendering gives only meanings.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = rendering_task(service)
+    field_line = "field:shop/crm/active_customer/id"
+    findings = [
+        finding(active_customer_id_meaning(), 2, field_line),
+        finding(
+            {"kind": "field", "ref": field("shop", "crm", "active_customer", "id"), "data_type": "integer"},
+            2,
+            field_line,
+        ),
+        finding(
+            {"kind": "description", "subject": dataset("shop", "crm", "active_customer"), "text": "Buyers who stay."},
+            1,
+            "dataset:shop/crm/active_customer",
+        ),
+    ]
+
+    result = service.submit_findings(task.lease, findings, now())
+
+    match result:
+        case Extracted(claims=1, held=0, dropped=0, notes=(note,)):
+            assert note.startswith(
+                "note: 2 findings were left out, because a rendering of a dataset gives only meanings"
+            )
+        case other:
+            pytest.fail(f"expected an extraction with one claim and one note, got {other}")
+    assert [claim.statement for claim in claims_by(service, "atlas-extractor")] == [parse(active_customer_id_meaning())]
+    assert TaskCount(TaskKind.extract, TaskState.done, 2) in service.progress().tasks.counts
+
+
+def test_rendering_whose_findings_are_all_left_out_ends_with_no_finding(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the extract task of the rendering of a view.
+    Act: submit only a description of the view.
+    Assert: the submission is accepted with no claim and one note, and the task is done as a task with no finding.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = rendering_task(service)
+    description = finding(
+        {"kind": "description", "subject": dataset("shop", "crm", "active_customer"), "text": "Buyers who stay."},
+        1,
+        "dataset:shop/crm/active_customer",
+    )
+
+    result = service.submit_findings(task.lease, [description], now())
+
+    match result:
+        case Extracted(claims=0, held=0, dropped=0, notes=(note,)):
+            assert note.startswith("note: 1 findings were left out")
+        case other:
+            pytest.fail(f"expected an extraction with no claim and one note, got {other}")
+    assert not claims_by(service, "atlas-extractor")
+    assert TaskCount(TaskKind.extract, TaskState.done, 2) in service.progress().tasks.counts
+
+
+def test_code_file_keeps_its_field_declaration(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: the shop catalog and a code file of the codebase etl that adds a column to the customer table.
+    Act: submit the declaration of that column for the extract task of the file.
+    Assert: the declaration is a claim of the extractor, and the result notes nothing left out.
+    """
+    service = imported_atlas(tmp_path / "atlas", atlas_databases)
+    extracted(service, [])
+    root = tmp_path / "etl"
+    root.mkdir()
+    (root / "add.sql").write_text("alter table crm.customer add column email text\n", encoding="utf-8")
+    service.add_sources(etl(), root, ["*.sql"], now())
+    task = claimed(service, TaskKind.extract, extractor())
+    email: Payload = {"kind": "field", "ref": field("shop", "crm", "customer", "email"), "data_type": "text"}
+
+    result = service.submit_findings(task.lease, [finding(email, 1, "add column email text")], now())
+
+    assert task.unit.document == "codebase:etl/add.sql"
+    match result:
+        case Extracted(claims=1, held=0, dropped=0, notes=notes):
+            assert not [note for note in notes if "left out" in note]
+        case other:
+            pytest.fail(f"expected an extraction with one claim, got {other}")
+    assert [claim.statement for claim in claims_by(service, "atlas-extractor")] == [parse(email)]
+
+
 def test_file_task_lists_only_the_concepts_that_its_text_names(tmp_path: Path, atlas_databases: Atlases) -> None:
     """
     Arrange: a codebase with one file that names no concept and one that names the concept customer.
