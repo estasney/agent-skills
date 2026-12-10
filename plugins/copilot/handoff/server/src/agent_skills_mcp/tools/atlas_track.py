@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Annotated, assert_never
 
 from fastmcp.tools import Tool, ToolResult
-from pydantic import BaseModel, Field, PositiveInt, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, PositiveInt, StringConstraints, TypeAdapter, ValidationError
 from sqlalchemy import Engine
 
 from agent_skills_mcp.atlas.boundary import Refused
@@ -162,6 +162,21 @@ type ScopeNames = Annotated[
         "them. As many levels as are known."
     ),
 ]
+
+
+def scopes_in_their_form(value: object) -> object:
+    """
+    The scopes of a source as given, when they are a list of parts and each part is a list of names. Another form
+    is refused with the form and its examples, not only with the type that it breaks.
+    """
+    form = (
+        'scopes must be a list of parts, each part a list of names, outermost first: [["sales"]] for the schema '
+        'sales, [["erp", "sales"]] for the schema sales of the database erp'
+    )
+    try:
+        return TypeAdapter(list[list[object]] | None).validate_python(value)
+    except ValidationError as error:
+        raise ValueError(form) from error
 
 
 class ConnectionMapping(BaseModel):
@@ -613,9 +628,11 @@ def atlas_track_source(
     owner: Owner = None,
     scopes: Annotated[
         list[ScopeNames] | None,
+        BeforeValidator(scopes_in_their_form),
         Field(
-            description="The parts of the source in use, when the user or the code names them. Each is a list of "
-            "names. Leave out to keep the scopes it has; an empty list clears them."
+            description="The parts of the source in use, when the user or the code names them: a list of parts, each "
+            'part a list of names, outermost first, such as [["sales"]] for the schema sales, or [["erp", "sales"]] '
+            "for the schema sales of the database erp. Leave out to keep the scopes it has; an empty list clears them."
         ),
     ] = None,
     part_of: Annotated[

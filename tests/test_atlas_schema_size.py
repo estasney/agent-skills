@@ -63,7 +63,9 @@ def task_id_of(claimed: str) -> int:
         # glossary statement, which a build without a person needs.
         # Grew by the concept relation kind distinct_from, which the matcher states.
         # Grew by the speaker of a finding, which names who says a transcript passage now that no parser guesses it.
-        pytest.param("atlas_submit_findings", 17_276, id="findings"),
+        # Grew by lines_without_concept, the answer of a rendering for each field line that stores no declared
+        # concept, which the server checks in place of a sentence of the extractor.
+        pytest.param("atlas_submit_findings", 17_532, id="findings"),
         # Grew by the glossary, category, concept glossary, concept category, abbreviation and usage statements,
         # then by the classification, system kind with its product, owner, primary key, foreign key, index and
         # classification assignment statements, then by the person, person role and authority statements. Measured

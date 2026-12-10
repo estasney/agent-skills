@@ -227,6 +227,22 @@ def dataset_lines(dataset: DescribedDataset) -> tuple[str, ...]:
     )
 
 
+def field_lines(dataset: DescribedDataset, lines: Sequence[str], first_line: int) -> dict[int, str]:
+    """
+    By line number, the key of the field of the dataset that each of `lines` renders, the first of them at
+    `first_line`. `dataset_lines` starts the line of a field with its key, then a space or the end of the line, so
+    a line that starts so renders that field, whatever types, names and descriptions follow. Where the keys of two
+    fields start one line, the longer key is the field of the line.
+    """
+    keys = sorted((field.key for field in dataset.fields), key=len, reverse=True)
+    rendered: dict[int, str] = {}
+    for number, line in enumerate(lines, start=first_line):
+        key = next((key for key in keys if line == key or line.startswith(f"{key} ")), None)
+        if key is not None:
+            rendered[number] = key
+    return rendered
+
+
 def sql_value(value: SqlValue) -> str:
     match value:
         case None:

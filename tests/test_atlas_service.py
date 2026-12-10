@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -250,9 +251,9 @@ def customer_declaration() -> Payload:
     return {"kind": "dataset", "ref": dataset("shop", "crm", "customer")}
 
 
-def extracted(service: AtlasService, findings: list[Finding]) -> None:
+def extracted(service: AtlasService, findings: list[Finding], lines_without_concept: Sequence[int] = ()) -> None:
     task = claimed(service, TaskKind.extract, extractor())
-    match service.submit_findings(task.lease, findings, now()):
+    match service.submit_findings(task.lease, findings, now(), lines_without_concept):
         case Extracted():
             pass
         case other:
@@ -1055,7 +1056,7 @@ def test_new_rendering_keeps_the_meaning_of_an_unchanged_field(tmp_path: Path, a
     service = imported_atlas(tmp_path, atlas_databases)
     extracted(service, [])
     service.add_datasets(shop(), now())
-    extracted(service, [])
+    extracted(service, [], (2,))
     task = claimed(service, TaskKind.extract, extractor())
     id_line = next(
         number
@@ -1142,7 +1143,7 @@ def test_rendering_whose_findings_are_all_left_out_ends_with_no_finding(
 ) -> None:
     """
     Arrange: the extract task of the rendering of a view.
-    Act: submit only a description of the view.
+    Act: submit only a description of the view, with the line of its field as a line without a concept.
     Assert: the submission is accepted with no claim and one note, and the task is done as a task with no finding.
     """
     service = imported_atlas(tmp_path, atlas_databases)
@@ -1153,7 +1154,7 @@ def test_rendering_whose_findings_are_all_left_out_ends_with_no_finding(
         "dataset:shop/crm/active_customer",
     )
 
-    result = service.submit_findings(task.lease, [description], now())
+    result = service.submit_findings(task.lease, [description], now(), (2,))
 
     match result:
         case Extracted(claims=0, held=0, dropped=0, notes=(note,)):
@@ -1188,6 +1189,180 @@ def test_code_file_keeps_its_field_declaration(tmp_path: Path, atlas_databases: 
         case other:
             pytest.fail(f"expected an extraction with one claim, got {other}")
     assert [claim.statement for claim in claims_by(service, "atlas-extractor")] == [parse(email)]
+
+
+def customer_rendering_task(service: AtlasService) -> ClaimedTask:
+    """
+    The extract task of the rendering of the table customer: line 1 names the table, line 2 its field deleted_at,
+    line 3 its field id. The rendering of the view before it ends with its field line as a line without a concept.
+    """
+    extracted(service, [])
+    service.add_datasets(shop(), now())
+    extracted(service, [], (2,))
+    task = claimed(service, TaskKind.extract, extractor())
+    if [line.split(" ", 1)[0] for line in task.unit.lines] != [
+        "dataset:shop/crm/customer",
+        "field:shop/crm/customer/deleted_at",
+        "field:shop/crm/customer/id",
+    ]:
+        pytest.fail(f"expected the rendering of the table, got {task.unit.lines}")
+    return task
+
+
+def customer_id_meaning() -> Payload:
+    return {
+        "kind": "meaning",
+        "asset": field("shop", "crm", "customer", "id"),
+        "concept": concept("customer"),
+        "match": "exact",
+    }
+
+
+def test_rendering_with_a_meaning_and_the_lines_of_the_other_fields_ends_the_task(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the extract task of the rendering of a table with two fields.
+    Act: submit a meaning of the field id, and the line of the field deleted_at as a line without a concept.
+    Assert: the meaning is accepted and the task is done.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = customer_rendering_task(service)
+
+    result = service.submit_findings(
+        task.lease, [finding(customer_id_meaning(), 3, "field:shop/crm/customer/id")], now(), (2,)
+    )
+
+    match result:
+        case Extracted(claims=1):
+            pass
+        case other:
+            pytest.fail(f"expected an extraction with one claim, got {other}")
+    assert TaskCount(TaskKind.extract, TaskState.done, 3) in service.progress().tasks.counts
+
+
+def test_rendering_that_leaves_a_field_without_an_answer_keeps_its_meaning_and_is_refused(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the extract task of the rendering of a table with two fields.
+    Act: submit a meaning of the field id only, then submit the line of the field deleted_at.
+    Assert: the first submission keeps the meaning, is refused with the key of the field deleted_at and uses one
+    attempt; the second ends the task, and the meaning answers its field there as a claim in force.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = customer_rendering_task(service)
+
+    first = service.submit_findings(
+        task.lease, [finding(customer_id_meaning(), 3, "field:shop/crm/customer/id")], now()
+    )
+    second = service.submit_findings(task.lease, [], now(), (2,))
+
+    match first:
+        case FindingsRefused(accepted=1, problems=(problem,), attempts_left=1):
+            assert "line 2 field:shop/crm/customer/deleted_at" in problem
+            assert "field:shop/crm/customer/id" not in problem
+            assert "lines_without_concept" in problem
+        case other:
+            pytest.fail(f"expected a refusal that keeps the meaning, got {other}")
+    match second:
+        case Extracted():
+            pass
+        case other:
+            pytest.fail(f"expected an extraction, got {other}")
+    assert [claim.statement for claim in claims_by(service, "atlas-extractor")] == [parse(customer_id_meaning())]
+    assert TaskCount(TaskKind.extract, TaskState.done, 3) in service.progress().tasks.counts
+
+
+def test_field_with_a_meaning_claim_in_force_needs_no_answer(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: the SQL of the view states that its field id means the concept customer.
+    Act: submit no finding and no line for the extract task of the rendering of the view.
+    Assert: the task is done.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    extracted(service, [finding(active_customer_id_meaning(), 1, "select id")])
+    service.add_datasets(shop(), now())
+    task = claimed(service, TaskKind.extract, extractor())
+
+    result = service.submit_findings(task.lease, [], now())
+
+    assert task.unit.lines == ("dataset:shop/crm/active_customer", "field:shop/crm/active_customer/id")
+    match result:
+        case Extracted(claims=0):
+            pass
+        case other:
+            pytest.fail(f"expected an extraction, got {other}")
+
+
+def test_lines_without_concept_that_do_not_answer_a_field_line_are_refused(
+    tmp_path: Path, atlas_databases: Atlases
+) -> None:
+    """
+    Arrange: the extract task of the rendering of a view with its field id on line 2.
+    Act: submit a meaning of the field id, with line 1, which names the view, and line 2 as lines without a concept.
+    Assert: the submission is refused with one problem line that names line 1 as not a field line, and one that
+    says that line 2 has a meaning in the same submission.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = rendering_task(service)
+
+    result = service.submit_findings(
+        task.lease, [finding(active_customer_id_meaning(), 2, "field:shop/crm/active_customer/id")], now(), (1, 2)
+    )
+
+    match result:
+        case FindingsRefused(accepted=1, problems=problems, attempts_left=1):
+            assert problems == (
+                "lines_without_concept: line 1 is not a field line of the unit: list only the line numbers of field "
+                "lines",
+                "lines_without_concept: line 2 renders field:shop/crm/active_customer/id, which has a meaning in this "
+                "submission: the two answers contradict each other, so keep one",
+            )
+        case other:
+            pytest.fail(f"expected a refusal, got {other}")
+
+
+def test_lines_without_concept_on_a_code_unit_are_refused(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: the extract task of the SQL of a view.
+    Act: submit no finding, with line 1 as a line without a concept.
+    Assert: the submission is refused with a problem line that says that only a rendering takes the argument.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = claimed(service, TaskKind.extract, extractor())
+
+    result = service.submit_findings(task.lease, [], now(), (1,))
+
+    assert task.unit.document == definition_document()
+    match result:
+        case FindingsRefused(problems=problems, attempts_left=1):
+            assert problems == ("lines_without_concept: only a unit of a dataset rendering takes it, so leave it out",)
+        case other:
+            pytest.fail(f"expected a refusal, got {other}")
+
+
+def test_review_of_a_rendering_needs_no_answer_for_a_field_line(tmp_path: Path, atlas_databases: Atlases) -> None:
+    """
+    Arrange: the rendering of a table with two fields, extracted with a meaning of the field id and the line of the
+    field deleted_at, and a planned review.
+    Act: the verifier submits the meaning again and no line without a concept.
+    Assert: the review upholds the meaning: the field deleted_at needs no answer in a review.
+    """
+    service = imported_atlas(tmp_path, atlas_databases)
+    task = customer_rendering_task(service)
+    meaning = finding(customer_id_meaning(), 3, "field:shop/crm/customer/id")
+    service.submit_findings(task.lease, [meaning], now(), (2,))
+    service.plan_reviews()
+    review = claimed(service, TaskKind.review, verifier())
+
+    result = service.submit_findings(review.lease, [meaning], now())
+
+    match result:
+        case Reviewed(comparison=comparison):
+            assert len(comparison.upheld) == 1
+        case other:
+            pytest.fail(f"expected a review, got {other}")
 
 
 def test_file_task_lists_only_the_concepts_that_its_text_names(tmp_path: Path, atlas_databases: Atlases) -> None:

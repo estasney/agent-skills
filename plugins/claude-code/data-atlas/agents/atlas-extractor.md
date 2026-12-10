@@ -49,7 +49,7 @@ A batch named after a concept key, such as `concept:churn`, extracts a unit agai
 
 1. The unit is the atlas's own text about one dataset. State only meanings from it. Each other line repeats a claim that the atlas holds, and the server leaves such a finding out.
 2. The dataset: one meaning for each declared concept whose instances its rows are. The match is `narrower` when the rendering shows a filter or a join that keeps a part of them.
-3. Each field line: one meaning of the field for a declared concept that the field stores. The name of the field, its description, a formula, or the description of the dataset shows it. Go through every field line. A field that stores no declared concept gets none.
+3. Each field line: one meaning of the field for a declared concept that the field stores. The name of the field, its description, a formula, or the description of the dataset shows it. Each field line needs an answer: a meaning of its field, or its line number in `lines_without_concept`. A field that stores no declared concept gets no meaning: put its line number there. The server refuses a submission that leaves a field line without an answer.
 4. Quote the field line for a meaning of a field.
 
 ## Rules for each finding
