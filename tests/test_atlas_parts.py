@@ -3,6 +3,10 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
+from agent_skills_mcp.atlas.inference import same_word, words_equal_to
+from agent_skills_mcp.atlas.survey import FoldedTexts
 from tests.atlas_db import locate_project, whole_documents
 from tests.test_atlas_build_tools import task_id_of
 from tests.test_atlas_track_tools import ToolCaller, refusal, shop_rows, write_files
@@ -370,3 +374,42 @@ def test_the_export_leaves_out_each_claim_of_a_part_and_keeps_the_description_of
         ("description", "part of a codebase"),
         ("part", "part of a codebase"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        ("StockItem", "SELECT * FROM Warehouse.StockItems;", ["load.sql"]),
+        ("Customers", "INSERT INTO Dimension.Customer (Name)", ["load.sql"]),
+        ("City", "JOIN Application.Cities AS c", ["load.sql"]),
+        ("stock_item", "FROM [Stock Items]", ["load.sql"]),
+        ("Stock Item", "the stock, and the item", []),
+        ("Order", "ALTER TABLE Sales.Reorders", []),
+        ("id", "SELECT id FROM t", []),
+    ],
+)
+def test_a_name_names_a_file_by_its_words_in_singular_or_plural_form(
+    name: str, text: str, expected: Sequence[str]
+) -> None:
+    """
+    Arrange: one file with a text.
+    Act: ask for the files that the name names.
+    Assert: the file is named when the words of the name follow each other in it, with or without a plural ending.
+    """
+    files = FoldedTexts({"load.sql": text}).files_naming([name])
+
+    assert sorted(files) == list(expected)
+
+
+@pytest.mark.parametrize("word", ["city", "cities", "class", "classes", "item", "items", "status"])
+def test_the_words_equal_to_a_word_are_the_words_that_the_exact_inference_holds_equal(word: str) -> None:
+    """
+    Arrange: a word and a list of other words.
+    Act: take the words equal to the word.
+    Assert: another word is in them when the exact inference holds the two equal, and only then.
+    """
+    others = ["city", "cities", "citys", "class", "classes", "clas", "item", "items", "itemes", "status", "statuses"]
+
+    assert {other for other in others if other in words_equal_to(word)} == {
+        other for other in others if same_word(word, other)
+    }

@@ -965,7 +965,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
     4. Other codebases: each other tracked codebase of the project whose text names one or more of the held datasets that this text names, with the count of such datasets.
     5. Parts: each declared part of the codebase with its prefixes and its selected description, then the count of files of the survey that no part covers.
     6. Setup questions: the numbered questions on connections and on the product of a system that `atlas_build_report` gives (section 15.10, items 2.5 and 2.7). The same functions give them, so the two cannot differ.
-4. A name names a file when its folded form occurs in the folded text of the file. The fold is the fold of the search by text of `atlas_find`: lower case, with `_` and `-` read as blanks. A name of fewer than three characters names nothing. The survey matches no name by meaning.
+4. A name names a file when its words follow each other in the text of the file, with one blank between two words. The words of a name and of a text are the words of the exact inference, and two words are equal as there (section 19.3 item 3): a name in singular form names a file that holds its plural form, and a name in camel case names a file that holds it with `_`. A name of fewer than three characters names nothing. The survey matches no name by meaning.
 5. The names of a thing are the last name of its key, the names of its declarations, its name statements and its abbreviations.
 
 ## 15. Export to Apache Atlas

@@ -3,11 +3,13 @@ The survey of a codebase: what its stored text shows before the readers start. I
 held datasets and concepts that its text names, the other codebases that name the same datasets, and its parts.
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+from agent_skills_mcp.atlas.inference import name_words, words_equal_to
 from agent_skills_mcp.atlas.parts import PartPicture
 from agent_skills_mcp.atlas.units import numbered_lines
 
@@ -72,18 +74,34 @@ class SourceSurvey:
 
 class FoldedTexts:
     """
-    The texts of files in the form in which `atlas_find` finds a name by text: lower case, with `_` and `-` read as
-    blanks. A name names a file when its form occurs in the text of the file.
+    The texts of files as words. The words of a text and of a name are the words of the exact inference: split at
+    `_`, `-`, blanks and the borders of camel case, in lower case. A name names a file when its words follow each
+    other in the text of the file, with one blank between two words. Two words are equal as in the exact inference:
+    also when one of them has a plural ending.
     """
 
     def __init__(self, texts: Mapping[str, str]) -> None:
-        self.forms = {path: text.lower().replace("_", " ").replace("-", " ") for path, text in texts.items()}
+        self.forms = {path: " ".join(name_words(text)) for path, text in texts.items()}
+        self.words = {path: frozenset(re.findall(r"\w+", form)) for path, form in self.forms.items()}
 
     def files_naming(self, names: Sequence[str]) -> frozenset[str]:
-        """The files that one of the names names. A name of fewer than three characters names nothing, as
-        `atlas_find` searches no word that short."""
-        named = [form for name in names if len(form := name.lower().replace("_", " ").replace("-", " ").strip()) >= 3]
-        return frozenset(path for path, text in self.forms.items() if any(form in text for form in named))
+        """The files that one of the names names. A name of fewer than three characters names nothing."""
+        named = [words for name in names if len(" ".join(words := name_words(name))) >= 3]
+        return frozenset(path for words in named for path in self.files_with(words))
+
+    def files_with(self, words: Sequence[str]) -> frozenset[str]:
+        """
+        The files in whose text the words of a name follow each other. A word of letters, digits and `_` only is
+        looked for in the set of the words of a file before the text of the file is searched.
+        """
+        equal = [words_equal_to(word) for word in words]
+        plain = [forms for word, forms in zip(words, equal, strict=True) if re.fullmatch(r"\w+", word)]
+        candidates = [path for path, held in self.words.items() if not any(forms.isdisjoint(held) for forms in plain)]
+        if len(plain) == len(words) == 1:
+            return frozenset(candidates)
+        alternatives = ["|".join(re.escape(form) for form in sorted(forms)) for forms in equal]
+        pattern = re.compile(rf"(?<!\w){' '.join(f'(?:{listed})' for listed in alternatives)}(?!\w)")
+        return frozenset(path for path in candidates if pattern.search(self.forms[path]))
 
     def counts(self, names: Mapping[str, Sequence[str]]) -> dict[str, int]:
         """By the key of each thing that the texts name, the count of the files that name it."""

@@ -213,6 +213,7 @@ from agent_skills_mcp.atlas.statements import (
     declared_on_path,
     named_concepts,
 )
+from agent_skills_mcp.atlas.store import lockless_connection
 from agent_skills_mcp.atlas.submission import (
     Checked,
     Finding,
@@ -2137,15 +2138,15 @@ class AtlasService:
         with self.writer.begin() as connection:
             return self.ledger.transaction(connection).unplanned(withdrawn_folders(connection))
 
-    def survey(self, reader: Engine, codebase: CodebaseRef) -> SourceSurvey | Refused:
+    def survey(self, store: Path, reader: Engine, codebase: CodebaseRef) -> SourceSurvey | Refused:
         """
-        The survey of a tracked codebase of the project, also before its first read. Writes nothing. The tracked
-        repos and the summaries come from the writer, as the reader engine does not read their tables; the claims
-        and the stored texts come from the reader engine; the files come from disk after both transactions. Refused
-        for a codebase that the project does not track.
+        The survey of a tracked codebase of the project, also before its first read. Writes nothing and holds no
+        write lock. The tracked repos and the summaries come from a read-only connection to the store, as the reader
+        engine does not read their tables; the claims and the stored texts come from the reader engine; the files
+        come from disk after both reads. Refused for a codebase that the project does not track.
         """
         key = key_of(codebase)
-        with self.writer.begin() as connection:
+        with lockless_connection(store) as connection:
             repos = {
                 item.key: item
                 for item in read_tracked(connection, self.project)
@@ -2177,10 +2178,13 @@ class AtlasService:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             unplanned = {found.document: found for found in tasks.unplanned(withdrawn_folders(connection))}
+            tracked_repos = [
+                item.key for item in read_tracked(connection, self.project) if item.kind == SourceKind.code
+            ]
             problems = plan_problems(
                 batches,
                 unplanned,
-                sum(part is None for part in document_parts(connection, unplanned).values()),
+                sum(part is None for part in document_parts(connection, unplanned, tracked_repos).values()),
                 tasks.open_batches(),
                 budget=self.settings.run_budget_lines,
                 extract_open=tasks.has_open_extracts(),
