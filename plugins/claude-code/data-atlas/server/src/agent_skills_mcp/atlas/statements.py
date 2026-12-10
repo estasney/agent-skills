@@ -5,7 +5,16 @@ from dataclasses import dataclass
 from enum import Enum, StrEnum, nonmember
 from typing import Annotated, Literal, Self, assert_never
 
-from pydantic import ConfigDict, Field, JsonValue, TypeAdapter, ValidationError, ValidationInfo, model_validator
+from pydantic import (
+    AfterValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    ValidationInfo,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from agent_skills_mcp.atlas.base import (
@@ -36,6 +45,7 @@ from agent_skills_mcp.atlas.refs import (
     NamespaceRef,
     OpenRef,
     OwnedRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -62,6 +72,7 @@ type Json = dict[str, Json] | list[Json] | str | int | float | bool | None
 type AnyDeclaration = (
     SystemDeclaration
     | CodebaseDeclaration
+    | PartDeclaration
     | NamespaceDeclaration
     | DatasetDeclaration
     | FieldDeclaration
@@ -294,6 +305,46 @@ class SystemDeclaration(NameKeptDeclaration):
 class CodebaseDeclaration(NameKeptDeclaration):
     kind: Literal["codebase"]
     ref: CodebaseRef
+
+
+def path_prefix(value: str) -> str:
+    """
+    A folder path or a file path relative to the root of a codebase, with '/' between its names and none at its
+    ends. The empty prefix is the whole codebase. A name '..' leaves the codebase and is refused.
+    """
+    names = [name for name in value.strip().split("/") if name not in ("", ".")]
+    if ".." in names:
+        raise ValueError("must stay inside the codebase: write a path relative to its root without '..'")
+    return "/".join(names)
+
+
+type PathPrefix = Annotated[str, AfterValidator(path_prefix)]
+
+
+def prefix_holds(prefix: str, path: str) -> bool:
+    """The path is the prefix or lies below it. The empty prefix holds each path."""
+    return not prefix or path == prefix or path.startswith(f"{prefix}/")
+
+
+class PartDeclaration(Declaration):
+    """
+    A part of a codebase: the files whose path a prefix of the part holds. A file belongs to the part of the
+    longest prefix that holds its path.
+    """
+
+    kind: Literal["part"]
+    ref: PartRef
+    prefixes: tuple[PathPrefix, ...] = Field(
+        min_length=1,
+        description="Folder or file paths relative to the root of the codebase, such as src/billing; '' is the "
+        "whole codebase.",
+    )
+
+    @model_validator(mode="after")
+    def each_prefix_once(self) -> Self:
+        if len(set(self.prefixes)) < len(self.prefixes):
+            raise ValueError("a prefix must not repeat in one part")
+        return self
 
 
 class NamespaceDeclaration(Declaration):
@@ -847,6 +898,7 @@ def declared_name(declaration: AnyDeclaration) -> str:
         case (
             SystemDeclaration()
             | CodebaseDeclaration()
+            | PartDeclaration()
             | NamespaceDeclaration()
             | DatasetDeclaration()
             | FieldDeclaration()
@@ -874,6 +926,7 @@ def declaration_kind(ref: AnyRef) -> str:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | NamespaceRef()
             | DatasetRef()
             | FieldRef()

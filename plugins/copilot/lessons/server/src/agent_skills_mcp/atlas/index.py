@@ -67,6 +67,7 @@ from agent_skills_mcp.atlas.merges import (
     resolve_merges,
 )
 from agent_skills_mcp.atlas.open_names import OpenNameCount, most_used_first, open_name_counts
+from agent_skills_mcp.atlas.parts import HeldPart, PartPicture
 from agent_skills_mcp.atlas.precedence import Precedence, SingleValuedField, in_field_order, single_valued_fields
 from agent_skills_mcp.atlas.queries.concepts import (
     build_asset_counts_select,
@@ -96,7 +97,16 @@ from agent_skills_mcp.atlas.queries.writes import (
     statement_inserts,
     utc_text,
 )
-from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, SystemRef, enclosing_of, key_of, stored_ref
+from agent_skills_mcp.atlas.refs import (
+    DatasetRef,
+    NamespaceRef,
+    Ref,
+    SystemRef,
+    enclosing_of,
+    key_of,
+    name_of,
+    stored_ref,
+)
 from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
@@ -125,6 +135,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonRole,
     PrimaryKey,
     Relationship,
@@ -493,6 +504,97 @@ def place_open_element(connection: Connection, element: str) -> None:
         ordered = in_field_order((supports[claim_id] for claim_id in homes), competing)
         selected = homes[ordered[0].claim.id]
     connection.execute(update(orm.Thing).where(orm.Thing.key == element).values(container=selected))
+
+
+def selected_value[S: AnyStatement](connection: Connection, key: str, kind: type[S]) -> S | None:
+    """
+    The statement of the kind about the thing whose value the single-value choice selects among the claims in
+    force, as the lookups show it first. None: no claim in force states one.
+    """
+    held = [
+        found
+        for found in claims_about(connection, key)
+        if found.state.in_force and isinstance(found.claim.statement, kind)
+    ]
+    fields = [field for found in held for field in single_valued_fields(found.claim.statement)]
+    if not fields:
+        return None
+    supports = read_supports(connection, held)
+    selected = in_field_order(supports.values(), fields[0])[0]
+    statement = selected.claim.statement
+    if not isinstance(statement, kind):
+        raise TypeError(f"expected a {kind.__name__}, got {statement.kind}")
+    return statement
+
+
+def read_picture(connection: Connection, codebase: str) -> PartPicture:
+    """The selected description of the codebase and each part of it in force, with its prefixes and description."""
+
+    def described(key: str) -> str | None:
+        description = selected_value(connection, key, Description)
+        return None if description is None else description.text
+
+    parts: list[HeldPart] = []
+    for key in connection.scalars(
+        select(orm.Thing.key).where(orm.Thing.kind == "part", orm.Thing.container == codebase).order_by(orm.Thing.key)
+    ):
+        declaration = selected_value(connection, key, PartDeclaration)
+        if declaration is not None:
+            parts.append(HeldPart(key, declaration.prefixes, described(key)))
+    return PartPicture(codebase, described(codebase), tuple(parts))
+
+
+def names_of(connection: Connection, keys: Iterable[str]) -> dict[str, list[str]]:
+    """
+    By key, the names that find the thing by text: the last name of its key, the name of its thing row, the names
+    that name statements in force give it, and for a concept its abbreviations in force.
+    """
+    wanted = sorted(set(keys))
+    names: dict[str, list[str]] = {key: [name_of(stored_ref(key))] for key in wanted}
+    for part in batched(wanted, 500):
+        rows = union_all(
+            select(orm.Thing.key, orm.Thing.name).where(orm.Thing.key.in_(part)),
+            select(orm.Name.subject, orm.Name.name).where(orm.Name.subject.in_(part)),
+            select(orm.Abbreviation.concept, orm.Abbreviation.text).where(orm.Abbreviation.concept.in_(part)),
+        )
+        for key, name in connection.execute(rows):
+            names[key].append(name)
+    return {key: list(dict.fromkeys(listed)) for key, listed in names.items()}
+
+
+def datasets_declared_outside(connection: Connection, codebase: str) -> list[str]:
+    """
+    The datasets that a declaration in force from another source declares: a claim that cites no file of the
+    codebase.
+    """
+    prefix = f"{codebase}/"
+    return list(
+        connection.scalars(
+            select(orm.Mention.key)
+            .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+            .where(
+                orm.Claim.kind == "dataset",
+                orm.Claim.state.in_(State.in_force_values),
+                or_(orm.Claim.document.is_(None), func.substr(orm.Claim.document, 1, len(prefix)) != prefix),
+            )
+            .distinct()
+            .order_by(orm.Mention.key)
+        )
+    )
+
+
+def declared_concepts(connection: Connection) -> list[str]:
+    return list(connection.scalars(select(orm.Thing.key).where(orm.Thing.kind == "concept").order_by(orm.Thing.key)))
+
+
+def stored_texts(connection: Connection, codebase: str) -> dict[str, str]:
+    """By its path below the root, the stored text of each file of the codebase at its latest reading, if not gone."""
+    prefix = f"{codebase}/"
+    texts = {
+        seen.document.removeprefix(prefix): stored_text(connection, seen.document, seen.revision)
+        for seen in documents_below(connection, codebase)
+    }
+    return {path: text for path, text in texts.items() if text}
 
 
 def basis_out_of_force(connection: Connection, claim_id: str) -> bool:

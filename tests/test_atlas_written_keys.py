@@ -367,4 +367,5 @@ def test_each_field_of_a_bare_name_is_named_after_its_kind() -> None:
         "glossary",
         "category",
         "classification",
+        "part",
     }

@@ -31,6 +31,7 @@ from agent_skills_mcp.atlas.refs import (
     GlossaryRef,
     NamespaceRef,
     OpenRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     RuleRef,
@@ -73,6 +74,7 @@ from agent_skills_mcp.atlas.statements import (
     OpenFieldValue,
     OpenRelation,
     Owner,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     PrimaryKey,
@@ -189,6 +191,7 @@ def list_own_names(ref: AnyRef) -> tuple[str, ...]:
         case (
             SystemRef()
             | CodebaseRef()
+            | PartRef()
             | ConceptRef()
             | RuleRef()
             | GlossaryRef()
@@ -211,6 +214,7 @@ def find_system(ref: AnyRef) -> str | None:
         case (
             ProcessRef()
             | CodebaseRef()
+            | PartRef()
             | ConceptRef()
             | RuleRef()
             | GlossaryRef()
@@ -308,6 +312,7 @@ def collect_own_texts(key: str, statements: Iterable[AnyStatement]) -> OwnTexts:
                 | KindOfSystem()
                 | Owner()
                 | PersonDeclaration()
+                | PartDeclaration()
                 | PersonRole()
                 | Authority()
                 | PrimaryKey()
@@ -348,6 +353,7 @@ def write_entry_text(ref: AnyRef, statements: Iterable[AnyStatement], definition
             case (
                 SystemRef()
                 | CodebaseRef()
+                | PartRef()
                 | NamespaceRef()
                 | ProcessRef()
                 | ConceptRef()

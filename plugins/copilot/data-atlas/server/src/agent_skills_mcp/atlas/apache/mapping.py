@@ -86,6 +86,7 @@ from agent_skills_mcp.atlas.refs import (
     NamedRef,
     NamespaceRef,
     OpenRef,
+    PartRef,
     PersonRef,
     ProcessRef,
     Ref,
@@ -191,6 +192,7 @@ class NotExportedReason(StrEnum):
     conflict = "conflict"
     container_not_in_force = "container not in force"
     unrecognized = "unrecognized"
+    part = "part of a codebase"
 
 
 @dataclass(frozen=True)
@@ -199,7 +201,12 @@ class NotExported:
 
     claim: ClaimId
     kind: str
-    reason: Literal[NotExportedReason.rejected, NotExportedReason.merged, NotExportedReason.container_not_in_force]
+    reason: Literal[
+        NotExportedReason.rejected,
+        NotExportedReason.merged,
+        NotExportedReason.container_not_in_force,
+        NotExportedReason.part,
+    ]
     missing: tuple[str, ...] = ()
     """For a container not in force, the key of each thing that the statement needs and the export lacks."""
 
@@ -449,6 +456,8 @@ class Placement:
                 return CustomEntity.person
             case OpenRef():
                 return CustomEntity.open_element
+            case PartRef():
+                raise ValueError("a part of a codebase is not exported")
             case _:
                 assert_never(ref)
 
@@ -480,6 +489,8 @@ def described_attribute(ref: NamedRef) -> str:
             | OpenRef()
         ):
             return "description"
+        case PartRef():
+            raise ValueError("a part of a codebase is not exported")
         case _:
             assert_never(ref)
 
@@ -654,6 +665,8 @@ def container_link(ref: NamedRef, placement: Placement) -> Link | None:
             return Link(CustomRelation.dataset_fields, placement.node(ref.container), placement.node(ref))
         case ProcessRef():
             return Link(CustomRelation.process_home, placement.node(ref.home), placement.node(ref))
+        case PartRef():
+            raise ValueError("a part of a codebase is not exported")
         case _:
             assert_never(ref)
 
@@ -886,6 +899,8 @@ def gap_links(gap: Node, subject: AnyRef, placement: Placement) -> tuple[Link, .
                 CustomRelation.gap_glossary_subject if held.type_name in glossary_types else CustomRelation.gap_subject
             )
             return (Link(relation, held, gap),)
+        case PartRef():
+            raise ValueError("a part of a codebase is not exported")
         case _:
             assert_never(subject)
 
@@ -918,6 +933,8 @@ def element_links(
             held = placement.node(element)
             glossary_types = {StandardEntity.glossary, StandardEntity.category, StandardEntity.term}
             return (Link(glossary if held.type_name in glossary_types else plain, statement, held),)
+        case PartRef():
+            raise ValueError("a part of a codebase is not exported")
         case _:
             assert_never(element)
 
@@ -961,6 +978,8 @@ def declaration_spec(ref: NamedRef, placement: Placement) -> NodeSpec:
             | PersonRef()
         ):
             return NodeSpec(node, attributes=(("name", name_of(ref)),))
+        case PartRef():
+            raise ValueError("a part of a codebase is not exported")
         case _:
             assert_never(ref)
 
@@ -1793,6 +1812,7 @@ def place(
             case (
                 SystemRef()
                 | CodebaseRef()
+                | PartRef()
                 | NamespaceRef()
                 | DatasetRef()
                 | ProcessRef()
@@ -2040,6 +2060,7 @@ def kept_elements(candidates: Sequence[Candidate], merges: Merges) -> dict[str, 
             case (
                 SystemRef()
                 | CodebaseRef()
+                | PartRef()
                 | NamespaceRef()
                 | DatasetRef()
                 | FieldRef()
@@ -2086,8 +2107,21 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         snapshot.speakers,
         standing,
     )
+    # The parts of a codebase stay in the atlas: Apache Atlas has no type for them.
+    of_parts = [
+        stored
+        for stored in ordered
+        if stored.state is not State.rejected
+        and any(
+            isinstance(ref, PartRef)
+            for ref in (*mentioned_by(stored.claim.statement), declared_by(stored.claim.statement))
+        )
+    ]
+    part_ids = {stored.claim.id for stored in of_parts}
     candidates = [
-        Candidate(stored, supports[stored.claim.id]) for stored in ordered if stored.state is not State.rejected
+        Candidate(stored, supports[stored.claim.id])
+        for stored in ordered
+        if stored.state is not State.rejected and stored.claim.id not in part_ids
     ]
     merges = export_merges(candidates, rejected)
     kept = kept_elements(candidates, merges)
@@ -2176,6 +2210,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     not_exported: list[NotExported | InConflict | NotRecognized] = [
         *(NotRecognized(claim.id, claim.kind, claim.record) for claim in snapshot.unrecognized),
         *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.rejected) for stored in rejected),
+        *(NotExported(stored.claim.id, stored.claim.statement.kind, NotExportedReason.part) for stored in of_parts),
         *(merge_entry(item.stored.claim, merges) for item in merging),
         *(
             NotExported(

@@ -34,7 +34,15 @@ from tests.test_atlas_export import (
     said_by_user,
     shop,
 )
-from tests.test_atlas_service import now, open_service, plan_all, rows_text, service_settings, shop_row_payloads
+from tests.test_atlas_service import (
+    declare,
+    now,
+    open_service,
+    plan_all,
+    rows_text,
+    service_settings,
+    shop_row_payloads,
+)
 from tests.test_atlas_track_tools import refusal, shop_rows, write_files
 
 MEETING = (
@@ -534,6 +542,7 @@ def test_a_second_build_on_unchanged_sources_adds_and_removes_nothing(tmp_path: 
     service.track_repo(root, None, ["load.sql"], None, now())
     service.track_source("shop", rows, None, now())
     read_all(service)
+    declare(service, {"kind": "part", "ref": "part:etl/all", "prefixes": [""]})
     plan_all(service)
     before = counts(service)
 
@@ -564,6 +573,7 @@ def test_a_new_reader_version_reads_its_parts_again_and_an_unchanged_version_doe
     first.track_repo(root, None, ["load.sql"], None, now())
     first.track_source("shop", rows, None, now())
     read_all(first)
+    declare(first, {"kind": "part", "ref": "part:etl/all", "prefixes": [""]})
     plan_all(first)
     states = counts(first)[0]
     current = ReaderVersions()

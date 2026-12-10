@@ -78,6 +78,8 @@ from agent_skills_mcp.atlas.index import (
     concept_declarations,
     concept_relations_naming,
     dataset_keys,
+    datasets_declared_outside,
+    declared_concepts,
     declared_keys,
     describe_dataset,
     document_kind,
@@ -93,12 +95,14 @@ from agent_skills_mcp.atlas.index import (
     mentions_system,
     merge_facts,
     missing_containers,
+    names_of,
     open_names_held,
     person_names,
     person_rejected_relations,
     processes_and_rules_declared_by,
     read_glossary_grounding,
     read_merges,
+    read_picture,
     record_inferred_in,
     refresh_assuming,
     rejected_persons,
@@ -111,6 +115,7 @@ from agent_skills_mcp.atlas.index import (
     settled_containers,
     stated_by_infer_runs,
     stored_text,
+    stored_texts,
     things_named_in,
     transcript_of,
     unrecognized_of_document,
@@ -148,6 +153,7 @@ from agent_skills_mcp.atlas.ledger import (
 from agent_skills_mcp.atlas.matching import MatchFacts, MatchJudgment, accept_matches
 from agent_skills_mcp.atlas.merge_rules import same_as_by_rules
 from agent_skills_mcp.atlas.open_names import OpenNameCount
+from agent_skills_mcp.atlas.parts import FileContext
 from agent_skills_mcp.atlas.plan import Batch, plan_problems
 from agent_skills_mcp.atlas.readers import ReaderVersions, due_readers
 from agent_skills_mcp.atlas.refs import (
@@ -196,6 +202,7 @@ from agent_skills_mcp.atlas.statements import (
     CodebaseDeclaration,
     Name,
     NameKeptDeclaration,
+    PartDeclaration,
     PersonDeclaration,
     PersonRole,
     RuleScope,
@@ -217,6 +224,7 @@ from agent_skills_mcp.atlas.submission import (
     field_answer_problems,
     rule_comparison_datasets,
 )
+from agent_skills_mcp.atlas.survey import SourceSurvey, survey_of
 from agent_skills_mcp.atlas.tracking import (
     FileCount,
     MappedConnection,
@@ -355,6 +363,8 @@ class Assignment:
     """For an infer task: the claims that its statements can rest on, and where the upstream trace stops."""
     again: bool = False
     """The worker held the task already: the claim handed it again, under its lease, and no second task."""
+    context: FileContext | None = None
+    """For a file of a codebase: what the codebase and the part of the file do."""
 
 
 @dataclass(frozen=True)
@@ -667,6 +677,22 @@ class TranscriptRegistered:
     gone: int
     without_person: tuple[SpeakerWithoutPerson, ...]
     unrecorded: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class LeftOutTranscript:
+    """A file below a folder of transcripts that is not tracked, with the reason."""
+
+    path: PurePosixPath
+    reason: str
+
+
+@dataclass(frozen=True)
+class TranscriptsRegistered:
+    """The transcripts of the files below a folder, and each file left out with its reason."""
+
+    registered: tuple[TranscriptRegistered, ...]
+    left_out: tuple[LeftOutTranscript, ...]
 
 
 @dataclass(frozen=True)
@@ -1116,7 +1142,13 @@ class AtlasService:
         if claimed:
             return Refused(tuple(f"{key} belongs to another project" for key in claimed))
         glossaries = read_glossary_grounding(connection, self.project, named_concepts(statements.values()))
-        result = accept_declarations(statements, report, declared_keys(connection), glossaries, producer, now)
+        parted = {
+            key_of(statement.ref.container)
+            for statement in statements.values()
+            if isinstance(statement, PartDeclaration)
+        }
+        parts = {codebase: read_picture(connection, codebase).parts for codebase in parted}
+        result = accept_declarations(statements, report, declared_keys(connection), glossaries, parts, producer, now)
         match result:
             case Accepted(claims=claims):
                 self.add(connection, claims=claims)
@@ -1355,6 +1387,26 @@ class AtlasService:
             ),
             unrecorded=unrecorded,
         )
+
+    def track_transcripts(
+        self, folder: Path, given: Mapping[str, GivenSpeaker], now: AwareDatetime
+    ) -> TranscriptsRegistered:
+        """
+        Track each file below the folder, outside excluded, dot and ignored folders, as one transcript, by
+        `track_transcript`. Its name is its path below the folder without its suffix. A file that is not UTF-8
+        text, or that gives no name, is left out with the reason.
+        """
+        registered: list[TranscriptRegistered] = []
+        left_out: list[LeftOutTranscript] = []
+        for relative in walk_files(folder):
+            match self.track_transcript(folder / relative, relative.with_suffix("").as_posix(), given, now):
+                case TranscriptRegistered() as transcript:
+                    registered.append(transcript)
+                case Refused(problems=problems):
+                    left_out.append(LeftOutTranscript(relative, "; ".join(problems)))
+                case _ as unreachable:
+                    assert_never(unreachable)
+        return TranscriptsRegistered(tuple(registered), tuple(left_out))
 
     def map_connections(
         self, codebase: str | None, mapped: Sequence[MappedConnection], forget: Sequence[str], now: AwareDatetime
@@ -2065,6 +2117,66 @@ class AtlasService:
         with self.writer.begin() as connection:
             return self.ledger.transaction(connection).unplanned(withdrawn_folders(connection))
 
+    def survey(self, codebase: CodebaseRef) -> SourceSurvey | Refused:
+        """
+        The survey of a tracked codebase of the project, also before its first read. Reads files, writes nothing.
+        Refused for a codebase that the project does not track.
+        """
+        key = key_of(codebase)
+        with self.writer.begin() as connection:
+            repos = {
+                item.key: item
+                for item in read_tracked(connection, self.project)
+                if item.kind == SourceKind.code and item.root is not None
+            }
+            if key not in repos:
+                return Refused((f"{key} is not a tracked repo of this project: atlas_tracked lists them",))
+            return survey_of(
+                read_picture(connection, key),
+                self.repo_texts(connection, repos[key]),
+                {path: stored.summary for path, stored in read_summaries(connection, key).items()},
+                names_of(connection, datasets_declared_outside(connection, key)),
+                names_of(connection, declared_concepts(connection)),
+                {other: self.repo_texts(connection, item) for other, item in repos.items() if other != key},
+            )
+
+    def repo_texts(self, connection: Connection, item: TrackedItem) -> dict[str, str]:
+        """
+        By its path below the root, the text of each tracked file of a repo: its chosen files, or before a choice the
+        files that its listing gives. The stored text where the store holds the file, else the text on disk.
+        """
+        if item.root is None:
+            return {}
+        stored = stored_texts(connection, item.key)
+        paths = (
+            list_files_below(item.root, None, self.settings.generated_names).files
+            if item.patterns is None
+            else chosen_files(item.root, item.patterns)
+        )
+        texts = {
+            path.as_posix(): stored[path.as_posix()] if path.as_posix() in stored else text_of_file(item.root / path)
+            for path in sorted(set(paths))
+        }
+        return {path: text for path, text in texts.items() if text is not None}
+
+    def parts_of(self, documents: Iterable[str]) -> dict[str, str | None]:
+        """By each document that is a file of a tracked codebase, the key of its part, or None when no part holds it."""
+        with self.writer.begin() as connection:
+            return self.parts_in(connection, documents)
+
+    def parts_in(self, connection: Connection, documents: Iterable[str]) -> dict[str, str | None]:
+        pictures = [
+            read_picture(connection, item.key)
+            for item in read_tracked(connection, self.project)
+            if item.kind == SourceKind.code
+        ]
+        return {
+            document: None if context.part is None else context.part.key
+            for document in documents
+            for picture in pictures
+            if (context := picture.context_of(document)) is not None
+        }
+
     def plan(self, batches: Sequence[Batch]) -> Planned | Refused:
         """Extract tasks for the planner's batches. Refused while a tracked thing has sources that are not read."""
         unread = self.unread_sources()
@@ -2076,6 +2188,7 @@ class AtlasService:
             problems = plan_problems(
                 batches,
                 unplanned,
+                sum(part is None for part in self.parts_in(connection, unplanned).values()),
                 tasks.open_batches(),
                 budget=self.settings.run_budget_lines,
                 extract_open=tasks.has_open_extracts(),
@@ -2217,6 +2330,11 @@ class AtlasService:
             connections = tuple(connections_in(read_connections(connection, self.project), repo).values())
             scopes = tuple((item.key, item.scopes) for item in tracked if item.scopes)
             open_names = tuple(open_names_held(connection))
+            context = (
+                None
+                if repo is None or not repo.startswith("codebase:")
+                else read_picture(connection, repo).context_of(claimed.unit.document)
+            )
             answers_each_field = (
                 claimed.kind is TaskKind.extract
                 and document_kind(connection, claimed.unit.document, claimed.unit.revision) == SourceKind.rendering
@@ -2232,6 +2350,7 @@ class AtlasService:
             open_names=open_names,
             inference=inference,
             again=held is not None,
+            context=context,
         )
 
     def submit_findings(

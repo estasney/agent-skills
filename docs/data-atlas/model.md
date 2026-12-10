@@ -24,7 +24,7 @@
 1. A thing has a typed reference. The reference shows the container of the thing.
 2. A record stores a reference as an object. An agent writes it as its key. Each reference type parses its key.
 3. A key is the kind, a colon, a bare name, and more names after `/`. Example: `field:crm/public/customer/email`.
-4. A bare name is a name that a key holds whole: the name of a system, a codebase, a concept, a rule, a glossary, a classification, the glossary and the category of a category, and the system of a namespace, a dataset, a field and the home of a process. A bare name is in its key form: Unicode normal form NFC, case folded, each run of blanks, `:`, `-` and `_` one `-`, none at the ends. A key form holds no `:`. Letters, digits and other characters of any script stay. It has no prefix such as `system:`.
+4. A bare name is a name that a key holds whole: the name of a system, a codebase, a concept, a rule, a glossary, a classification, the glossary and the category of a category, the codebase and the part of a part, and the system of a namespace, a dataset, a field and the home of a process. A bare name is in its key form: Unicode normal form NFC, case folded, each run of blanks, `:`, `-` and `_` one `-`, none at the ends. A key form holds no `:`. Letters, digits and other characters of any script stay. It has no prefix such as `system:`.
 5. Inside a name, `%` is written `%25` and `/` is written `%2F`.
 6. A tool's input schema shows each reference as one string, not as an object. Its description names the key form. It has no pattern: the server parses each key and states each problem in words.
 7. A key whose kind is not a known kind is the key of an open element: `<kind name>:<name>` (section 4.7). Inside the kind name, `%` is written `%25`, `/` is written `%2F` and `:` is written `%3A`.
@@ -53,6 +53,7 @@
 | Category | A group of terms in one glossary. | Glossary | `category:<glossary>/<category>` |
 | Classification | A label that a person puts on terms and assets, such as personal data. | none | `classification:<classification>` |
 | Open element | A thing of a kind that no known kind fits (section 4.7). | Its home, when it names one | `<kind name>:<name>` |
+| Part | A group of files of a codebase with one role in the source (section 4.11). | Codebase | `part:<codebase>/<part>` |
 
 The path of a process follows one rule:
 1. A process in a database: its qualified name there, split at the dots. The home is the system.
@@ -93,6 +94,7 @@ A statement can mention only declared things. A declaration needs its container 
 | Open field value | The value of a field of a thing of any kind, by a field name that no statement holds. | none | A fact of a thing that the model has no field for. |
 | Open relation | One thing relates to another thing or to itself by a kind that no statement fits, with an optional description. | none | How two things relate when the model has no relation for it. |
 | Same as | Two elements are one element: the merged element and the kept element (section 4.9). | none | Which keys and names are one thing. |
+| Part declaration | A part of a codebase exists, with its path prefixes (section 4.11). | none | Which files of a source do one thing. |
 
 Transformation values: `identity`, `transformation` and `aggregation` supply the value. `join`, `group_by`, `filter`, `sort`, `window` and `conditional` only decide which rows or which value. Another transformation is not known to supply the value: the column `direct` of its row is 0.
 
@@ -297,6 +299,21 @@ A concept relation reads as a sentence: subject, relation value, other. The valu
 
 1. A run never overwrites one of these decisions. A source that states another value gives a conflict, and `atlas_report` lists it under the conflicts that a person decided.
 
+### 4.11 Parts of a codebase
+1. A part is a group of files of one codebase with one role in the source. Its container is the codebase. Its name is unique in the codebase.
+2. A part declaration holds the part and one or more path prefixes. A path prefix is a folder path or a file path relative to the root of the codebase. The empty prefix means the whole codebase.
+3. A boundary drops the blanks and the `/` at the ends of a prefix, and each empty name and each name `.` inside it. It refuses a prefix with the name `..`. It refuses a part declaration that gives one prefix twice.
+4. A prefix holds a path when the prefix is empty, when it is the path, or when the path starts with the prefix and `/`.
+5. A file belongs to the part with the longest prefix that holds its path. A file that no prefix holds belongs to no part.
+6. The prefixes of a part are the prefixes of the part declaration that the single-value choice selects (section 15.4).
+7. A part takes a description statement. It says what the part does and its role in the source. A part that other parts call for shared logic says so.
+8. The description of a codebase says what the source is for, and how it relates to the sources that the atlas holds.
+9. `atlas_declare` refuses a part declaration that gives a prefix that another part of the same codebase holds. A part holds the prefixes of its selected declaration, and the prefixes of a declaration earlier in the same call. A new declaration of a part replaces the prefixes that the part held, so a call that moves a prefix declares the part that gives it up first.
+10. Only `atlas_declare` declares a part. The extraction boundary accepts no part declaration.
+11. A part declaration and the description of a part or a codebase follow the rules of every statement: producer, origin, evidence and the single-value choice. A statement of a person wins. A statement of a person cites no file, so it holds over builds.
+12. A part is not exported (section 15.5). The description of a codebase is exported.
+13. The picture of a codebase is its selected description and its parts with their prefixes and selected descriptions. The plan (section 10, item 4) and each file task (section 10, item 9) use it.
+
 ## 5. Claims, evidence and producers
 1. A claim is one statement, its evidence, its producer and the time it was recorded.
 2. The id of a claim is `c-` and 16 hexadecimal digits of a hash of the statement and the evidence. Fields at their default are not hashed. The producer and the time are not hashed.
@@ -466,6 +483,8 @@ One database holds the atlas of every project. Systems and datasets are shared b
 27. A lookup and the export both show the standing role and authority. One pure function gives them from the claims in force.
 28. In the export, a role or authority claim that gives another value than the standing one is not exported, with the reason conflict. Its entry names the claim of the standing value as the selected claim. A person without a role or authority claim in force takes the value of its latest stale claim. A lookup orders the role claims and the authority claims of a person the same way: the standing claim, then the other claims in force from the latest, then the stale claims from the latest.
 29. A list of the persons of a meeting, such as a header that names each attendee with a role, is not parsed. The reader states each person and its role as findings with a passage.
+30. `atlas_track_transcript` also takes a folder. It tracks each file below the folder as one transcript, as item 2 says for a file. It does not enter the folders that the read of a repo does not enter. The name of each transcript is the path of its file below the folder, without its suffix. The tool ignores a given name for a folder. The given labels hold for each transcript of the folder.
+31. A file below the folder that is not UTF-8 text, or that the registration refuses for another reason, is left out. The tool result gives the count of transcripts, one line for each, and each file left out with its reason.
 
 ### 8.5 Coverage
 1. The table `coverage` records each part of each tracked source at its latest read: read, skipped with a reason, or failed with a reason. Each read of a source replaces its rows.
@@ -567,6 +586,9 @@ One database holds the atlas of every project. Systems and datasets are shared b
     5. A transcript (section 8.4).
 3. The `document` table keeps each revision with its text, the key of the thing it is about, its kind (section 8.2) and its reader. A script reads a catalog rows file whole, so its reader is `script` and it gets no task. Every other document's reader is `agent`.
 4. The planner decides the units. `atlas_map` lists each document whose reader is `agent`, whose latest revision has text and no extract task that is not superseded. `atlas_plan` takes named batches of slices. Each named document must be in the map, and its slices must be in range, apart, and cover each non-blank line. A batch name with open tasks is refused. Line numbers are the document's own line numbers.
+    1. `atlas_map` gives the part of each document of a codebase, or says that it belongs to no part (section 4.11).
+    2. `atlas_plan` refuses a plan while a document of a tracked codebase that waits for a plan belongs to no part. The problem gives the count of such documents and names `atlas_declare`, which declares parts, and `atlas_survey`, which counts the files that no part covers.
+    3. `atlas_plan` accepts a batch that holds documents of several parts. A document source and a transcript need no part.
 5. A task is one unit, a kind (`extract`, `review` or `infer`), a batch and a position in it. One agent works one batch in position order. A review task takes the batch and position of its extract task.
 6. A task names a document revision, so a worker and its verifier read the same text, also after the file changed.
 7. The same document, revision, lines and kind give no second task. A superseded task is pending again, in the new batch, when a plan names its unit again.
@@ -579,6 +601,7 @@ One database holds the atlas of every project. Systems and datasets are shared b
     5. The names of the open forms that the store holds, so that an agent reuses them (section 4.7): each open element kind name, open relation kind and open field name with its count of claims in force, most used first, then by form and name. It lists at most `listed_open_names`, then one line with the count of the others and the name of the gap report, which lists them all. The claims in force give the names, not the thing rows.
     6. For an infer task: the claims in force about the dataset and its fields, each with its id and its statement, an inferred one marked `(inferred)`, each process that writes the dataset or a field of it with each access claim in force of that process, and the datasets where the upstream trace of the dataset stops, with the declared fields that no derivation gives when a derivation gives some, and the mark `has its own task` on another dataset that has an infer task (section 19.4). For a dataset of a group of merges, each part covers each member of the group and the fields of each member (section 19.4, item 3).
     7. For an extract task of a dataset rendering: one line that says that each field line needs an answer, and that names the argument `lines_without_concept` of `atlas_submit_findings` (section 11.4, item 20).
+    8. For a unit of a file of a codebase: the context, under a header that says that it is no evidence. The context is the selected description of the codebase, then the key and the selected description of the part that holds the file (section 4.11). A missing description of the codebase is left out. A part without a description is left out. The extractor and the verifier use the context to read the unit. A finding still cites lines of the unit, never the context.
 10. Budget of a run. The setting `run_budget_lines` is the most lines of source text that the extract tasks of one run hold. Without it a run has no limit. No step asks the user.
     1. The lines of a document are its waiting lines: its non-blank lines in no extract task. A plan covers each waiting line of each document that it names, so the lines of a plan are the sum of the waiting lines of those documents.
     2. With a budget, one call of `atlas_plan` plans the whole run. A second call is refused while an extract task is open.
@@ -647,7 +670,7 @@ Each boundary parses its input and checks it before a record is written. One pro
 | Extraction | An extracting agent or a verifier, on a claimed task. | Findings: one statement, a line range and a quote each. Declarations of every kind of thing, and all other statement types apart from an authority and a same-as statement. A declaration whose key path holds a container that no claim declares: the atlas states the container (section 19.5). From a unit of a dataset rendering, only meanings: each other finding is left out without a problem (section 11.4, item 19). | A statement that does not parse, a key check of section 11.6 included. Lines outside the unit. A quote that is not in the cited lines (whitespace is ignored). A speaker on a passage that is not of a transcript, or whose label is not in the text up to the last cited line (section 8.4). A mention of an undeclared thing that no declaration of the submission holds on its key path. A process path that breaks the path rule (section 11.3). A new rule that repeats a rule in scope (section 11.3). A missing rule scope on a derived dataset (section 12). An authority. A same-as statement. A declaration of a codebase that another project declared. A category check of section 11.5. On an extract task of a dataset rendering, a field line without an answer (section 11.4, item 20). |
 | Review | The review script, after a verifier's findings pass the extraction boundary. | See section 11.1. | As for extraction. |
 | Judgments | A verifier, on a judging task. | One judgment per listed claim: upheld with method `stated` or `implied`, or rejected with a reason and an optional replacement. The listed claims are read by the ids that the task lists. | A claim that is not listed. A listed claim without a judgment. Two judgments of one claim. A replacement that is not a claim of the unit or a listed claim, or the judged claim itself. A second submission of findings, with a text that says to submit the judgments. |
-| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes, classification assignments and same-as statements, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. |
+| Controlled declarations | The orchestrating agent, for a person. | Declarations of all kinds, classifications and parts of a codebase included, names, descriptions, concept relations, concept glossaries, concept categories, abbreviations, usages, rule scopes, system kinds, owners, primary keys, foreign keys, indexes, classification assignments and same-as statements, with a report as evidence. The producer is the agent. | A statement that does not parse, a key check of section 11.6 included. A mention of an undeclared thing. A category check of section 11.5. Any derivation, access, meaning, formula or gap. A part declaration that gives a prefix that another part of its codebase holds (section 4.11). |
 | A person's verdicts | The orchestrating agent, with the person's name. | Judgments on any claim that the index holds. A replacement can be any such claim. The producer is a person. | An id that the index does not hold. Two judgments of one claim. A claim that replaces itself. |
 | Judgments of the matcher | The matcher agent. | Judgments of pairs of declared concepts, each with one of six answers and a reason. Each becomes an inferred concept relation (section 14.1.1). The producer is the agent. | A judgment whose two concepts are one key. A concept without a concept declaration in force. A pair that one group of merges holds. A pair of groups of merges that a concept relation in force links. A pair of elements that the input names twice. A relation of the pair of elements that a claim states that a person rejected. A concept without a definition in force. |
 | Catalog import | The import script. | A rows file of one declared system (section 11.2). | A row that does not parse, an empty text, an unknown member, a row of another system, a thing declared twice in the file, a second system row, a second primary key of one dataset, a second index of one name on one dataset, a column named twice in one list, a mention of an undeclared thing. Each problem names its line. |
@@ -778,7 +801,7 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_repo_files` | atlas skill | The layout of a tracked repo by file suffix and folder, and its patterns. Reads no file content. |
 | `atlas_track_source` | atlas skill | Declare and track a system, with an optional rows file and the parts in use. Reads no file. |
 | `atlas_track_documents` | atlas skill | Track a file or a folder of written text outside every repo as a document source, with its kind (section 8.3). Reads no file. Refuses a folder that holds the store. |
-| `atlas_track_transcript` | atlas skill | Track a transcript, store its text now, and record the person, name, role and authority that the user gives for each label (section 8.4). Refuses the file of the store. |
+| `atlas_track_transcript` | atlas skill | Track a transcript, or each transcript below a folder, store its text now, and record the person, name, role and authority that the user gives for each label (section 8.4). Refuses the file of the store. |
 | `atlas_coverage` | atlas skill | The parts of each tracked source at its latest read, by status, with counts first, paged (section 8.5). Writes nothing. |
 | `atlas_map_connections` | atlas skill | Record which system and scope each connection identifier in code reaches, for every repo or for one, and the system of a repo for units that name no connection. |
 | `atlas_tracked` | atlas skill | Tracked things with path, state and owner, declared concepts with definitions, claim counts by state. |
@@ -792,8 +815,9 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 | `atlas_add_sources` | any agent; `atlas_read_tracked` runs it | Read matching text files below a root, write readings. |
 | `atlas_add_datasets` | atlas skill | Render each dataset of a system, write readings. |
 | `atlas_infer` | atlas skill | State the joins that field names, indexes named as foreign keys and primary keys show, without a model (section 19.3). Then state the joins that fields of the same name take, and withdraw each inferred gap whose subject is no longer where a trace stops. Then state each path container that no claim in force declares (section 19.5). Returns the counts of new joins, of earlier joins that still follow and of those that no longer follow, the count of inferred gaps that no longer follow, and the containers that it stated. The answer says to call it before the reasoners, after `atlas_add_datasets` for each system and before `atlas_plan_inference`. It also says to call it again after the reasoners until it states nothing new. |
-| `atlas_map` | atlas skill | Documents that wait for a plan, with line count and what each is about, the oldest reading first. With a budget, a budget line separates the documents of this run from the documents over the budget (section 10, item 10). |
-| `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). With a budget, one call plans the whole run, within the budget or of one document (section 10, item 10). |
+| `atlas_survey` | atlas skill | The survey of a tracked codebase when it is added and before a plan: its folders, the held datasets and concepts that its text names, the other codebases that name the same datasets, its parts and the setup questions (section 14.5). Writes nothing. |
+| `atlas_map` | atlas skill | Documents that wait for a plan, with line count, what each is about and its part, the oldest reading first. With a budget, a budget line separates the documents of this run from the documents over the budget (section 10, item 10). |
+| `atlas_plan` | atlas skill | Extract tasks from the planner's batches of slices (section 10, item 4). Refuses while a waiting file of a tracked codebase belongs to no part. With a budget, one call plans the whole run, within the budget or of one document (section 10, item 10). |
 | `atlas_plan_reviews` | atlas skill | Plan review tasks for units with unverified claims of agents or people. |
 | `atlas_plan_inference` | atlas skill | Plan an infer task for each dataset rendering that has none at its latest revision and the current reasoner version, one batch per namespace (section 19.4). |
 | `atlas_progress` | atlas skill | Task counts by kind and state, superseded tasks included, open batches, batches with failed extract tasks that have their retry left, failed tasks with their first problem and whether a retry is left, claim counts by state. With no open task it ends the run: a truncating checkpoint (section 9.2). |
@@ -924,6 +948,25 @@ All tools are in the `atlas` tool group of the shared server. Each atlas tool bu
 32. The report at the end of a build is the text of `atlas_build_report` (section 15.10), which the agent gives in one message, in plain words, in its order. The agent lists no claim. Nothing in the report waits for an answer.
 33. A build ends with `atlas_build_report`, which exports as `atlas_export` does without a path, so each build leaves an archive beside the store (section 15.6).
 34. With a run budget, the plan of one build holds only the documents that `atlas_map` lists above its budget line. The other documents wait for the next build, and the report says how many.
+35. The order of a build is: read, survey, plan, extract, review, link and infer, report. The survey of a build calls `atlas_survey` for each tracked codebase. A codebase without a picture, or with files that no part covers, gets its picture there as item 36 says, and the build goes on. A setup question of the survey appears in the report of the build.
+36. Adding a repo has a survey step, after the file summaries and before the concept proposals. The agent calls `atlas_survey`, then declares the picture as statements of the agent: the description of the codebase, and the parts with their prefixes and descriptions (section 4.11). Each tracked file belongs to a part. The agent makes the parts from the folders and the summaries. It opens a file only where the names and the summaries do not tell the role of a folder. Each description cites the paths that it rests on. The description of the codebase is the description of item 24.
+37. The reply that ends the add step holds, in this order: the picture, short, with the description of the codebase, then one line for each part, at most ten part lines, with the count of parts left out and the tool that lists all; the setup questions of the survey; one question which concepts the owner wants the atlas to find in the source, with the held concepts that the survey found in the text. The agent still proposes concepts as item 28 says.
+38. A later message of the owner can correct the picture, answer a question or name concepts. The agent records each correction and each answer as a statement of the person with the existing tools. A concept that the owner names goes through the steps of the concepts, which match it with the held concepts before a declaration.
+39. The rule of dependency of the planner holds across parts: a file that creates or defines a thing comes before and with the files that use it. Where no dependency crosses parts, a batch holds the files of one part, and a part that holds shared logic comes before the parts that call it.
+40. A call of the skill without an ask on an atlas that tracks nothing says in two sentences what the atlas does and asks for a source: the path of a repository, a folder of transcripts, or a document.
+
+### 14.5 The survey
+1. `atlas_survey` takes `project` and the key of a tracked codebase of the project. It is in the tool group of `atlas_map`. It writes nothing.
+2. It runs when a repo is added, before any build, and in the survey step of a build. Its files are the chosen files of the repo, or, before a choice, the files that the listing of the repo gives. It takes the latest stored text of a file where the store holds it, and else reads the file from disk, as `atlas_estimate` does. It does the same for each other tracked codebase. A key that is not a tracked codebase of the project is refused.
+3. The result is one text with six parts, in this order. Each part has a header line. A part with nothing to show says `none`.
+    1. Folders: each folder that holds a file of the survey, with the count of files, the count of lines and the languages. The languages are the suffixes of the files, the most frequent first. A file without a suffix counts by its name. Then the stored one-line summaries of its files, at most ten for each folder, then one line with the count of summaries left out.
+    2. Held datasets: each declared dataset that the text names, with the count of files that name it. A dataset counts only when a declaration claim in force declares it from another source: the claim cites no file of this codebase.
+    3. Held concepts: each declared concept whose key name, written name, other name or abbreviation occurs in the text, with the count of files.
+    4. Other codebases: each other tracked codebase of the project whose text names one or more of the held datasets that this text names, with the count of such datasets.
+    5. Parts: each declared part of the codebase with its prefixes and its selected description, then the count of files of the survey that no part covers.
+    6. Setup questions: the numbered questions on connections and on the product of a system that `atlas_build_report` gives (section 15.10, items 2.5 and 2.7). The same functions give them, so the two cannot differ.
+4. A name names a file when its folded form occurs in the folded text of the file. The fold is the fold of the search by text of `atlas_find`: lower case, with `_` and `-` read as blanks. A name of fewer than three characters names nothing. The survey matches no name by meaning.
+5. The names of a thing are the last name of its key, the names of its declarations, its name statements and its abbreviations.
 
 ## 15. Export to Apache Atlas
 The export writes the atlas in the metadata model of Apache Atlas, release 2.5.0. It makes the atlas portable, and it shows what the atlas lacks.
@@ -1170,6 +1213,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
     3. `merged`: a same-as statement in force that joined, or a declaration of a merged element (section 15.1, item 6).
     4. `container not in force`: the claim mentions a thing that is not in the export. The entry names each such thing in `missing`. A thing is in the export when a declaration of it is not rejected and each container of its container chain has such a declaration. A default glossary is always in the export. A category declaration that closes a parent cycle declares nothing.
     5. `unrecognized`: this version does not recognize the claim (section 5.1).
+    6. `part of a codebase`: the claim declares or mentions a part of a codebase (section 4.11). Apache Atlas has no type for it.
 3. The list is a file beside the archive, at the archive's path with `.not-exported.jsonl` added. Each line is a JSON object with `claim`, `kind` and `reason`, in claim id order. A conflict also has `cause`, and `selected` and `step`, `selected`, `glossary`, or `why`, as its cause gives them. An unrecognized claim also has `record`, its stored record as written. A claim whose container is not in force also has `missing`, the keys of the things that the export lacks.
 
 ### 15.6 Archive and determinism
@@ -1341,6 +1385,13 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 60. The window of a build rests on recorded times. A store that two machines write with clocks that differ can show a claim in the window of another build, or start no new build for a claim that is recorded with an earlier time.
 61. A mapped connection with an identifier and without a scope is an open question in each report of a build, also when the user meant all of its source. The map cannot tell a scope that is not known from all of a source.
 62. The list of failed tasks in the report of a build is the list of `atlas_progress`. Its cut line counts the other failed tasks and names no tool, as no tool lists every failed task.
+63. The picture of a codebase can be wrong. Every reader of its files then gets a wrong context, and the plan groups the files by wrong parts. The context is no evidence, so a claim still rests on cited lines. A wrong context can still steer what a reader looks for.
+64. The survey of a large source must stay small. The limit of summary lines holds for each folder, so a source with many folders still gives a long survey. The survey reads the whole text of the codebase and of every other tracked codebase in one call, from disk where the store holds no text.
+65. The match of names in the survey is a match of text. A short or common name, such as a dataset named `data`, occurs in many files that do not mean it, and a name that a file writes in another form is not found.
+66. A part declaration of an agent and one of a person are two declarations of one part. The single-value choice selects the declaration of the person, so the prefixes of the other declaration stop counting. A person who moves a prefix to another part declares both parts again.
+67. A part has no rename and no removal. A part with another name is a new part. The old part keeps its prefixes until a person rejects its declaration with `atlas_record_verdicts`, and until then the new part cannot take them.
+68. A key that starts with `part:` was the key of an open element of the kind `part` before parts of a codebase existed. A stored claim keeps its open element, as it stores the kind apart from the key. A key `part:` that a caller writes now means a part of a codebase, so such an open element is not found by its key.
+69. The survey before a choice of files takes every file that the listing of the repo gives. Its parts cover files that the build does not read, and its counts of datasets and concepts include them.
 
 ## 18. Concepts and modules
 
@@ -1368,6 +1419,8 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 | Text lines of results and renderings | `atlas/render.py` |
 | Projects, the default glossary of a project | `atlas/projects.py` |
 | Build operations of one project | `atlas/service.py` |
+| Path prefixes and the part of a file, the picture of a codebase, the context of a file task, prefixes that two parts share | `atlas/parts.py`, `atlas/statements.py` |
+| The survey of a codebase: folders, held datasets and concepts that its text names, codebases that share datasets | `atlas/survey.py` |
 | Tracked things, repo layout, excluded directories | `atlas/tracking.py` |
 | Search index of things: entries, stamp, port, sync, `atlas_find` order and reasons | `atlas/search.py`, `atlas/queries/search.py` |
 | Vexicon adapter of the search index | `vexicon_search.py` |
