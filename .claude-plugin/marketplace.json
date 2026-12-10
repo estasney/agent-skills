@@ -8,13 +8,13 @@
       "name": "data-atlas",
       "source": "./plugins/claude-code/data-atlas",
       "description": "Collect cited knowledge about data from catalogs, code and notes into an atlas, and use it to answer questions and write queries.",
-      "version": "0.1.51"
+      "version": "0.1.52"
     },
     {
       "name": "handoff",
       "source": "./plugins/claude-code/handoff",
       "description": "Save a handoff note at the end of a session and resume from it in the next.",
-      "version": "0.1.44"
+      "version": "0.1.45"
     },
     {
       "name": "jb-db-parser",
@@ -26,7 +26,7 @@
       "name": "lessons",
       "source": "./plugins/claude-code/lessons",
       "description": "Store lessons from user corrections and bulk-load entries in the vexicon knowledge store.",
-      "version": "0.1.44"
+      "version": "0.1.45"
     },
     {
       "name": "repo-tree",
