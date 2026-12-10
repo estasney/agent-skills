@@ -297,20 +297,6 @@ def test_the_atlas_skill_waits_for_the_go_only_before_a_reset(built: Path, harne
     assert waits.search((skill / "build.md").read_text()) is None
 
 
-@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
-def test_the_atlas_build_ends_on_a_report_of_eight_parts(built: Path, harness: str) -> None:
-    """
-    Arrange: a fresh build.
-    Act: read the section Report of the atlas build.md of the harness.
-    Assert: it holds the parts numbered 1 to 8.
-    """
-    text = (built / f"plugins/{harness}/data-atlas/skills/atlas/build.md").read_text()
-
-    section = text.split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
-
-    assert re.findall(r"^(\d+)\. ", section, re.MULTILINE) == [str(number) for number in range(1, 9)]
-
-
 def built_agent(repo_root: Path, built: Path, harness_name: str, agent: str) -> str:
     """The text of a data-atlas subagent file that a fresh build wrote for the harness."""
     harness = load_yaml(Harness, repo_root / f"catalog/harnesses/{harness_name}.yaml")
@@ -358,44 +344,39 @@ def test_the_built_extractor_states_only_meanings_from_a_rendering(repo_root: Pa
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "copilot"])
-def test_the_built_atlas_skill_leaves_the_form_of_scopes_to_the_tool_and_gives_the_product_row_and_report_lines(
+def test_the_built_atlas_skill_leaves_the_form_of_scopes_to_the_tool_and_gives_the_product_row(
     built: Path, harness: str
 ) -> None:
     """
     Arrange: a fresh build.
-    Act: read the atlas SKILL.md and the section Report of build.md of the harness.
-    Assert: SKILL.md leaves the form of scopes to the tool and has a routing row for the product of a source; part 3
-    of the report names the terms without a dataset or field, and part 7 asks for the product of a tracked system.
+    Act: read the atlas SKILL.md of the harness.
+    Assert: it leaves the form of scopes to the tool and has a routing row for the product of a source.
     """
-    skill = built / f"plugins/{harness}/data-atlas/skills/atlas"
-    routing = (skill / "SKILL.md").read_text()
-    report = (skill / "build.md").read_text().split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
-    parts = {match[0]: match[1] for match in re.findall(r"^(\d+)\. (.*)$", report, re.MULTILINE)}
+    routing = (built / f"plugins/{harness}/data-atlas/skills/atlas/SKILL.md").read_text()
 
     assert '[["sales"]]' not in routing
     assert (
         '| The kind or the product of a source ("the warehouse is PostgreSQL") | `atlas_declare` with one `system_kind`'
         in routing
     )
-    assert "terms without a dataset or field" in parts["3"]
-    assert "which database product it is" in parts["7"]
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "copilot"])
-def test_the_built_atlas_report_part_of_conflicts_counts_the_wordings_without_listing_them(
+def test_the_built_atlas_report_calls_the_tool_of_the_build_report_in_place_of_its_parts(
     built: Path, harness: str
 ) -> None:
     """
     Arrange: a fresh build.
-    Act: read part 4 of the section Report of the atlas build.md of the harness.
-    Assert: after the first five questions, it gives the count of descriptions with more than one wording in one
-    sentence, says that no decision is necessary, and says not to list them.
+    Act: read the section Report of the atlas build.md of the harness, and the routing of SKILL.md.
+    Assert: the section names atlas_build_report and holds no numbered part; it keeps the run of the build after
+    an answer on the connections; SKILL.md routes the report of the last build to the tool.
     """
-    text = (built / f"plugins/{harness}/data-atlas/skills/atlas/build.md").read_text()
-    report = text.split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
-    parts = {match[0]: match[1] for match in re.findall(r"^(\d+)\. (.*)$", report, re.MULTILINE)}
+    skill = built / f"plugins/{harness}/data-atlas/skills/atlas"
+    report = (skill / "build.md").read_text().split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
+    routing = (skill / "SKILL.md").read_text()
 
-    assert parts["4"].index("the first five questions") < parts["4"].index(
-        "Then, in one sentence, give the count of descriptions with more than one wording and say that no decision "
-        "is necessary. Do not list them."
-    )
+    assert "Call `atlas_build_report`." in report
+    assert re.findall(r"^\d+\. ", report, re.MULTILINE) == []
+    assert "atlas_export_gaps" not in report
+    assert "run this build once more: it reads only those units" in report
+    assert "| The report of the last build | `atlas_build_report`." in routing

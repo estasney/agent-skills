@@ -67,8 +67,8 @@ def test_the_store_describes_each_table_and_column_and_names_its_schema_version(
 
     assert set(described) == stored
     assert all(text.strip() for text in described.values())
-    assert version == "0023"
-    assert "0023" in described[("alembic_version", "version_num")]
+    assert version == "0024"
+    assert "0024" in described[("alembic_version", "version_num")]
 
 
 def test_a_migration_run_writes_the_description_of_the_code(tmp_path: Path) -> None:

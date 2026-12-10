@@ -13,6 +13,14 @@ from sqlalchemy import Connection, Engine
 
 from agent_skills_mcp.atlas.base import ClaimId, OtherName, StoredRecord, parse_bare_name
 from agent_skills_mcp.atlas.boundary import Accepted, Refused, validation_problems
+from agent_skills_mcp.atlas.builds import (
+    BuildFacts,
+    read_build_facts,
+    read_latest_build,
+    recorded_after,
+    window_of_call,
+    write_build,
+)
 from agent_skills_mcp.atlas.catalog import (
     Imported,
     RowsFile,
@@ -2154,6 +2162,20 @@ class AtlasService:
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             return AtlasProgress(tasks=tasks.progress(), claims=claim_counts(connection))
+
+    def record_build(self, now: AwareDatetime) -> BuildFacts:
+        """
+        The window of a report of a build at `now`, and what it shows. A new window is written when the project has
+        no build yet, or when a claim or a verdict of the project was recorded after the latest window. Else the
+        latest window stands and nothing is written.
+        """
+        with self.writer.begin() as connection:
+            latest = read_latest_build(connection, self.project)
+            changed = latest is not None and recorded_after(connection, self.project, latest.until)
+            window = window_of_call(latest, now, changed=changed)
+            if window != latest:
+                write_build(connection, self.project, window)
+            return read_build_facts(connection, self.project, window)
 
     def claim_task(self, kind: TaskKind, batch: str, worker: Agent, now: AwareDatetime) -> Assignment | None:
         """
