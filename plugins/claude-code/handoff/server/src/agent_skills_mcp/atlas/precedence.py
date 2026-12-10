@@ -174,6 +174,15 @@ class FieldChoice(StrEnum):
     """The latest claim in force, as for the standing of a person."""
 
 
+class FieldContent(StrEnum):
+    """What the value of a single-valued field holds. Two values of a wording field are no question for the user."""
+
+    fact = "fact"
+    """A fact on which two sources can disagree, such as a data type."""
+    wording = "wording"
+    """Text that describes an element in the words of a source, such as a description."""
+
+
 @dataclass(frozen=True)
 class SingleValuedField:
     """A single-valued field of one thing. The claims whose statements give it a value compete for it."""
@@ -181,15 +190,18 @@ class SingleValuedField:
     identity: tuple[str, ...]
     order: SourceOrder
     choice: FieldChoice = FieldChoice.precedence
+    content: FieldContent = FieldContent.fact
 
 
 def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ...]:
     """
     The single-valued fields that a statement gives a value, none when the statement adds to the others. A
     declaration competes only for the fields that it gives a value: the name and the definition of a concept are
-    two fields.
+    two fields. The description of a thing, the definition of a concept, the usage of a concept and the description
+    of an open relation are wording fields; each other field is a fact field.
     """
     structure, meaning = SourceOrder.structure, SourceOrder.meaning
+    fact, wording = FieldContent.fact, FieldContent.wording
     match statement:
         case SystemDeclaration(ref=ref, part_of=part_of, name=name):
             given = ((), part_of), (("name",), name)
@@ -213,10 +225,10 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
         case NamespaceDeclaration() | FieldDeclaration():
             return ()
         case ConceptDeclaration(ref=ref, name=name, definition=definition):
-            given = (("name", name), ("definition", definition))
+            given = (("name", name, fact), ("definition", definition, wording))
             return tuple(
-                SingleValuedField((statement.kind, key_of(ref), facet), meaning)
-                for facet, value in given
+                SingleValuedField((statement.kind, key_of(ref), facet), meaning, content=content)
+                for facet, value, content in given
                 if value is not None
             )
         case OpenDeclaration(ref=ref, home=home):
@@ -232,14 +244,16 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
         case CodebaseDeclaration() | DatasetDeclaration() | ProcessDeclaration():
             return ()
         case Description(subject=subject):
-            return (SingleValuedField((statement.kind, key_of(subject)), meaning),)
+            return (SingleValuedField((statement.kind, key_of(subject)), meaning, content=wording),)
         case Derivation(target=target, source=source, process=process):
             done_by = "" if process is None else key_of(process)
             return (SingleValuedField((statement.kind, key_of(target), key_of(source), done_by), structure),)
         case Meaning(concept=concept, asset=asset):
             return (SingleValuedField((statement.kind, key_of(concept), key_of(asset)), meaning),)
-        case ConceptGlossary(concept=concept) | Abbreviation(concept=concept) | Usage(concept=concept):
+        case ConceptGlossary(concept=concept) | Abbreviation(concept=concept):
             return (SingleValuedField((statement.kind, key_of(concept)), meaning),)
+        case Usage(concept=concept):
+            return (SingleValuedField((statement.kind, key_of(concept)), meaning, content=wording),)
         case KindOfSystem(subject=subject):
             return (SingleValuedField((statement.kind, key_of(subject)), structure),)
         case Owner(subject=subject):
@@ -264,7 +278,9 @@ def single_valued_fields(statement: AnyStatement) -> tuple[SingleValuedField, ..
         case OpenFieldValue(element=element, field_name=field):
             return (SingleValuedField((statement.kind, key_of(element), field), meaning),)
         case OpenRelation(subject=subject, relation=relation, other=other):
-            return (SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning),)
+            return (
+                SingleValuedField((statement.kind, key_of(subject), relation, key_of(other)), meaning, content=wording),
+            )
         case Name() | Access() | ConceptRelation() | ConceptCategory() | Formula() | Gap() | SameAs():
             return ()
         case _:

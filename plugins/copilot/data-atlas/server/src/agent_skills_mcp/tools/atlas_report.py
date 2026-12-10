@@ -23,7 +23,7 @@ from agent_skills_mcp.atlas.apache.typedefs import AtlasRelease
 from agent_skills_mcp.atlas.base import ClaimId
 from agent_skills_mcp.atlas.claims import Found, State
 from agent_skills_mcp.atlas.index import read_merges, read_supports
-from agent_skills_mcp.atlas.precedence import FieldChoice, Precedence, SingleValuedField
+from agent_skills_mcp.atlas.precedence import FieldChoice, FieldContent, Precedence, SingleValuedField
 from agent_skills_mcp.atlas.refs import key_of
 from agent_skills_mcp.atlas.render import counted, describe
 from agent_skills_mcp.atlas.statements import mentioned_by
@@ -65,7 +65,8 @@ class NotSelected:
 class Conflict:
     """
     A single-valued field with two or more values. `by_person` is true when a person stated or upheld the claim of
-    the selected value. `mentions` counts the claims that mention `element`.
+    the selected value. `mentions` counts the claims that mention `element`. The content of the field tells a fact
+    conflict from a wording conflict.
     """
 
     field: SingleValuedField
@@ -201,9 +202,24 @@ def conflict_lines(conflict: Conflict, supports: Mapping[ClaimId, Support]) -> l
 def report_lines(
     conflicts: Sequence[Conflict], others: Sequence[OtherEntry], supports: Mapping[ClaimId, Support]
 ) -> list[str]:
-    """The counts, then the parts: the questions, the conflicts that a person decided, the other entries."""
-    questions = [conflict for conflict in conflicts if not conflict.by_person]
-    decided = [conflict for conflict in conflicts if conflict.by_person]
+    """
+    The counts, then the parts: the questions, the conflicts that a person decided, the descriptions with more than
+    one wording that no person decided, the other entries. A question is a fact conflict that no person decided.
+    """
+    questions: list[Conflict] = []
+    wordings: list[Conflict] = []
+    decided: list[Conflict] = []
+    for conflict in conflicts:
+        if conflict.by_person:
+            decided.append(conflict)
+            continue
+        match conflict.field.content:
+            case FieldContent.fact:
+                questions.append(conflict)
+            case FieldContent.wording:
+                wordings.append(conflict)
+            case _:
+                assert_never(conflict.field.content)
     if not conflicts and not others:
         return [
             "no conflict: no single-valued field has two values, and the export leaves no statement out because of "
@@ -218,6 +234,12 @@ def report_lines(
         (
             "decided by a person, with the values that sources state against the decision:",
             [line for conflict in decided for line in conflict_lines(conflict, supports)],
+        ),
+        (
+            "descriptions with more than one wording, without a decision of a person, the most mentioned element "
+            "first. The atlas shows and exports the selected wording, so no decision is necessary. To choose another "
+            "wording, uphold its claim with atlas_record_verdicts:",
+            [line for conflict in wordings for line in conflict_lines(conflict, supports)],
         ),
         (
             "other statements not exported because of a conflict:",
@@ -237,8 +259,9 @@ def report_lines(
         ),
     ]
     return [
-        f"conflicts: {len(questions)} without a decision of a person, {len(decided)} decided by a person, "
-        f"{len(others)} other statements not exported because of a conflict",
+        f"conflicts: {len(questions)} without a decision of a person, {len(wordings)} descriptions with more than "
+        f"one wording, {len(decided)} decided by a person, {len(others)} other statements not exported because of "
+        "a conflict",
         *(line for header, shown in parts if shown for line in (header, *shown)),
     ]
 
@@ -277,15 +300,17 @@ def atlas_report(
 ) -> ToolResult:
     """
     List each conflict of the atlas. A conflict is a single-valued field, such as the description of a dataset, to
-    which the claims that are not rejected give two or more different values. The first line counts the conflicts
-    of each part. Then the parts, in this order: the conflicts that no person decided, the element that more
-    statements mention first; the conflicts that a person decided, with the values that sources state against the
-    decision; the other statements that the export leaves out because of a conflict, each with its cause. Each
-    conflict shows its selected value first, the value that the export writes and that lookups show first, then
-    each other value with the step of the order that decided against it. Each value shows its support. To decide a
-    conflict, uphold the claim of a value with atlas_record_verdicts, or state the value with atlas_declare. A run
-    does not wait for an answer. Gaps are in atlas_export_gaps and coverage in atlas_coverage. One page fits one
-    tool result: read every page. Writes nothing.
+    which the claims that are not rejected give two or more different values. A conflict of a field that holds the
+    words of a source, such as a description, is a wording conflict; each other conflict is a fact conflict. The
+    first line counts the conflicts of each part. Then the parts, in this order: the fact conflicts that no person
+    decided, the questions, the element that more statements mention first; the conflicts that a person decided,
+    with the values that sources state against the decision; the wording conflicts that no person decided, which
+    need no decision, in the order of the questions; the other statements that the export leaves out because of a
+    conflict, each with its cause. Each conflict shows its selected value first, the value that the export writes
+    and that lookups show first, then each other value with the step of the order that decided against it. Each
+    value shows its support. To decide a conflict, uphold the claim of a value with atlas_record_verdicts, or state
+    the value with atlas_declare. A run does not wait for an answer. Gaps are in atlas_export_gaps and coverage in
+    atlas_coverage. One page fits one tool result: read every page. Writes nothing.
     """
     if (refusal := unknown_project(project, reader)) is not None:
         return refusal
