@@ -164,7 +164,7 @@ def test_an_inference_comes_after_every_source_kind_in_each_order(order: SourceO
     supports = supports_of(
         {claim.id: HeldClaim(claim, State.unverified, ()) for claim in (written, guess)},
         {DocumentRevision("wiki/orders", "r1"): "wiki"},
-        (),
+        {},
         {},
     )
 
@@ -192,7 +192,7 @@ def test_the_support_of_an_inference_holds_the_support_of_each_claim_it_rests_on
     supports = supports_of(
         {claim.id: HeldClaim(claim, State.unverified, ()) for claim in (column, guess)},
         {DocumentRevision("catalog/shop/rows.jsonl", "0123456789abcdef"): SourceKind.catalog},
-        (),
+        {},
         {},
     )
 

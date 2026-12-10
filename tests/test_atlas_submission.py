@@ -16,6 +16,7 @@ from agent_skills_mcp.atlas.submission import (
     Grounding,
     RuleExpression,
     Standing,
+    Transcript,
     accept_extraction,
 )
 from agent_skills_mcp.atlas.units import SourceUnit
@@ -70,6 +71,7 @@ def soft_delete(held_scopes: tuple[RuleScope, ...] = ()) -> Grounding:
         repo_system=None,
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
+        transcript=None,
     )
 
 
@@ -106,6 +108,7 @@ def submit(findings: list[Payload], grounding: Grounding | None = None) -> Check
             repo_system=None,
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
             codebases_of_others=frozenset(),
+            transcript=None,
         )
         if grounding is None
         else grounding,
@@ -489,6 +492,7 @@ def test_process_in_code_is_named_by_its_file_path_first(declared_process: Paylo
             repo_system=None,
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
             codebases_of_others=frozenset(),
+            transcript=None,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -552,6 +556,7 @@ def test_a_routine_that_a_sql_file_creates_is_stored_in_the_system_of_its_repo(
             repo_system=repo_system,
             standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
             codebases_of_others=frozenset(),
+            transcript=None,
         ),
         Agent(kind="agent", name="extractor", model="small"),
         datetime(2026, 12, 1, tzinfo=UTC),
@@ -618,6 +623,7 @@ def test_new_rule_with_the_expression_of_a_rule_in_force_is_refused(expression: 
         repo_system=None,
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
+        transcript=None,
     )
 
     result = submit(return_of(rule_declared("not-deleted", expression), new_rule_scope("not-deleted")), grounding)
@@ -641,6 +647,7 @@ def glossary_grounding() -> Grounding:
         repo_system=None,
         standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
         codebases_of_others=frozenset(),
+        transcript=None,
     )
 
 
@@ -720,3 +727,61 @@ def test_a_finding_whose_category_chain_returns_to_itself_or_whose_term_is_in_an
         "category of the concept's own glossary",
     )
     assert result.claims == ()
+
+
+def spoken_grounding(transcript: Transcript | None) -> Grounding:
+    """The things of `declared`, no rule, and the stored text of the unit's revision when it is a transcript."""
+    return Grounding(
+        declared=declared(),
+        required_rules={},
+        rules_in_scope={},
+        held_scopes=(),
+        glossaries=no_glossaries(),
+        repo_system=None,
+        standing=Standing(in_force=frozenset(), out_of_force={}, out_of_force_ids={}),
+        codebases_of_others=frozenset(),
+        transcript=transcript,
+    )
+
+
+def spoken_finding(speaker: str) -> Payload:
+    """A derivation of the region, quoted from line 3, with a speaker label."""
+    return {**region_finding(), "speaker": speaker}
+
+
+def test_a_speaker_whose_label_is_not_in_the_text_up_to_the_last_cited_line_is_refused() -> None:
+    """
+    Arrange: the stored text of a transcript whose label Bob first occurs after the cited line, and Ann's before it.
+    Act: submit the finding with the speaker Bob, then with the speaker ann in other case and spacing.
+    Assert: Bob is refused with the label and the line; ann is accepted with her label as written.
+    """
+    lines = (
+        "Ann:   we load the customers",
+        *load_script().lines[1:3],
+        "Bob: and from crm",
+    )
+    grounding = spoken_grounding(Transcript(lines))
+
+    by_bob = submit([spoken_finding("Bob")], grounding)
+    by_ann = submit([spoken_finding(" ANN ")], grounding)
+
+    assert problems_of(by_bob) == (
+        "findings.0: the speaker 'Bob' is not in the text at or before line 3: give the label as the transcript "
+        "writes it, or leave speaker out when the text does not show who speaks",
+    )
+    assert (problems_of(by_ann), by_ann.speakers) == ((), ("ANN",))
+
+
+def test_a_speaker_of_a_passage_of_a_document_that_is_not_a_transcript_is_refused() -> None:
+    """
+    Arrange: a unit of a SQL file, which is no transcript.
+    Act: submit a finding with a speaker.
+    Assert: it is refused, because only a transcript passage has a speaker.
+    """
+    result = submit([spoken_finding("Ann")], spoken_grounding(None))
+
+    assert result.claims == ()
+    assert problems_of(result) == (
+        "findings.0: the speaker 'Ann' says a passage of a transcript, and this document is not a transcript: "
+        "leave speaker out",
+    )

@@ -97,7 +97,7 @@ from agent_skills_mcp.atlas.queries.writes import (
     utc_text,
 )
 from agent_skills_mcp.atlas.refs import DatasetRef, NamespaceRef, Ref, SystemRef, enclosing_of, key_of, stored_ref
-from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, StoredTurn, standings
+from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceOrder, standings
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -137,9 +137,9 @@ from agent_skills_mcp.atlas.statements import (
     declared_by,
     mentioned_by,
 )
-from agent_skills_mcp.atlas.submission import RuleExpression
+from agent_skills_mcp.atlas.submission import RuleExpression, Transcript
 from agent_skills_mcp.atlas.support import HeldClaim, Support, supports_of
-from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, ReaderVersion, Window
+from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, ReaderVersion, Window, numbered_lines
 
 
 @dataclass(frozen=True)
@@ -183,10 +183,16 @@ def readers_text(readers: Iterable[ReaderVersion]) -> str:
 
 
 def parse_readers(stored: str) -> tuple[ReaderVersion, ...]:
-    """The readers of a stored reading, in reader name order."""
+    """
+    The readers of a stored reading that this version knows, in reader name order. A reader that an earlier or a
+    later version names and this one does not, such as `transcript-parser`, is left out: no current reader reads
+    as it did, so a document is due only by the readers of this version.
+    """
+    known = {reader.value: reader for reader in ReaderName}
     return tuple(
-        ReaderVersion(reader=ReaderName(reader), version=version)
+        ReaderVersion(reader=known[reader], version=version)
         for reader, version in sorted(json.loads(stored).items())
+        if reader in known
     )
 
 
@@ -1172,17 +1178,57 @@ def stored_text(connection: Connection, document: str, revision: str) -> str:
     ).scalar_one()
 
 
-def write_turns(connection: Connection, document: str, revision: str, turns: Sequence[tuple[int, int, str]]) -> None:
-    """Replace the turns of a transcript revision: first line, last line and person key of each."""
-    connection.execute(delete(orm.Turn).where(orm.Turn.document == document, orm.Turn.revision == revision))
-    if turns:
-        connection.execute(
-            insert(orm.Turn),
-            [
-                {"document": document, "revision": revision, "first_line": first, "last_line": last, "person": person}
-                for first, last, person in turns
-            ],
+def transcript_of(connection: Connection, document: str, revision: str) -> Transcript | None:
+    """The stored text of a document revision by line, when its source kind is transcript."""
+    kind, stored = connection.execute(
+        select(orm.Document.kind, orm.Document.text).where(
+            orm.Document.document == document, orm.Document.revision == revision
         )
+    ).one()
+    return Transcript(tuple(numbered_lines(stored))) if kind == SourceKind.transcript else None
+
+
+def person_names(connection: Connection) -> dict[str, frozenset[str]]:
+    """
+    By key, each declared person in force with its names in force: the name of each of its declarations and each
+    name that a name statement gives it.
+    """
+    declared = select(orm.Thing.key).where(orm.Thing.kind == "person")
+    names: dict[str, set[str]] = {key: set() for key in connection.scalars(declared)}
+    for person, name in connection.execute(
+        union_all(
+            select(orm.Person.person, orm.Person.name).where(orm.Person.person.in_(declared)),
+            select(orm.Name.subject, orm.Name.name).where(orm.Name.subject.in_(declared)),
+        )
+    ):
+        names[person].add(name)
+    return {key: frozenset(written) for key, written in names.items()}
+
+
+def rejected_persons(connection: Connection) -> frozenset[str]:
+    """The keys of the persons with a declaration claim that a person rejected."""
+    return frozenset(
+        connection.scalars(
+            select(orm.Mention.key)
+            .join(orm.Claim, orm.Claim.id == orm.Mention.claim)
+            .where(
+                orm.Claim.kind == "person",
+                orm.Claim.state == State.rejected.value,
+                orm.Mention.key.like("person:%"),
+            )
+        )
+    )
+
+
+def write_speakers(connection: Connection, speakers: Mapping[str, str]) -> None:
+    """Set the speaker of each claim, by claim id, to the person key. The latest write for a claim decides its row."""
+    if not speakers:
+        return
+    statement = sqlite_insert(orm.Speaker)
+    connection.execute(
+        statement.on_conflict_do_update(index_elements=[orm.Speaker.claim], set_={"person": statement.excluded.person}),
+        [{"claim": claim, "person": person} for claim, person in speakers.items()],
+    )
 
 
 def find_things(connection: Connection, text: str) -> list[str]:
@@ -1443,6 +1489,7 @@ def remove_extracted_claims(connection: Connection, project: str) -> RemovedClai
         connection.execute(delete(orm.InferredIn).where(orm.InferredIn.claim.in_(part)))
         connection.execute(delete(orm.Mention).where(orm.Mention.claim.in_(part)))
         connection.execute(delete(orm.Assumption).where(orm.Assumption.claim.in_(part)))
+        connection.execute(delete(orm.Speaker).where(orm.Speaker.claim.in_(part)))
         connection.execute(delete(orm.Claim).where(orm.Claim.id.in_(part)))
     for ref in declared.values():
         restore_declaration(connection, ref, "")
@@ -1867,8 +1914,8 @@ def describe_dataset(connection: Connection, key: str) -> DescribedDataset:
 
 def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimId, Support]:
     """
-    By claim id, the support of each claim: its evidence with the kind of the cited revision and the persons who
-    speak in its lines, its verdicts in the order the atlas recorded them, and its state. An inferred claim also
+    By claim id, the support of each claim: its evidence with the kind of the cited revision and the person who
+    says it, its verdicts in the order the atlas recorded them, and its state. An inferred claim also
     gets the support of each claim that it rests on, read from the store.
     """
     asked = {item.claim.id: item for item in found}
@@ -1897,13 +1944,8 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
             )
         )
     }
-    turns = tuple(
-        StoredTurn(document, revision, first_line, last_line, person)
-        for document, revision, first_line, last_line, person in connection.execute(
-            select(orm.Turn.document, orm.Turn.revision, orm.Turn.first_line, orm.Turn.last_line, orm.Turn.person)
-            .join(cited, (cited.c.document == orm.Turn.document) & (cited.c.revision == orm.Turn.revision))
-            .order_by(orm.Turn.document, orm.Turn.revision, orm.Turn.first_line)
-        )
+    speakers = dict(
+        connection.execute(select(orm.Speaker.claim, orm.Speaker.person).where(orm.Speaker.claim.in_(ids))).all()
     )
     standing = standings(
         found.claim
@@ -1919,7 +1961,7 @@ def read_supports(connection: Connection, found: Iterable[Found]) -> dict[ClaimI
     supports = supports_of(
         {claim_id: HeldClaim(item.claim, item.state, tuple(verdicts[claim_id])) for claim_id, item in held.items()},
         kinds,
-        turns,
+        speakers,
         standing,
     )
     return {claim_id: supports[claim_id] for claim_id in asked}

@@ -1,6 +1,6 @@
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import accumulate
@@ -84,12 +84,14 @@ from agent_skills_mcp.atlas.index import (
     merge_facts,
     missing_containers,
     open_names_held,
+    person_names,
     person_rejected_relations,
     processes_and_rules_declared_by,
     read_glossary_grounding,
     read_merges,
     record_inferred_in,
     refresh_assuming,
+    rejected_persons,
     remove_extracted_claims,
     replaced_inferences,
     required_rules,
@@ -100,9 +102,10 @@ from agent_skills_mcp.atlas.index import (
     stated_by_infer_runs,
     stored_text,
     things_named_in,
+    transcript_of,
     unrecognized_of_document,
     unverified_by_models,
-    write_turns,
+    write_speakers,
 )
 from agent_skills_mcp.atlas.inference import (
     InferenceContext,
@@ -168,7 +171,15 @@ from agent_skills_mcp.atlas.review import (
     record_verdicts,
 )
 from agent_skills_mcp.atlas.search import Stamp, read_concept_definitions, read_database_stamp
-from agent_skills_mcp.atlas.sources import SourceKind, SourceKindName, kind_of_repo_file
+from agent_skills_mcp.atlas.sources import (
+    DeclaredSpeaker,
+    NewSpeaker,
+    RejectedSpeaker,
+    SourceKind,
+    SourceKindName,
+    kind_of_repo_file,
+    person_of_label,
+)
 from agent_skills_mcp.atlas.statements import (
     Authority,
     AuthorityLevel,
@@ -225,8 +236,7 @@ from agent_skills_mcp.atlas.tracking import (
     write_connections,
     write_summaries,
 )
-from agent_skills_mcp.atlas.transcripts import Attendee, label_key, parse_transcript
-from agent_skills_mcp.atlas.units import DocumentText, Reader, ReaderName, SourceUnit, Window, document_revision
+from agent_skills_mcp.atlas.units import DocumentText, Reader, SourceUnit, Window, document_revision, numbered_lines
 from agent_skills_mcp.models.base import parse_slug
 from agent_skills_mcp.settings import AtlasSettings
 
@@ -575,12 +585,7 @@ class SourceEstimate:
 
 @dataclass(frozen=True)
 class ReadAtRegistration:
-    """
-    A transcript, read when it was registered: a build cannot apply roles that the store does not hold.
-    `parser_due`: a newer transcript parser exists, so the transcript waits to be registered again.
-    """
-
-    parser_due: bool
+    """A transcript, read when it was registered: a build reads no file of it."""
 
 
 @dataclass(frozen=True)
@@ -618,27 +623,16 @@ class GivenSpeaker:
 
 
 @dataclass(frozen=True)
-class FoundSpeaker:
-    """A speaker label of a transcript, the person it names and the count of its turns."""
+class GivenPerson:
+    """A speaker label that the user gave, and the key of the person it names."""
 
     label: str
     person: str
-    turns: int
-
-
-@dataclass(frozen=True)
-class FoundAttendee:
-    """A name of a header line of a transcript, the person it names, its role if the line gives one, and the line."""
-
-    name: str
-    person: str
-    role: str | None
-    line: int
 
 
 @dataclass(frozen=True)
 class SpeakerWithoutPerson:
-    """A speaker label whose person is not declared, so that its lines belong to no turn, and why."""
+    """A speaker label that the user gave, whose person is not declared, and why."""
 
     label: str
     person: str
@@ -648,65 +642,23 @@ class SpeakerWithoutPerson:
 @dataclass(frozen=True)
 class TranscriptRegistered:
     """
-    A transcript stored with its labels: its document, revision, speakers in order of first turn, gone documents,
-    the labels that the user listed and that no line has, the labels without a person, and the problems of the
-    user's statements that the store refused.
+    A transcript stored as written: its document, revision, the declared person of each label that the user gave,
+    gone documents, the given labels without a declared person, and the problems of the user's statements that the store refused.
     """
 
     key: str
     document: str
     revision: str
-    speakers: tuple[FoundSpeaker, ...]
+    given: tuple[GivenPerson, ...]
     gone: int
-    unseen: tuple[str, ...]
     without_person: tuple[SpeakerWithoutPerson, ...]
     unrecorded: tuple[str, ...]
-    attendees: tuple[FoundAttendee, ...] = ()
 
 
 @dataclass(frozen=True)
 class ConceptCandidates:
     files: tuple[str, ...]
     words: tuple[tuple[str, int], ...]
-
-
-def attendee_claims(
-    attendees: Sequence[tuple[Attendee, PersonRef]],
-    given_roles: AbstractSet[str],
-    document: str,
-    revision: str,
-    producer: Script,
-    now: AwareDatetime,
-) -> list[Claim]:
-    """
-    The claims of the names of the header lines of a transcript, each with its name and note on its line as a
-    passage: the role of a person that a note gives, unless the user gave that person a role, and the name of a
-    speaker whose label is another name. `given_roles`: the keys of the persons to whom the user gave a role.
-    """
-
-    def passage(attendee: Attendee) -> Passage:
-        return Passage(
-            kind="passage",
-            document=document,
-            revision=revision,
-            first_line=attendee.line,
-            last_line=attendee.line,
-            quote=attendee.entry,
-        )
-
-    roles = [
-        Claim.record(
-            PersonRole(kind="person_role", subject=person, role=attendee.role), passage(attendee), producer, now
-        )
-        for attendee, person in attendees
-        if attendee.role is not None and key_of(person) not in given_roles
-    ]
-    names = [
-        Claim.record(Name(kind="name", subject=person, name=attendee.name), passage(attendee), producer, now)
-        for attendee, person in attendees
-        if attendee.speaker is not None and label_key(attendee.name) != attendee.speaker
-    ]
-    return [*roles, *names]
 
 
 def text_of_file(path: Path) -> str | None:
@@ -940,6 +892,7 @@ def grounding_of(
         repo_system=repo_system_of(connection, project, unit.document),
         standing=standing,
         codebases_of_others=codebases_of_others(connection, project),
+        transcript=transcript_of(connection, unit.document, unit.revision),
     )
 
 
@@ -1030,7 +983,7 @@ class AtlasService:
 
     def agent_text(self, document: str, text: str, about: str, kind: str) -> DocumentText:
         """The text of a document whose claims an agent extracts, with the current readers of its kind."""
-        return DocumentText(document, text, about, kind, Reader.agent, self.readers.readers_of(kind, Reader.agent))
+        return DocumentText(document, text, about, kind, Reader.agent, self.readers.readers_of(Reader.agent))
 
     def assume_connections(self, connection: Connection, checked: Checked, document: str) -> None:
         """
@@ -1285,12 +1238,11 @@ class AtlasService:
         self, path: Path, name: str | None, given: Mapping[str, GivenSpeaker], now: AwareDatetime
     ) -> TranscriptRegistered | Refused:
         """
-        Track a transcript and store it now with its labels, and its turns: a turn belongs to the person that its
-        label names. Declares, by a script, a person for each label, found or listed, that names an undeclared
-        person, with the label as its name. Records the role and authority that the user gave as the user's
-        statements, also for a listed label that no line has. A label whose person stays undeclared, as when a person
-        rejected its declaration, still ends the turn before it, and its lines belong to no turn. Registering it
-        again reads the file again.
+        Track a transcript and store its text now, as written: it parses no label. For each label that the user
+        gave: declares, by a script, its person when undeclared, with the label as its name; states the label as a
+        name of the person when the given key is not the key of the label; and records the role and authority as the
+        user's statements. A label whose person stays undeclared, as when a person rejected its declaration, gets no
+        name, role or authority. Registering it again reads the file again.
         """
         try:
             data = path.read_bytes()
@@ -1303,48 +1255,33 @@ class AtlasService:
             key = f"transcript:{parse_bare_name(parse_slug(path.stem if name is None else name))}"
         except ValueError:
             return Refused((f"{path} gives no transcript name: pass one",))
-        listed = {label_key(label): (label.strip(), speaker) for label, speaker in given.items()}
-        parsed = parse_transcript(text, frozenset(listed))
-        spellings = {
-            **parsed.labels,
-            **{label: spelled for label, (spelled, _) in listed.items() if label not in parsed.labels},
-        }
+        stored = "".join(f"{line}\n" for line in numbered_lines(unicodedata.normalize("NFC", text)))
+        labels = {label.strip(): speaker for label, speaker in given.items()}
         persons: dict[str, PersonRef] = {}
-        for label in spellings:
-            match listed.get(label):
-                case (_, GivenSpeaker(person=PersonRef() as person)):
+        for label, speaker in labels.items():
+            match speaker.person:
+                case PersonRef() as person:
                     persons[label] = person
-                case (_, GivenSpeaker()) | None:
+                case None:
                     persons[label] = PersonRef(kind="person", person=person_name(label))
                 case _ as unreachable:
                     assert_never(unreachable)
-        attendees = [
-            (
-                attendee,
-                persons[attendee.speaker]
-                if attendee.speaker is not None
-                else PersonRef(kind="person", person=person_name(attendee.name)),
-            )
-            for attendee in parsed.attendees
-        ]
         document = f"{key}/{path.name}"
-        revision = document_revision(parsed.text)
+        revision = document_revision(stored)
         script = Script(kind="script", name="add-transcript")
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             track(connection, self.project, key, SourceKind.transcript, None, None, None, None, now, None, path)
             seen = {found.document: found for found in documents_below(connection, key)}
-            current = [self.agent_text(document, parsed.text, key, SourceKind.transcript)]
+            current = [self.agent_text(document, stored, key, SourceKind.transcript)]
             readings = self.read_documents(connection, tasks, current, seen, script, now)
             declared_before = declared_keys(connection)
             new_persons: dict[str, tuple[str, PersonRef]] = {}
             for label, person in persons.items():
-                new_persons.setdefault(key_of(person), (spellings[label], person))
-            for attendee, person in attendees:
-                new_persons.setdefault(key_of(person), (attendee.name, person))
+                new_persons.setdefault(key_of(person), (label, person))
             declarations = [
-                PersonDeclaration(kind="person", ref=person, name=spelled)
-                for person_key, (spelled, person) in new_persons.items()
+                PersonDeclaration(kind="person", ref=person, name=label)
+                for person_key, (label, person) in new_persons.items()
                 if person_key not in declared_before
             ]
             reason = "its person is not declared: a person rejected the declaration"
@@ -1361,9 +1298,14 @@ class AtlasService:
             undeclared = {label for label, person in persons.items() if key_of(person) not in declared}
             stated = [
                 statement
-                for label, (_, speaker) in listed.items()
+                for label, speaker in labels.items()
                 if label not in undeclared
                 for statement in (
+                    *(
+                        ()
+                        if persons[label].person == person_name(label)
+                        else (Name(kind="name", subject=persons[label], name=label),)
+                    ),
                     *(
                         ()
                         if speaker.role is None
@@ -1384,52 +1326,19 @@ class AtlasService:
                         unrecorded = problems
                     case _ as unreachable:
                         assert_never(unreachable)
-            self.add(
-                connection,
-                claims=attendee_claims(
-                    [(attendee, person) for attendee, person in attendees if key_of(person) in declared],
-                    frozenset(
-                        key_of(persons[label]) for label, (_, speaker) in listed.items() if speaker.role is not None
-                    ),
-                    document,
-                    revision,
-                    script,
-                    now,
-                ),
-            )
-            write_turns(
-                connection,
-                document,
-                revision,
-                [
-                    (turn.first_line, turn.last_line, key_of(persons[turn.label]))
-                    for turn in parsed.turns
-                    if turn.label not in undeclared
-                ],
-            )
             write_coverage(connection, self.project, key, [PartRead(document)])
-        turn_counts = Counter(turn.label for turn in parsed.turns)
         return TranscriptRegistered(
             key=key,
             document=document,
             revision=revision,
-            speakers=tuple(
-                FoundSpeaker(spelled, key_of(persons[label]), turn_counts[label])
-                for label, spelled in parsed.labels.items()
-                if label not in undeclared
+            given=tuple(
+                GivenPerson(label, key_of(person)) for label, person in persons.items() if label not in undeclared
             ),
             gone=gone_count(readings),
-            unseen=tuple(spelled for label, (spelled, _) in listed.items() if label not in parsed.labels),
             without_person=tuple(
-                SpeakerWithoutPerson(spellings[label], key_of(persons[label]), reason)
-                for label in spellings
-                if label in undeclared
+                SpeakerWithoutPerson(label, key_of(persons[label]), reason) for label in persons if label in undeclared
             ),
             unrecorded=unrecorded,
-            attendees=tuple(
-                FoundAttendee(attendee.name, key_of(person), attendee.role, attendee.line)
-                for attendee, person in attendees
-            ),
         )
 
     def map_connections(
@@ -1710,14 +1619,7 @@ class AtlasService:
         """Read one tracked item and record its coverage."""
         match item:
             case TrackedItem(kind=SourceKind.transcript):
-                with self.writer.begin() as connection:
-                    seen = documents_below(connection, item.key)
-                due = {
-                    reader
-                    for found in seen
-                    for reader in due_readers(found.readers, self.readers.readers_of(found.kind, found.reader))
-                }
-                return ReadAtRegistration(parser_due=ReaderName.transcript_parser in due)
+                return ReadAtRegistration()
             case TrackedItem(path=Path() as path):
                 return self.read_document_source(item.key, item.kind, path, now)
             case TrackedItem(root=Path() as root, patterns=None):
@@ -1818,8 +1720,7 @@ class AtlasService:
                 found
                 for folder in folders
                 for found in documents_below(connection, folder)
-                if found.revision != gone
-                and due_readers(found.readers, self.readers.renewed(found.kind, found.reader, found.readers))
+                if found.revision != gone and due_readers(found.readers, self.readers.readers_of(found.reader))
             ]
             texts = {found.document: stored_text(connection, found.document, found.revision) for found in due}
             agent_read = [found for found in due if found.reader is Reader.agent]
@@ -1830,7 +1731,7 @@ class AtlasService:
                     found.about,
                     found.kind,
                     found.reader,
-                    self.readers.renewed(found.kind, found.reader, found.readers),
+                    self.readers.readers_of(found.reader),
                 )
                 for found in agent_read
             ]
@@ -1930,7 +1831,7 @@ class AtlasService:
                     key_of(system),
                     SourceKind.catalog,
                     Reader.script,
-                    self.readers.readers_of(SourceKind.catalog, Reader.script),
+                    self.readers.readers_of(Reader.script),
                 ),
                 *(
                     DocumentText(
@@ -1939,7 +1840,7 @@ class AtlasService:
                         key_of(definition.subject),
                         SourceKind.catalog,
                         Reader.agent,
-                        self.readers.readers_of(SourceKind.catalog, Reader.agent),
+                        self.readers.readers_of(Reader.agent),
                     )
                     for definition in imported.definitions
                 ),
@@ -2030,7 +1931,7 @@ class AtlasService:
                 for key in dataset_keys(connection, system_key)
             }
             seen = {seen.document: seen for seen in documents_below(connection, f"dataset:{system.system}")}
-            readers = self.readers.readers_of(SourceKind.rendering, Reader.agent)
+            readers = self.readers.readers_of(Reader.agent)
             current = [
                 DocumentText(key, text, key, SourceKind.rendering, Reader.agent, readers) for key, text in texts.items()
             ]
@@ -2346,6 +2247,7 @@ class AtlasService:
         match task.kind:
             case TaskKind.extract:
                 self.add(connection, claims=not_yet)
+                self.name_speakers(connection, checked, task.worker, now)
                 self.assume_connections(connection, checked, task.unit.document)
                 notes = self.state_containers(connection, checked.claims, task.unit.document, now)
                 return StoredFindings(checked, not_yet, held, notes)
@@ -2355,6 +2257,40 @@ class AtlasService:
                 raise ValueError(f"task {task.id} is an infer task; it takes inferences, not findings")
             case _:
                 assert_never(task.kind)
+
+    def name_speakers(self, connection: Connection, checked: Checked, worker: Agent, now: AwareDatetime) -> None:
+        """
+        Record the speaker of each accepted claim whose finding named one and that the store holds: the person
+        whom its label names. A label that names no declared person declares one, with the label as its name, by
+        the worker, with the passage of the first such claim as evidence. A label whose own person a person
+        rejected leaves the claim as it was. A finding without a speaker leaves the row of its claim as it was.
+        """
+        named = [
+            (claim, label) for claim, label in zip(checked.claims, checked.speakers, strict=True) if label is not None
+        ]
+        if not named:
+            return
+        stored = held_claim_ids(connection, [claim.id for claim, _ in named])
+        names = person_names(connection)
+        rejected = rejected_persons(connection)
+        declarations: dict[str, Claim] = {}
+        speakers: dict[str, str] = {}
+        for claim, label in named:
+            if claim.id not in stored:
+                continue
+            match person_of_label(label, names, rejected):
+                case DeclaredSpeaker(person=person):
+                    speakers[claim.id] = person
+                case NewSpeaker(person=person, label=written):
+                    declaration = PersonDeclaration(kind="person", ref=person, name=written)
+                    declarations.setdefault(key_of(person), Claim.record(declaration, claim.evidence, worker, now))
+                    speakers[claim.id] = key_of(person)
+                case RejectedSpeaker():
+                    pass
+                case _ as unreachable:
+                    assert_never(unreachable)
+        self.add(connection, claims=list(declarations.values()))
+        write_speakers(connection, speakers)
 
     def state_containers(
         self, connection: Connection, accepted: Sequence[Claim], document: str, now: AwareDatetime
@@ -2469,6 +2405,7 @@ class AtlasService:
                     now,
                 )
                 self.add(connection, claims=comparison.new_claims, verdicts=comparison.upheld)
+                self.name_speakers(connection, checked, task.worker, now)
                 self.assume_connections(connection, checked, task.unit.document)
                 stated = self.state_containers(connection, accepted, task.unit.document, now)
                 if comparison.to_judge:

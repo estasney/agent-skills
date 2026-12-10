@@ -3,7 +3,7 @@ import json
 import random
 import zipfile
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -72,7 +72,6 @@ from agent_skills_mcp.atlas.sources import (
     SourceOrder,
     SourcePlace,
     StoredDocument,
-    StoredTurn,
 )
 from agent_skills_mcp.atlas.statements import ConceptRelation, ConceptRelationKind
 from tests.atlas_db import build_test_project, fill
@@ -125,22 +124,27 @@ def documents_of(claims: Sequence[StoredClaim]) -> tuple[StoredDocument, ...]:
 
 
 def snapshot_of(
-    *claims: StoredClaim, documents: Sequence[StoredDocument] | None = None, turns: Sequence[StoredTurn] = ()
+    *claims: StoredClaim,
+    documents: Sequence[StoredDocument] | None = None,
+    speakers: Mapping[str, str] | None = None,
 ) -> StoreSnapshot:
+    """A snapshot of the claims. `speakers`: the speaker rows, by claim id; none when left out."""
     return StoreSnapshot(
         claims=claims,
         documents=documents_of(claims) if documents is None else tuple(documents),
         default_glossaries={"shop-0000": GlossaryRef.model_validate(glossary("shop-0000"))},
         latest=max((stored.claim.recorded for stored in claims), default=None),
-        turns=tuple(turns),
+        speakers={} if speakers is None else speakers,
         unrecognized=(),
     )
 
 
 def exported(
-    *claims: StoredClaim, documents: Sequence[StoredDocument] | None = None, turns: Sequence[StoredTurn] = ()
+    *claims: StoredClaim,
+    documents: Sequence[StoredDocument] | None = None,
+    speakers: Mapping[str, str] | None = None,
 ) -> AtlasExport:
-    return build_export(snapshot_of(*claims, documents=documents, turns=turns), AtlasRelease())
+    return build_export(snapshot_of(*claims, documents=documents, speakers=speakers), AtlasRelease())
 
 
 def registry() -> TypeRegistry:

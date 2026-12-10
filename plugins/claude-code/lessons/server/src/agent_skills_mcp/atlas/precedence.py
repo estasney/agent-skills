@@ -95,9 +95,9 @@ class Precedence:
         A person upholds a claim when the latest verdict of a person upholds it. A stale claim does not pass the
         person step: a verdict on a text that has changed no longer holds. The decision of a claim that passes the
         person step is the later of the time of the claim, when a person stated it, and the time of the latest
-        verdict of a person that upholds it. A claim that does not pass the person step has no decision. Evidence that is not a transcript
-        passage, and each line of a passage that no person speaks, count as authority unknown. A passage takes the
-        lowest authority among its lines. An inference comes after every source kind of the order.
+        verdict of a person that upholds it. A claim that does not pass the person step has no decision. A passage
+        with a speaker has the authority of its speaker. Any other evidence, a transcript passage without a speaker
+        included, counts as authority unknown. An inference comes after every source kind of the order.
         """
         if support.state is State.rejected:
             raise ValueError(f"the rejected claim {support.claim.id} does not compete for a value")
@@ -117,18 +117,15 @@ class Precedence:
                 case _:
                     assert_never(verdict.producer)
         match support.evidence:
-            case CitedPassage(kind=kind, speakers=speakers, lines_without_speaker=lines_without_speaker):
+            case CitedPassage(kind=kind, speaker=speaker):
                 place = SourcePlace.of(kind, order)
-                levels = [
-                    *(speaker.authority for speaker in speakers),
-                    *([AuthorityLevel.unknown] if lines_without_speaker else []),
-                ]
+                authority = AuthorityLevel.unknown if speaker is None else speaker.authority
             case CitedReport():
                 place = SourcePlace.of(None, order)
-                levels = [AuthorityLevel.unknown]
+                authority = AuthorityLevel.unknown
             case CitedInference():
                 place = SourcePlace(after_report=True, inferred=True, unnamed=True, position=None)
-                levels = [AuthorityLevel.unknown]
+                authority = AuthorityLevel.unknown
             case _:
                 assert_never(support.evidence)
         stated_at = support.claim.recorded if stated_by_a_person(support.claim) else None
@@ -139,7 +136,7 @@ class Precedence:
             decided=max(decisions) if by_person else None,
             state=support.state,
             source=place,
-            authority=max(levels, key=AuthorityLevel.precedence.index),
+            authority=authority,
             recorded=support.claim.recorded,
             claim=support.claim.id,
         )

@@ -126,6 +126,8 @@ class Finding(AtlasRecord):
     last_line: PositiveInt
     quote: Text
     connections: tuple[Text, ...] = ()
+    speaker: Text | None = None
+    """The label of the person who says the quoted lines of a transcript, as the transcript writes it."""
 
     @model_validator(mode="before")
     @classmethod
@@ -193,6 +195,8 @@ class Checked:
     problems: tuple[str, ...]
     connections: tuple[tuple[str, ...], ...] = ()
     """For each claim, the connection identifiers that its finding named."""
+    speakers: tuple[str | None, ...] = ()
+    """For each claim, the speaker label that its finding named, if it named one."""
     notes: tuple[str, ...] = ()
     """What the boundary changed in the findings, such as the key that it stored."""
 
@@ -228,6 +232,13 @@ class Standing:
 
 
 @dataclass(frozen=True)
+class Transcript:
+    """The stored text of the transcript revision of a unit, one entry for each line from line 1."""
+
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Grounding:
     """Atlas facts an extraction must agree with."""
 
@@ -246,6 +257,8 @@ class Grounding:
     """What the document holds of the statements that the findings repeat."""
     codebases_of_others: AbstractSet[str]
     """The key of each codebase that another project declared. A finding cannot declare one."""
+    transcript: Transcript | None
+    """The text of the unit's revision when its source kind is transcript. None: no finding can name a speaker."""
 
 
 def codebase_problems(findings: Mapping[int, Finding], codebases_of_others: AbstractSet[str]) -> list[Problem]:
@@ -270,6 +283,31 @@ def citation_problem(finding: Finding, unit: SourceUnit) -> str | None:
     if not quote_occurs(finding.quote, "\n".join(cited)):
         return f"the quote is not in lines {finding.first_line}-{finding.last_line}: {finding.quote!r}"
     return None
+
+
+def speaker_problem(finding: Finding, transcript: Transcript | None) -> str | None:
+    """
+    A speaker label occurs in a line of the stored text of the transcript at or before the last cited line, with
+    each run of whitespace as one space and without letter case. Only a passage of a transcript has a speaker.
+    """
+    match finding.speaker, transcript:
+        case None, _:
+            return None
+        case str() as label, None:
+            return (
+                f"the speaker {label!r} says a passage of a transcript, and this document is not a transcript: "
+                "leave speaker out"
+            )
+        case str() as label, Transcript(lines=lines):
+            spoken = " ".join(label.split()).casefold()
+            if any(spoken in " ".join(line.split()).casefold() for line in lines[: finding.last_line]):
+                return None
+            return (
+                f"the speaker {label!r} is not in the text at or before line {finding.last_line}: give the label "
+                "as the transcript writes it, or leave speaker out when the text does not show who speaks"
+            )
+        case _ as unreachable:
+            assert_never(unreachable)
 
 
 def undeclared_problems(
@@ -560,6 +598,11 @@ def boundary_problems(
             for position, finding in findings.items()
             if (problem := citation_problem(finding, unit)) is not None
         ),
+        *(
+            Problem((position,), problem)
+            for position, finding in findings.items()
+            if (problem := speaker_problem(finding, grounding.transcript)) is not None
+        ),
         *process_path_problems(findings, unit.document),
         *codebase_problems(findings, grounding.codebases_of_others),
         *undeclared_problems(findings, grounding.declared, lapsed),
@@ -620,5 +663,6 @@ def accept_extraction(
         refused=tuple(sorted(refused)),
         problems=tuple(problem.line for problem in problems),
         connections=tuple(finding.connections for finding in kept.values()),
+        speakers=tuple(finding.speaker for finding in kept.values()),
         notes=notes,
     )

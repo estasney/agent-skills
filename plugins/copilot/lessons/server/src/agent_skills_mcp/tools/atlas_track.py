@@ -126,11 +126,7 @@ def describe_outcome(key: str, outcome: ItemOutcome) -> str:
             return f"{key}: no rows file at {path}; export the catalog there to import it"
         case MissingDocuments(path=path):
             return f"{key}: nothing at {path}; track it again with its path, or untrack it"
-        case ReadAtRegistration(parser_due=parser_due):
-            if parser_due:
-                return (
-                    f"{key}: the transcript parser has a newer version; register it again with its speakers to read it"
-                )
+        case ReadAtRegistration():
             return f"{key}: read when it was registered; register it again to read a changed file"
         case NoPatterns():
             return describe_no_patterns(key)
@@ -727,9 +723,8 @@ def atlas_track_transcript(
     speakers: Annotated[
         dict[Annotated[str, Field(pattern=r"\S")], SpeakerGiven] | None,
         Field(
-            description="By speaker label as it starts the lines: the person it names, the role and the authority "
-            "that the user gives. A listed label matches at any length and with any character. A label left out "
-            "gets a person made from the label, without role or authority."
+            description="By speaker label that the user speaks of, as the transcript writes it: the person it "
+            "names, the role and the authority that the user gives. The extractor names the speaker of each quote."
         ),
     ] = None,
     settings: ServerSettings = GetServerSettingsDep,
@@ -738,11 +733,9 @@ def atlas_track_transcript(
     store: Path = GetStorePathDep,
 ) -> ToolResult:
     """
-    Track a transcript and store it now with its speaker labels and its turns. A label is a name of at most six
-    words before a colon, after an optional time; it may be in square brackets, have a note in parentheses after
-    it, or be bold with its colon. A labelled line starts a turn of its person, and the lines after it without a
-    label belong to that turn. Its lines wait to be extracted like any document. Again for a tracked transcript:
-    reads the file again. Refuses the file of the atlas store.
+    Track a transcript and store its text now, as written. Its lines wait to be extracted like any document; the
+    extractor names the speaker of each quote. Records the person, role and authority that the user gives for
+    each listed label. Again for a tracked transcript: reads the file again. Refuses the file of the atlas store.
     """
     if (refusal := holding_store_refusal(path, store)) is not None:
         return refusal
@@ -766,42 +759,26 @@ def atlas_track_transcript(
             key=key,
             document=document,
             revision=revision,
-            speakers=found,
-            unseen=unseen,
+            given=given_persons,
             without_person=without_person,
             unrecorded=unrecorded,
-            attendees=attendees,
         ):
             lines = [
-                f"Tracked {key} and stored {document}@{revision} with {len(found)} speakers. Call atlas_map, then "
-                "atlas_plan, to extract it.",
-                *(f"  {speaker.label}: {speaker.person}, {speaker.turns} turns" for speaker in found),
+                f"Tracked {key} and stored {document}@{revision}. Call atlas_map, then atlas_plan, to extract it.",
                 *(
                     [
-                        "Listed labels that no line has, recorded with their persons:",
-                        *(f"  {label}" for label in unseen),
+                        "Listed labels, each with its person:",
+                        *(f"  {person.label}: {person.person}" for person in given_persons),
                     ]
-                    if unseen
+                    if given_persons
                     else []
                 ),
                 *(
                     [
-                        "Labels whose lines belong to no turn:",
+                        "Listed labels without a person:",
                         *(f"  {speaker.label}: {speaker.person}, {speaker.reason}" for speaker in without_person),
                     ]
                     if without_person
-                    else []
-                ),
-                *(
-                    [
-                        "Names of header lines, which are not turns:",
-                        *(
-                            f"  line {attendee.line} {attendee.name}: {attendee.person}"
-                            + ("" if attendee.role is None else f", role {attendee.role!r}")
-                            for attendee in attendees
-                        ),
-                    ]
-                    if attendees
                     else []
                 ),
                 *(

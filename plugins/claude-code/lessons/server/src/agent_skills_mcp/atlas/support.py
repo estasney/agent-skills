@@ -4,7 +4,7 @@ verdict on it and its state. The support of an inferred claim lists the support 
 holds no score and no level.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import assert_never
 
@@ -22,22 +22,15 @@ from agent_skills_mcp.atlas.claims import (
     UnrecognizedVerdict,
     Upheld,
 )
-from agent_skills_mcp.atlas.sources import (
-    DocumentRevision,
-    SourceKind,
-    SourceKindName,
-    Standing,
-    StoredTurn,
-    speakers_in,
-)
+from agent_skills_mcp.atlas.sources import DocumentRevision, SourceKind, SourceKindName, Standing
 from agent_skills_mcp.atlas.statements import AuthorityLevel
 
 
 @dataclass(frozen=True)
 class Speaker:
     """
-    A person who speaks in the lines of a transcript passage. The name and the role are those of its standing, if
-    it has one. A person without an authority claim in force has the authority unknown.
+    The person who says a transcript passage, as its reader named them. The name and the role are those of its
+    standing, if it has one. A person without an authority claim in force has the authority unknown.
     """
 
     person: str
@@ -49,8 +42,8 @@ class Speaker:
 @dataclass(frozen=True)
 class CitedPassage:
     """
-    A passage with the kind of its source revision, the persons who speak in its lines, and whether a line of it
-    has no speaker, such as a line before the first turn of a transcript. Only a transcript has speakers.
+    A passage with the kind of its source revision and the person who says it, when its reader named one. Only a
+    transcript has a speaker.
     """
 
     source: str
@@ -59,8 +52,7 @@ class CitedPassage:
     first_line: int
     last_line: int
     quote: str
-    speakers: tuple[Speaker, ...]
-    lines_without_speaker: bool
+    speaker: Speaker | None
 
 
 @dataclass(frozen=True)
@@ -124,12 +116,12 @@ class HeldClaim:
 def supports_of(
     held: Mapping[ClaimId, HeldClaim],
     kinds: Mapping[DocumentRevision, str],
-    turns: Sequence[StoredTurn],
+    speakers: Mapping[str, str],
     standing: Mapping[str, Standing],
 ) -> dict[ClaimId, Support]:
     """
-    The support of each held claim from stored values: `kinds` by document revision, the turns of the cited
-    transcript revisions, and the standing of each person by person key. An inferred claim cites the support of each
+    The support of each held claim from stored values: `kinds` by document revision, the person key of the speaker
+    of each claim that has one, by claim id, and the standing of each person by person key. An inferred claim cites the support of each
     claim that it rests on; one that `held` lacks is an unread basis. Ids are hashes of the evidence, which names the
     claims it rests on, so no claim rests on itself through others.
     """
@@ -145,7 +137,9 @@ def supports_of(
         claim = item.claim
         match claim.evidence:
             case Passage() as passage:
-                evidence: CitedPassage | CitedReport | CitedInference = cited_passage(passage, kinds, turns, standing)
+                evidence: CitedPassage | CitedReport | CitedInference = cited_passage(
+                    passage, kinds, speakers.get(claim.id), standing
+                )
             case Report() as report:
                 evidence = CitedReport(origin=report.origin, content=report.content)
             case Inference() as inference:
@@ -173,10 +167,10 @@ def supports_of(
 def cited_passage(
     passage: Passage,
     kinds: Mapping[DocumentRevision, str],
-    turns: Sequence[StoredTurn],
+    person: str | None,
     standing: Mapping[str, Standing],
 ) -> CitedPassage:
-    """A passage with the kind of its revision, its speakers, and whether a line of it has no speaker."""
+    """A passage with the kind of its revision and its speaker, the person `person` if the claim has one."""
     return CitedPassage(
         source=passage.document,
         kind=known_or_other(SourceKind, kinds[DocumentRevision(passage.document, passage.revision)]),
@@ -184,16 +178,7 @@ def cited_passage(
         first_line=passage.first_line,
         last_line=passage.last_line,
         quote=passage.quote,
-        speakers=tuple(speaker(person, standing.get(person)) for person in speakers_in(passage, turns)),
-        lines_without_speaker=any(
-            not any(
-                turn.document == passage.document
-                and turn.revision == passage.revision
-                and turn.first_line <= line <= turn.last_line
-                for turn in turns
-            )
-            for line in range(passage.first_line, passage.last_line + 1)
-        ),
+        speaker=None if person is None else speaker(person, standing.get(person)),
     )
 
 

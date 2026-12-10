@@ -358,7 +358,7 @@ def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
     """
     Each fact, then the support of each of its claims, separated by semicolons: `id state`, the detail, the
     citation with the kind of the source and the quote, or the reporter and their words, or the method and the
-    reason of an inference with each claim that it rests on, the speakers of a transcript passage with their role
+    reason of an inference with each claim that it rests on, the speaker of a transcript passage with their role
     and authority, and each verdict with who gave it and its method or reason.
     A state that a person's verdict decided is followed by `by person` and the person's name. An unverified state
     is followed by its producer, so that a claim of a verifier stands apart from one of an extractor. The first
@@ -380,9 +380,8 @@ def rendered(lines: Sequence[Line], supports: Mapping[ClaimId, Support]) -> str:
                 else:
                     shown.add(passage.source)
                     place = cite(support.claim)
-                said = " and ".join(spoken(speaker) for speaker in passage.speakers)
                 quoted = f'{place} ({passage.kind.value}) "{one_line(passage.quote)}"'
-                return quoted if not said else f"{quoted}, said by {said}"
+                return quoted if passage.speaker is None else f"{quoted}, said by {spoken(passage.speaker)}"
             case CitedReport(origin=origin, content=content):
                 return f'reported by {one_line(origin)}: "{one_line(content)}"'
             case CitedInference(method=method, reason=reason, rests_on=rests_on):

@@ -1,14 +1,15 @@
-"""The kind of a source, the orders of source kinds, and the standing of a person."""
+"""The kind of a source, the orders of source kinds, the standing of a person, and the person of a speaker label."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Self, assert_never
 
 from agent_skills_mcp.atlas.base import ClaimId, OpenList, OtherName
-from agent_skills_mcp.atlas.claims import Claim, Evidence, Inference, Passage, Report
-from agent_skills_mcp.atlas.refs import key_of
+from agent_skills_mcp.atlas.claims import Claim
+from agent_skills_mcp.atlas.refs import PersonRef, key_of, person_name
 from agent_skills_mcp.atlas.statements import (
     Abbreviation,
     Access,
@@ -104,37 +105,47 @@ class StoredDocument:
 
 
 @dataclass(frozen=True)
-class StoredTurn:
-    """A turn of a transcript revision: its lines and the key of the person who speaks in them."""
+class DeclaredSpeaker:
+    """A declared person in force whom a speaker label names."""
 
-    document: str
-    revision: str
-    first_line: int
-    last_line: int
     person: str
 
 
-def speakers_in(evidence: Evidence, turns: Sequence[StoredTurn]) -> tuple[str, ...]:
+@dataclass(frozen=True)
+class NewSpeaker:
+    """A speaker label that names no declared person: the person to declare, with the label as its name."""
+
+    person: PersonRef
+    label: str
+
+
+@dataclass(frozen=True)
+class RejectedSpeaker:
+    """A speaker label whose own person a person rejected: the person stays undeclared and the passage unspoken."""
+
+    person: str
+
+
+def person_of_label(
+    label: str, names: Mapping[str, AbstractSet[str]], rejected: AbstractSet[str]
+) -> DeclaredSpeaker | NewSpeaker | RejectedSpeaker:
     """
-    The persons who speak in the lines of a passage, in order of their first turn there. A report, an inference, a
-    passage of a document without turns and lines before the first turn have none.
+    The person whom a speaker label names. `names`: by key, each declared person in force with its names in force.
+    `rejected`: the keys of the persons whose declaration a person rejected. First the person whose key holds the
+    label in person key form, then the person with the smallest key that has a name of that form, else the person
+    of that key to declare, unless a person rejected it.
     """
-    match evidence:
-        case Report() | Inference():
-            return ()
-        case Passage(document=document, revision=revision, first_line=first, last_line=last):
-            return tuple(
-                dict.fromkeys(
-                    turn.person
-                    for turn in turns
-                    if turn.document == document
-                    and turn.revision == revision
-                    and turn.first_line <= last
-                    and turn.last_line >= first
-                )
-            )
-        case _:
-            assert_never(evidence)
+    own = PersonRef(kind="person", person=person_name(label))
+    if key_of(own) in names:
+        return DeclaredSpeaker(key_of(own))
+    named = sorted(
+        person for person, written in names.items() if any(person_name(name) == own.person for name in written)
+    )
+    if named:
+        return DeclaredSpeaker(named[0])
+    if key_of(own) in rejected:
+        return RejectedSpeaker(key_of(own))
+    return NewSpeaker(own, label)
 
 
 @dataclass(frozen=True)

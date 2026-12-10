@@ -100,7 +100,6 @@ from agent_skills_mcp.atlas.sources import (
     DocumentRevision,
     SourceOrder,
     StoredDocument,
-    StoredTurn,
     standings,
 )
 from agent_skills_mcp.atlas.statements import (
@@ -178,8 +177,8 @@ class StoreSnapshot:
     """By project id, the default glossary of the project. A fact of the project: it needs no claim."""
     latest: datetime | None
     """The time of the latest claim, verdict or reading. None for an empty store."""
-    turns: tuple[StoredTurn, ...]
-    """The turns of each transcript revision."""
+    speakers: Mapping[str, str]
+    """The speaker rows: by claim id, the person key of the person who says its passage."""
     unrecognized: tuple[UnrecognizedClaim, ...]
     """The claims that this code does not recognize."""
 
@@ -1389,8 +1388,8 @@ class Collected:
     custom: defaultdict[Node, dict[str, str]] = field(default_factory=lambda: defaultdict(dict))
     tags: defaultdict[Node, dict[str, bool]] = field(default_factory=lambda: defaultdict(dict))
     definitions: dict[str, dict[str, str]] = field(default_factory=dict)
-    speakers: defaultdict[Node, list[Node]] = field(default_factory=lambda: defaultdict(list))
-    """The persons who speak in the passage of each evidence entity."""
+    speakers: dict[Node, Node] = field(default_factory=dict)
+    """The person who says the passage of each evidence entity that has a speaker."""
 
     def add_claim(self, candidate: Candidate, shape: Shape) -> None:
         """The claim's own entities, relationships and names, and its evidence and source."""
@@ -1411,12 +1410,12 @@ class Collected:
         for supported in shape.supports:
             self.links[Link(support_relation(supported.type_name), supported, evidence.node)].append(candidate)
         match candidate.support.evidence:
-            case CitedPassage(source=document, kind=kind, speakers=speakers):
+            case CitedPassage(source=document, kind=kind, speaker=speaker):
                 source = Node(CustomEntity.source, f"source:{document}")
                 self.specs.setdefault(source, NodeSpec(source, attributes=(("name", document), ("kind", kind.value))))
                 self.links[Link(CustomRelation.source_evidence, source, evidence.node)].append(candidate)
-                for speaker in speakers:
-                    self.speakers[evidence.node].append(Node(CustomEntity.person, speaker.person))
+                if speaker is not None:
+                    self.speakers[evidence.node] = Node(CustomEntity.person, speaker.person)
             case CitedReport() | CitedInference():
                 pass
             case _:
@@ -2084,7 +2083,7 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
     supports = supports_of(
         {stored.claim.id: HeldClaim(stored.claim, stored.state, stored.verdicts) for stored in ordered},
         kinds,
-        snapshot.turns,
+        snapshot.speakers,
         standing,
     )
     candidates = [
@@ -2141,12 +2140,11 @@ def build_export(snapshot: StoreSnapshot, release: AtlasRelease) -> AtlasExport:
         container = container_link(ref, placement)
         if container is not None:
             collected.links[container].extend(collected.declared_by[node])
-    for evidence, people in collected.speakers.items():
-        for person in people:
-            if person.qualified_name in placement.present:
-                collected.links[Link(CustomRelation.evidence_speakers, evidence, person)].extend(
-                    collected.declared_by[evidence]
-                )
+    for evidence, person in collected.speakers.items():
+        if person.qualified_name in placement.present:
+            collected.links[Link(CustomRelation.evidence_speakers, evidence, person)].extend(
+                collected.declared_by[evidence]
+            )
     for item in merging:
         match item.stored.claim.statement:
             case Declaration() as declaration if key_of(declaration.ref) in placement.present:
