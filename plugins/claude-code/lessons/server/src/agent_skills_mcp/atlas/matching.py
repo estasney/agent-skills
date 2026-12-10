@@ -109,6 +109,8 @@ class MatchFacts:
 
     declarations: Mapping[str, Sequence[DeclaredConcept]]
     """By concept key: its concept declaration claims in force."""
+    definitions: Mapping[str, str]
+    """By concept key: the definition in force that `atlas_concept_matches` shows. Left out: no definition."""
     merges: Merges
     relations: Sequence[HeldRelation]
     """The concept relations in force that name a member of the group of a key of the judgments."""
@@ -200,6 +202,11 @@ def match_problems(
         problems.append(
             f"a person rejected {overruled[0].claim}, which states this: give another answer or leave the pair out"
         )
+    problems.extend(
+        f"{key} has no definition, so the pair cannot be judged: leave the pair out"
+        for key in (first, second)
+        if facts.declarations.get(key) and key not in facts.definitions
+    )
     return problems
 
 

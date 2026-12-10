@@ -57,6 +57,7 @@ from agent_skills_mcp.atlas.index import (
     SeenDocument,
     add_documents,
     add_records,
+    assets_with_meaning,
     assume,
     basis_states,
     claim_counts,
@@ -159,7 +160,7 @@ from agent_skills_mcp.atlas.relink import (
     read_processed_documents,
     read_rendering_names,
 )
-from agent_skills_mcp.atlas.render import dataset_lines
+from agent_skills_mcp.atlas.render import dataset_lines, field_lines
 from agent_skills_mcp.atlas.review import (
     Comparison,
     Judged,
@@ -200,10 +201,12 @@ from agent_skills_mcp.atlas.submission import (
     Checked,
     Finding,
     Grounding,
+    RenderedFields,
     RuleExpression,
     Standing,
     accept_extraction,
     dataset_flows,
+    field_answer_problems,
     rule_comparison_datasets,
 )
 from agent_skills_mcp.atlas.tracking import (
@@ -335,6 +338,8 @@ class Assignment:
     left_out: int
     open_names: tuple[OpenNameCount, ...]
     """The names of the open forms that the atlas holds, most used first."""
+    answers_each_field: bool
+    """An extract task of a dataset rendering: each field line of the unit needs an answer."""
     connections: tuple[MappedConnection, ...] = ()
     scopes: tuple[tuple[str, tuple[str, ...]], ...] = ()
     """Each tracked system that has scopes, with them."""
@@ -2190,11 +2195,16 @@ class AtlasService:
             connections = tuple(connections_in(read_connections(connection, self.project), repo).values())
             scopes = tuple((item.key, item.scopes) for item in tracked if item.scopes)
             open_names = tuple(open_names_held(connection))
+            answers_each_field = (
+                claimed.kind is TaskKind.extract
+                and document_kind(connection, claimed.unit.document, claimed.unit.revision) == SourceKind.rendering
+            )
         return Assignment(
             task=claimed,
             declared=(*listed, *general[:room]),
             datasets=datasets,
             left_out=len(in_unit) - len(first) + named.left_out + len(general[room:]),
+            answers_each_field=answers_each_field,
             connections=connections,
             scopes=scopes,
             open_names=open_names,
@@ -2203,16 +2213,25 @@ class AtlasService:
         )
 
     def submit_findings(
-        self, lease: LeaseId, findings: Sequence[Finding], now: AwareDatetime
+        self,
+        lease: LeaseId,
+        findings: Sequence[Finding],
+        now: AwareDatetime,
+        lines_without_concept: Sequence[int] = (),
     ) -> Extracted | Reviewed | FindingsRefused | WrongTask | EndedLease:
-        """Extract ends. Review compares."""
+        """
+        Extract ends. Review compares. `lines_without_concept`: the field lines of a rendering whose fields store no
+        declared concept.
+        """
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask(kind=TaskKind.infer) as task:
                     return WrongTask(lease, task)
                 case ClaimedTask() as task:
-                    return self.take_findings(connection, tasks, task, dict(enumerate(findings)), (), 0, now)
+                    return self.take_findings(
+                        connection, tasks, task, dict(enumerate(findings)), lines_without_concept, (), 0, now
+                    )
                 case EndedLease() as ended:
                     return ended
                 case PendingTask() | JudgingTask() | DoneTask() | FailedTask() | SupersededTask() | None as other:
@@ -2354,14 +2373,45 @@ class AtlasService:
         tasks: LedgerTransaction,
         task: ClaimedTask,
         findings: Mapping[int, Finding],
+        lines_without_concept: Sequence[int],
         unparsed: tuple[str, ...],
         unparsable: int,
         now: AwareDatetime,
     ) -> Extracted | Reviewed | FindingsRefused:
-        """Keep good findings. A refusal costs an attempt."""
-        return self.settle_findings(
-            connection, tasks, task, self.store_findings(connection, task, findings, now), unparsed, unparsable, now
-        )
+        """
+        Keep good findings. A refusal costs an attempt. A field line of a rendering without an answer refuses the
+        submission as a refused finding does.
+        """
+        stored = self.store_findings(connection, task, findings, now)
+        answers = self.field_answers(connection, task, stored.checked, lines_without_concept)
+        return self.settle_findings(connection, tasks, task, stored, (*unparsed, *answers), unparsable, now)
+
+    def field_answers(
+        self, connection: Connection, task: ClaimedTask, checked: Checked, lines_without_concept: Sequence[int]
+    ) -> tuple[str, ...]:
+        """
+        The problems of the answers for the field lines. An extract task of a dataset rendering needs an answer for
+        each field line of its unit. A review task of a rendering needs none. Only a rendering takes
+        `lines_without_concept`. The fields of the lines are the fields that the rendering renders.
+        """
+        rendering = document_kind(connection, task.unit.document, task.unit.revision) == SourceKind.rendering
+        match task.kind, rendering:
+            case TaskKind.extract, True:
+                lines = field_lines(describe_dataset(connection, task.about), task.unit.lines, task.unit.first_line)
+                rendered = RenderedFields(lines=lines, meant=assets_with_meaning(connection, lines.values()))
+                return field_answer_problems(rendered, checked.claims, lines_without_concept)
+            case TaskKind.review, True:
+                return ()
+            case TaskKind.extract | TaskKind.review, False:
+                return (
+                    ("lines_without_concept: only a unit of a dataset rendering takes it, so leave it out",)
+                    if lines_without_concept
+                    else ()
+                )
+            case TaskKind.infer, _:
+                raise ValueError(f"task {task.id} is an infer task; it takes inferences, not findings")
+            case _ as unreachable:
+                assert_never(unreachable)
 
     def settle_findings(
         self,
@@ -2618,6 +2668,7 @@ class AtlasService:
             members = sorted({member for key in keys for member in merges.group(key)})
             facts = MatchFacts(
                 declarations=concept_declarations(connection, keys),
+                definitions=read_concept_definitions(connection, keys),
                 merges=merges,
                 relations=concept_relations_naming(connection, members),
                 rejected=person_rejected_relations(connection, members),
@@ -2699,15 +2750,21 @@ class AtlasService:
         parsed: Mapping[int, Finding],
         unparsable: int,
         now: AwareDatetime,
+        lines_without_concept: Sequence[int] = (),
     ) -> Extracted | Reviewed | FindingsRefused | Refusal | WrongTask | EndedLease:
-        """Arguments that do not parse. Takes the findings that parse. Costs attempt."""
+        """
+        Arguments that do not parse. Takes the findings that parse, and the line numbers of `lines_without_concept`
+        that parse. Costs attempt.
+        """
         with self.writer.begin() as connection:
             tasks = self.ledger.transaction(connection)
             match task_of_lease(tasks, lease):
                 case ClaimedTask(kind=TaskKind.infer) as task:
                     return WrongTask(lease, task)
                 case ClaimedTask() as task:
-                    return self.take_findings(connection, tasks, task, parsed, problems, unparsable, now)
+                    return self.take_findings(
+                        connection, tasks, task, parsed, lines_without_concept, problems, unparsable, now
+                    )
                 case JudgingTask() as task:
                     return self.refusal(tasks, task, problems)
                 case EndedLease() as ended:

@@ -9,7 +9,7 @@ from typing import Annotated, ClassVar, assert_never
 from fastmcp.exceptions import ValidationError
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.function_tool import FunctionTool
-from pydantic import AfterValidator, Field, TypeAdapter
+from pydantic import AfterValidator, Field, PositiveInt, TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import Engine
 
@@ -267,6 +267,14 @@ def assignment_text(assignment: Assignment, limit: int) -> str:
             ),
             *((f"({assignment.left_out} more keys left out)",) if assignment.left_out else ()),
             *connection_lines(assignment),
+            *(
+                (
+                    "each field line needs an answer: a meaning of its field, or its line number in the argument "
+                    "lines_without_concept of atlas_submit_findings",
+                )
+                if assignment.answers_each_field
+                else ()
+            ),
             *open_names_text(assignment.open_names, limit),
             *(() if assignment.inference is None else inference_lines(assignment.inference)),
         )
@@ -438,7 +446,8 @@ def refuse_arguments(
         outcome = service.refuse_inferences(lease, problems, inferred, unparsable, datetime.now(UTC))
     else:
         parsed, unparsable = items_that_parse(arguments.get("findings"), TypeAdapter(Finding))
-        outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC))
+        lines, _ = items_that_parse(arguments.get("lines_without_concept"), TypeAdapter(PositiveInt))
+        outcome = service.refuse(lease, problems, parsed, unparsable, datetime.now(UTC), tuple(lines.values()))
     follow(index, service)
     return findings_result(outcome, limit, ())
 
@@ -1255,8 +1264,8 @@ def atlas_claim_task(
     reads a dataset or field other than the dataset of the task and its fields; and the datasets where the
     dataset's upstream trace stops, each with the declared fields that no derivation gives when a derivation gives
     some, or `none` when each dataset of the trace is fed. The list, the writers and the stops leave out what
-    earlier infer tasks of the dataset stated, unless a person upheld it: state the dataset anew. Or says that your
-    batch is done.
+    earlier infer tasks of the dataset stated, unless a person upheld it: state the dataset anew. An extract task of
+    a dataset rendering says that each field line needs an answer. Or says that your batch is done.
     """
     match opened_service(project, writer, settings.atlas):
         case ToolResult() as refusal:
@@ -1276,6 +1285,12 @@ def atlas_submit_findings(
     project: ProjectId,
     task_id: SubmittedTaskId,
     findings: list[Finding],
+    lines_without_concept: Annotated[
+        list[PositiveInt] | None,
+        Field(
+            description="Extract task of a dataset rendering: each field line whose field stores no declared concept."
+        ),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
     writer: Engine = GetWriterDep,
     index: ThingIndex | None = GetThingIndexDep,
@@ -1291,7 +1306,7 @@ def atlas_submit_findings(
             pass
         case _ as unreachable:
             assert_never(unreachable)
-    outcome = service.submit_findings(task_id, findings, datetime.now(UTC))
+    outcome = service.submit_findings(task_id, findings, datetime.now(UTC), tuple(lines_without_concept or ()))
     follow(index, service)
     return findings_result(
         outcome, settings.atlas.listed_problems, kind_notes(finding.statement for finding in findings)
@@ -1384,8 +1399,8 @@ def atlas_submit_matches(
     concept under two names, which merges them), narrower (subject is a kind of other), broader (other is a kind of
     subject), related (linked otherwise), attribute (subject is a property of other) or distinct (not one concept).
     Each judgment becomes a claim that rests on the declaration of each concept and leaves force with it. A pair
-    that a relation in force links already is refused. A person can reject a judgment with atlas_record_verdicts,
-    and a judgment that a person rejected is refused.
+    that a relation in force links already, or that has an undefined concept, is refused. A person can reject a
+    judgment with atlas_record_verdicts, and a judgment that a person rejected is refused.
     Returns the counts by answer, or the problems.
     """
     match opened_service(project, writer, settings.atlas):

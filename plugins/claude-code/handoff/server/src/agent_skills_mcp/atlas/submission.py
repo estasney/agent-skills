@@ -285,6 +285,57 @@ def rendering_meanings(findings: Mapping[int, Finding]) -> tuple[Mapping[int, Fi
     )
 
 
+@dataclass(frozen=True)
+class RenderedFields:
+    """The field lines of the unit of an extract task of a dataset rendering."""
+
+    lines: Mapping[int, str]
+    """By line number, the key of the field that the line renders."""
+    meant: AbstractSet[str]
+    """The keys of the fields of `lines` that a meaning claim in force has as its asset."""
+
+
+def field_answer_problems(
+    rendered: RenderedFields, accepted: Sequence[Claim], lines_without_concept: Sequence[int]
+) -> tuple[str, ...]:
+    """
+    Each field line of a rendering needs an answer: an accepted meaning of this submission or a meaning claim in
+    force with the field as its asset, or its line number in `lines_without_concept`. A listed line number must be
+    a field line whose field has no meaning in this submission.
+    """
+    meant_here: set[str] = set()
+    for claim in accepted:
+        match claim.statement:
+            case Meaning(asset=asset):
+                meant_here.add(key_of(asset))
+            case _:
+                continue
+    problems: list[str] = []
+    for number in sorted(set(lines_without_concept)):
+        key = rendered.lines.get(number)
+        if key is None:
+            problems.append(
+                f"lines_without_concept: line {number} is not a field line of the unit: list only the line numbers "
+                "of field lines"
+            )
+        elif key in meant_here:
+            problems.append(
+                f"lines_without_concept: line {number} renders {key}, which has a meaning in this submission: the "
+                "two answers contradict each other, so keep one"
+            )
+    unanswered = [
+        f"line {number} {key}"
+        for number, key in sorted(rendered.lines.items())
+        if key not in meant_here and key not in rendered.meant and number not in lines_without_concept
+    ]
+    if unanswered:
+        problems.append(
+            f"each field line needs an answer, and these have none: {', '.join(unanswered)}. State a meaning of each "
+            "such field, or put its line number into lines_without_concept"
+        )
+    return tuple(problems)
+
+
 def codebase_problems(findings: Mapping[int, Finding], codebases_of_others: AbstractSet[str]) -> list[Problem]:
     """A codebase belongs to the project that declared it."""
     problems: list[Problem] = []

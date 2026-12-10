@@ -265,6 +265,12 @@ def related_relation(subject: str, other: str) -> Claim:
             "- judgments.1: the pair concept:lost-customer and concept:customer repeats",
             id="repeated",
         ),
+        pytest.param(
+            [declared("prospect", None, 4)],
+            [judgment("customer", "related", "prospect")],
+            "- judgments.0: concept:prospect has no definition, so the pair cannot be judged: leave the pair out",
+            id="no definition",
+        ),
     ],
 )
 def test_each_check_refuses_the_whole_input(

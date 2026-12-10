@@ -1185,6 +1185,17 @@ def document_kind(connection: Connection, document: str, revision: str) -> str:
     ).scalar_one()
 
 
+def assets_with_meaning(connection: Connection, keys: Iterable[str]) -> set[str]:
+    """The keys among `keys` that a meaning claim in force has as its asset."""
+    return set(
+        connection.scalars(
+            select(orm.Meaning.asset)
+            .join(orm.Claim, orm.Claim.id == orm.Meaning.claim)
+            .where(orm.Meaning.asset.in_(sorted(set(keys))), orm.Claim.state.in_(State.in_force_values))
+        )
+    )
+
+
 def transcript_of(connection: Connection, document: str, revision: str) -> Transcript | None:
     """The stored text of a document revision by line, when its source kind is transcript."""
     kind, stored = connection.execute(

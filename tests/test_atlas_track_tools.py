@@ -1064,6 +1064,24 @@ def test_source_scopes_are_stored_kept_and_cleared(tmp_path: Path, call_tool: To
     assert cleared == "system:erp no rows file: the sources that name it state its facts"
 
 
+def test_flat_scopes_are_refused_with_the_form_and_its_examples(tmp_path: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a located project.
+    Act: track a source with scopes as a flat list of names, then with the same names in the nested form.
+    Assert: the flat list is refused with the form of scopes and its examples, and the nested form is tracked.
+    """
+    base = {"project": locate_project(call_tool, tmp_path)}
+
+    flat = refusal(call_tool, "atlas_track_source", {**base, "name": "erp", "scopes": ["sales"]})
+    nested = call_tool("atlas_track_source", {**base, "name": "erp", "scopes": [["sales"]]})
+
+    assert (
+        'scopes must be a list of parts, each part a list of names, outermost first: [["sales"]] for the schema '
+        'sales, [["erp", "sales"]] for the schema sales of the database erp'
+    ) in flat
+    assert nested == "Tracked system:erp, scopes sales. Nothing was read."
+
+
 def test_connections_are_mapped_replaced_and_forgotten(tmp_path: Path, call_tool: ToolCaller) -> None:
     """
     Arrange: two tracked sources.
