@@ -373,3 +373,23 @@ def test_the_built_atlas_skill_gives_the_form_of_scopes_the_product_row_and_the_
     )
     assert "terms without a dataset or field" in parts["3"]
     assert "which database product it is" in parts["7"]
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_built_atlas_report_part_of_conflicts_counts_the_wordings_without_listing_them(
+    built: Path, harness: str
+) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read part 4 of the section Report of the atlas build.md of the harness.
+    Assert: after the first five questions, it gives the count of descriptions with more than one wording in one
+    sentence, says that no decision is necessary, and says not to list them.
+    """
+    text = (built / f"plugins/{harness}/data-atlas/skills/atlas/build.md").read_text()
+    report = text.split("\n## Report\n", 1)[1].split("\n## ", 1)[0]
+    parts = {match[0]: match[1] for match in re.findall(r"^(\d+)\. (.*)$", report, re.MULTILINE)}
+
+    assert parts["4"].index("the first five questions") < parts["4"].index(
+        "Then, in one sentence, give the count of descriptions with more than one wording and say that no decision "
+        "is necessary. Do not list them."
+    )

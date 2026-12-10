@@ -1217,15 +1217,19 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 1. `atlas_report` lists each conflict of the atlas, paged. It writes nothing.
 2. A conflict is a single-valued field with two or more different values among the claims that are not rejected. The report reads these claims as the lookups and the export read them: each statement as it reads for the kept elements of its merges (section 4.9). Values are different when the lines that show them differ.
 3. The selected value of a conflict is the value that the order of its field selects (section 15.4). The export writes it, and the lookups show it first. Each other value names the step of the single-value choice that decided against it, or `latest` for the role and the authority of a person.
-4. A conflict is a question when no person stated or upheld the claim of the selected value, by the person step of section 15.4.
-5. The first line counts the questions, the conflicts that a person decided, and the other entries. A report without any of them is one line that says so.
-6. The report has three parts, in this order. A part with nothing to show is left out.
+4. A conflict is a wording conflict or a fact conflict. The class is a property of the field, and the report never reads the text of a value to find it.
+    1. A wording conflict is a conflict of a field that holds text that describes an element in the words of a source: the description of a thing, the definition of a concept, the usage of a concept and the description of an open relation.
+    2. Each other conflict is a fact conflict.
+5. A fact conflict is a question when no person stated or upheld the claim of the selected value, by the person step of section 15.4. A wording conflict is never a question. The class changes neither the selected value, nor a lookup, nor the export.
+6. The first line counts, in this order: the questions, the descriptions with more than one wording that no person decided, the conflicts that a person decided, and the other entries. A report without any of them is one line that says so.
+7. The report has four parts, in this order. A part with nothing to show is left out.
     1. The questions. The line of a question says how to decide it: uphold the claim of a value with `atlas_record_verdicts`, or state the value with `atlas_declare`.
-    2. The conflicts that a person decided, with the values that sources state against the decision.
-    3. The other entries: each conflict entry of the list of statements not exported (section 15.5) whose claim no value of a conflict of the report holds, in the order of that list, with the words of its cause. So each conflict entry of the export is part of the report.
-7. In the first two parts, the conflict of the element that more claims mention comes first. A claim mentions an element when its statement names the element as a thing that must be declared first, and counts once for each element. With equal counts, the conflict with the smaller field comes first.
-8. Each value shows the support of each of its claims (section 14, item 1). Each conflict cites its documents on its own lines, so each conflict gives the revision of a document at its first citation.
-9. A run does not wait for an answer to a question.
+    2. The conflicts that a person decided, fact and wording, with the values that sources state against the decision.
+    3. The descriptions with more than one wording that no person decided. The header says that the atlas shows and exports the selected wording, that no decision is necessary, and that the user chooses another wording by upholding its claim with `atlas_record_verdicts`.
+    4. The other entries: each conflict entry of the list of statements not exported (section 15.5) whose claim no value of a conflict of the report holds, in the order of that list, with the words of its cause. So each conflict entry of the export is part of the report.
+8. In the first three parts, the conflict of the element that more claims mention comes first. A claim mentions an element when its statement names the element as a thing that must be declared first, and counts once for each element. With equal counts, the conflict with the smaller field comes first.
+9. Each value shows the support of each of its claims (section 14, item 1). Each conflict cites its documents on its own lines, so each conflict gives the revision of a document at its first citation.
+10. A run does not wait for an answer to a question.
 
 ## 16. How each question is answered
 
@@ -1298,6 +1302,7 @@ An Atlas entity has no such status. An entity that a claim states carries `state
 56. A reader can name a wrong speaker whose label is in the text. The check does not find that. A wrong speaker changes only the authority step of the order of sources.
 57. A claim of an older store whose passage lay in more than one turn has no speaker after the migration, until its unit is extracted again.
 58. A pair of declared concepts that the matcher leaves out as unclear gets no relation, so `atlas_concept_matches` lists it again at the next match step. Each such listing costs one judgment of the matcher.
+59. Two wordings of one field can differ in substance, such as two definitions of a concept with different rules. The report lists them as a wording conflict and does not ask the user. The class of a conflict comes from the field, so the report cannot tell such a pair from two wordings of one meaning.
 
 ## 18. Concepts and modules
 
@@ -1499,7 +1504,7 @@ The implementation is correct when each condition below holds, and the tests nam
 6. A run that stops continues with no lost statement and no duplicate statement. Tests: `test_atlas_ledger.py::test_lease_expiry`, `test_atlas_build_tools.py::test_findings_sent_again_are_kept_once`, `test_atlas_service.py::test_submission_after_the_lease_ended_and_another_worker_claimed_is_refused`.
 7. The qualified name of each element is unique and is the same after a second run, a change of name and a merge. Tests: `test_atlas_acceptance.py::test_a_second_run_keeps_each_qualified_name_and_identifier`, `test_atlas_written_names.py::test_the_term_keeps_its_qualified_name_and_guid_through_a_change_of_name_and_a_merge`, `test_atlas_export.py::test_identifiers_are_version_5_uuids_of_type_and_names`.
 8. No run overwrites a decision of the user. Tests: `test_atlas_service.py::test_person_upheld_verdict_survives_an_unrelated_edit`, `test_atlas_service.py::test_rejected_claim_stays_rejected_when_its_file_changes_or_goes`, `test_atlas_report.py::test_a_value_that_a_person_upheld_is_selected_and_decided_by_a_person`.
-9. Each conflict is in the report. Tests: `test_atlas_report.py::test_two_descriptions_give_a_question_with_the_value_that_lookups_show_first`, `test_atlas_report.py::test_the_report_names_each_claim_that_the_export_leaves_out_for_a_conflict`.
+9. Each conflict is in the report. Tests: `test_atlas_report.py::test_two_data_types_give_a_question_with_the_value_that_lookups_show_first`, `test_atlas_report.py::test_two_descriptions_give_no_question_and_one_entry_in_the_part_of_wordings`, `test_atlas_report.py::test_the_report_names_each_claim_that_the_export_leaves_out_for_a_conflict`.
 10. A worker that reads source text has only the tools that claim a task, submit findings, submit judgments and search the store. Tests: `test_atlas_acceptance.py::test_a_worker_that_reads_source_text_has_only_claim_submit_and_search_tools`.
 11. The export passes validation, or each failure is in the gap report. Tests: `test_atlas_export.py::test_the_export_of_each_statement_kind_passes_validation`, `test_atlas_export.py::test_the_gap_report_lists_failures_lacking_fields_unlinked_assets_and_gaps`.
 12. Each statement is in the export or in the list of statements not exported. Tests: `test_atlas_export.py::test_each_claim_is_exported_or_listed_once_with_its_reason`.
