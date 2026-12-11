@@ -1,0 +1,53 @@
+{
+  "criteria": [
+    "AC36",
+    "AC24"
+  ],
+  "sources": [
+    {
+      "path": "sources/warehouse-notes.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "b96860aaf5ffc4ebe2d30d50274164fed9a5fc386b429606edf095dd12a12601"
+    },
+    {
+      "path": "sources/etl-wiki.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "e29a5d9e26bc39e5105ffb43adb0557ec958f6dbc51e55f5b083e3c940b15ec3"
+    },
+    {
+      "path": "sources/ops-faq.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "6b6f6eb3206a35da1ee16203d1bdc0d5950ef6ae43f57cf38741007c956e1cda"
+    },
+    {
+      "path": "sources/chat-ines.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "4a5e4f0b8526ecf5efd4f7d549600c377c417a9bea8b9abbe91283f33826009f"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/kept.jsonld"
+      },
+      {
+        "file": "expected/question-on-skill-fact.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/skill-fact-invalidated.jsonld"
+      },
+      {
+        "file": "expected/other-source-invalidated.jsonld"
+      },
+      {
+        "file": "expected/unwithdrawn-input-invalidated.jsonld"
+      }
+    ]
+  }
+}

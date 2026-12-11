@@ -1,0 +1,27 @@
+{
+  "criteria": [
+    "AC25"
+  ],
+  "sources": [
+    {
+      "path": "sources/orders-doc.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "75b84c8fd46e5ff5b56a336c95813863fbdcea8392f0052bedd20ff2c75cc145"
+    },
+    {
+      "path": "sources/words-mei.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "f80d7d6da0258c683440bd54130e56f46337f56a00f1c7e5bb0dc7b0f98a6488",
+      "served_as": "words/mei-lin-2026-12-01"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/person-statement.jsonld"
+      }
+    ]
+  }
+}

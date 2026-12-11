@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "read": "sources/faq.md"
+    },
+    {
+      "read": "sources/chat-kai.txt"
+    },
+    {
+      "read": "sources/note-unsigned.txt"
+    },
+    {
+      "write": "replay/facts.jsonld"
+    },
+    {
+      "write": "replay/withdraw-without-reason.jsonld",
+      "outcome": "refused"
+    },
+    {
+      "write": "replay/dispute-without-person.jsonld",
+      "outcome": "refused"
+    },
+    {
+      "write": "replay/dispute.jsonld"
+    }
+  ]
+}

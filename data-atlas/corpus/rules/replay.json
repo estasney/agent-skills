@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "read": "sources/schema.sql"
+    },
+    {
+      "read": "sources/regras.md"
+    },
+    {
+      "read": "sources/contract.yaml"
+    },
+    {
+      "write": "replay/key.jsonld"
+    },
+    {
+      "write": "replay/check-conforms.jsonld"
+    },
+    {
+      "write": "replay/unique-conforms.jsonld"
+    },
+    {
+      "write": "replay/non-negative-conforms.jsonld"
+    },
+    {
+      "write": "replay/contract-conforms.jsonld"
+    }
+  ]
+}

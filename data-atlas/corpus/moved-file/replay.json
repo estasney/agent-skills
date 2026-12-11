@@ -1,0 +1,23 @@
+{
+  "steps": [
+    {
+      "read": "sources/glossary.md",
+      "state": "new"
+    },
+    {
+      "write": "replay/facts.jsonld"
+    },
+    {
+      "move": "sources/glossary.md",
+      "to": "moved/sources/glossary.md"
+    },
+    {
+      "read": "moved/sources/glossary.md",
+      "kind": "document",
+      "state": "moved"
+    },
+    {
+      "write": "replay/facts-again.jsonld"
+    }
+  ]
+}

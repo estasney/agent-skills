@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "read": "sources/orders-doc.md"
+    },
+    {
+      "say": "sources/words-mei.txt",
+      "who": "Mei Lin",
+      "when": "2026-12-01T10:00:00Z"
+    },
+    {
+      "write": "replay/statements.jsonld"
+    }
+  ]
+}

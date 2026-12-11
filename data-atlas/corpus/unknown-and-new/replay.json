@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {
+      "read": "sources/lake-inventory.toml"
+    },
+    {
+      "read": "sources/ticket-4471.json"
+    },
+    {
+      "write": "replay/kept.jsonld"
+    }
+  ]
+}

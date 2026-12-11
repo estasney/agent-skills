@@ -1,0 +1,22 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:k",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": [
+        "_:a"
+      ],
+      "prov:invalidatedAtTime": "2026-12-03T15:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:sd",
+          "prov:wasDerivedFrom": "_:erp"
+        }
+      ]
+    }
+  ]
+}

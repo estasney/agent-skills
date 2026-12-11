@@ -1,0 +1,144 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:skill-link-forward-ga",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cust_ref,text,crm.customer.id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-cref",
+          "cr:references": "_:skill-link-forward-crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-gb",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "references=\"crm.customer.id\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-cust2",
+          "cr:references": "_:skill-link-forward-crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-k",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill-link-forward-skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": [
+        "_:skill-link-forward-ga",
+        "_:skill-link-forward-gb"
+      ],
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-cref",
+          "prov:alternateOf": "_:skill-link-forward-cust2"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-dispute",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-omar.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "The link between cust_ref and customer_ref is wrong"
+        }
+      },
+      "prov:wasAttributedTo": "_:skill-link-forward-omar",
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-objection",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:skill-link-forward-k"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cust_ref"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-cref",
+          "rdfs:label": "cust_ref"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "customer_ref"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-cust2",
+          "rdfs:label": "customer_ref"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "crm.customer.id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-crmid",
+          "rdfs:label": "crm.customer.id"
+        }
+      ]
+    },
+    {
+      "@id": "_:skill-link-forward-any1-3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-omar.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Omar Haddad"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:skill-link-forward-omar",
+          "rdfs:label": "Omar Haddad"
+        }
+      ]
+    }
+  ]
+}

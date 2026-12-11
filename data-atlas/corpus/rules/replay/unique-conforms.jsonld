@@ -1,0 +1,85 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:unique-conforms-r",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/regras.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "id_pedido é único"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:unique-conforms-id",
+          "dct:conformsTo": "_:unique-conforms-rule"
+        },
+        {
+          "@id": "_:unique-conforms-rule",
+          "dct:description": "é único"
+        }
+      ]
+    },
+    {
+      "@id": "_:unique-conforms-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "pedidos"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:unique-conforms-ds",
+          "rdfs:label": "pedidos",
+          "cr:recordSet": "_:unique-conforms-rs"
+        },
+        {
+          "@id": "_:unique-conforms-rs",
+          "cr:field": [
+            "_:unique-conforms-id",
+            "_:unique-conforms-valor"
+          ]
+        }
+      ]
+    },
+    {
+      "@id": "_:unique-conforms-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "id_pedido"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:unique-conforms-id",
+          "rdfs:label": "id_pedido"
+        }
+      ]
+    },
+    {
+      "@id": "_:unique-conforms-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "valor"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:unique-conforms-valor",
+          "rdfs:label": "valor"
+        }
+      ]
+    }
+  ]
+}
