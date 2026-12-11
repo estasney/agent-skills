@@ -4,7 +4,6 @@ plugins_dir: plugins/copilot
 manifest: .github/plugin/plugin.json
 marketplace: .github/plugin/marketplace.json
 plugins:
-  - data-atlas
   - handoff
   - jb-db-parser
   - lessons

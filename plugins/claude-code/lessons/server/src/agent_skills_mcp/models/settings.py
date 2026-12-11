@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field
 
-from agent_skills_mcp.models.base import AbsolutePath, Model
+from agent_skills_mcp.models.base import Model
 
 
 class UserSettings(Model):
@@ -20,11 +20,6 @@ class UserSettings(Model):
         default="auto", description="Device that runs the embedding model. Auto uses a GPU when one is present."
     )
     vexicon: bool = Field(default=True, description="Mount the vexicon knowledge store. Takes effect on restart.")
-    atlas_store: AbsolutePath | None = Field(
-        default=None,
-        description="Absolute path of the atlas store file. Leave out for atlas.sqlite in the data directory. "
-        "A path inside a tracked source is refused. Takes effect on restart.",
-    )
 
 
 class VexiconPaths(Model):

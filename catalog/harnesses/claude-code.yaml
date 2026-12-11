@@ -4,7 +4,6 @@ plugins_dir: plugins/claude-code
 manifest: .claude-plugin/plugin.json
 marketplace: .claude-plugin/marketplace.json
 plugins:
-  - data-atlas
   - handoff
   - jb-db-parser
   - lessons
