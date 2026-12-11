@@ -79,7 +79,7 @@ def test_expected_validates(loaded: Loaded) -> None:
 
 def test_expected_text_is_quoted_from_sources(loaded: Loaded) -> None:
     texts = [loaded.text(source.path) for source in loaded.case.sources]
-    paths = [source.path for source in loaded.case.sources]
+    paths = [source.served_as or source.path for source in loaded.case.sources]
     for entry in loaded.expectations():
         found = compare.texts(compare.load(loaded.root / entry.file))
         unquoted = [

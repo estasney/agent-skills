@@ -1,0 +1,18 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:p",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/retention-policy.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "kept for 90 days"
+        }
+      },
+      "@graph": [],
+      "adms:status": "atlas:statement-state/unresolved"
+    }
+  ]
+}

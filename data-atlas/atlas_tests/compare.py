@@ -205,64 +205,128 @@ def build(expected: Dataset, distinct: list[list[str]]) -> Pattern:
 
 
 type Bindings = dict[Var, Term | URIRef | BNode]
-type Index = dict[URIRef, list[Quad]]
+type Key = tuple[URIRef, str, Term | URIRef | BNode | None]
+type Index = dict[Key, list[Quad]]
 
 
 def index(dataset: Dataset) -> Index:
     found: Index = {}
     for quad in quads(dataset):
-        found.setdefault(quad[1], []).append(quad)
+        s, p, o, _ = quad
+        for key in ((p, "", None), (p, "s", s), (p, "o", o)):
+            found.setdefault(key, []).append(quad)
     return found
 
 
-def unify(slot: Slot, value: Term | URIRef | BNode, bindings: Bindings, pattern: Pattern) -> Bindings | None:
+def lookup(triple: Triple, predicate: URIRef, found: Index, bindings: Bindings) -> list[Quad]:
+    match triple.subject, triple.obj:
+        case Var() as subject, _ if subject in bindings:
+            return found.get((predicate, "s", bindings[subject]), [])
+        case URIRef() as subject, _:
+            return found.get((predicate, "s", subject), [])
+        case _, Var() as obj if obj in bindings:
+            return found.get((predicate, "o", bindings[obj]), [])
+        case _, URIRef() as obj:
+            return found.get((predicate, "o", obj), [])
+        case _:
+            return found.get((predicate, "", None), [])
+
+
+def peers(pattern: Pattern) -> dict[Var, frozenset[Var]]:
+    found: dict[Var, set[Var]] = {}
+    for group in pattern.groups:
+        for name in group:
+            found.setdefault(name, set()).update(group - {name})
+    return {name: frozenset(others) for name, others in found.items()}
+
+
+def unify(slot: Slot, value: Term | URIRef | BNode, bindings: Bindings) -> Bindings | None:
     match slot:
+        case Var() if slot in bindings:
+            return bindings if bindings[slot] == value else None
         case Var():
-            if slot in bindings:
-                return bindings if bindings[slot] == value else None
-            clash = any(
-                bindings.get(other) == value for group in pattern.groups if slot in group for other in group if other != slot
-            )
-            return None if clash else {**bindings, slot: value}
+            return {**bindings, slot: value}
         case _:
             return bindings if slot == value else None
 
 
-def bound(triple: Triple, bindings: Bindings) -> int:
-    return sum(not isinstance(slot, Var) or slot in bindings for slot in (triple.subject, triple.obj, triple.graph))
+def step(triple: Triple, quad: Quad, bindings: Bindings, apart: dict[Var, frozenset[Var]]) -> Bindings | None:
+    s, _, o, g = quad
+    if isinstance(triple.graph, Var) and g == DATASET_DEFAULT_GRAPH_ID:
+        return None
+    if isinstance(triple.obj, Literal) and not literal_fits(triple.obj, o, triple.predicate):
+        return None
+    found = unify(triple.subject, s, bindings)
+    if found is not None and not isinstance(triple.obj, Literal):
+        found = unify(triple.obj, o, found)
+    if found is not None:
+        found = unify(triple.graph, g, found)
+    if found is None:
+        return None
+    fresh = [name for name in found if name not in bindings]
+    clash = any(found.get(other) == found[name] for name in fresh for other in apart.get(name, ()))
+    return None if clash else found
 
 
-def solve(pattern: Pattern, found: Index, todo: list[Triple], bindings: Bindings) -> Iterable[Bindings]:
+def options(triple: Triple, found: Index, bindings: Bindings, apart: dict[Var, frozenset[Var]]) -> list[Bindings]:
+    candidates = (
+        step(triple, quad, bindings, apart)
+        for predicate in triple.predicates
+        for quad in lookup(triple, predicate, found, bindings)
+    )
+    return [candidate for candidate in candidates if candidate is not None]
+
+
+def solve(apart: dict[Var, frozenset[Var]], found: Index, todo: list[Triple], bindings: Bindings) -> Iterable[Bindings]:
     if not todo:
         yield bindings
         return
-    triple = max(todo, key=lambda candidate: bound(candidate, bindings))
+    linked = [triple for triple in todo if variables(triple) & bindings.keys()]
+    triple = min(
+        linked or todo,
+        key=lambda candidate: sum(len(lookup(candidate, p, found, bindings)) for p in candidate.predicates),
+    )
+    choices = options(triple, found, bindings, apart)
     rest = [other for other in todo if other is not triple]
-    for predicate in triple.predicates:
-        for s, _, o, g in found.get(predicate, []):
-            if isinstance(triple.graph, Var) and g == DATASET_DEFAULT_GRAPH_ID:
-                continue
-            step = unify(triple.subject, s, bindings, pattern)
-            match triple.obj:
-                case Literal() as expected:
-                    step = step if step is not None and literal_fits(expected, o, triple.predicate) else None
-                case other:
-                    step = unify(other, o, step, pattern) if step is not None else None
-            step = unify(triple.graph, g, step, pattern) if step is not None else None
-            if step is not None:
-                yield from solve(pattern, found, rest, step)
+    for choice in choices:
+        yield from solve(apart, found, rest, choice)
+
+
+def variables(triple: Triple) -> set[Var]:
+    return {slot for slot in (triple.subject, triple.obj, triple.graph) if isinstance(slot, Var)}
+
+
+def components(triples: list[Triple]) -> list[list[Triple]]:
+    groups: list[tuple[set[Var], list[Triple]]] = []
+    for triple in triples:
+        names = variables(triple)
+        joined = [group for group in groups if group[0] & names]
+        merged = (names.union(*(group[0] for group in joined)), [triple, *(t for group in joined for t in group[1])])
+        groups = [group for group in groups if group not in joined] + [merged]
+    return [members for _, members in groups]
+
+
+def chain(apart: dict[Var, frozenset[Var]], found: Index, parts: list[list[Triple]], bindings: Bindings) -> Iterable[Bindings]:
+    if not parts:
+        yield bindings
+        return
+    for solution in solve(apart, found, parts[0], bindings):
+        yield from chain(apart, found, parts[1:], solution)
+
+
+def solutions(produced: Dataset, pattern: Pattern) -> Iterable[Bindings]:
+    return chain(peers(pattern), index(produced), components(pattern.triples), {})
 
 
 def entails(produced: Dataset, expected: Dataset, distinct: list[list[str]]) -> bool:
     pattern = build(materialize(expected, "q"), distinct)
-    return next(iter(solve(pattern, index(produced), pattern.triples, {})), None) is not None
+    return next(iter(solutions(produced, pattern)), None) is not None
 
 
 def matches(produced: Dataset, expected: Dataset, distinct: list[list[str]], count: list[str]) -> int:
     pattern = build(materialize(expected, "q"), distinct)
     names = [pattern.labels[label] for label in count] or pattern.graph_vars
-    solutions = solve(pattern, index(produced), pattern.triples, {})
-    return len({tuple(solution[name] for name in names) for solution in solutions})
+    return len({tuple(solution[name] for name in names) for solution in solutions(produced, pattern)})
 
 
 def named_graphs(dataset: Dataset) -> list[URIRef | BNode]:

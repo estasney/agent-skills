@@ -1,0 +1,52 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:p1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-local.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "ein Kontakt mit E-Mail."
+        }
+      },
+      "prov:wasAttributedTo": "_:paul",
+      "prov:invalidatedAtTime": "2026-11-03T14:30:00Z",
+      "@graph": [
+        {
+          "@id": "_:lead",
+          "skos:note": "Kontakt mit E-Mail"
+        }
+      ]
+    },
+    {
+      "@id": "_:p2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-local.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Telefonnummer"
+        }
+      },
+      "prov:wasAttributedTo": "_:paul",
+      "prov:wasRevisionOf": "_:p1",
+      "@graph": [
+        {
+          "@id": "_:lead",
+          "skos:note": "Kontakt mit E-Mail und Telefonnummer"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:paul",
+          "rdfs:label": "Paul Kern"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,685 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:c1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-01.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-01.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-02.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-02.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-03.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-03.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-04.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-04.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-05.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-05.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c6",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-06.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-06.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c7",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-07.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-07.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c8",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-08.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-08.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c9",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-09.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-09.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c10",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-10.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-10.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c11",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-11.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-11.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c12",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-12.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-12.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c13",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-13.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-13.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c14",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-14.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-14.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c15",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-15.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-15.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c16",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-16.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-16.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c17",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-17.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-17.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c18",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-18.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-18.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c19",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-19.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-19.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c20",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-20.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-20.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c21",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-21.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-21.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c22",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-22.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-22.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c23",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-23.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-23.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c24",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-24.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-24.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c25",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-25.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-25.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c26",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-26.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-26.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c27",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-27.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-27.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c28",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-28.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-28.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c29",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-29.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-29.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c30",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-30.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-30.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c31",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-31.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-31.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c32",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-32.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-32.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c33",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-33.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-33.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c34",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-34.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-34.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c35",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-35.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-35.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c36",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-36.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-36.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c37",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-37.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-37.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c38",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-38.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-38.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c39",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-39.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-39.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:c40",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-40.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-40.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    }
+  ]
+}

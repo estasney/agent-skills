@@ -1,0 +1,16 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:r",
+          "@type": "prov:Activity",
+          "prov:used": "source:sources/catalog-empty.json",
+          "schema:actionStatus": "schema:CompletedActionStatus"
+        }
+      ]
+    }
+  ]
+}

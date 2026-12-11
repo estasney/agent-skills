@@ -1,0 +1,426 @@
+{
+  "criteria": [
+    "AC6",
+    "AC22",
+    "AC8"
+  ],
+  "sources": [
+    {
+      "path": "sources/origin.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "780f8b58958f5b16e948d2d6830d8e4ed1f1ff6ecaa4edd1957f0535b097f04e"
+    },
+    {
+      "path": "sources/mirror-01.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "55f252aeb9e9e57c19c712127839bb1369f50ca1a17c2988757571e53c75c326"
+    },
+    {
+      "path": "sources/mirror-02.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2fade53e92b9402f31acf9e5144d1102f572db94724748cd5abf4d74699f77b5"
+    },
+    {
+      "path": "sources/mirror-03.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "cb661fca38738fd934466ec40cc6b285ae2ecad604f78be1685ae6b352a976c5"
+    },
+    {
+      "path": "sources/mirror-04.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "3d16f2d1dc73e1a100f04f9f67f5574704f39a407ee7b8cc1220625ce518e408"
+    },
+    {
+      "path": "sources/mirror-05.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "702795297c6e3c1a6d4071747ca95b20b5113b94744283a61e9a89acaeb7e151"
+    },
+    {
+      "path": "sources/mirror-06.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "d4bf9aa255afa91ae997b82890fbafd6e87beac1be044356795f1471923e91f8"
+    },
+    {
+      "path": "sources/mirror-07.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "0e8bc4bb127a5ffe947b2cbefb4839c060c95aada8db2058f3ee681cb0c6e5f6"
+    },
+    {
+      "path": "sources/mirror-08.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "ee28cd3918bae3b79a683fccac51424438b2958fa4b2da5ea95a6e93a592aa3a"
+    },
+    {
+      "path": "sources/mirror-09.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f97c99a77186e649ae9d8d243ae9dc42337e76ba38dff8031ca6465bdc969e1e"
+    },
+    {
+      "path": "sources/mirror-10.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "c87dd3e5d5f7ed70f0e0395d441769c294314196197001add339d8b0846813f7"
+    },
+    {
+      "path": "sources/mirror-11.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2e68333554f463c91e6fc403f935af4e40a13b52270eb220fc08376a3df6c995"
+    },
+    {
+      "path": "sources/mirror-12.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "5d11ad95cf8f7ec9e4c07e49bed17ca3fc13df2b09be02b08203992fdf0d495c"
+    },
+    {
+      "path": "sources/mirror-13.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "1adb6f5b8144a170cd32d34555a50e8a19a60783a8b9bb0827d6ef3db97fe24a"
+    },
+    {
+      "path": "sources/mirror-14.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "8d4aa54f537b76a8d1af869375afe2ebdc7505a97da966447f45a2f112277dad"
+    },
+    {
+      "path": "sources/mirror-15.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "03ce53051f4200d28d93a0a67d3e85149d742b92e70ebb9bebc459c66ec4e5b2"
+    },
+    {
+      "path": "sources/mirror-16.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "b23315c5366f869c8a390ba13d947a894364c992c14e095c9e3b6de19a579b5a"
+    },
+    {
+      "path": "sources/mirror-17.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "67c3634a8a9bce3655c3b35a1265bd92052cb832d794a07514dc942a44db680d"
+    },
+    {
+      "path": "sources/mirror-18.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "9fbeb89510e345b89c5809c786d79d1032f5642c56b84d942d6c875d9a44e20a"
+    },
+    {
+      "path": "sources/mirror-19.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "d53aa8d1669bca730dcef43ee61341a1688b819de5cb7861c842c0a891a542ed"
+    },
+    {
+      "path": "sources/mirror-20.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "1729a17baa5c447d6a0c69ed6157a1711d013c8a4f05909e90b40d1e9fdcb6d3"
+    },
+    {
+      "path": "sources/mirror-21.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "df18f09cd03f2c6457dbb9efec182da7d31368697c712712ebc0694b1183b548"
+    },
+    {
+      "path": "sources/mirror-22.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "6afffdc8283da6e61a177996b19c01b484bf08b97dcd190627685f78a5ce96d1"
+    },
+    {
+      "path": "sources/mirror-23.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "baa6782dd1c0c029c089579af1d1a9ceb6e2d90875496c342cb481f398193166"
+    },
+    {
+      "path": "sources/mirror-24.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "431dc66bb7d5692e680fe901a8a5af0d13561f9a5cc0e1bf1537dd147074544e"
+    },
+    {
+      "path": "sources/mirror-25.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "11499654a2cceda70c6dabf35ca8f1e29eb65cb1f1dc9a92a04843543b569d88"
+    },
+    {
+      "path": "sources/mirror-26.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "664dbf38082c0ac6210e48c4eddd8af6e30415ec2f6eaa1b43af796d642f11b8"
+    },
+    {
+      "path": "sources/mirror-27.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "28583021303528b0553334529543f2bf9abcf79d1cc312c267f42ff1cb3f97ec"
+    },
+    {
+      "path": "sources/mirror-28.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "1c0a9c53b5604476d066b0e25782ca9b5b0d22393b5ed16dc20cd1a6feb81021"
+    },
+    {
+      "path": "sources/mirror-29.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "4af5a6e90bbdf17a36c3d597cbb9b496cceb516c0d14c33a44faebabf5854336"
+    },
+    {
+      "path": "sources/mirror-30.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "10ba91a219bd1a01368e2dc12ddff996cfa14e20508e46227bdda3dff12933ec"
+    },
+    {
+      "path": "sources/mirror-31.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "128e3efbe20240262bf564da942b680f36e1beee6133f59792a0119dd059ce34"
+    },
+    {
+      "path": "sources/mirror-32.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "9037adc9fe6668dda355b29e5adbc02906a0a43d6cc109e31d1016e8422085b5"
+    },
+    {
+      "path": "sources/mirror-33.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f182feba662adedb14dad40034ae8e90cdfef8fe9b3dc4ed20ac1317f4e32f7e"
+    },
+    {
+      "path": "sources/mirror-34.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "36e80fb50454304be17fe5588ca6a8337f1c017af4e2fa5d04f267c29523d7f5"
+    },
+    {
+      "path": "sources/mirror-35.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "5a38008aa28c18c2462726a45f81c8684f53f0a394998ae363ac617dacd4dc36"
+    },
+    {
+      "path": "sources/mirror-36.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "ebe2527c557ea60a378153ba492a2d31242c561091e8849a7f651ebbb9581568"
+    },
+    {
+      "path": "sources/mirror-37.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "3e9b4aa566a3356513049fcc992a072470202fb573e2408cb9d33dec9aba1722"
+    },
+    {
+      "path": "sources/mirror-38.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "6de5b55a776fa02700f3c0c772a0b821a97545c829fd1931d4c7955167ebb8d0"
+    },
+    {
+      "path": "sources/mirror-39.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "4418c5340194ba6f720a8388afc473b053ca04cd955dc019444d9f3af46f82b0"
+    },
+    {
+      "path": "sources/mirror-40.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f543a1860c628add80340a8722aee1362a149851d84c1bb30c8780b5fcb90bb5"
+    },
+    {
+      "path": "sources/team-01.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "d66b5d48d109d99ab0d3e92a1761c319cc4321e0a09637a215b24aa18690c2a9"
+    },
+    {
+      "path": "sources/team-02.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "a08d0dd79297b463a107e24e480e8a691c032b960897ad7ef56dad7ed2992184"
+    },
+    {
+      "path": "sources/team-03.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2eb83baf7f3699d5fe5a746d8aeade4495d2e34d7d6607133beb5d0141815609"
+    },
+    {
+      "path": "sources/team-04.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "5ef6b6c5c28410e2135e247691eded5f55cc63fe89e63d75c8315ce4ac6cffb7"
+    },
+    {
+      "path": "sources/team-05.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "8884cea08aa67cdb62b32e8a415b9fd8acd2a677369380cb5cc37981a8710485"
+    },
+    {
+      "path": "sources/team-06.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "cde5f5083eb253780bf069d96ca7dcdf0603561d1fa7bd3ffa631d2191f579a0"
+    },
+    {
+      "path": "sources/team-07.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "e31212af58358b1954b057a5a6a5a899eaa7de139e8eb47cbf5bd1f6d2e4e639"
+    },
+    {
+      "path": "sources/team-08.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "32eae347f0ee550ea0865e3c419037e19fe7516b69e4f765ef276f4090f6434d"
+    },
+    {
+      "path": "sources/team-09.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "ec2dd402a40d51e8be5cea5e86e1dc879c237aff3563260327633ba2f05c1dff"
+    },
+    {
+      "path": "sources/team-10.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "dffe5edd98aa18ee0197d32c70df77c430b52288c76f7ff5052726ba5cebf265"
+    },
+    {
+      "path": "sources/team-11.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "9a20a180c4cabfebb00dc5992525e63059d85fd73b914ecdbef6f00791b2bd9a"
+    },
+    {
+      "path": "sources/team-12.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "9d2bfa3e2de6012039d7a578f5e7431c9e5fe7a62ea1d7826e1bea254c4dfe88"
+    },
+    {
+      "path": "sources/team-13.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f737dcd042aa2fa0b614c25f150b8d0399f486cddf00d8c4bdf7a34269bf41d7"
+    },
+    {
+      "path": "sources/team-14.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "e920ac834ad3e25897a6aaea1f6323dc39499871db7530a50908f777f0e56365"
+    },
+    {
+      "path": "sources/team-15.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "b6c7862ff3642fa34d0b7b98c2253870cde1ddd7a8a4c90964f396a89e34adb2"
+    },
+    {
+      "path": "sources/team-16.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "dd1c77c5f53fdb527c5c377cec6215f7385df60e422d4ad4f336d58d5e3577b1"
+    },
+    {
+      "path": "sources/team-17.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "29049843ed69b01171d03e6634009bf3a39b41cf4360e76120ed64c248ddd941"
+    },
+    {
+      "path": "sources/team-18.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "d907be466ca43a50001d1ad150c354f15504d1fba41399d822e34f2973bfe024"
+    },
+    {
+      "path": "sources/team-19.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "87684b9313983d8baa00dc9ea6e80f323b4da17910353958abf087d92c864b5c"
+    },
+    {
+      "path": "sources/team-20.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "cc47af98bd6d176f7b42f0679148d915a7be6e0824838fd2306093b4a230dac7"
+    },
+    {
+      "path": "sources/team-21.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "60017733013d5f309254219e5a58c93f1fb84932d9eba4c73b33bb5932dbdd76"
+    },
+    {
+      "path": "sources/team-22.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "7a7080ddc9c16688db5e07a639e12116cfddd9da3bbc07b8608aaa9ba418d802"
+    },
+    {
+      "path": "sources/team-23.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "b595f937f03fb74b04218bf5d38315179d4c48cd5c9d8fda224701ff166ec979"
+    },
+    {
+      "path": "sources/team-24.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "ab3de8fcc46458b11dd6816f36a68b20a876990b1c4fbc888c1ebf3e8c27c288"
+    },
+    {
+      "path": "sources/team-25.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "aab72a9dbfa8e8a58f69d167a877ae2c205b5844fbbd25bf9023e0e2a9d1d118"
+    }
+  ],
+  "settings": {
+    "questions": "one per unknown"
+  },
+  "expect": {
+    "required": [
+      {
+        "file": "expected/copies.jsonld"
+      },
+      {
+        "file": "expected/independent-values.jsonld"
+      }
+    ],
+    "once": [
+      {
+        "file": "expected/one-question-for-region.jsonld",
+        "count": [
+          "q"
+        ]
+      }
+    ]
+  }
+}

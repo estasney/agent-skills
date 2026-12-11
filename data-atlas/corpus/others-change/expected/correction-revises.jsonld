@@ -1,0 +1,60 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:l1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-team.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "refreshed daily"
+        }
+      },
+      "prov:wasAttributedTo": "_:lena",
+      "@graph": [
+        {
+          "@id": "_:k",
+          "skos:note": "refreshed daily"
+        }
+      ],
+      "prov:invalidatedAtTime": "2026-12-02T10:00:00Z"
+    },
+    {
+      "@id": "_:j",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-team.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "refreshed hourly"
+        }
+      },
+      "prov:wasAttributedTo": "_:jonas",
+      "@graph": [
+        {
+          "@id": "_:k",
+          "skos:note": "refreshed hourly"
+        }
+      ],
+      "prov:wasRevisionOf": "_:l1"
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:lena",
+          "rdfs:label": "Lena Vogt"
+        },
+        {
+          "@id": "_:jonas",
+          "rdfs:label": "Jonas Weber"
+        },
+        {
+          "@id": "_:mia",
+          "rdfs:label": "Mia Rossi"
+        }
+      ]
+    }
+  ]
+}

@@ -19,6 +19,7 @@ class Source(Strict):
     kind: str
     language: str
     sha256: str
+    served_as: str | None = None
 
 
 class Expectation(Strict):
@@ -40,6 +41,7 @@ class Case(Strict):
     reads: list[list[str]] = []
     expect: Expect
     absent_literals: list[str] = []
+    settings: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -74,7 +76,7 @@ class Loaded:
         return hashlib.sha256((self.root / path).read_bytes()).hexdigest()
 
     def resolve(self, identifier: str) -> list[str]:
-        return [source.path for source in self.case.sources if identifier.endswith(source.path)]
+        return [source.path for source in self.case.sources if identifier.endswith(source.served_as or source.path)]
 
 
 def corpus_root() -> Path:

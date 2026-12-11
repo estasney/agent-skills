@@ -1,0 +1,44 @@
+{
+  "criteria": [
+    "AC4",
+    "AC8",
+    "AC2"
+  ],
+  "sources": [
+    {
+      "path": "sources/wiki-retention.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "23514ea6e47645388830f785b4d60c4b511f1b46b91a78747f407ad9cc4f7101"
+    },
+    {
+      "path": "sources/retention-policy.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "a8665b1c71fa81db5c33ace7d2a883a39f29bd5f2866b7f3b2335b85900a6e43"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/both-values.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/wiki-unresolved.jsonld"
+        },
+        {
+          "file": "expected/wiki-question.jsonld"
+        },
+        {
+          "file": "expected/policy-unresolved.jsonld"
+        },
+        {
+          "file": "expected/policy-question.jsonld"
+        }
+      ]
+    ]
+  }
+}
