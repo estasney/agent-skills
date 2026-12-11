@@ -46,7 +46,8 @@
         },
         {
           "@id": "_:mei",
-          "@type": "prov:Person"
+          "@type": "prov:Person",
+          "rdfs:label": "Mei Lin"
         },
         {
           "@id": "_:o",

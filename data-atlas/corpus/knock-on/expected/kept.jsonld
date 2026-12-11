@@ -29,6 +29,7 @@
         }
       },
       "prov:invalidatedAtTime": "2026-12-03T15:00:00Z",
+      "prov:wasInvalidatedBy": "_:wd",
       "@graph": [
         {
           "@id": "_:raw",
@@ -47,6 +48,7 @@
         }
       },
       "prov:invalidatedAtTime": "2026-12-03T15:00:00Z",
+      "prov:wasInvalidatedBy": "_:wd",
       "@graph": [
         {
           "@id": "_:sd",

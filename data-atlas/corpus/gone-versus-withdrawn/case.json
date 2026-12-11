@@ -24,6 +24,9 @@
     "forbidden": [
       {
         "file": "expected/withdrawn.jsonld"
+      },
+      {
+        "file": "expected/statement-ended.jsonld"
       }
     ]
   }

@@ -8,7 +8,8 @@
           "@id": "_:r",
           "@type": "prov:Activity",
           "prov:used": "source:sources/runbook.md",
-          "schema:actionStatus": "schema:FailedActionStatus"
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/not-found"
         }
       ]
     }

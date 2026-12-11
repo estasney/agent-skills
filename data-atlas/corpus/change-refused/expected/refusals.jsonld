@@ -8,6 +8,7 @@
           "@id": "_:x",
           "@type": "prov:Activity",
           "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/no-reason",
           "prov:used": "_:e1"
         },
         {
@@ -23,6 +24,7 @@
           "@id": "_:y",
           "@type": "prov:Activity",
           "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/no-person",
           "prov:used": "_:e2"
         },
         {
