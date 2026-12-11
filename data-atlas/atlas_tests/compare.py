@@ -154,18 +154,19 @@ class Pattern:
 
 
 def literal_fits(expected: Literal, found: Term, predicate: URIRef) -> bool:
-    if not isinstance(found, Literal):
-        return False
-    match expected.datatype:
-        case None | XSD.string:
-            text = str(found)
-            if predicate == DCTERMS.identifier:
-                return text.endswith(str(expected))
-            if predicate in quoting():
-                return normalized(str(expected)) in text
-            return normalized(text) == normalized(str(expected))
+    match found, expected.datatype:
+        case Literal(), None | XSD.string if predicate == DCTERMS.identifier:
+            return str(found).endswith(str(expected))
+        case Literal(), None | XSD.string if predicate in quoting():
+            return normalized(str(expected)) in str(found)
+        case Literal(), None | XSD.string:
+            return normalized(str(found)) == normalized(str(expected))
+        case Literal(), _ if found.value is None:
+            return found == expected
+        case Literal(), _:
+            return found.datatype == expected.datatype and found.value == expected.value
         case _:
-            return found.eq(expected) is True or found == expected
+            return False
 
 
 def build(expected: Dataset, distinct: list[list[str]]) -> Pattern:
@@ -252,15 +253,20 @@ def unify(slot: Slot, value: Term | URIRef | BNode, bindings: Bindings) -> Bindi
 
 def step(triple: Triple, quad: Quad, bindings: Bindings, apart: dict[Var, frozenset[Var]]) -> Bindings | None:
     s, _, o, g = quad
-    if isinstance(triple.graph, Var) and g == DATASET_DEFAULT_GRAPH_ID:
-        return None
-    if isinstance(triple.obj, Literal) and not literal_fits(triple.obj, o, triple.predicate):
-        return None
-    found = unify(triple.subject, s, bindings)
-    if found is not None and not isinstance(triple.obj, Literal):
-        found = unify(triple.obj, o, found)
-    if found is not None:
-        found = unify(triple.graph, g, found)
+    match triple.graph:
+        case Var() if g == DATASET_DEFAULT_GRAPH_ID:
+            return None
+        case _:
+            pass
+    match triple.obj:
+        case Literal() as expected if not literal_fits(expected, o, triple.predicate):
+            return None
+        case Literal():
+            found = unify(triple.subject, s, bindings)
+        case other:
+            found = unify(triple.subject, s, bindings)
+            found = unify(other, o, found) if found is not None else None
+    found = unify(triple.graph, g, found) if found is not None else None
     if found is None:
         return None
     fresh = [name for name in found if name not in bindings]
@@ -389,3 +395,17 @@ def notations(dataset: Dataset) -> set[str]:
 
 def texts(dataset: Dataset) -> list[str]:
     return [str(o) for _, _, o, _ in quads(dataset) if isinstance(o, Literal) and o.datatype in {None, XSD.string}]
+
+
+def replace_literal(dataset: Dataset, predicate: URIRef, value: Literal, replacement: str) -> Dataset:
+    out = Dataset()
+    changed = Literal(replacement, datatype=value.datatype, lang=value.language)
+    for s, p, o, g in quads(dataset):
+        put(out, (s, p, changed if (p, o) == (predicate, value) else o, g))
+    return out
+
+
+def checked_literals(dataset: Dataset) -> list[tuple[URIRef, Literal]]:
+    skipped = {DCTERMS.identifier, oa().exact}
+    found = {(p, o) for _, p, o, _ in quads(dataset) if isinstance(o, Literal) and p not in skipped}
+    return sorted(found, key=str)

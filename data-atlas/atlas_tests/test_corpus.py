@@ -181,6 +181,27 @@ def test_expectations_have_teeth(loaded: Loaded) -> None:
     assert toothless == []
 
 
+def test_every_expected_value_is_checked(loaded: Loaded) -> None:
+    if not self_mode():
+        pytest.skip("checks the corpus, not an output")
+    baseline = compare.merge(loaded.document(entry) for entry in loaded.baseline())
+    expect = loaded.case.expect
+
+    def passes(output: Dataset) -> bool:
+        required = all(compare.entails(output, loaded.document(entry), entry.distinct) for entry in expect.required)
+        return required and all(
+            any(compare.entails(output, loaded.document(entry), entry.distinct) for entry in group)
+            for group in expect.alternatives
+        )
+
+    unchecked = [
+        f"{predicate} {value}"
+        for predicate, value in compare.checked_literals(baseline)
+        if passes(compare.replace_literal(baseline, predicate, value, "2000-01-01T00:00:00Z" if value.datatype else "changed"))
+    ]
+    assert unchecked == []
+
+
 def test_known_kinds_all_present() -> None:
     vocab = compare.load(Path(__file__).resolve().parents[1] / "vocab" / "source-kind.jsonld")
     known = compare.notations(vocab)
