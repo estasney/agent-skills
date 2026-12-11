@@ -3,6 +3,7 @@
 # Render plugins/, the marketplace files and catalog/schemas/ from catalog/.
 build:
 	uv run skillbuild
+	uv run data-atlas-export
 
 test:
 	uv run pytest
@@ -17,10 +18,12 @@ validate:
 	uv run check-jsonschema --schemafile catalog/schemas/plugin.schema.json catalog/plugins/*.yaml
 	uv run check-jsonschema --schemafile catalog/schemas/harness.schema.json catalog/harnesses/*.yaml
 	uv run check-jsonschema --schemafile catalog/schemas/mcp.schema.json catalog/mcp.yaml
+	uv run check-jsonschema --schemafile data-atlas/schema/data-atlas.schema.json data-atlas/examples/*.jsonld data-atlas/vocab/*.jsonld
 
 # What CI runs: fail if a fresh build would change a committed file, then lint, validate and test.
 check:
 	uv run skillbuild --check
+	uv run data-atlas-export --check
 	$(MAKE) lint
 	$(MAKE) validate
 	$(MAKE) test

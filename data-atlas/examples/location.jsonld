@@ -1,0 +1,48 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "https://example.org/statement/10",
+      "prov:wasAttributedTo": "https://example.org/source/catalog",
+      "@graph": [
+        {
+          "@id": "https://example.org/system/warehouse",
+          "@type": "dcat:DataService",
+          "dct:title": "warehouse",
+          "dcat:servesDataset": "https://example.org/dataset/orders"
+        },
+        {
+          "@id": "https://example.org/dataset/orders",
+          "@type": ["dcat:Dataset", "schema:Dataset"],
+          "dct:title": "orders",
+          "cr:recordSet": {
+            "@id": "https://example.org/dataset/orders/records",
+            "@type": "cr:RecordSet",
+            "cr:key": "https://example.org/dataset/orders/field/order_id",
+            "cr:field": [
+              {
+                "@id": "https://example.org/dataset/orders/field/order_id",
+                "@type": "cr:Field",
+                "rdfs:label": "order_id",
+                "cr:dataType": "schema:Integer"
+              },
+              {
+                "@id": "https://example.org/dataset/orders/field/shipping",
+                "@type": "cr:Field",
+                "rdfs:label": "shipping",
+                "cr:subField": [
+                  {
+                    "@id": "https://example.org/dataset/orders/field/shipping/city",
+                    "@type": "cr:Field",
+                    "rdfs:label": "city",
+                    "cr:dataType": "schema:Text"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

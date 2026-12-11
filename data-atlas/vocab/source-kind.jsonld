@@ -1,0 +1,58 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "atlas:source-kind/graph",
+      "prov:wasAttributedTo": "https://github.com/estasney/agent-skills",
+      "@graph": [
+        {
+          "@id": "atlas:source-kind",
+          "@type": "skos:ConceptScheme",
+          "skos:prefLabel": "source kind",
+          "skos:hasTopConcept": [
+            "atlas:source-kind/user",
+            "atlas:source-kind/catalog",
+            "atlas:source-kind/code",
+            "atlas:source-kind/document",
+            "atlas:source-kind/transcript"
+          ]
+        },
+        {
+          "@id": "atlas:source-kind/user",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:source-kind",
+          "skos:topConceptOf": "atlas:source-kind",
+          "skos:notation": "user"
+        },
+        {
+          "@id": "atlas:source-kind/catalog",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:source-kind",
+          "skos:topConceptOf": "atlas:source-kind",
+          "skos:notation": "catalog"
+        },
+        {
+          "@id": "atlas:source-kind/code",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:source-kind",
+          "skos:topConceptOf": "atlas:source-kind",
+          "skos:notation": "code"
+        },
+        {
+          "@id": "atlas:source-kind/document",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:source-kind",
+          "skos:topConceptOf": "atlas:source-kind",
+          "skos:notation": "document"
+        },
+        {
+          "@id": "atlas:source-kind/transcript",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:source-kind",
+          "skos:topConceptOf": "atlas:source-kind",
+          "skos:notation": "transcript"
+        }
+      ]
+    }
+  ]
+}
