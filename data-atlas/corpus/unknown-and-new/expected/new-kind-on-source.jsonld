@@ -1,0 +1,23 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:g3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": {
+          "@id": "source:sources/ticket-4471.json",
+          "dct:type": {
+            "@id": "_:k",
+            "skos:notation": "ticket"
+          }
+        },
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "holds page view events"
+        }
+      },
+      "@graph": []
+    }
+  ]
+}

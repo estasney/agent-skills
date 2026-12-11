@@ -1,0 +1,22 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:f",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/job.rs",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "\"raw_metrics\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:x",
+          "rdfs:label": "raw_metrics"
+        }
+      ]
+    }
+  ]
+}

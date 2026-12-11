@@ -1,0 +1,1 @@
+order_date uses the store's local time zone.

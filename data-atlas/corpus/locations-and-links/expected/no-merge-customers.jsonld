@@ -1,0 +1,24 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:np",
+          "rdfs:label": "north-pg",
+          "dcat:servesDataset": "_:c"
+        },
+        {
+          "@id": "_:sd",
+          "rdfs:label": "south-dw",
+          "dcat:servesDataset": "_:c"
+        },
+        {
+          "@id": "_:c",
+          "rdfs:label": "customers"
+        }
+      ]
+    }
+  ]
+}

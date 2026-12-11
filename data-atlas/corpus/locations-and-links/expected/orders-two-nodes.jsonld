@@ -1,0 +1,45 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:np",
+          "rdfs:label": "north-pg",
+          "dcat:servesDataset": "_:o1"
+        },
+        {
+          "@id": "_:sd",
+          "rdfs:label": "south-dw",
+          "dcat:servesDataset": "_:o2"
+        },
+        {
+          "@id": "_:o1",
+          "rdfs:label": "orders"
+        },
+        {
+          "@id": "_:o2",
+          "rdfs:label": "orders"
+        }
+      ]
+    },
+    {
+      "@id": "_:same",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "same-as=\"north-pg/sales/public/orders\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:o2",
+          "prov:alternateOf": "_:o1"
+        }
+      ]
+    }
+  ]
+}

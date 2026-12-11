@@ -1,0 +1,101 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glosario-ventas.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cliente con al menos un pedido en los últimos 90 días"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cv",
+          "skos:definition": "cliente con al menos un pedido en los últimos 90 días"
+        }
+      ]
+    },
+    {
+      "@id": "_:s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "a customer with an open invoice"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:fb",
+          "skos:definition": "a customer with an open invoice"
+        }
+      ]
+    },
+    {
+      "@id": "_:s3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "a customer who paid in the current quarter"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:fr",
+          "skos:definition": "a customer who paid in the current quarter"
+        }
+      ]
+    },
+    {
+      "@id": "_:s4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "close to the Ventas meaning"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:fr",
+          "skos:closeMatch": "_:cv"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:cv",
+          "rdfs:label": "cliente activo",
+          "skos:inScheme": "_:ventas"
+        },
+        {
+          "@id": "_:ventas",
+          "rdfs:label": "Ventas"
+        },
+        {
+          "@id": "_:fb",
+          "rdfs:label": "active customer",
+          "skos:inScheme": "_:fin"
+        },
+        {
+          "@id": "_:fr",
+          "rdfs:label": "active customer",
+          "skos:inScheme": "_:fin"
+        },
+        {
+          "@id": "_:fin",
+          "rdfs:label": "Finance"
+        }
+      ]
+    }
+  ]
+}

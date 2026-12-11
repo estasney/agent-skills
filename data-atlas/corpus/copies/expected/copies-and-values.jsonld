@@ -1,0 +1,124 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:c1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-eu.html",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from status-page.html"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-eu.html",
+          "prov:wasDerivedFrom": "source:sources/status-page.html"
+        }
+      ]
+    },
+    {
+      "@id": "_:c2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/weekly-digest.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Reproduced from status-page.html"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/weekly-digest.md",
+          "prov:wasDerivedFrom": "source:sources/status-page.html"
+        }
+      ]
+    },
+    {
+      "@id": "_:v1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/status-page.html",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "99.9% per month"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:u1",
+          "skos:note": "99.9% per month"
+        }
+      ]
+    },
+    {
+      "@id": "_:v2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-eu.html",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "99.9% per month"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:u2",
+          "skos:note": "99.9% per month"
+        }
+      ]
+    },
+    {
+      "@id": "_:v3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/weekly-digest.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "99.9% per month"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:u3",
+          "skos:note": "99.9% per month"
+        }
+      ]
+    },
+    {
+      "@id": "_:v4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sre-handbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "99.9% per month"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:u4",
+          "skos:note": "99.9% per month"
+        }
+      ]
+    },
+    {
+      "@id": "_:v5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/contrato-anexo.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "99,9 % mensual"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:u5",
+          "skos:note": "99,9 % mensual"
+        }
+      ]
+    }
+  ]
+}

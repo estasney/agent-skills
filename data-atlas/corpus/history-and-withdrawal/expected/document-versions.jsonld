@@ -1,0 +1,58 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:r1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/richtlinie-v1.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "keine Bestellung seit 30 Tagen"
+        }
+      },
+      "prov:invalidatedAtTime": "2026-10-01T00:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:ab",
+          "skos:note": "keine Bestellung seit 30 Tagen"
+        }
+      ]
+    },
+    {
+      "@id": "_:r2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/richtlinie-v2.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "keine Bestellung seit 45 Tagen"
+        }
+      },
+      "prov:invalidatedAtTime": "2026-11-01T00:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:ab",
+          "skos:note": "keine Bestellung seit 45 Tagen"
+        }
+      ]
+    },
+    {
+      "@id": "_:r3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/richtlinie-v3.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "keine Bestellung seit 60 Tagen"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:ab",
+          "skos:note": "keine Bestellung seit 60 Tagen"
+        }
+      ]
+    }
+  ]
+}

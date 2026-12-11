@@ -1,0 +1,6 @@
+[2026-10-01T09:00:00Z] Lena Vogt: Ein aktiver Kunde hat eine Bestellung in den letzten 30 Tagen.
+[2026-10-01T09:05:00Z] Lena Vogt: kunden_eu enthält nur Kunden aus der EU.
+[2026-10-08T14:30:00Z] Lena Vogt: Korrektur: Ein aktiver Kunde hat eine Bestellung in den letzten 60 Tagen.
+[2026-10-20T11:15:00Z] Lena Vogt: Nochmals korrigiert: Ein aktiver Kunde hat eine Bestellung in den letzten 90 Tagen.
+[2026-10-21T10:00:00Z] Lena Vogt: Meine Aussage, dass kunden_eu nur Kunden aus der EU enthält, ziehe ich zurück.
+[2026-11-05T08:00:00Z] Lena Vogt: Bitte die Quelle wiki-export-alt.md zurückziehen, sie ist veraltet.

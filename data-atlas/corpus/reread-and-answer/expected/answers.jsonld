@@ -1,0 +1,116 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:a1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/answer-sam.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "metrics_emea and metrics_apac"
+        }
+      },
+      "prov:wasAttributedTo": "_:sam",
+      "@graph": [
+        {
+          "@id": "_:ma",
+          "rdfs:label": "metrics_apac"
+        }
+      ]
+    },
+    {
+      "@id": "_:a2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/answer-kim.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Only metrics_emea exists"
+        }
+      },
+      "prov:wasAttributedTo": "_:kim",
+      "@graph": [
+        {
+          "@id": "_:me",
+          "rdfs:label": "metrics_emea"
+        }
+      ]
+    },
+    {
+      "@id": "_:a3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/answer-kim.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "acme is used in production"
+        }
+      },
+      "prov:wasAttributedTo": "_:kim",
+      "@graph": [
+        {
+          "@id": "_:t",
+          "skos:note": "acme is used in production"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:q1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/job.rs",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "format!(\"metrics_{}\""
+            }
+          }
+        },
+        {
+          "@id": "_:q2",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/job.rs",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "format!(\"{}_snapshots\""
+            }
+          }
+        },
+        {
+          "@id": "_:sam",
+          "rdfs:label": "Sam Lee"
+        },
+        {
+          "@id": "_:kim",
+          "rdfs:label": "Kim Park"
+        },
+        {
+          "@id": "_:re1",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q1",
+          "dct:creator": "_:sam"
+        },
+        {
+          "@id": "_:re2",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q1",
+          "dct:creator": "_:kim"
+        },
+        {
+          "@id": "_:re3",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q2",
+          "dct:creator": "_:kim"
+        }
+      ]
+    }
+  ]
+}

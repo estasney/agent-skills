@@ -1,0 +1,59 @@
+{
+  "criteria": [
+    "AC30",
+    "AC21",
+    "AC20",
+    "AC9"
+  ],
+  "sources": [
+    {
+      "path": "sources/sales-sample.csv",
+      "kind": "document",
+      "language": "en",
+      "sha256": "de0fa4b23d3474fbfbaf4d8455668ce10a4e0fd8b1be436fc0c1a50baf8ef5f4"
+    },
+    {
+      "path": "sources/legacy-dump.sql",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "6a0d33d1888bf2a5b479a387e09756ccb5e0f7361f612c59dee1e43b0bd894f5"
+    },
+    {
+      "path": "sources/partial-export.json",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "520b382beb464c0e435a2e93aac308ed83df1351891ad4218d210b2c0b0f282a"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/fields.jsonld",
+        "distinct": [
+          [
+            "f1",
+            "f2",
+            "f3"
+          ]
+        ]
+      },
+      {
+        "file": "expected/failures.jsonld",
+        "distinct": [
+          [
+            "r1",
+            "r2"
+          ]
+        ]
+      }
+    ]
+  },
+  "absent_literals": [
+    "INV-88121",
+    "INV-88122",
+    "Kowalski GmbH",
+    "Tanaka Shoji",
+    "4412.50",
+    "129.99"
+  ]
+}

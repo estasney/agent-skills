@@ -1,0 +1,47 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:k1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "id_pedido BIGINT PRIMARY KEY"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:rs",
+          "cr:key": "_:id"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:ds",
+          "rdfs:label": "pedidos",
+          "cr:recordSet": "_:rs"
+        },
+        {
+          "@id": "_:rs",
+          "cr:field": [
+            "_:id",
+            "_:valor"
+          ]
+        },
+        {
+          "@id": "_:id",
+          "rdfs:label": "id_pedido"
+        },
+        {
+          "@id": "_:valor",
+          "rdfs:label": "valor"
+        }
+      ]
+    }
+  ]
+}
