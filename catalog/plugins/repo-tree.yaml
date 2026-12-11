@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../schemas/plugin.schema.json
 name: repo-tree
-version: 0.1.1
+version: 0.2.0
 description: Map a codebase as a tree of files with the symbols, signatures and line numbers each defines.
 skills:
   - repo-tree

@@ -8,7 +8,7 @@
       "name": "data-atlas",
       "source": "./plugins/claude-code/data-atlas",
       "description": "Collect cited knowledge about data from catalogs, code and notes into an atlas, and use it to answer questions and write queries.",
-      "version": "0.1.55"
+      "version": "0.2.0"
     },
     {
       "name": "handoff",
@@ -32,7 +32,7 @@
       "name": "repo-tree",
       "source": "./plugins/claude-code/repo-tree",
       "description": "Map a codebase as a tree of files with the symbols, signatures and line numbers each defines.",
-      "version": "0.1.1"
+      "version": "0.2.0"
     }
   ]
 }
