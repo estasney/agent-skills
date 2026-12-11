@@ -1,0 +1,91 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "atlas:transformation-kind/graph",
+      "prov:wasAttributedTo": "https://github.com/estasney/agent-skills",
+      "@graph": [
+        {
+          "@id": "atlas:transformation-kind",
+          "@type": "skos:ConceptScheme",
+          "skos:prefLabel": "transformation kind",
+          "skos:hasTopConcept": [
+            "atlas:transformation-kind/IDENTITY",
+            "atlas:transformation-kind/TRANSFORMATION",
+            "atlas:transformation-kind/AGGREGATION",
+            "atlas:transformation-kind/JOIN",
+            "atlas:transformation-kind/GROUP_BY",
+            "atlas:transformation-kind/FILTER",
+            "atlas:transformation-kind/SORT",
+            "atlas:transformation-kind/WINDOW",
+            "atlas:transformation-kind/CONDITIONAL"
+          ]
+        },
+        {
+          "@id": "atlas:transformation-kind/IDENTITY",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "IDENTITY"
+        },
+        {
+          "@id": "atlas:transformation-kind/TRANSFORMATION",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "TRANSFORMATION"
+        },
+        {
+          "@id": "atlas:transformation-kind/AGGREGATION",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "AGGREGATION"
+        },
+        {
+          "@id": "atlas:transformation-kind/JOIN",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "JOIN"
+        },
+        {
+          "@id": "atlas:transformation-kind/GROUP_BY",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "GROUP_BY"
+        },
+        {
+          "@id": "atlas:transformation-kind/FILTER",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "FILTER"
+        },
+        {
+          "@id": "atlas:transformation-kind/SORT",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "SORT"
+        },
+        {
+          "@id": "atlas:transformation-kind/WINDOW",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "WINDOW"
+        },
+        {
+          "@id": "atlas:transformation-kind/CONDITIONAL",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:transformation-kind",
+          "skos:topConceptOf": "atlas:transformation-kind",
+          "skos:notation": "CONDITIONAL"
+        }
+      ],
+      "dct:source": "https://openlineage.io/spec/facets/1-2-0/ColumnLineageDatasetFacet.json"
+    }
+  ]
+}

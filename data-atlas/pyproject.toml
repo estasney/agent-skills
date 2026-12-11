@@ -1,0 +1,12 @@
+[project]
+name = "data-atlas"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.11"]
+
+[project.scripts]
+data-atlas-export = "data_atlas.export:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
