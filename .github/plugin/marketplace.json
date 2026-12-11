@@ -5,12 +5,6 @@
   },
   "plugins": [
     {
-      "name": "data-atlas",
-      "source": "./plugins/copilot/data-atlas",
-      "description": "Collect cited knowledge about data from catalogs, code and notes into an atlas, and use it to answer questions and write queries.",
-      "version": "0.2.0"
-    },
-    {
       "name": "handoff",
       "source": "./plugins/copilot/handoff",
       "description": "Save a handoff note at the end of a session and resume from it in the next.",

@@ -74,28 +74,28 @@ def test_shared_file_names_only_plugins_whose_built_copy_changed(plugins_dirs: l
 
 def test_tool_group_folder_names_only_plugins_with_that_group(plugins_dirs: list[Path]) -> None:
     """
-    Arrange: the atlas server folder changed in three plugins, a shared server file changed in one, and one plugin
-        turns the atlas group on.
+    Arrange: the reports server folder changed in three plugins, a shared server file changed in one, and one plugin
+        turns the reports group on.
     Act: list the changed plugins with each plugin's tool groups.
-    Assert: the atlas plugin and the plugin with the shared file are named.
+    Assert: the reports plugin and the plugin with the shared file are named.
     """
     paths = [
-        "plugins/claude-code/data-atlas/server/src/agent_skills_mcp/atlas/service.py",
-        "plugins/claude-code/handoff/server/src/agent_skills_mcp/atlas/service.py",
-        "plugins/copilot/lessons/server/src/agent_skills_mcp/atlas/migrations/versions/0001.py",
+        "plugins/claude-code/reporting/server/src/agent_skills_mcp/reports/service.py",
+        "plugins/claude-code/handoff/server/src/agent_skills_mcp/reports/service.py",
+        "plugins/copilot/lessons/server/src/agent_skills_mcp/reports/migrations/versions/0001.py",
         "plugins/copilot/lessons/server/src/agent_skills_mcp/settings.py",
-        "plugins/copilot/handoff/skills/atlas/SKILL.md",
+        "plugins/copilot/handoff/skills/reports/SKILL.md",
     ]
     tool_groups = {
-        "data-atlas": frozenset({"atlas"}),
+        "reporting": frozenset({"reports"}),
         "handoff": frozenset({"handoffs"}),
         "lessons": frozenset({"vexicon"}),
     }
 
     changed = list_changed_plugins(paths, plugins_dirs, tool_groups)
 
-    assert changed == ["data-atlas", "handoff", "lessons"]
-    assert list_changed_plugins(paths[:3], plugins_dirs, tool_groups) == ["data-atlas"]
+    assert changed == ["handoff", "lessons", "reporting"]
+    assert list_changed_plugins(paths[:3], plugins_dirs, tool_groups) == ["reporting"]
 
 
 @pytest.mark.parametrize(

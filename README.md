@@ -22,7 +22,6 @@ copilot plugin marketplace add estasney/agent-skills
 
 | Plugin | Skills | MCP server | Claude Code | Copilot CLI |
 | --- | --- | --- | --- | --- |
-| data-atlas | atlas | yes | yes | yes |
 | handoff | handoff, read-handoff | yes | yes | yes |
 | jb-db-parser | jb-db-parser | no | yes | yes |
 | lessons | import, learn | yes, with vexicon | yes | yes |
@@ -41,7 +40,7 @@ make check  # what CI runs: stale output, schema validation and tests
 
 ## Versions
 
-CI bumps a plugin's version when a merged pull request changes its built files under `plugins/`. A server file below a folder named after a tool group, such as `atlas/`, counts only for the plugins that turn that group on. Label the pull request `major` or `minor`; without a label the bump is a patch. Never change a version by hand.
+CI bumps a plugin's version when a merged pull request changes its built files under `plugins/`. A server file below a folder named after a tool group counts only for the plugins that turn that group on. Label the pull request `major` or `minor`; without a label the bump is a patch. Never change a version by hand.
 
 ## Settings
 

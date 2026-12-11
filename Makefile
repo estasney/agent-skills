@@ -1,4 +1,4 @@
-.PHONY: atlas-score build check lint test validate
+.PHONY: build check lint test validate
 
 # Render plugins/, the marketplace files and catalog/schemas/ from catalog/.
 build:
@@ -25,6 +25,3 @@ check:
 	$(MAKE) validate
 	$(MAKE) test
 
-# Score an atlas store against the reference model of the fixture corpus: make atlas-score STORE=<store file>.
-atlas-score:
-	uv run python -m tests.atlas_score $(STORE)

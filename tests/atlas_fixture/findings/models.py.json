@@ -1,8 +1,0 @@
-[
-  {
-    "statement": {"kind": "meaning", "asset": "field:shopdb/shop/order_totals/net_amount", "concept": "concept:net-order-value", "match": "exact"},
-    "first_line": 18,
-    "last_line": 18,
-    "quote": "net_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))"
-  }
-]

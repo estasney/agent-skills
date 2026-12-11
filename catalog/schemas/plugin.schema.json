@@ -22,7 +22,6 @@
     "ToolGroup": {
       "description": "Tools that a plugin can turn on. `get_settings` is always on.",
       "enum": [
-        "atlas",
         "handoffs",
         "vexicon"
       ],
