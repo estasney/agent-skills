@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["tree-sitter-language-pack>=0.13"]
+# dependencies = ["tree-sitter>=0.23", "tree-sitter-language-pack>=0.13"]
 # ///
 """Print a hierarchical map of a repository: directories, files, and the symbols each file defines."""
 
@@ -13,8 +13,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from tree_sitter import Node
-from tree_sitter_language_pack import get_parser
+from tree_sitter import Node, Parser
+from tree_sitter_language_pack import get_language
 
 
 @dataclass(frozen=True)
@@ -155,7 +155,7 @@ def collect_symbols(root: Node, spec: LanguageSpec) -> list[Symbol]:
 
 def parse_file(path: Path, spec: LanguageSpec) -> list[Symbol]:
     source = path.read_bytes()
-    parser = get_parser(spec.language)
+    parser = Parser(get_language(spec.language))
     tree = parser.parse(source)
     return collect_symbols(tree.root_node, spec)
 
