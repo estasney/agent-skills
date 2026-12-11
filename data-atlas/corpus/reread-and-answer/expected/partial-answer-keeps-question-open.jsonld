@@ -1,0 +1,24 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:qg",
+      "adms:status": "atlas:statement-state/resolved",
+      "@graph": [
+        {
+          "@id": "_:q2",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/job.rs",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "format!(\"{}_snapshots\""
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

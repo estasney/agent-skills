@@ -1,0 +1,52 @@
+{
+  "criteria": [
+    "AC12",
+    "AC8"
+  ],
+  "sources": [
+    {
+      "path": "sources/dictionnaire.yaml",
+      "kind": "catalog",
+      "language": "fr",
+      "sha256": "a4aed9a04e2a833389128128c263726953fb6202fa7ad3150a3c56217cb1f2d8"
+    },
+    {
+      "path": "sources/wiki-statuts.txt",
+      "kind": "document",
+      "language": "fr",
+      "sha256": "15319cca5da1cde7b85dc4511f57eb0a257811cac6b12bd4b92468eed9942922"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/dictionary.jsonld",
+        "distinct": [
+          [
+            "v1",
+            "v2",
+            "v3"
+          ]
+        ]
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/wiki-3-label.jsonld"
+        },
+        {
+          "file": "expected/wiki-3-note.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/wiki-2-label.jsonld"
+        },
+        {
+          "file": "expected/wiki-2-note.jsonld"
+        }
+      ]
+    ]
+  }
+}

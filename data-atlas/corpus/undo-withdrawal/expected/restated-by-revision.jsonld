@@ -1,0 +1,41 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:f",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/faq-antigua.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "se envían en 48 horas"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:p",
+          "skos:note": "se envían en 48 horas"
+        }
+      ],
+      "prov:invalidatedAtTime": "2026-12-04T09:00:00Z"
+    },
+    {
+      "@id": "_:f2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/faq-antigua.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "se envían en 48 horas"
+        }
+      },
+      "prov:wasRevisionOf": "_:f",
+      "@graph": [
+        {
+          "@id": "_:p",
+          "skos:note": "se envían en 48 horas"
+        }
+      ]
+    }
+  ]
+}

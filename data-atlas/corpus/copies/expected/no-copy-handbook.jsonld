@@ -1,0 +1,14 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "source:sources/sre-handbook.md",
+          "prov:wasDerivedFrom": "source:sources/status-page.html"
+        }
+      ]
+    }
+  ]
+}

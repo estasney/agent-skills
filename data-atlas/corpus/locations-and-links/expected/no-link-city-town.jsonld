@@ -1,0 +1,22 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:city",
+          "prov:alternateOf": "_:town"
+        },
+        {
+          "@id": "_:city",
+          "rdfs:label": "city"
+        },
+        {
+          "@id": "_:town",
+          "rdfs:label": "town"
+        }
+      ]
+    }
+  ]
+}

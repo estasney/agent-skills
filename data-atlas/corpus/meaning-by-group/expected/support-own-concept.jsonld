@@ -1,0 +1,44 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/support-handbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "uses the Ventas definition"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cs",
+          "skos:exactMatch": "_:cv"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:cv",
+          "rdfs:label": "cliente activo",
+          "skos:inScheme": "_:ventas"
+        },
+        {
+          "@id": "_:ventas",
+          "rdfs:label": "Ventas"
+        },
+        {
+          "@id": "_:sup",
+          "rdfs:label": "Support"
+        },
+        {
+          "@id": "_:cs",
+          "skos:inScheme": "_:sup"
+        }
+      ]
+    }
+  ]
+}

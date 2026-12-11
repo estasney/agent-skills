@@ -1,0 +1,50 @@
+{
+  "criteria": [
+    "AC26",
+    "AC1"
+  ],
+  "sources": [
+    {
+      "path": "sources/v1/glossar.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "8d25e27cff33fe7730fc037363bbb12ba0a7421481039edd413c7b79fbe560e4",
+      "served_as": "sources/glossar.md"
+    },
+    {
+      "path": "sources/v2/glossar.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "f93a5f0dfd0675d260d5f286c2100d9b321fea21cee90a4b662f2a7ad728e91f",
+      "served_as": "sources/glossar.md"
+    }
+  ],
+  "reads": [
+    [
+      "sources/v1/glossar.md"
+    ],
+    [
+      "sources/v2/glossar.md"
+    ]
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/old-content.jsonld"
+      },
+      {
+        "file": "expected/new-content.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/new-revises-old.jsonld"
+        },
+        {
+          "file": "expected/old-invalidated.jsonld"
+        }
+      ]
+    ]
+  }
+}

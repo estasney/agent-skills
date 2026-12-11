@@ -1,0 +1,34 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:w",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/wiki-retention.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "kept for 60 days"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/retention-policy.txt",
+      "@graph": []
+    },
+    {
+      "@id": "_:q",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:w",
+      "@graph": [
+        {
+          "@id": "_:ask",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": "_:w"
+        }
+      ]
+    }
+  ]
+}

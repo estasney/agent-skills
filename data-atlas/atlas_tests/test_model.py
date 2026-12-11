@@ -1,17 +1,16 @@
 import json
-from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
 
 import jsonschema
 import pytest
 from pydantic import JsonValue, ValidationError
-from rdflib import RDF, Dataset, Graph, URIRef, namespace
-from rdflib.namespace import DefinedNamespaceMeta
+from rdflib import RDF
 
 from data_atlas import export, model
 
-type Checker = Callable[[str], bool]
+from .terms import Checker, expand, governed_namespaces, official_checker, to_rdf
+
 type Documents = dict[str, dict[str, JsonValue]]
 
 
@@ -27,43 +26,8 @@ def documents(root: Path) -> Documents:
 
 
 @pytest.fixture(scope="module")
-def parsed_terms(root: Path) -> set[str]:
-    graph = Graph()
-    for name in ("dcat3.ttl", "oa.ttl", "croissant.ttl", "adms.ttl"):
-        graph.parse(root / "sources" / name)
-    return {str(subject) for subject in graph.subjects() if isinstance(subject, URIRef)}
-
-
-@pytest.fixture(scope="module")
-def is_official(parsed_terms: set[str]) -> Checker:
-    closed: list[DefinedNamespaceMeta] = [
-        namespace.PROV,
-        namespace.SKOS,
-        namespace.DCTERMS,
-        namespace.OWL,
-        namespace.RDFS,
-        namespace.RDF,
-        namespace.SDO,
-    ]
-
-    def check(iri: str) -> bool:
-        return iri in parsed_terms or any(URIRef(iri) in vocabulary for vocabulary in closed)
-
-    return check
-
-
-def expand(term: str) -> str:
-    prefix, _, local = term.partition(":")
-    match export.prefixes().get(prefix):
-        case None:
-            return term
-        case namespace:
-            return namespace + local
-
-
-def to_rdf(document: dict[str, JsonValue]) -> Dataset:
-    inline = {**document, "@context": export.context()["@context"]}
-    return Dataset().parse(data=json.dumps(inline), format="json-ld")
+def is_official(root: Path) -> Checker:
+    return official_checker(root)
 
 
 def test_committed_export_is_current(root: Path) -> None:
@@ -107,7 +71,7 @@ def test_documents_validate_with_json_schema(documents: Documents) -> None:
 
 
 def test_documents_use_only_official_terms(documents: Documents, is_official: Checker) -> None:
-    known = tuple(export.prefixes()[prefix] for prefix in ("prov", "dcat", "skos", "oa", "adms", "dct", "schema", "cr"))
+    known = governed_namespaces()
     for document in documents.values():
         dataset = to_rdf(document)
         used = {str(predicate) for _, predicate, _, _ in dataset.quads()}

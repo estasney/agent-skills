@@ -1,0 +1,2 @@
+CRM export notes
+lapsed account: no login for 30 days

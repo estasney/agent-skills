@@ -1,0 +1,97 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:ga",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cust_ref,text,crm.customer.id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cref",
+          "cr:references": "_:crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:gb",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "references=\"crm.customer.id\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cust2",
+          "cr:references": "_:crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:k",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": [
+        "_:ga",
+        "_:gb"
+      ],
+      "@graph": [
+        {
+          "@id": "_:cref",
+          "prov:alternateOf": "_:cust2"
+        }
+      ]
+    },
+    {
+      "@id": "_:dispute",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-omar.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "The link between cust_ref and customer_ref is wrong"
+        }
+      },
+      "prov:wasAttributedTo": "_:omar",
+      "@graph": [
+        {
+          "@id": "_:objection",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:k"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:cref",
+          "rdfs:label": "cust_ref"
+        },
+        {
+          "@id": "_:cust2",
+          "rdfs:label": "customer_ref"
+        },
+        {
+          "@id": "_:crmid",
+          "rdfs:label": "crm.customer.id"
+        },
+        {
+          "@id": "_:omar",
+          "rdfs:label": "Omar Haddad"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:w1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/wiki-export-alt.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "stündlich geladen"
+        }
+      },
+      "prov:invalidatedAtTime": "2026-11-05T08:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:ke",
+          "skos:note": "stündlich geladen"
+        }
+      ]
+    },
+    {
+      "@id": "_:any2",
+      "@graph": [
+        {
+          "@id": "source:sources/wiki-export-alt.md",
+          "prov:wasInvalidatedBy": "_:wd"
+        },
+        {
+          "@id": "_:wd",
+          "prov:wasAssociatedWith": "_:lena",
+          "prov:endedAtTime": "2026-11-05T08:00:00Z",
+          "dct:description": "sie ist veraltet"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:lena",
+          "rdfs:label": "Lena Vogt"
+        },
+        {
+          "@id": "_:ke",
+          "rdfs:label": "kunden_eu"
+        }
+      ]
+    }
+  ]
+}

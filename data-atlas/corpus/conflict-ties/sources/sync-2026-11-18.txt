@@ -1,0 +1,2 @@
+Raj Patel: For us order_date is the date the order shipped.
+Luca Bianchi: Agreed with Raj, shipped date.

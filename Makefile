@@ -18,7 +18,7 @@ validate:
 	uv run check-jsonschema --schemafile catalog/schemas/plugin.schema.json catalog/plugins/*.yaml
 	uv run check-jsonschema --schemafile catalog/schemas/harness.schema.json catalog/harnesses/*.yaml
 	uv run check-jsonschema --schemafile catalog/schemas/mcp.schema.json catalog/mcp.yaml
-	uv run check-jsonschema --schemafile data-atlas/schema/data-atlas.schema.json data-atlas/examples/*.jsonld data-atlas/vocab/*.jsonld
+	uv run check-jsonschema --schemafile data-atlas/schema/data-atlas.schema.json data-atlas/examples/*.jsonld data-atlas/vocab/*.jsonld data-atlas/corpus/*/expected/*.jsonld
 
 # What CI runs: fail if a fresh build would change a committed file, then lint, validate and test.
 check:

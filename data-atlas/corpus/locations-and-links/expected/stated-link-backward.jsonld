@@ -1,0 +1,35 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:m",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mapping-note.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "hold the same address"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:mail",
+          "prov:alternateOf": "_:email"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:email",
+          "rdfs:label": "email"
+        },
+        {
+          "@id": "_:mail",
+          "rdfs:label": "mail"
+        }
+      ]
+    }
+  ]
+}

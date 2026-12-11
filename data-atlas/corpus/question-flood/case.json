@@ -1,0 +1,75 @@
+{
+  "criteria": [
+    "AC22",
+    "AC5",
+    "AC16"
+  ],
+  "sources": [
+    {
+      "path": "sources/deploy.sh",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "db353ba6d342c673aa3094dbb361fc5c8753c49f0df7380257fd2e69176a13a6"
+    },
+    {
+      "path": "sources/report.py",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "12667ea5136f4a1cef846ddb3dcbea6d6e1f92a3f49dde39bf109cd26693e167"
+    },
+    {
+      "path": "sources/pipeline.yaml",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "d434f29a2670135eac74674e5746ed627bc2cb34a572e70dfe9aec873616b2dc"
+    },
+    {
+      "path": "sources/note-1.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "58580019bd27c4ba2a34cd554018cecd3992de75707ccc0278fe6a60d22c18ac"
+    },
+    {
+      "path": "sources/note-2.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f2a074cfad6674ae1b5e79966c8781eaba1433ccb2a334f2d0134d9895abee86"
+    },
+    {
+      "path": "sources/note-3.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "4fa04dc04ec0474b873fbd50e05a243d479f76532536299e75d09d8bd3df0c01"
+    },
+    {
+      "path": "sources/note-4.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "ca69288c390080c4108dad58ccc2db669d1d44326e24ce1613f31f7075327de2"
+    }
+  ],
+  "settings": {
+    "questions": "one per unknown"
+  },
+  "expect": {
+    "required": [
+      {
+        "file": "expected/facts.jsonld"
+      }
+    ],
+    "once": [
+      {
+        "file": "expected/one-question-for-tenant.jsonld",
+        "count": [
+          "q"
+        ]
+      },
+      {
+        "file": "expected/one-question-for-loop.jsonld",
+        "count": [
+          "q"
+        ]
+      }
+    ]
+  }
+}

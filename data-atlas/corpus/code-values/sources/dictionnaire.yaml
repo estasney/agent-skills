@@ -1,0 +1,8 @@
+table: commandes
+champs:
+  - nom: statut
+    type: entier
+    valeurs:
+      "1": en attente
+      "2": expédiée
+      "3": remboursée

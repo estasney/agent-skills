@@ -1,0 +1,116 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:t1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/deploy.sh",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "${TENANT}_orders"
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": []
+    },
+    {
+      "@id": "_:t2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/report.py",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "os.environ[\"TENANT\"] + \"_orders\""
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": []
+    },
+    {
+      "@id": "_:t3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/pipeline.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "${TENANT}_orders"
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": []
+    },
+    {
+      "@id": "_:n1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/note-1.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Batch window is 6 hours"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/note-2.md",
+      "@graph": [
+        {
+          "@id": "_:v1",
+          "skos:note": "6 hours"
+        }
+      ]
+    },
+    {
+      "@id": "_:n2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/note-2.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Batch window is 6 hours"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/note-3.md",
+      "@graph": [
+        {
+          "@id": "_:v2",
+          "skos:note": "6 hours"
+        }
+      ]
+    },
+    {
+      "@id": "_:n3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/note-3.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Batch window is 6 hours"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/note-4.md",
+      "@graph": [
+        {
+          "@id": "_:v3",
+          "skos:note": "6 hours"
+        }
+      ]
+    },
+    {
+      "@id": "_:n4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/note-4.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Batch window is 6 hours"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/note-1.md",
+      "@graph": [
+        {
+          "@id": "_:v4",
+          "skos:note": "6 hours"
+        }
+      ]
+    }
+  ]
+}
