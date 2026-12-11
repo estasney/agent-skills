@@ -1,0 +1,74 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:support-shares-concept-s5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/support-handbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "uses the Ventas definition"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:support-shares-concept-cv",
+          "skos:inScheme": "_:support-shares-concept-sup"
+        }
+      ]
+    },
+    {
+      "@id": "_:support-shares-concept-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glosario-ventas.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cliente activo"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:support-shares-concept-cv",
+          "rdfs:label": "cliente activo",
+          "skos:inScheme": "_:support-shares-concept-ventas"
+        }
+      ]
+    },
+    {
+      "@id": "_:support-shares-concept-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glosario-ventas.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Ventas"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:support-shares-concept-ventas",
+          "rdfs:label": "Ventas"
+        }
+      ]
+    },
+    {
+      "@id": "_:support-shares-concept-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/support-handbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Support"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:support-shares-concept-sup",
+          "rdfs:label": "Support"
+        }
+      ]
+    }
+  ]
+}

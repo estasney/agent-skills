@@ -1,0 +1,3 @@
+## Refunds
+
+Refunds are paid within 14 days.

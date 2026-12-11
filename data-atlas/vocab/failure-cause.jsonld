@@ -1,0 +1,82 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "atlas:failure-cause/graph",
+      "prov:wasAttributedTo": "https://github.com/estasney/agent-skills",
+      "@graph": [
+        {
+          "@id": "atlas:failure-cause",
+          "@type": "skos:ConceptScheme",
+          "skos:prefLabel": "failure cause",
+          "skos:hasTopConcept": [
+            "atlas:failure-cause/not-found",
+            "atlas:failure-cause/unreadable",
+            "atlas:failure-cause/no-quote",
+            "atlas:failure-cause/quote-not-in-source",
+            "atlas:failure-cause/no-person",
+            "atlas:failure-cause/no-time",
+            "atlas:failure-cause/no-reason",
+            "atlas:failure-cause/not-valid"
+          ]
+        },
+        {
+          "@id": "atlas:failure-cause/not-found",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "not-found"
+        },
+        {
+          "@id": "atlas:failure-cause/unreadable",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "unreadable"
+        },
+        {
+          "@id": "atlas:failure-cause/no-quote",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "no-quote"
+        },
+        {
+          "@id": "atlas:failure-cause/quote-not-in-source",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "quote-not-in-source"
+        },
+        {
+          "@id": "atlas:failure-cause/no-person",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "no-person"
+        },
+        {
+          "@id": "atlas:failure-cause/no-time",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "no-time"
+        },
+        {
+          "@id": "atlas:failure-cause/no-reason",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "no-reason"
+        },
+        {
+          "@id": "atlas:failure-cause/not-valid",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "not-valid"
+        }
+      ]
+    }
+  ]
+}

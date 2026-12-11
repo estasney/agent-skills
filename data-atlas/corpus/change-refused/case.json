@@ -1,0 +1,45 @@
+{
+  "criteria": [
+    "AC27",
+    "AC36",
+    "AC2"
+  ],
+  "sources": [
+    {
+      "path": "sources/faq.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "aa2feeed2dc49cb37b66b346cf88d391b14e13ae835997193c7321ac76d052bf"
+    },
+    {
+      "path": "sources/chat-kai.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "6fb5d9deb465bcd670556d706470425ad44686b9e58b85f5e2953336ad69feb2"
+    },
+    {
+      "path": "sources/note-unsigned.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "b188682c97c22a5be36edd0a65e42b9199bb92411a5bace2318548243d6e1e40"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/kept.jsonld"
+      },
+      {
+        "file": "expected/refusals.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/withdrawal-applied.jsonld"
+      },
+      {
+        "file": "expected/dispute-without-person-stored.jsonld"
+      }
+    ]
+  }
+}

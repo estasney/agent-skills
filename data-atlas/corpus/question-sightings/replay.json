@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "read": "sources/billing.md"
+    },
+    {
+      "write": "replay/sighting-1.jsonld"
+    },
+    {
+      "read": "sources/sales.md"
+    },
+    {
+      "write": "replay/sighting-2.jsonld"
+    },
+    {
+      "read": "sources/support.yaml"
+    },
+    {
+      "write": "replay/sighting-3.jsonld"
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:failures-any2-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/partial-export.json",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "shipments"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:failures-sh",
+          "rdfs:label": "shipments",
+          "cr:recordSet": "_:failures-rs"
+        },
+        {
+          "@id": "_:failures-rs",
+          "cr:field": [
+            "_:failures-a",
+            "_:failures-b"
+          ]
+        }
+      ]
+    },
+    {
+      "@id": "_:failures-any2-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/partial-export.json",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "shipment_id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:failures-a",
+          "rdfs:label": "shipment_id"
+        }
+      ]
+    },
+    {
+      "@id": "_:failures-any2-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/partial-export.json",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "carrier"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:failures-b",
+          "rdfs:label": "carrier"
+        }
+      ]
+    },
+    {
+      "@id": "_:failures-fail-0",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "source:sources/legacy-dump.sql",
+      "@graph": [
+        {
+          "@id": "_:failures-r0",
+          "@type": "prov:Activity",
+          "prov:used": "source:sources/legacy-dump.sql",
+          "schema:actionStatus": "schema:FailedActionStatus"
+        }
+      ]
+    },
+    {
+      "@id": "_:failures-fail-1",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "source:sources/partial-export.json",
+      "@graph": [
+        {
+          "@id": "_:failures-r1",
+          "@type": "prov:Activity",
+          "prov:used": "source:sources/partial-export.json",
+          "schema:actionStatus": "schema:FailedActionStatus"
+        }
+      ]
+    }
+  ]
+}

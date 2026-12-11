@@ -1,0 +1,128 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:dictionary-s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "\"1\": en attente"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-v1",
+          "rdfs:label": "en attente"
+        }
+      ]
+    },
+    {
+      "@id": "_:dictionary-s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "\"2\": expédiée"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-v2",
+          "rdfs:label": "expédiée"
+        }
+      ]
+    },
+    {
+      "@id": "_:dictionary-s3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "\"3\": remboursée"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-v3",
+          "rdfs:label": "remboursée"
+        }
+      ]
+    },
+    {
+      "@id": "_:dictionary-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "statut"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-f",
+          "rdfs:label": "statut",
+          "dct:subject": "_:dictionary-sch"
+        }
+      ]
+    },
+    {
+      "@id": "_:dictionary-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "2"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-v2",
+          "skos:notation": "2",
+          "skos:inScheme": "_:dictionary-sch"
+        }
+      ]
+    },
+    {
+      "@id": "_:dictionary-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "3"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-v3",
+          "skos:notation": "3",
+          "skos:inScheme": "_:dictionary-sch"
+        }
+      ]
+    },
+    {
+      "@id": "_:dictionary-any1-3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/dictionnaire.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "1"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:dictionary-v1",
+          "skos:notation": "1",
+          "skos:inScheme": "_:dictionary-sch"
+        }
+      ]
+    }
+  ]
+}

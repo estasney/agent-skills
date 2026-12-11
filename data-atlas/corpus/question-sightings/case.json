@@ -1,0 +1,43 @@
+{
+  "criteria": [
+    "AC22"
+  ],
+  "sources": [
+    {
+      "path": "sources/billing.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2b65ba459b6a5422c35c682dff6788a5fbd99a1f0e464a5e0660f33cd6741bbf"
+    },
+    {
+      "path": "sources/sales.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "67f1b6b72c267c104fc4a221e1f34684b821bbbb7f71f9ba67473fd95aa69ada"
+    },
+    {
+      "path": "sources/support.yaml",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "f2ace8f33d347b8627a406ce96f9d8853fca15710fd29a6966f1ab84e36ef7bb"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/every-sighting.jsonld"
+      }
+    ],
+    "once": [
+      {
+        "file": "expected/one-question.jsonld",
+        "count": [
+          "q"
+        ]
+      }
+    ]
+  },
+  "settings": {
+    "questions": "one per unknown"
+  }
+}

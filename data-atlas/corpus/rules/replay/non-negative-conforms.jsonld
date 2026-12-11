@@ -1,0 +1,85 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:non-negative-conforms-r",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/regras.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "valor deve ser maior ou igual a zero"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:non-negative-conforms-valor",
+          "dct:conformsTo": "_:non-negative-conforms-rule"
+        },
+        {
+          "@id": "_:non-negative-conforms-rule",
+          "dct:description": "maior ou igual a zero"
+        }
+      ]
+    },
+    {
+      "@id": "_:non-negative-conforms-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "pedidos"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:non-negative-conforms-ds",
+          "rdfs:label": "pedidos",
+          "cr:recordSet": "_:non-negative-conforms-rs"
+        },
+        {
+          "@id": "_:non-negative-conforms-rs",
+          "cr:field": [
+            "_:non-negative-conforms-id",
+            "_:non-negative-conforms-valor"
+          ]
+        }
+      ]
+    },
+    {
+      "@id": "_:non-negative-conforms-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "id_pedido"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:non-negative-conforms-id",
+          "rdfs:label": "id_pedido"
+        }
+      ]
+    },
+    {
+      "@id": "_:non-negative-conforms-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/schema.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "valor"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:non-negative-conforms-valor",
+          "rdfs:label": "valor"
+        }
+      ]
+    }
+  ]
+}

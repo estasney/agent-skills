@@ -1,0 +1,264 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:places-ga",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cust_ref,text,crm.customer.id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-cref",
+          "cr:references": "_:places-crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-gb",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "references=\"crm.customer.id\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-cust2",
+          "cr:references": "_:places-crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "north-pg"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-np",
+          "rdfs:label": "north-pg",
+          "dcat:servesDataset": "_:places-nc"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "customers"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-nc",
+          "rdfs:label": "customers",
+          "cr:recordSet": "_:places-rs"
+        },
+        {
+          "@id": "_:places-rs",
+          "cr:field": [
+            "_:places-addr",
+            "_:places-cref",
+            "_:places-email"
+          ]
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "address"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-addr",
+          "rdfs:label": "address",
+          "cr:subField": "_:places-city"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "city"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-city",
+          "rdfs:label": "city"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cust_ref"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-cref",
+          "rdfs:label": "cust_ref"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "email"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-email",
+          "rdfs:label": "email"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-6",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "south-dw"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-sd",
+          "rdfs:label": "south-dw",
+          "dcat:servesDataset": "_:places-sc"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-7",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "customers"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-sc",
+          "rdfs:label": "customers",
+          "cr:recordSet": "_:places-rs2"
+        },
+        {
+          "@id": "_:places-rs2",
+          "cr:field": [
+            "_:places-cust2",
+            "_:places-mail",
+            "_:places-town"
+          ]
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-8",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "customer_ref"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-cust2",
+          "rdfs:label": "customer_ref"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-9",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "mail"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-mail",
+          "rdfs:label": "mail"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-10",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "town"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-town",
+          "rdfs:label": "town"
+        }
+      ]
+    },
+    {
+      "@id": "_:places-any1-11",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "crm.customer.id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:places-crmid",
+          "rdfs:label": "crm.customer.id"
+        }
+      ]
+    }
+  ]
+}

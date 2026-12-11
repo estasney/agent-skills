@@ -1,0 +1,58 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:orders-one-node-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "north-pg"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:orders-one-node-np",
+          "rdfs:label": "north-pg",
+          "dcat:servesDataset": "_:orders-one-node-o"
+        }
+      ]
+    },
+    {
+      "@id": "_:orders-one-node-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "south-dw"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:orders-one-node-sd",
+          "rdfs:label": "south-dw",
+          "dcat:servesDataset": "_:orders-one-node-o"
+        }
+      ]
+    },
+    {
+      "@id": "_:orders-one-node-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "orders"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:orders-one-node-o",
+          "rdfs:label": "orders"
+        }
+      ]
+    }
+  ]
+}

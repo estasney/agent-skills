@@ -1,0 +1,3 @@
+queues:
+  - name: tier1
+    route_by: region_code

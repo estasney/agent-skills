@@ -1,0 +1,161 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:meanings-s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glosario-ventas.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cliente con al menos un pedido en los últimos 90 días"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-cv",
+          "skos:definition": "cliente con al menos un pedido en los últimos 90 días"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "a customer with an open invoice"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-fb",
+          "skos:definition": "a customer with an open invoice"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-s3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "a customer who paid in the current quarter"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-fr",
+          "skos:definition": "a customer who paid in the current quarter"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-s4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "close to the Ventas meaning"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-fr",
+          "skos:closeMatch": "_:meanings-cv"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glosario-ventas.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cliente activo"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-cv",
+          "rdfs:label": "cliente activo",
+          "skos:inScheme": "_:meanings-ventas"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glosario-ventas.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Ventas"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-ventas",
+          "rdfs:label": "Ventas"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "active customer"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-fb",
+          "rdfs:label": "active customer",
+          "skos:inScheme": "_:meanings-fin"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-any1-3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "active customer"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-fr",
+          "rdfs:label": "active customer",
+          "skos:inScheme": "_:meanings-fin"
+        }
+      ]
+    },
+    {
+      "@id": "_:meanings-any1-4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Finance"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:meanings-fin",
+          "rdfs:label": "Finance"
+        }
+      ]
+    }
+  ]
+}

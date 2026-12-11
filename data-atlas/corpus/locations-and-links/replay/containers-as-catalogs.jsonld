@@ -1,0 +1,59 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:containers-as-catalogs-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "sales"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:containers-as-catalogs-db",
+          "rdfs:label": "sales",
+          "@type": "dcat:Catalog",
+          "dcat:catalog": "_:containers-as-catalogs-pub"
+        }
+      ]
+    },
+    {
+      "@id": "_:containers-as-catalogs-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "public"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:containers-as-catalogs-pub",
+          "rdfs:label": "public",
+          "dcat:dataset": "_:containers-as-catalogs-nc"
+        }
+      ]
+    },
+    {
+      "@id": "_:containers-as-catalogs-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "customers"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:containers-as-catalogs-nc",
+          "rdfs:label": "customers"
+        }
+      ]
+    }
+  ]
+}

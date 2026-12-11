@@ -1,0 +1,18 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:c",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/ops-faq.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "stock_daily is refreshed hourly"
+        }
+      },
+      "prov:wasInvalidatedBy": "_:end",
+      "@graph": []
+    }
+  ]
+}
