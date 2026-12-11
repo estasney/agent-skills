@@ -1,0 +1,18 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:sd",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/nirdesh-d.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "2 घंटे"
+        }
+      },
+      "prov:hadPrimarySource": "_:p",
+      "@graph": []
+    }
+  ]
+}

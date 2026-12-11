@@ -1,0 +1,230 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:steps-s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/staging_order_net.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "o.amount - COALESCE(r.amount, 0) AS net_amount"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-na",
+          "prov:wasDerivedFrom": [
+            "_:steps-oa",
+            "_:steps-ra"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:steps-oa",
+              "prov:hadActivity": "_:steps-step1"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:steps-ra",
+              "prov:hadActivity": "_:steps-step1"
+            }
+          ]
+        },
+        {
+          "@id": "_:steps-step1",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "o.amount - COALESCE(r.amount, 0)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/revenue.py",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "merged[\"net_amount\"] * merged[\"rate_to_eur\"]"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-nre",
+          "prov:wasDerivedFrom": [
+            "_:steps-na",
+            "_:steps-rate"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:steps-na",
+              "prov:hadActivity": "_:steps-step2"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:steps-rate",
+              "prov:hadActivity": "_:steps-step2"
+            }
+          ]
+        },
+        {
+          "@id": "_:steps-step2",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "merged[\"net_amount\"] * merged[\"rate_to_eur\"]"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-s3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kpi-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "net_revenue_eur を月ごとに合計"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-mnr",
+          "prov:wasDerivedFrom": [
+            "_:steps-nre"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:steps-nre",
+              "prov:hadActivity": "_:steps-step3"
+            }
+          ]
+        },
+        {
+          "@id": "_:steps-step3",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "net_revenue_eur を月ごとに合計"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/staging_order_net.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "net_amount"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-na",
+          "rdfs:label": "net_amount"
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/staging_order_net.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "amount"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-oa",
+          "rdfs:label": "amount"
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/staging_order_net.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "amount"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-ra",
+          "rdfs:label": "amount"
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-any1-3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/revenue.py",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "net_revenue_eur"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-nre",
+          "rdfs:label": "net_revenue_eur"
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-any1-4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/revenue.py",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "rate_to_eur"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-rate",
+          "rdfs:label": "rate_to_eur"
+        }
+      ]
+    },
+    {
+      "@id": "_:steps-any1-5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kpi-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "月次純売上"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:steps-mnr",
+          "rdfs:label": "月次純売上"
+        }
+      ]
+    }
+  ]
+}

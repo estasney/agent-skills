@@ -1,0 +1,17 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:r",
+          "@type": "prov:Activity",
+          "prov:used": "source:sources/runbook.md",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/not-found"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:f",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/faq-antigua.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "se envían en 48 horas"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:p",
+          "skos:note": "se envían en 48 horas"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:ana",
+          "rdfs:label": "Ana Ruiz"
+        },
+        {
+          "@id": "source:sources/faq-antigua.md",
+          "prov:wasInvalidatedBy": "_:w"
+        },
+        {
+          "@id": "_:w",
+          "prov:wasAssociatedWith": "_:ana",
+          "prov:endedAtTime": "2026-12-04T09:00:00Z",
+          "dct:description": "está desactualizada"
+        },
+        {
+          "@id": "_:back",
+          "prov:wasAssociatedWith": "_:ana",
+          "prov:endedAtTime": "2026-12-05T16:00:00Z",
+          "prov:used": "source:sources/faq-antigua.md"
+        }
+      ]
+    }
+  ]
+}

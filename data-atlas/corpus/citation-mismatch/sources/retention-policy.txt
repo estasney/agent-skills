@@ -1,0 +1,3 @@
+Retention policy
+
+Records are kept for 90 days.

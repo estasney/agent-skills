@@ -1,0 +1,51 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:r",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/contract.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "check: \"valor >= 0\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:valor",
+          "dct:conformsTo": "_:rule"
+        },
+        {
+          "@id": "_:rule",
+          "dct:description": "valor >= 0"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:ds",
+          "rdfs:label": "pedidos",
+          "cr:recordSet": "_:rs"
+        },
+        {
+          "@id": "_:rs",
+          "cr:field": [
+            "_:id",
+            "_:valor"
+          ]
+        },
+        {
+          "@id": "_:id",
+          "rdfs:label": "id_pedido"
+        },
+        {
+          "@id": "_:valor",
+          "rdfs:label": "valor"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/runbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts at 02:00 UTC"
+        }
+      },
+      "prov:wasInvalidatedBy": "_:end",
+      "@graph": []
+    }
+  ]
+}

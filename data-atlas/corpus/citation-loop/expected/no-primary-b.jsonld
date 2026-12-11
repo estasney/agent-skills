@@ -1,0 +1,18 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:sb",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/ops-b.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "4 hours"
+        }
+      },
+      "prov:hadPrimarySource": "_:p",
+      "@graph": []
+    }
+  ]
+}

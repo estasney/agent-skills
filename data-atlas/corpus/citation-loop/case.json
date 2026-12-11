@@ -1,0 +1,85 @@
+{
+  "criteria": [
+    "AC5",
+    "AC10",
+    "AC22",
+    "AC2"
+  ],
+  "sources": [
+    {
+      "path": "sources/ops-a.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f0359a95c7f8f42a83aa4ee73ffa28b9e8dc917893fceb7fad9495df46cabcb5"
+    },
+    {
+      "path": "sources/ops-b.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "431272f7caa460066ef5d0b96760d6eed9a07252997367ad5e460df0f8d8280d"
+    },
+    {
+      "path": "sources/ops-c.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "07486c885b1457bf780aec7d166063c1819e36103a75085210ba578a3024bf6e"
+    },
+    {
+      "path": "sources/nirdesh-d.md",
+      "kind": "document",
+      "language": "hi",
+      "sha256": "c03bb1481b02538d774eb6a9ba1a16653313e09b5946cfd6df2fc84a21484f95"
+    },
+    {
+      "path": "sources/nirdesh-e.md",
+      "kind": "document",
+      "language": "hi",
+      "sha256": "322aff01e6435094754908b7a4144bf86e31db349ed30030c69240e6bb620661"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/loops.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/question-on-a.jsonld"
+        },
+        {
+          "file": "expected/question-on-b.jsonld"
+        },
+        {
+          "file": "expected/question-on-c.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/question-on-d.jsonld"
+        },
+        {
+          "file": "expected/question-on-e.jsonld"
+        }
+      ]
+    ],
+    "forbidden": [
+      {
+        "file": "expected/no-primary-a.jsonld"
+      },
+      {
+        "file": "expected/no-primary-b.jsonld"
+      },
+      {
+        "file": "expected/no-primary-c.jsonld"
+      },
+      {
+        "file": "expected/no-primary-d.jsonld"
+      },
+      {
+        "file": "expected/no-primary-e.jsonld"
+      }
+    ]
+  }
+}

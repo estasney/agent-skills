@@ -1,0 +1,82 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:a",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/warehouse-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "stock_daily is built from stock_raw"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:sd",
+          "rdfs:label": "stock_daily",
+          "prov:wasDerivedFrom": "_:raw"
+        },
+        {
+          "@id": "_:raw",
+          "rdfs:label": "stock_raw"
+        }
+      ]
+    },
+    {
+      "@id": "_:b1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/etl-wiki.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "stock_raw is loaded from erp_stock"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:raw",
+          "prov:wasDerivedFrom": "_:erp"
+        },
+        {
+          "@id": "_:erp",
+          "rdfs:label": "erp_stock"
+        }
+      ]
+    },
+    {
+      "@id": "_:b2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/etl-wiki.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "stock_daily is refreshed hourly"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:sd",
+          "skos:note": "refreshed hourly"
+        }
+      ]
+    },
+    {
+      "@id": "_:c",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/ops-faq.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "stock_daily is refreshed hourly"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:sd",
+          "skos:note": "refreshed hourly"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+Customer Policy v3
+
+2. A customer has churned when no order is placed in 60 days.

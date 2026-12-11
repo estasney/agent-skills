@@ -3,7 +3,7 @@ name = "skillbuild"
 version = "0.1.0"
 description = "Render each harness's plugin from the shared skill catalog"
 requires-python = ">=3.12"
-dependencies = ["agent-skills-mcp", "jinja2>=3.1", "pydantic>=2.10", "pyyaml>=6"]
+dependencies = ["agent-skills-mcp", "data-atlas", "jinja2>=3.1", "pydantic>=2.10", "pyyaml>=6"]
 
 [project.scripts]
 skillbuild = "skillbuild.build:main"
@@ -14,6 +14,7 @@ dev = [
     "basedpyright>=1.40.2",
     "check-jsonschema>=0.40.0,<0.41.0",
     "pytest>=8",
+    "rdflib>=7.6,<8",
     "ruff>=0.17.6",
 ]
 
@@ -26,10 +27,11 @@ add-bounds = "major"
 
 [tool.uv.sources]
 agent-skills-mcp = { path = "catalog/server", editable = true }
+data-atlas = { path = "data-atlas", editable = true }
 
 [tool.basedpyright]
 pythonVersion = "3.12"
-include = ["src", "catalog/server/src", "tests"]
+include = ["src", "catalog/server/src", "tests", "data-atlas/src", "data-atlas/atlas_tests"]
 typeCheckingMode = "recommended"
 enableTypeIgnoreComments = false
 reportAny = "hint"
@@ -51,8 +53,8 @@ reportUnusedParameter = "none"
 
 [tool.ruff]
 line-length = 120
-src = ["src", "catalog/server/src"]
-extend-exclude = ["plugins"]
+src = ["src", "catalog/server/src", "data-atlas/src"]
+extend-exclude = ["plugins", "data-atlas/corpus"]
 target-version = "py312"
 
 [tool.ruff.lint]

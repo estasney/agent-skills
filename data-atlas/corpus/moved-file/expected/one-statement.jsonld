@@ -1,0 +1,22 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glossary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "one paid user licence"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:seat",
+          "skos:note": "one paid user licence"
+        }
+      ]
+    }
+  ]
+}

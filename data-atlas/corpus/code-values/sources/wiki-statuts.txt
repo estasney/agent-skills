@@ -1,0 +1,3 @@
+Statuts des commandes
+Le code 3 du champ statut signifie annulée, pas remboursée.
+Le code 2 du champ statut signifie expédiée.

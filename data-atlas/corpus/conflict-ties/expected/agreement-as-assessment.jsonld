@@ -1,0 +1,71 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:g6",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sync-2026-11-18.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "the date the order shipped"
+        }
+      },
+      "prov:wasAttributedTo": "_:raj",
+      "@graph": [
+        {
+          "@id": "_:od",
+          "skos:note": "date the order shipped"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:od",
+          "rdfs:label": "order_date"
+        },
+        {
+          "@id": "_:mei",
+          "rdfs:label": "Mei Chen",
+          "@type": "prov:Person"
+        },
+        {
+          "@id": "_:raj",
+          "rdfs:label": "Raj Patel",
+          "@type": "prov:Person"
+        }
+      ]
+    },
+    {
+      "@id": "_:any2",
+      "@graph": [
+        {
+          "@id": "_:luca",
+          "rdfs:label": "Luca Bianchi"
+        }
+      ]
+    },
+    {
+      "@id": "_:g7",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sync-2026-11-18.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Agreed with Raj"
+        }
+      },
+      "prov:wasAttributedTo": "_:luca",
+      "@graph": [
+        {
+          "@id": "_:agree",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:g6"
+        }
+      ]
+    }
+  ]
+}

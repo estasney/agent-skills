@@ -1,0 +1,31 @@
+{
+  "term": "net revenue",
+  "definition": "Gross revenue minus refunds and discounts.",
+  "comments": [
+    {
+      "id": "c1",
+      "author": "Priya Nair",
+      "at": "2026-11-10T09:00:00Z",
+      "text": "Disputed: taxes must also be subtracted."
+    },
+    {
+      "id": "c2",
+      "author": "Tomás Silva",
+      "at": "2026-11-10T11:30:00Z",
+      "text": "Disputed: discounts are already excluded from gross revenue."
+    },
+    {
+      "id": "c3",
+      "author": "Priya Nair",
+      "at": "2026-11-12T16:00:00Z",
+      "text": "Disputed again: refunds are counted twice."
+    },
+    {
+      "id": "c4",
+      "author": "Wei Zhang",
+      "at": "2026-11-11T08:15:00Z",
+      "text": "I dispute c2: our gross revenue includes discounts.",
+      "reply_to": "c2"
+    }
+  ]
+}

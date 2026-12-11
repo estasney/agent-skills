@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "read": "sources/runbook.md",
+      "state": "new"
+    },
+    {
+      "write": "replay/facts.jsonld"
+    },
+    {
+      "remove": "sources/runbook.md"
+    },
+    {
+      "read": "sources/runbook.md",
+      "state": "missing"
+    }
+  ]
+}

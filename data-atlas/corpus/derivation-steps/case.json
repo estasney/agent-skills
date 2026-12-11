@@ -1,0 +1,55 @@
+{
+  "criteria": [
+    "AC14",
+    "AC17",
+    "AC3"
+  ],
+  "sources": [
+    {
+      "path": "sources/staging_order_net.sql",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "c4f13cb4e0422395e73b4a7ef7fe2ddb6c658f2ba5f8ef348baf97c8e6e59950"
+    },
+    {
+      "path": "sources/revenue.py",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "e5a00fc1c888267e5c0a436c9dd1d39874146e310a1ed22783d0816c98fac635"
+    },
+    {
+      "path": "sources/kpi-notes.md",
+      "kind": "document",
+      "language": "ja",
+      "sha256": "2c53c3654dd792b38b202f43c01a1a4d011e121ddfae0e8a92433e5f4c648af8"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/steps.jsonld",
+        "distinct": [
+          [
+            "oa",
+            "ra"
+          ],
+          [
+            "step1",
+            "step2",
+            "step3"
+          ]
+        ]
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/deck-derived.jsonld"
+        },
+        {
+          "file": "expected/deck-generated.jsonld"
+        }
+      ]
+    ]
+  }
+}

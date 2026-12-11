@@ -1,0 +1,40 @@
+{
+  "criteria": [
+    "AC15",
+    "AC14"
+  ],
+  "sources": [
+    {
+      "path": "sources/Margin.kt",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "3f4d40a7fcb492efebc8d81c03463428934fb330ec7512c2618fed754ca6adf5"
+    },
+    {
+      "path": "sources/pricing-formulas.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "57bb87b9f57bba734681756ff29e654e110fbb7c7666ee4fd9a2728f3bc89055"
+    },
+    {
+      "path": "sources/kalkulation.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "702ad7f73b4f653d15f7d541581a7204bafd5d1367d5d58acdeab0ce2718997a"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/three-forms.jsonld",
+        "distinct": [
+          [
+            "a1",
+            "a2",
+            "a3"
+          ]
+        ]
+      }
+    ]
+  }
+}

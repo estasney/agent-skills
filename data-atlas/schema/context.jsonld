@@ -1,0 +1,240 @@
+{
+  "@context": {
+    "prov": "http://www.w3.org/ns/prov#",
+    "dcat": "http://www.w3.org/ns/dcat#",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "oa": "http://www.w3.org/ns/oa#",
+    "adms": "http://www.w3.org/ns/adms#",
+    "dct": "http://purl.org/dc/terms/",
+    "schema": "https://schema.org/",
+    "cr": "http://mlcommons.org/croissant/",
+    "owl": "http://www.w3.org/2002/07/owl#",
+    "rdf": "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#",
+    "atlas": "https://github.com/estasney/agent-skills/tree/main/data-atlas/vocab/",
+    "rdfs:seeAlso": {
+      "@type": "@id"
+    },
+    "prov:wasAttributedTo": {
+      "@type": "@id"
+    },
+    "prov:wasDerivedFrom": {
+      "@type": "@id"
+    },
+    "prov:wasQuotedFrom": {
+      "@type": "@id"
+    },
+    "prov:hadPrimarySource": {
+      "@type": "@id"
+    },
+    "prov:wasRevisionOf": {
+      "@type": "@id"
+    },
+    "prov:alternateOf": {
+      "@type": "@id"
+    },
+    "prov:specializationOf": {
+      "@type": "@id"
+    },
+    "prov:wasGeneratedBy": {
+      "@type": "@id"
+    },
+    "prov:wasInvalidatedBy": {
+      "@type": "@id"
+    },
+    "prov:used": {
+      "@type": "@id"
+    },
+    "prov:wasAssociatedWith": {
+      "@type": "@id"
+    },
+    "prov:actedOnBehalfOf": {
+      "@type": "@id"
+    },
+    "prov:qualifiedDerivation": {
+      "@type": "@id"
+    },
+    "prov:qualifiedAssociation": {
+      "@type": "@id"
+    },
+    "prov:entity": {
+      "@type": "@id"
+    },
+    "prov:hadActivity": {
+      "@type": "@id"
+    },
+    "prov:agent": {
+      "@type": "@id"
+    },
+    "prov:hadPlan": {
+      "@type": "@id"
+    },
+    "prov:hadRole": {
+      "@type": "@id"
+    },
+    "prov:atLocation": {
+      "@type": "@id"
+    },
+    "prov:generatedAtTime": {
+      "@type": "xsd:dateTime"
+    },
+    "prov:invalidatedAtTime": {
+      "@type": "xsd:dateTime"
+    },
+    "prov:startedAtTime": {
+      "@type": "xsd:dateTime"
+    },
+    "prov:endedAtTime": {
+      "@type": "xsd:dateTime"
+    },
+    "dcat:catalog": {
+      "@type": "@id"
+    },
+    "dcat:dataset": {
+      "@type": "@id"
+    },
+    "dcat:service": {
+      "@type": "@id"
+    },
+    "dcat:resource": {
+      "@type": "@id"
+    },
+    "dcat:servesDataset": {
+      "@type": "@id"
+    },
+    "dcat:endpointURL": {
+      "@type": "@id"
+    },
+    "dcat:endpointDescription": {
+      "@type": "@id"
+    },
+    "dcat:landingPage": {
+      "@type": "@id"
+    },
+    "dcat:theme": {
+      "@type": "@id"
+    },
+    "skos:inScheme": {
+      "@type": "@id"
+    },
+    "skos:hasTopConcept": {
+      "@type": "@id"
+    },
+    "skos:topConceptOf": {
+      "@type": "@id"
+    },
+    "skos:broader": {
+      "@type": "@id"
+    },
+    "skos:narrower": {
+      "@type": "@id"
+    },
+    "skos:related": {
+      "@type": "@id"
+    },
+    "skos:exactMatch": {
+      "@type": "@id"
+    },
+    "skos:closeMatch": {
+      "@type": "@id"
+    },
+    "skos:broadMatch": {
+      "@type": "@id"
+    },
+    "skos:narrowMatch": {
+      "@type": "@id"
+    },
+    "skos:relatedMatch": {
+      "@type": "@id"
+    },
+    "skos:member": {
+      "@type": "@id"
+    },
+    "skos:memberList": {
+      "@type": "@id",
+      "@container": "@list"
+    },
+    "oa:motivatedBy": {
+      "@type": "@id"
+    },
+    "oa:hasTarget": {
+      "@type": "@id"
+    },
+    "oa:hasBody": {
+      "@type": "@id"
+    },
+    "oa:hasSource": {
+      "@type": "@id"
+    },
+    "oa:hasSelector": {
+      "@type": "@id"
+    },
+    "adms:status": {
+      "@type": "@id"
+    },
+    "dct:creator": {
+      "@type": "@id"
+    },
+    "dct:source": {
+      "@type": "@id"
+    },
+    "dct:subject": {
+      "@type": "@id"
+    },
+    "dct:references": {
+      "@type": "@id"
+    },
+    "dct:conformsTo": {
+      "@type": "@id"
+    },
+    "dct:language": {
+      "@type": "@id"
+    },
+    "dct:format": {
+      "@type": "@id"
+    },
+    "dct:type": {
+      "@type": "@id"
+    },
+    "dct:hasPart": {
+      "@type": "@id"
+    },
+    "dct:isPartOf": {
+      "@type": "@id"
+    },
+    "schema:actionStatus": {
+      "@type": "@id"
+    },
+    "cr:recordSet": {
+      "@type": "@id"
+    },
+    "cr:field": {
+      "@type": "@id"
+    },
+    "cr:subField": {
+      "@type": "@id"
+    },
+    "cr:parentField": {
+      "@type": "@id"
+    },
+    "cr:dataType": {
+      "@type": "@id"
+    },
+    "cr:key": {
+      "@type": "@id"
+    },
+    "cr:references": {
+      "@type": "@id"
+    },
+    "cr:source": {
+      "@type": "@id"
+    },
+    "cr:equivalentProperty": {
+      "@type": "@id"
+    },
+    "owl:differentFrom": {
+      "@type": "@id"
+    }
+  }
+}

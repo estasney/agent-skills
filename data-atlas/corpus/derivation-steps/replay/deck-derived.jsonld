@@ -1,0 +1,56 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:deck-derived-u",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kpi-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "取締役会資料でも使われます"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:deck-derived-deck",
+          "prov:wasDerivedFrom": "_:deck-derived-mnr"
+        }
+      ]
+    },
+    {
+      "@id": "_:deck-derived-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kpi-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "取締役会資料"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:deck-derived-deck",
+          "rdfs:label": "取締役会資料"
+        }
+      ]
+    },
+    {
+      "@id": "_:deck-derived-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kpi-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "月次純売上"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:deck-derived-mnr",
+          "rdfs:label": "月次純売上"
+        }
+      ]
+    }
+  ]
+}

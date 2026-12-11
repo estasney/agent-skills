@@ -1,0 +1,1 @@
+[2026-11-25T09:30:00Z] Kim Park: Only metrics_emea exists. For TENANT, acme is used in production; I don't know the others.

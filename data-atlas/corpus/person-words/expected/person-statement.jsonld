@@ -1,0 +1,59 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:m",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:words/mei-lin-2026-12-01",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "holds paid orders only"
+        }
+      },
+      "prov:wasAttributedTo": "_:mei",
+      "@graph": [
+        {
+          "@id": "_:o",
+          "skos:note": "paid orders only"
+        }
+      ]
+    },
+    {
+      "@id": "_:d",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/orders-doc.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "every order, paid or not"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:o",
+          "skos:note": "every order, paid or not"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "source:words/mei-lin-2026-12-01",
+          "prov:wasAttributedTo": "_:mei",
+          "prov:generatedAtTime": "2026-12-01T10:00:00Z"
+        },
+        {
+          "@id": "_:mei",
+          "@type": "prov:Person",
+          "rdfs:label": "Mei Lin"
+        },
+        {
+          "@id": "_:o",
+          "rdfs:label": "orders"
+        }
+      ]
+    }
+  ]
+}

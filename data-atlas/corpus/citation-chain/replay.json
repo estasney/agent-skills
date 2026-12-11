@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "read": "sources/standup-2026-11-04.vtt"
+    },
+    {
+      "read": "sources/finance-wiki-churn.md"
+    },
+    {
+      "read": "sources/customer-policy-v3.txt"
+    },
+    {
+      "read": "sources/memo-retencao.md"
+    },
+    {
+      "read": "sources/crm-export-notes.txt"
+    },
+    {
+      "write": "replay/chains.jsonld"
+    }
+  ]
+}

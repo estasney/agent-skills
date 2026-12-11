@@ -1,0 +1,91 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:d0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/review-thread.json",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Gross revenue minus refunds and discounts"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:nr",
+          "skos:definition": "Gross revenue minus refunds and discounts"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:nr",
+          "rdfs:label": "net revenue"
+        },
+        {
+          "@id": "_:c1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:d0",
+          "dct:creator": "_:priya",
+          "dct:created": {
+            "@value": "2026-11-10T09:00:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "oa:bodyValue": "taxes must also be subtracted."
+        },
+        {
+          "@id": "_:c2",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:d0",
+          "dct:creator": "_:tomas",
+          "dct:created": {
+            "@value": "2026-11-10T11:30:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "oa:bodyValue": "discounts are already excluded from gross revenue."
+        },
+        {
+          "@id": "_:c3",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:d0",
+          "dct:creator": "_:priya",
+          "dct:created": {
+            "@value": "2026-11-12T16:00:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "oa:bodyValue": "refunds are counted twice."
+        },
+        {
+          "@id": "_:c4",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:c2",
+          "dct:creator": "_:wei",
+          "dct:created": {
+            "@value": "2026-11-11T08:15:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "oa:bodyValue": "our gross revenue includes discounts."
+        },
+        {
+          "@id": "_:priya",
+          "rdfs:label": "Priya Nair"
+        },
+        {
+          "@id": "_:tomas",
+          "rdfs:label": "Tomás Silva"
+        },
+        {
+          "@id": "_:wei",
+          "rdfs:label": "Wei Zhang"
+        }
+      ]
+    }
+  ]
+}

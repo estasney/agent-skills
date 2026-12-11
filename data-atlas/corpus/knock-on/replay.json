@@ -1,0 +1,25 @@
+{
+  "steps": [
+    {
+      "read": "sources/warehouse-notes.md"
+    },
+    {
+      "read": "sources/etl-wiki.md"
+    },
+    {
+      "read": "sources/ops-faq.md"
+    },
+    {
+      "read": "sources/chat-ines.txt"
+    },
+    {
+      "write": "replay/facts.jsonld"
+    },
+    {
+      "write": "replay/skill-link.jsonld"
+    },
+    {
+      "write": "replay/withdraw.jsonld"
+    }
+  ]
+}

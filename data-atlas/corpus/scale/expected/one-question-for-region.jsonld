@@ -1,0 +1,23 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:q",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": "_:t"
+        },
+        {
+          "@id": "_:t",
+          "oa:hasSelector": "_:sel"
+        },
+        {
+          "@id": "_:sel",
+          "oa:exact": "REGION_CODE"
+        }
+      ]
+    }
+  ]
+}
