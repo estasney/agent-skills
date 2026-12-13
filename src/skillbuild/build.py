@@ -3,12 +3,14 @@ import json
 import shutil
 import sys
 import tempfile
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from pydantic import TypeAdapter
 
-from skillbuild.models import Harness, Marketplace, McpConfig, Plugin, ServerUse, load_yaml, schemas
+from skillbuild.models import Bundle, Harness, Marketplace, McpConfig, Plugin, ServerUse, load_yaml, schemas
 
 
 def load_plugin(catalog: Path, name: str) -> Plugin:
@@ -79,6 +81,26 @@ def mcp_servers(catalog: Path, harness: Harness, server: ServerUse, plugin: str)
     }
 
 
+def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
+    """Copy each turned-on tool group's bundle, from `[tool.agent-skills-mcp.bundles]`, under `server/<group>/`."""
+    config = tomllib.loads((catalog / "server" / "pyproject.toml").read_text(encoding="utf-8"))
+    bundles = TypeAdapter(dict[str, Bundle]).validate_python(
+        config.get("tool", {}).get("agent-skills-mcp", {}).get("bundles", {})
+    )
+    for group in server.tool_groups:
+        bundle = bundles.get(str(group))
+        if bundle is None:
+            continue
+        origin = (catalog / "server" / bundle.source).resolve()
+        target = plugin_root / "server" / str(group) / origin.name
+        for name in bundle.include:
+            if (origin / name).is_dir():
+                shutil.copytree(origin / name, target / name, ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(origin / name, target / name)
+
+
 def bundle_server(
     catalog: Path, harness: Harness, server: ServerUse, plugin_root: Path, plugin: str
 ) -> dict[str, object]:
@@ -88,6 +110,7 @@ def bundle_server(
         plugin_root / "server",
         ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
     )
+    bundle_groups(catalog, server, plugin_root)
     hook_fields: dict[str, object] = {}
     if harness.server_hooks is not None:
         write_json(
