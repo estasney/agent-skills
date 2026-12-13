@@ -15,7 +15,7 @@ from .replay import Replay, Write, load_replay
 
 
 def built() -> int:
-    return 3
+    return 4
 
 
 def due() -> dict[str, int]:

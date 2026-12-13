@@ -1,8 +1,9 @@
-from rdflib import Literal, URIRef
+from rdflib import URIRef
 from rdflib.namespace import DCTERMS, PROV, RDF
 
+from data_atlas.questions import resolutions
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, now
-from data_atlas.terms import oa, skill, urn
+from data_atlas.terms import oa, reason, skill, urn
 
 
 def kind_of(node: Term) -> str:
@@ -87,7 +88,7 @@ def questions(workspace: Workspace, lost: set[Node]) -> list[Quad]:
             (annotation, RDF.type, oa().Annotation, graph),
             (annotation, oa().motivatedBy, oa().questioning, graph),
             (annotation, oa().hasTarget, statement, graph),
-            (annotation, oa().bodyValue, Literal("An input of this statement was withdrawn."), graph),
+            (annotation, DCTERMS.type, reason("lost-input"), graph),
         ]
     return found
 
@@ -142,5 +143,5 @@ def apply(workspace: Workspace, statement: Node, meta: list[Quad], content: list
         time = first(content, activity, PROV.endedAtTime) or stamp or now()
         for target, _, _, _ in workspace.quads(None, PROV.wasInvalidatedBy, withdrawal, default()):
             added += restore(workspace, target, activity, time)
-    workspace.add(added)
+    workspace.add([*added, *resolutions(workspace, content)])
     workspace.add(questions(workspace, lost))
