@@ -1,0 +1,30 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:p2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-local.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Korrektur: Ein Lead ist ein Kontakt mit E-Mail und Telefonnummer"
+        }
+      },
+      "prov:wasAttributedTo": "_:paul",
+      "prov:generatedAtTime": "2026-11-03T15:30:00+01:00",
+      "prov:wasRevisionOf": "_:p1",
+      "@graph": [
+        {
+          "@id": "_:lead",
+          "skos:note": "Kontakt mit E-Mail und Telefonnummer"
+        },
+        {
+          "@id": "_:paul",
+          "@type": "prov:Person",
+          "rdfs:label": "Paul Kern"
+        }
+      ]
+    }
+  ]
+}

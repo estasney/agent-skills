@@ -1,0 +1,24 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glossar.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Retoure: Rücksendung innerhalb von 14 Tagen"
+        }
+      },
+      "prov:generatedAtTime": "2026-10-01T00:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:r",
+          "rdfs:label": "Retoure",
+          "skos:note": "Rücksendung innerhalb von 14 Tagen"
+        }
+      ]
+    }
+  ]
+}

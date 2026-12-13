@@ -21,6 +21,7 @@ class Run:
     problems: list[str] = field(default_factory=list)
     versions: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
+    seen: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def swap(value: JsonValue, versions: dict[str, str]) -> JsonValue:
@@ -44,6 +45,7 @@ def run(loaded: Loaded, replay: Replay, work: Path) -> Run:
     versions: dict[str, str] = {}
     labels: dict[str, str] = {}
     problems: list[str] = []
+    seen: dict[str, dict[str, str]] = {}
     for step in replay.steps:
         match step:
             case Read(read=path, kind=kind, state=state):
@@ -56,6 +58,7 @@ def run(loaded: Loaded, replay: Replay, work: Path) -> Run:
                 added = add_words(workspace, (files / path).read_text(), who, when, name, kinds[path])
                 versions[name] = added.source
             case Write(write=path, outcome=outcome):
+                seen[path] = dict(versions)
                 raw = swap(json.loads((loaded.root / path).read_text()), versions)
                 graphs = model.Document.model_validate(raw).graph
                 written = write(workspace, graphs, labels=labels)
@@ -69,7 +72,7 @@ def run(loaded: Loaded, replay: Replay, work: Path) -> Run:
                 (files / path).unlink()
     document = export_document(workspace)
     workspace.store.flush()
-    return Run(document, problems, versions, labels)
+    return Run(document, problems, versions, labels, seen)
 
 
 def main() -> None:
