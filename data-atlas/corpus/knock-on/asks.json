@@ -86,6 +86,19 @@
           "why": "it describes the old loader"
         }
       ]
+    },
+    {
+      "name": "missing-has-lost-input",
+      "criteria": [
+        "AC20",
+        "AC36"
+      ],
+      "view": "missing",
+      "rows": [
+        {
+          "what": "stock_daily"
+        }
+      ]
     }
   ]
 }
