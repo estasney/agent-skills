@@ -1,0 +1,42 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:w",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/wiki-retention.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Records are kept for 60 days"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/retention-policy.txt",
+      "@graph": [
+        {
+          "@id": "_:a",
+          "rdfs:label": "Records",
+          "skos:note": "kept for 60 days"
+        }
+      ]
+    },
+    {
+      "@id": "_:p",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/retention-policy.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Records are kept for 90 days"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:b",
+          "rdfs:label": "Records",
+          "skos:note": "kept for 90 days"
+        }
+      ]
+    }
+  ]
+}

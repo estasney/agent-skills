@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {
+      "read": "sources/incident-summary.md"
+    },
+    {
+      "write": "replay/claim.jsonld"
+    },
+    {
+      "write": "replay/question.jsonld"
+    }
+  ]
+}
