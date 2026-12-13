@@ -1,0 +1,3 @@
+system: Kestrel
+database: QZR_DB
+tables: accounts, invoices

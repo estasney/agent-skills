@@ -1,0 +1,240 @@
+{
+  "sources": [
+    {
+      "path": "sources/note-01.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-02.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-03.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-04.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-05.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-06.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-07.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-08.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-09.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-10.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-11.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-12.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-13.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-14.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-15.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-16.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-17.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-18.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-19.md",
+      "kind": "document"
+    },
+    {
+      "path": "sources/note-20.md",
+      "kind": "document"
+    }
+  ],
+  "steps": [
+    {
+      "read": "sources/note-01.md"
+    },
+    {
+      "read": "sources/note-02.md"
+    },
+    {
+      "read": "sources/note-03.md"
+    },
+    {
+      "read": "sources/note-04.md"
+    },
+    {
+      "read": "sources/note-05.md"
+    },
+    {
+      "read": "sources/note-06.md"
+    },
+    {
+      "read": "sources/note-07.md"
+    },
+    {
+      "read": "sources/note-08.md"
+    },
+    {
+      "read": "sources/note-09.md"
+    },
+    {
+      "read": "sources/note-10.md"
+    },
+    {
+      "read": "sources/note-11.md"
+    },
+    {
+      "read": "sources/note-12.md"
+    },
+    {
+      "read": "sources/note-13.md"
+    },
+    {
+      "read": "sources/note-14.md"
+    },
+    {
+      "read": "sources/note-15.md"
+    },
+    {
+      "read": "sources/note-16.md"
+    },
+    {
+      "read": "sources/note-17.md"
+    },
+    {
+      "read": "sources/note-18.md"
+    },
+    {
+      "read": "sources/note-19.md"
+    },
+    {
+      "read": "sources/note-20.md"
+    },
+    {
+      "write": "ideal/read.jsonld"
+    },
+    {
+      "check": "profile",
+      "features": [
+        1
+      ],
+      "ask": {
+        "subject": "QZR_DB",
+        "view": "profile"
+      },
+      "rules": {
+        "sourced": true,
+        "parts": [
+          "meaning",
+          "system"
+        ],
+        "unknown": [
+          "tables",
+          "owner",
+          "access",
+          "origin"
+        ],
+        "rows": [
+          {
+            "part": "meaning",
+            "sources": [
+              {
+                "source": "note-01.md"
+              },
+              {
+                "source": "note-02.md"
+              },
+              {
+                "source": "note-03.md"
+              },
+              {
+                "source": "note-04.md"
+              },
+              {
+                "source": "note-05.md"
+              },
+              {
+                "source": "note-06.md"
+              },
+              {
+                "source": "note-07.md"
+              },
+              {
+                "source": "note-08.md"
+              },
+              {
+                "source": "note-09.md"
+              },
+              {
+                "source": "note-10.md"
+              },
+              {
+                "source": "note-11.md"
+              },
+              {
+                "source": "note-12.md"
+              },
+              {
+                "source": "note-13.md"
+              },
+              {
+                "source": "note-14.md"
+              },
+              {
+                "source": "note-15.md"
+              },
+              {
+                "source": "note-16.md"
+              },
+              {
+                "source": "note-17.md"
+              },
+              {
+                "source": "note-18.md"
+              },
+              {
+                "source": "note-19.md"
+              },
+              {
+                "source": "note-20.md"
+              }
+            ]
+          }
+        ],
+        "shape": "ask-a-name"
+      }
+    }
+  ]
+}

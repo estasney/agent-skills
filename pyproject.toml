@@ -54,7 +54,7 @@ reportUnusedParameter = "none"
 [tool.ruff]
 line-length = 120
 src = ["src", "catalog/server/src", "data-atlas/src"]
-extend-exclude = ["plugins", "data-atlas/corpus"]
+extend-exclude = ["plugins", "data-atlas/corpus", "data-atlas/jobs"]
 target-version = "py312"
 
 [tool.ruff.lint]
