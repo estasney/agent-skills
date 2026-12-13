@@ -1,0 +1,8 @@
+SELECT ?version ?identifier ?time WHERE {
+    GRAPH ?graph {
+        ?activity schema:actionStatus schema:CompletedActionStatus ;
+            prov:used ?version ;
+            dct:identifier ?identifier
+        OPTIONAL { ?activity prov:endedAtTime ?time }
+    }
+}

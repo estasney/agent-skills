@@ -11,17 +11,67 @@ Every tool takes `workspace`, a folder. Use the folder the user names. Else use 
 
 Read only the sources the person supplies. Do not record table rows or cell values. Record what the data is, not the data.
 
-1. Read each file with `atlas_read_source` (path, kind). Kind is an open list: catalog, code, document, transcript, or a new word. The result gives `source` (the version id) and `text`.
+1. Read each file with `atlas_read_source` (path, kind, identifier). Kind is an open list: catalog, code, document, transcript, or a new word. Set `identifier` to the path as the person names it, relative to the project. Use the same identifier when you read the file again. The result gives `source` (the version id) and `text`.
 2. When a person tells you something, record their words with `atlas_read_words` (words, who, when). Their words are then a source like a file.
-3. Write what the text says with `atlas_write_graphs`. Send a JSON-LD document with `"@context"` and `"@graph"`. Each entry of `@graph` is one statement: a named graph.
+3. Write what the text says with `atlas_write_graphs`. Send a JSON-LD document with `"@context"` and `"@graph"`. The atlas uses its own context, so `"@context"` can be any value. Use these prefixes: prov, dcat, skos, oa, adms, dct, schema, cr, owl, rdf, rdfs, xsd, atlas. Each entry of `@graph` is one statement: a named graph.
    - Its `prov:wasDerivedFrom` is an `oa:SpecificResource` with `oa:hasSource` set to the `source` id and an `oa:TextQuoteSelector` whose `oa:exact` is a quote copied from the text.
    - Its inner `@graph` holds what the quote says, with the vocabularies PROV-O, DCAT 3, SKOS, Web Annotation, Croissant and Dublin Core. Examples: a name is `rdfs:label`, a meaning is `skos:definition` or `skos:note`, a code is `skos:notation` in a `skos:inScheme`, a table is a `cr:recordSet` with `cr:field`, a derivation is `prov:wasDerivedFrom` with `prov:qualifiedDerivation`, a rule is `dct:conformsTo`.
-   - Use one blank node label for one thing in all graphs of a call. Send back the `labels` from earlier results to refer to things again.
+   - Use one blank node label for one thing in all graphs of a call. Send back the `labels` from earlier results to refer to things again. When you read a source again, send the same graphs with the same labels. Graphs that did not change come back `unchanged` and add nothing.
+   - An owner is `prov:wasAttributedTo` on the thing, inside the inner `@graph`. Put the owner in as a `prov:Organization` or `prov:Person` with `rdfs:label`.
+   - Write times as plain strings, such as `"2026-12-04T08:00:00Z"`. Write terms such as `"oa:questioning"` as plain strings.
    - Put a person in as `{"@type": "prov:Person", "rdfs:label": name}` and use `prov:wasAttributedTo` on the statement.
    - A fact you made from other facts has no quote. Attribute it to `{"@type": "prov:SoftwareAgent"}` and list the input statements in `prov:wasDerivedFrom`.
    - If you cannot type something or cannot name it, keep it. Set `adms:status` to the unresolved statement state, atlas:statement-state/unresolved.
    - One quote, one statement. Do not join values. Do not pick a winner between sources.
-4. Look at each graph's `outcome`. A refused graph gives `causes`. Fix it and write again, or tell the user. Show the user the `text` of each change and each new question.
+4. Cite and question as the next two sections say.
+5. Look at each graph's `outcome`. A refused graph gives `causes`. Fix it and write again, or tell the user. Show the user the `text` of each change and each new question.
+
+## Cite
+
+When the text says where a fact came from, record it on the statement, next to `prov:wasDerivedFrom`.
+
+- `prov:wasQuotedFrom`: the source that the text cites for this fact.
+- `prov:hadPrimarySource`: the first source of the fact, when the text names it.
+- If you read the cited source, use its `source` id.
+- If you did not read it, name it as a thing in the inner `@graph`: `{"@id": "_:cited", "rdfs:label": "audit_log.csv", "dct:identifier": "audit_log.csv"}`. Point `prov:wasQuotedFrom` at `_:cited`. The `unread` report then lists it.
+
+```json
+{
+  "@id": "_:s1",
+  "prov:wasDerivedFrom": {"@type": "oa:SpecificResource", "oa:hasSource": "<source id>",
+    "oa:hasSelector": {"@type": "oa:TextQuoteSelector", "oa:exact": "Row counts are in audit_log.csv"}},
+  "prov:wasQuotedFrom": "_:cited",
+  "@graph": [
+    {"@id": "_:counts", "rdfs:label": "Row counts"},
+    {"@id": "_:cited", "rdfs:label": "audit_log.csv", "dct:identifier": "audit_log.csv"}
+  ]
+}
+```
+
+## Raise a question
+
+Raise a question when the text names a thing and does not say what it is, when a cited source was not read, or when you cannot tell which thing a name means. Do not guess.
+
+A question is a statement of its own. It has no quote. Attribute it to `{"@type": "prov:SoftwareAgent"}`. Its `prov:wasDerivedFrom` is the statement that shows the doubt. Its `adms:status` is atlas:statement-state/unresolved. Its inner `@graph` holds an `oa:Annotation` with `oa:motivatedBy` `"oa:questioning"`, `dct:subject` the unknown thing, and `oa:hasTarget` the quote that shows it.
+
+```json
+{
+  "@id": "_:q1",
+  "prov:wasAttributedTo": {"@type": "prov:SoftwareAgent"},
+  "prov:wasDerivedFrom": "_:s1",
+  "adms:status": "atlas:statement-state/unresolved",
+  "@graph": [
+    {"@id": "_:q1-ask", "@type": "oa:Annotation", "oa:motivatedBy": "oa:questioning",
+     "dct:subject": "_:zqx", "oa:hasTarget": "_:q1-at"},
+    {"@id": "_:q1-at", "oa:hasSource": "<source id>",
+     "oa:hasSelector": {"@type": "oa:TextQuoteSelector", "oa:exact": "ZQX"}}
+  ]
+}
+```
+
+When another source shows the same doubt, raise it from that source too, with the same `dct:subject`. The atlas keeps one open question per thing. Show the user each new question.
+
+When a person answers, record their words with `atlas_read_words`. Write the fact with a quote from their words. In the same graph, add a reply: an `oa:Annotation` with `oa:motivatedBy` `"oa:replying"`, `oa:hasTarget` the question annotation (`_:q1-ask`, from `labels`), `dct:creator` the person, `dct:created` and `adms:status` atlas:statement-state/resolved.
 
 ## Change
 
@@ -31,15 +81,14 @@ People change facts with `atlas_write_graphs` too. Every change needs who, when 
 - Withdraw a statement or a source: `prov:wasInvalidatedBy` an activity with `prov:wasAssociatedWith`, `prov:endedAtTime` and `dct:description`.
 - Dispute: an `oa:Annotation` with `oa:motivatedBy` `oa:assessing`, `oa:hasTarget`, `dct:creator`, `dct:created` and `oa:bodyValue`.
 - Undo a withdrawal: an activity that `prov:used` the withdrawal activity.
-- Answer a question: an annotation with `oa:motivatedBy` `oa:replying` that targets it.
 
 If you are not sure which change the person meant, use `dry_run` and read the change `text` back to them.
 
 ## Ask
 
-- `atlas_ask` (subject, view): views are meaning, code, location, links, derivation, impact, rules, history, disputes. `as_of` gives the answer at a past time. `policy` orders the values for this call only.
+- `atlas_ask` (subject, view): views are profile, meaning, code, location, links, derivation, impact, rules, history, disputes. Use `profile` when the user asks about a thing in general. Its rows each have a `part`: meaning, system, tables, owner, access, origin, rules. `missing` names the parts that no source gives. The atlas raises a question for them. `as_of` gives the answer at a past time. `policy` orders the values for this call only.
 - Show every value with its sources. Values marked `unsettled` are not decided. Say so and show the question. Never drop a value.
-- `atlas_report` (view): missing, failures, unread, untyped, questions, source-kinds, withdrawn.
+- `atlas_report` (view): read, missing, failures, unread, untyped, questions, source-kinds, withdrawn. `read` lists the sources the atlas read.
 - `atlas_questions` lists open questions. `atlas_settings` reads or changes a setting. `atlas_export` gives the whole atlas as JSON-LD.
 
 Any text below names the sources or the question.

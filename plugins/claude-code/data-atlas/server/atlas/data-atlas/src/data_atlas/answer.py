@@ -93,7 +93,13 @@ class Era(Plain):
     sources: list[Source] = []
 
 
-type Row = Meaning | Code | Place | Link | Step | Rule | Era | Dispute | dict[str, str | None]
+class Part(Plain):
+    part: str
+    value: str | None
+    sources: list[Source] = []
+
+
+type Row = Meaning | Code | Place | Link | Step | Rule | Era | Part | Dispute | dict[str, str | None]
 
 
 class Answer(Plain):
@@ -750,9 +756,53 @@ def disputes(reader: Reader, subjects: list[Node]) -> list[Row]:
     return result
 
 
+def profile(reader: Reader, subjects: list[Node]) -> tuple[list[Row], list[str]]:
+    found = query(reader.workspace, "profile", subjects)
+    parts = unique(part for row in found if (part := text(row, "part")) is not None)
+    facts = [
+        (part, subject, statement, value)
+        for row in found
+        if (part := text(row, "part")) is not None
+        and (subject := node(row, "node")) is not None
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+        and (value := shown(reader, row.get("value"))) is not None
+    ]
+    keys = sorted(unique((part, value) for part, _, _, value in facts), key=lambda key: (parts.index(key[0]), key[1]))
+    rows: list[Row] = [
+        Part(
+            part=part,
+            value=value,
+            sources=without_copies(
+                [
+                    entry
+                    for said_part, subject, statement, said in facts
+                    if (said_part, said) == (part, value)
+                    for entry in reader.entries(statement, subject)
+                ]
+            ),
+        )
+        for part, value in keys
+    ]
+    unknown = [part for part in parts if part not in {part for part, _ in keys}]
+    for subject in subjects if unknown else []:
+        ask(reader.workspace, subject, reader.about(subject))
+    return rows, unknown
+
+
+def shown(reader: Reader, term: Term | None) -> str | None:
+    match term:
+        case URIRef():
+            return reader.label(term)
+        case None:
+            return None
+        case _:
+            return str(term)
+
+
 def cited(row: Row) -> list[Source]:
     match row:
-        case Meaning() | Code() | Link() | Step() | Rule() | Era():
+        case Meaning() | Code() | Link() | Step() | Rule() | Era() | Part():
             return row.sources
         case Place() | Dispute() | dict():
             return []
@@ -768,6 +818,8 @@ def line(row: Row) -> str:
             head = " / ".join(row.path)
         case Rule():
             head = f"{row.field}: {row.value or ''}".rstrip(": ")
+        case Part():
+            head = f"{row.part}: {row.value or ''}".rstrip(": ")
         case Dispute():
             head = f"{row.who or ''} ({row.when or ''}): {row.why or ''}"
         case dict():
@@ -814,7 +866,10 @@ def answer(
     chosen = policy if policy is not None else load(workspace).policy
     subjects = reader.nodes(subject)
     questions: list[str] = []
+    unknown: list[str] = []
     match view:
+        case "profile":
+            rows, unknown = profile(reader, subjects)
         case "meaning":
             rows, questions = meaning(reader, subjects, chosen, subject)
         case "code":
@@ -839,6 +894,7 @@ def answer(
         *([subject] if not rows else []),
         *(name for statement in statements for name in reader.unread(statement)),
         *loops(sources),
+        *unknown,
     ]
     missing = unique(gaps)
     return Answer(

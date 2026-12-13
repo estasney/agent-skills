@@ -21,7 +21,7 @@ def opened(workspace: str) -> Workspace:
 
 
 def read_source(workspace: str, path: str, kind: str, identifier: str | None = None) -> Added:
-    """Read a file into the workspace. Returns its version id (`source`), state and text."""
+    """Read a file into the workspace. Set identifier to the path as the person names it. Returns its version id (`source`), state and text."""
     return add_source(opened(workspace), Path(path).expanduser(), kind, identifier)
 
 

@@ -19,21 +19,7 @@ from .replay import Read, Say, Write
 
 
 def pending() -> set[tuple[str, str]]:
-    return {
-        ("ask-a-name", "profile"),
-        ("ask-a-name", "ask-again"),
-        ("ask-a-name", "questions"),
-        ("ask-a-name", "read"),
-        ("ask-a-name-many", "profile"),
-        ("ask-a-name-none", "profile"),
-        ("ask-a-name-one", "profile"),
-        ("one-question-list", "read"),
-        ("one-question-list", "reread"),
-        ("tell-what-you-know", "before"),
-        ("tell-what-you-know", "after-dana"),
-        ("tell-what-you-know", "after-lee"),
-        ("tell-what-you-know", "after-withdraw"),
-    }
+    return set()
 
 
 def called(workspace: Workspace, check: Check) -> dict[str, JsonValue]:
