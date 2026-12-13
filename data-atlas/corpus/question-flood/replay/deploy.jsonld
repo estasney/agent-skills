@@ -1,0 +1,51 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:t1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/deploy.sh",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "${TENANT}_orders"
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:orders-deploy",
+          "rdfs:label": "${TENANT}_orders"
+        }
+      ]
+    },
+    {
+      "@id": "_:qg-deploy",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill-deploy",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:t1",
+      "@graph": [
+        {
+          "@id": "_:ask-deploy",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:tenant",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/deploy.sh",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "TENANT"
+            }
+          }
+        },
+        {
+          "@id": "_:tenant",
+          "rdfs:label": "TENANT"
+        }
+      ]
+    }
+  ]
+}
