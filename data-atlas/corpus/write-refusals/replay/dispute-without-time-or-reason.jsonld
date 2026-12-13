@@ -1,0 +1,31 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:d",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-lee.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "The ticket rule is wrong"
+        }
+      },
+      "prov:wasAttributedTo": "_:lee",
+      "@graph": [
+        {
+          "@id": "_:objection",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:f",
+          "dct:creator": "_:lee"
+        },
+        {
+          "@id": "_:lee",
+          "@type": "prov:Person",
+          "rdfs:label": "Lee Park"
+        }
+      ]
+    }
+  ]
+}

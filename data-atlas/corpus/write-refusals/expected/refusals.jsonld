@@ -1,0 +1,73 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:a1",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/quote-not-in-source"
+        },
+        {
+          "@id": "_:a2",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/no-quote"
+        },
+        {
+          "@id": "_:a3",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/not-valid",
+          "prov:used": "_:u3"
+        },
+        {
+          "@id": "_:u3",
+          "oa:hasSource": "source:sources/handbook.md",
+          "oa:hasSelector": "_:s3"
+        },
+        {
+          "@id": "_:s3",
+          "oa:exact": "Escalations go to the duty manager"
+        },
+        {
+          "@id": "_:a4",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/not-valid",
+          "prov:used": "_:u4"
+        },
+        {
+          "@id": "_:u4",
+          "oa:hasSource": "source:sources/handbook.md",
+          "oa:hasSelector": "_:s4"
+        },
+        {
+          "@id": "_:s4",
+          "oa:exact": "Chats are kept for 90 days"
+        },
+        {
+          "@id": "_:a5",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": [
+            "atlas:failure-cause/no-time",
+            "atlas:failure-cause/no-reason"
+          ],
+          "prov:used": "_:u5"
+        },
+        {
+          "@id": "_:u5",
+          "oa:hasSource": "source:sources/chat-lee.txt",
+          "oa:hasSelector": "_:s5"
+        },
+        {
+          "@id": "_:s5",
+          "oa:exact": "The ticket rule is wrong"
+        }
+      ]
+    }
+  ]
+}

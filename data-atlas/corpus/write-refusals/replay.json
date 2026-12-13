@@ -1,0 +1,33 @@
+{
+  "steps": [
+    {
+      "read": "sources/handbook.md"
+    },
+    {
+      "read": "sources/chat-lee.txt"
+    },
+    {
+      "write": "replay/facts.jsonld"
+    },
+    {
+      "write": "replay/quote-not-in-source.jsonld",
+      "outcome": "refused"
+    },
+    {
+      "write": "replay/no-quote.jsonld",
+      "outcome": "refused"
+    },
+    {
+      "write": "replay/term-not-adopted.jsonld",
+      "outcome": "refused"
+    },
+    {
+      "write": "replay/number-on-statement.jsonld",
+      "outcome": "refused"
+    },
+    {
+      "write": "replay/dispute-without-time-or-reason.jsonld",
+      "outcome": "refused"
+    }
+  ]
+}

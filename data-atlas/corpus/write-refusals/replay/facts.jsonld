@@ -1,0 +1,23 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:f",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/handbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Tickets close after 7 days without a reply"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:t",
+          "rdfs:label": "Tickets",
+          "skos:note": "close after 7 days without a reply"
+        }
+      ]
+    }
+  ]
+}
