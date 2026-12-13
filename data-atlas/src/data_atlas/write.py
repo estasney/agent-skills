@@ -11,7 +11,7 @@ from data_atlas.changes import apply
 from data_atlas.questions import Group, grouped, surface
 from data_atlas.sources import person_iri, snapshot_key, version_iri
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, fresh, now
-from data_atlas.terms import adopted, cause, oa, schema, skill, urn
+from data_atlas.terms import adopted, cause, kind_labels, oa, schema, skill, urn
 
 
 class Change(BaseModel):
@@ -182,7 +182,7 @@ def target_names(workspace: Workspace, quads: list[Quad], target: str) -> list[s
     )
     match identifiers, labels:
         case [first, *_], _:
-            return [first.rsplit("/", 1)[-1]]
+            return [first]
         case [], [_, *_]:
             return labels
         case _:
@@ -193,7 +193,8 @@ def spoken(workspace: Workspace, quads: list[Quad], change: Change) -> Change:
     what = sorted({name for target in change.targets for name in target_names(workspace, quads, target)})
     head = ", ".join(change.who) + (f" ({', '.join(change.when)})" if change.when else "")
     parts = [part for part in ["; ".join(change.why), ", ".join(what)] if part]
-    return change.model_copy(update={"text": ": ".join([part for part in [head, " → ".join(parts)] if part])})
+    kind = kind_labels().get(change.kind, change.kind)
+    return change.model_copy(update={"text": ": ".join([part for part in [kind, head, " → ".join(parts)] if part])})
 
 
 def describe(workspace: Workspace, meta: list[Quad], content: list[Quad], graph: Node) -> list[Change]:

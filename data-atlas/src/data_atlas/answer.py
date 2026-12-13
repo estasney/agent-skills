@@ -10,7 +10,7 @@ from rdflib.namespace import DCTERMS, PROV, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
-from data_atlas.questions import is_open
+from data_atlas.questions import ask, is_open
 from data_atlas.settings import load
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
 from data_atlas.terms import adms_status, atlas, oa, skill
@@ -93,7 +93,7 @@ class Era(Plain):
     sources: list[Source] = []
 
 
-type Row = Meaning | Code | Place | Link | Step | Rule | Era | Dispute
+type Row = Meaning | Code | Place | Link | Step | Rule | Era | Dispute | dict[str, str | None]
 
 
 class Answer(Plain):
@@ -110,10 +110,26 @@ type Binding = dict[str, Term]
 type Fact = tuple[Node, Node, str]
 
 
+def located(workspace: Workspace, folder: str, name: str) -> Path:
+    found = [
+        path
+        for root in (workspace.root, Path(__file__).parent)
+        if (path := root / folder / f"{name}.rq").is_file() and path.resolve().parent == (root / folder).resolve()
+    ]
+    match found:
+        case []:
+            raise ValueError(f"{folder}/{name}")
+        case _:
+            return found[0]
+
+
+def head() -> str:
+    return "".join(f"PREFIX {prefix}: <{iri}>\n" for prefix, iri in export.prefixes().items())
+
+
 def query(workspace: Workspace, view: str, nodes: Iterable[Node] = ()) -> list[Binding]:
-    head = "".join(f"PREFIX {prefix}: <{iri}>\n" for prefix, iri in export.prefixes().items())
-    body = (Path(__file__).parent / "views" / f"{view}.rq").read_text()
-    found = workspace.store.query(head + body.replace("NODES", " ".join(str(node_to_ox(node)) for node in nodes)))
+    body = located(workspace, "views", view).read_text()
+    found = workspace.store.query(head() + body.replace("NODES", " ".join(str(node_to_ox(node)) for node in nodes)))
     match found:
         case ox.QuerySolutions():
             names = [variable.value for variable in found.variables]
@@ -187,14 +203,14 @@ class Reader:
             case [first, *_], _:
                 return first
             case [], str() as identifier:
-                return Path(identifier).name
+                return identifier
             case _:
                 return None
 
     def name(self, subject: Node) -> str | None:
         match self.identifier(subject):
             case str() as identifier:
-                return Path(identifier).name
+                return identifier
             case None:
                 return self.label(subject)
 
@@ -333,7 +349,7 @@ class Reader:
                         update={
                             "source": identifier,
                             "quote": quote,
-                            "copies": [Path(copy).name for copy in self.copies.get(identifier or "", [])],
+                            "copies": self.copies.get(identifier or "", []),
                         }
                     )
                     for version, quote in found
@@ -398,36 +414,54 @@ class Reader:
         return unique(": ".join(unique(parts)) for parts in found.values() if parts)
 
 
-def rank(row: Meaning | Code, policy: list[str]) -> tuple[int, ...]:
-    def score(source: Source) -> tuple[int, ...]:
-        tests: dict[str, Callable[[Source], bool]] = {
-            "person": lambda found: found.who is not None,
-            "primary": lambda found: not found.chains,
-        }
-        return tuple(int(tests[name](source)) if name in tests else 0 for name in policy)
+def compared(workspace: Workspace, name: str) -> Callable[[Node], bool]:
+    body = located(workspace, "policy", name).read_text()
 
-    return max((score(source) for source in row.sources), default=tuple(0 for _ in policy))
+    def holds(statement: Node) -> bool:
+        match workspace.store.query(head() + body.replace("STATEMENT", str(node_to_ox(statement)))):
+            case ox.QueryBoolean() as found:
+                return bool(found)
+            case _:
+                return False
+
+    return holds
+
+
+def ranker(workspace: Workspace, policy: list[str]) -> Callable[[list[Node]], tuple[int, ...]]:
+    tests = [compared(workspace, name) for name in policy]
+
+    def rank(statements: list[Node]) -> tuple[int, ...]:
+        return max(
+            (tuple(int(test(statement)) for test in tests) for statement in statements),
+            default=tuple(0 for _ in tests),
+        )
+
+    return rank
 
 
 def without_copies(sources: list[Source]) -> list[Source]:
     copied = {copy for source in sources for copy in source.copies}
-    return [source for source in sources if Path(source.source or "").name not in copied or not source.source]
+    return [source for source in sources if source.source not in copied or not source.source]
 
 
 def settle[R: (Meaning, Code)](
-    rows: list[tuple[Node, R, bool]], policy: list[str], subject: str
+    reader: Reader, rows: list[tuple[Node, R, bool, list[Node]]], policy: list[str], subject: str
 ) -> tuple[list[R], list[str]]:
-    ranked = sorted(rows, key=lambda item: rank(item[1], policy), reverse=True)
+    rank = ranker(reader.workspace, policy)
+    ranks = {id(row): rank(statements) for _, row, _, statements in rows}
+    ranked = sorted(rows, key=lambda item: ranks[id(item[1])], reverse=True)
     questions: list[str] = []
-    for group in unique(key for key, _, _ in ranked):
-        members = [(row, doubt) for key, row, doubt in ranked if key == group]
-        top = rank(members[0][0], policy)
-        tied = [row for row, _ in members if rank(row, policy) == top]
-        split = len({row.value for row in tied}) > 1
-        for row, doubt in members:
-            row.unsettled = doubt or (split and row in tied)
-        questions += [f"{subject}: " + " | ".join(unique(row.value for row in tied))] if split else []
-    return [row for _, row, _ in ranked], questions
+    for group in unique(key for key, _, _, _ in ranked):
+        members = [(row, doubt, statements) for key, row, doubt, statements in ranked if key == group]
+        top = ranks[id(members[0][0])]
+        tied = [(row, statements) for row, _, statements in members if ranks[id(row)] == top]
+        split = len({row.value for row, _ in tied}) > 1
+        for row, doubt, _ in members:
+            row.unsettled = doubt or (split and any(row is other for other, _ in tied))
+        if split:
+            ask(reader.workspace, group, [statement for _, statements in tied for statement in statements])
+            questions.append(f"{subject}: " + " | ".join(unique(row.value for row, _ in tied)))
+    return [row for _, row, _, _ in ranked], questions
 
 
 def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
@@ -461,10 +495,11 @@ def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: st
                 disputes=reader.disputes([s for other, s, said in facts if (other, said) == (found, value)]),
             ),
             any(reader.unresolved(statement) for other, statement, said in facts if (other, said) == (found, value)),
+            [statement for other, statement, said in facts if (other, said) == (found, value)],
         )
         for found, value in keys
     ]
-    settled, questions = settle(rows, policy, subject)
+    settled, questions = settle(reader, rows, policy, subject)
     result: list[Row] = [*settled]
     return result, questions
 
@@ -532,10 +567,15 @@ def code(reader: Reader, subjects: list[Node], policy: list[str], subject: str) 
                 ),
             ),
             False,
+            [
+                statement
+                for other, statement, said_code, said in facts
+                if (other, said_code, said) == (found, notation, value)
+            ],
         )
         for found, notation, value in keys
     ]
-    settled, questions = settle(rows, policy, subject)
+    settled, questions = settle(reader, rows, policy, subject)
     ordered: list[Code] = sorted(settled, key=lambda row: row.code)
     result: list[Row] = [*ordered]
     return result, questions
@@ -714,7 +754,7 @@ def cited(row: Row) -> list[Source]:
     match row:
         case Meaning() | Code() | Link() | Step() | Rule() | Era():
             return row.sources
-        case Place() | Dispute():
+        case Place() | Dispute() | dict():
             return []
 
 
@@ -730,13 +770,32 @@ def line(row: Row) -> str:
             head = f"{row.field}: {row.value or ''}".rstrip(": ")
         case Dispute():
             head = f"{row.who or ''} ({row.when or ''}): {row.why or ''}"
+        case dict():
+            head = " | ".join(value for value in row.values() if value)
     named = [found for source in cited(row) for found in [source.source or source.who] if found]
     return head + (f" [{', '.join(unique(named))}]" if named else "")
 
 
+def plain(reader: Reader, term: Term) -> str | None:
+    match term:
+        case URIRef():
+            return reader.name(term)
+        case _:
+            return str(term)
+
+
+def columns(reader: Reader, subjects: list[Node], view: str) -> list[Row]:
+    found: list[Row] = [
+        {name: plain(reader, term) for name, term in binding.items() if name != "statement"}
+        for binding in query(reader.workspace, view, subjects)
+        if (statement := node(binding, "statement")) is None or reader.current(statement)
+    ]
+    return found
+
+
 def loops(sources: list[Source]) -> list[str]:
     cycles = {
-        frozenset(chain): [Path(source.source or "").name, *chain]
+        frozenset(chain): [source.source or "", *chain]
         for source in reversed(sources)
         if source.loop
         for chain in source.chains
@@ -773,7 +832,7 @@ def answer(
         case "disputes":
             rows = disputes(reader, subjects)
         case _:
-            raise ValueError(view)
+            rows = columns(reader, subjects, view)
     sources = [source for row in rows for source in cited(row)]
     statements = [statement for found in subjects for statement in reader.about(found)]
     gaps: list[str] = [
