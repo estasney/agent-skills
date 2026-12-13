@@ -28,7 +28,11 @@ def now() -> Literal:
 
 
 def digest(data: bytes | str) -> str:
-    return hashlib.sha256(data.encode() if isinstance(data, str) else data).hexdigest()
+    match data:
+        case str():
+            return hashlib.sha256(data.encode()).hexdigest()
+        case bytes():
+            return hashlib.sha256(data).hexdigest()
 
 
 def fresh(kind: str) -> URIRef:
@@ -154,7 +158,11 @@ def term_json(term: Term) -> JsonValue:
 
 
 def node_json(node: Node) -> str:
-    return f"_:{node}" if isinstance(node, BNode) else str(node)
+    match node:
+        case BNode():
+            return f"_:{node}"
+        case URIRef():
+            return str(node)
 
 
 type Entry = dict[str, list[JsonValue] | str]
@@ -166,7 +174,11 @@ def objects(quads: list[Quad]) -> dict[str, Entry]:
         entry = found.setdefault(node_json(s), {"@id": node_json(s)})
         key = "@type" if p == RDF.type else str(p)
         current = entry.get(key)
-        items: list[JsonValue] = current if isinstance(current, list) else []
+        match current:
+            case list():
+                items: list[JsonValue] = current
+            case _:
+                items = []
         items.append(str(o) if p == RDF.type else term_json(o))
         entry[key] = items
     return found
@@ -180,10 +192,16 @@ def embed(entry: Entry, pool: dict[str, Entry], seen: frozenset[str]) -> dict[st
             case _:
                 return item
 
-    return {
-        key: [value(item) for item in items] if isinstance(items, list) and key != "@type" else items
-        for key, items in entry.items()
-    }
+    def values(key: str, items: list[JsonValue] | str) -> JsonValue:
+        match key, items:
+            case "@type", _:
+                return items
+            case _, list():
+                return [value(item) for item in items]
+            case _:
+                return items
+
+    return {key: values(key, items) for key, items in entry.items()}
 
 
 def export_document(workspace: Workspace) -> model.Document:
