@@ -74,13 +74,21 @@ def reason(name: str) -> URIRef:
 
 
 @cache
-def kind_labels() -> dict[str, str]:
-    path = Path(__file__).resolve().parents[2] / "vocab" / "change-kind.jsonld"
+def vocabulary(name: str) -> Dataset:
+    path = Path(__file__).resolve().parents[2] / "vocab" / f"{name}.jsonld"
     document = {**json.loads(path.read_text()), "@context": export.context()["@context"]}
-    dataset = Dataset().parse(data=json.dumps(document), format="json-ld")
-    notations = {s: str(o) for s, p, o, _ in dataset.quads() if p == namespace.SKOS.notation}
+    return Dataset().parse(data=json.dumps(document), format="json-ld")
+
+
+def notations(name: str) -> set[str]:
+    return {str(o) for _, p, o, _ in vocabulary(name).quads() if p == namespace.SKOS.notation}
+
+
+def kind_labels() -> dict[str, str]:
+    dataset = vocabulary("change-kind")
+    named = {s: str(o) for s, p, o, _ in dataset.quads() if p == namespace.SKOS.notation}
     return {
-        notations[s]: str(o)
+        named[s]: str(o)
         for s, p, o, _ in sorted(dataset.quads(), key=str)
-        if p == namespace.SKOS.prefLabel and s in notations
+        if p == namespace.SKOS.prefLabel and s in named
     }

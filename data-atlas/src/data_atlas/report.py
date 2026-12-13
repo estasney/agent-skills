@@ -1,0 +1,242 @@
+from datetime import datetime
+
+from pydantic import BaseModel
+from rdflib import URIRef
+from rdflib.namespace import RDFS
+
+from data_atlas.answer import Binding, Reader, Source, node, plain, query, text, unique
+from data_atlas.changes import kind_of
+from data_atlas.questions import is_open
+from data_atlas.store import Node, Workspace
+from data_atlas.terms import notations, oa
+
+
+class Undone(BaseModel):
+    who: str | None = None
+    when: str | None = None
+    why: str | None = None
+
+
+class Finding(BaseModel):
+    what: str | None = None
+    why: str | None = None
+    who: str | None = None
+    when: str | None = None
+    sources: list[Source] = []
+    undone: Undone | None = None
+
+
+type Line = Finding | dict[str, str | None]
+
+
+class Report(BaseModel):
+    view: str
+    rows: list[Line]
+    text: str = ""
+
+
+def tail(term: str | None) -> str | None:
+    return term.rsplit("/", 1)[-1] if term else None
+
+
+def quotes(reader: Reader, statement: Node) -> list[Source]:
+    return [Source(source=reader.identifier(version), quote=quote) for version, quote in reader.evidence(statement)]
+
+
+def pointed(reader: Reader, target: Node) -> list[Source]:
+    match kind_of(target):
+        case "statement":
+            return quotes(reader, target)
+        case _:
+            return [
+                Source(source=reader.identifier(source), quote=str(exact))
+                for _, _, source, _ in reader.workspace.quads(target, oa().hasSource, None, None)
+                if isinstance(source, URIRef)
+                for _, _, selector, _ in reader.workspace.quads(target, oa().hasSelector, None, None)
+                if isinstance(selector, URIRef)
+                for _, _, exact, _ in reader.workspace.quads(selector, oa().exact, None, None)
+            ]
+
+
+def named(reader: Reader, statement: Node) -> str | None:
+    labels = unique(
+        label
+        for subject, _, _, _ in reader.workspace.quads(None, None, None, statement)
+        for _, _, label, _ in reader.workspace.quads(subject, RDFS.label, None, statement)
+    )
+    return ", ".join(str(label) for label in labels) or None
+
+
+def failures(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    found: list[Finding] = []
+    for row in rows:
+        graph, used = node(row, "graph"), node(row, "used")
+        if graph is not None and kind_of(graph) == "statement" and not reader.current(graph):
+            continue
+        sources = pointed(reader, used) if used is not None else []
+        what = text(row, "identifier") or (reader.name(used) if used is not None else None)
+        found.append(
+            Finding(
+                what=what or next((source.source for source in sources), None),
+                why=tail(text(row, "cause")),
+                when=text(row, "time"),
+                sources=[source for source in sources if source.quote],
+            )
+        )
+    return unique_findings(found)
+
+
+def unread(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    return unique_findings(
+        [
+            Finding(what=reader.name(cited), sources=quotes(reader, statement))
+            for row in rows
+            if (statement := node(row, "statement")) is not None
+            and (cited := node(row, "cited")) is not None
+            and kind_of(cited) != "version"
+            and reader.current(statement)
+        ]
+    )
+
+
+def untyped(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    statements = unique(
+        statement for row in rows if (statement := node(row, "statement")) is not None and reader.current(statement)
+    )
+    return [Finding(what=named(reader, statement), sources=quotes(reader, statement)) for statement in statements]
+
+
+def missing(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    marked = [row for row in rows if "cited" not in row and "identifier" not in row]
+    cited = [row for row in rows if "cited" in row]
+    gone = unique(identifier for row in rows if (identifier := text(row, "identifier")) is not None)
+    return unique_findings(
+        [
+            *untyped(reader, marked),
+            *unread(reader, cited),
+            *(Finding(what=identifier, why="not-found") for identifier in gone),
+        ]
+    )
+
+
+def questions(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    annotations = unique(
+        annotation
+        for row in rows
+        if (annotation := node(row, "annotation")) is not None and is_open(reader.workspace, annotation)
+    )
+    found: list[Finding] = []
+    for annotation in annotations:
+        mine = [row for row in rows if node(row, "annotation") == annotation]
+        subjects = unique(subject for row in mine if (subject := node(row, "subject")) is not None)
+        targets = unique(target for row in mine if (target := node(row, "target")) is not None)
+        names = unique(name for subject in subjects if (name := reader.name(subject)) is not None)
+        names += [] if names else unique(name for target in targets if (name := named(reader, target)) is not None)
+        found.append(
+            Finding(
+                what=", ".join(names) or None,
+                why=next((tail(reason) for row in mine if (reason := text(row, "reason"))), None),
+                sources=[source for target in targets for source in pointed(reader, target)],
+            )
+        )
+    return found
+
+
+def source_kinds(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    known = notations("source-kind")
+    kinds = unique(name for row in rows if (name := text(row, "name")) is not None and name not in known)
+    return [
+        Finding(what=kind, sources=[Source(source=found) for found in kinded(reader, rows, kind)]) for kind in kinds
+    ]
+
+
+def kinded(reader: Reader, rows: list[Binding], kind: str) -> list[str]:
+    return unique(
+        found
+        for row in rows
+        if text(row, "name") == kind
+        and (version := node(row, "version")) is not None
+        and (found := reader.identifier(version)) is not None
+    )
+
+
+def person(reader: Reader, row: Binding, name: str, statement: Node | None) -> str | None:
+    match node(row, name):
+        case URIRef() as agent:
+            return reader.label(agent)
+        case None if statement is not None:
+            return next(iter(reader.people(statement)), None)
+        case _:
+            return None
+
+
+def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    found: list[Finding] = []
+    for row in rows:
+        target, statement = node(row, "target"), node(row, "statement")
+        if target is None or statement is None or kind_of(target) != "version" or not reader.current(statement):
+            continue
+        undone = (
+            Undone(
+                who=person(reader, row, "undoer", None),
+                when=text(row, "undone"),
+                why=text(row, "because"),
+            )
+            if "undo" in row
+            else None
+        )
+        found.append(
+            Finding(
+                what=reader.identifier(target),
+                who=person(reader, row, "who", statement),
+                when=text(row, "when"),
+                why=text(row, "why"),
+                sources=quotes(reader, statement),
+                undone=undone,
+            )
+        )
+    return unique_findings(found)
+
+
+def unique_findings(found: list[Finding]) -> list[Finding]:
+    return list({finding.model_dump_json(): finding for finding in found}.values())
+
+
+def columns(reader: Reader, rows: list[Binding]) -> list[Line]:
+    return [{name: plain(reader, term) for name, term in row.items()} for row in rows]
+
+
+def line(row: Line) -> str:
+    match row:
+        case Finding():
+            parts = [row.what, row.why, row.who, row.when]
+            cited = unique(source.source for source in row.sources if source.source)
+            back = [row.undone.who, row.undone.when, row.undone.why] if row.undone else []
+            undone = " ".join(part for part in back if part)
+            return " | ".join(part for part in [*parts, ", ".join(cited), f"↺ {undone}" if undone else ""] if part)
+        case dict():
+            return " | ".join(value for value in row.values() if value)
+
+
+def report(workspace: Workspace, view: str, as_of: datetime | None = None) -> Report:
+    reader = Reader(workspace, as_of)
+    rows = query(workspace, view, folder="reports")
+    lines: list[Line]
+    match view:
+        case "failures":
+            lines = [*failures(reader, rows)]
+        case "unread":
+            lines = [*unread(reader, rows)]
+        case "untyped":
+            lines = [*untyped(reader, rows)]
+        case "missing":
+            lines = [*missing(reader, rows)]
+        case "questions":
+            lines = [*questions(reader, rows)]
+        case "source-kinds":
+            lines = [*source_kinds(reader, rows)]
+        case "withdrawn":
+            lines = [*withdrawn(reader, rows)]
+        case _:
+            lines = columns(reader, rows)
+    return Report(view=view, rows=lines, text="\n".join(line(row) for row in lines))

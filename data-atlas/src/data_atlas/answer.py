@@ -127,8 +127,8 @@ def head() -> str:
     return "".join(f"PREFIX {prefix}: <{iri}>\n" for prefix, iri in export.prefixes().items())
 
 
-def query(workspace: Workspace, view: str, nodes: Iterable[Node] = ()) -> list[Binding]:
-    body = located(workspace, "views", view).read_text()
+def query(workspace: Workspace, view: str, nodes: Iterable[Node] = (), folder: str = "views") -> list[Binding]:
+    body = located(workspace, folder, view).read_text()
     found = workspace.store.query(head() + body.replace("NODES", " ".join(str(node_to_ox(node)) for node in nodes)))
     match found:
         case ox.QuerySolutions():

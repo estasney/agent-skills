@@ -1,0 +1,12 @@
+SELECT ?statement ?node ?cited ?identifier WHERE {
+    {
+        ?statement adms:status ?state
+        FILTER (?state = IRI(CONCAT(STR(atlas:), "statement-state/unresolved")))
+        OPTIONAL { GRAPH ?statement { ?node ?property ?object } }
+    } UNION {
+        ?statement prov:wasQuotedFrom|prov:hadPrimarySource ?cited
+    } UNION {
+        GRAPH ?read { ?activity dct:type ?cause ; dct:identifier ?identifier }
+        FILTER (?cause = IRI(CONCAT(STR(atlas:), "failure-cause/not-found")))
+    }
+}
