@@ -1,0 +1,29 @@
+{
+  "name": "data-atlas",
+  "version": "0.1.0",
+  "description": "Record what sources and people say about data, each fact with a quote, and answer questions from it.",
+  "author": {
+    "name": "estasney",
+    "email": "estasney@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/estasney/agent-skills",
+  "mcpServers": {
+    "agent-skills-data-atlas": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${CLAUDE_PLUGIN_ROOT}/server",
+        "--frozen",
+        "--no-dev",
+        "--no-python-downloads",
+        "agent-skills-mcp",
+        "--tool-groups=atlas"
+      ],
+      "env": {
+        "AGENT_SKILLS_RESULT_LIMITS": "[{\"unit\": \"tokens\", \"variable\": \"MAX_MCP_OUTPUT_TOKENS\", \"default\": 25000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}, {\"unit\": \"characters\", \"default\": 50000, \"source\": \"code.claude.com/docs/en/mcp#mcp-output-limits-and-warnings\"}]"
+      }
+    }
+  }
+}

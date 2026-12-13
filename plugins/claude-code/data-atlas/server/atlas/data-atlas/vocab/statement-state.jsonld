@@ -1,0 +1,34 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "atlas:statement-state/graph",
+      "prov:wasAttributedTo": "https://github.com/estasney/agent-skills",
+      "@graph": [
+        {
+          "@id": "atlas:statement-state",
+          "@type": "skos:ConceptScheme",
+          "skos:prefLabel": "statement state",
+          "skos:hasTopConcept": [
+            "atlas:statement-state/unresolved",
+            "atlas:statement-state/resolved"
+          ]
+        },
+        {
+          "@id": "atlas:statement-state/unresolved",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:statement-state",
+          "skos:topConceptOf": "atlas:statement-state",
+          "skos:notation": "unresolved"
+        },
+        {
+          "@id": "atlas:statement-state/resolved",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:statement-state",
+          "skos:topConceptOf": "atlas:statement-state",
+          "skos:notation": "resolved"
+        }
+      ]
+    }
+  ]
+}

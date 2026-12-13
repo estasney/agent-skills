@@ -1,0 +1,31 @@
+{
+  "name": "data-atlas",
+  "version": "0.1.0",
+  "description": "Record what sources and people say about data, each fact with a quote, and answer questions from it.",
+  "author": {
+    "name": "estasney",
+    "email": "estasney@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/estasney/agent-skills",
+  "skills": "skills/",
+  "hooks": "hooks/hooks.json",
+  "mcpServers": {
+    "agent-skills-data-atlas": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${PLUGIN_ROOT}/server",
+        "--frozen",
+        "--no-dev",
+        "--no-python-downloads",
+        "agent-skills-mcp",
+        "--tool-groups=atlas"
+      ],
+      "env": {
+        "AGENT_SKILLS_RESULT_LIMITS": "[{\"unit\": \"bytes\", \"variable\": \"COPILOT_LARGE_OUTPUT_THRESHOLD_BYTES\", \"default\": 20480, \"source\": \"docs.github.com/en/copilot/concepts/agents/copilot-cli/context-management\"}]"
+      }
+    }
+  }
+}

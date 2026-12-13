@@ -1,0 +1,6 @@
+SELECT ?node ?statement ?value WHERE {
+    VALUES ?node { NODES }
+    VALUES ?property { skos:definition skos:note skos:scopeNote dct:description rdfs:comment }
+    GRAPH ?statement { ?node ?property ?value }
+    FILTER (isLiteral(?value))
+}
