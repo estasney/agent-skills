@@ -1,0 +1,27 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:x",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/handbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Escalations go to the duty manager"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:e",
+          "rdfs:label": "Escalations",
+          "prov:wasCertifiedBy": "_:m"
+        },
+        {
+          "@id": "_:m",
+          "rdfs:label": "duty manager"
+        }
+      ]
+    }
+  ]
+}

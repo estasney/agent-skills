@@ -2,7 +2,7 @@
 name = "data-atlas"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.11"]
+dependencies = ["pydantic>=2.11", "pyoxigraph>=0.5.14,<0.6", "rdflib>=7.6,<8"]
 
 [project.scripts]
 data-atlas-export = "data_atlas.export:main"

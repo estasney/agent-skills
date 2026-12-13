@@ -65,7 +65,7 @@ def test_inputs_validate(pair: tuple[Loaded, Replay]) -> None:
 
 def test_input_quotes_are_in_sources(pair: tuple[Loaded, Replay]) -> None:
     loaded, replay = pair
-    writes = [step.write for step in replay.steps if isinstance(step, Write)]
+    writes = [step.write for step in replay.steps if isinstance(step, Write) and step.outcome == "stored"]
     problems: list[str] = []
     for path in writes:
         dataset = compare.load(loaded.root / path)
@@ -78,7 +78,7 @@ def test_input_quotes_are_in_sources(pair: tuple[Loaded, Replay]) -> None:
 
 def test_every_input_graph_has_evidence(pair: tuple[Loaded, Replay]) -> None:
     loaded, replay = pair
-    writes = [step.write for step in replay.steps if isinstance(step, Write)]
+    writes = [step.write for step in replay.steps if isinstance(step, Write) and step.outcome == "stored"]
     bare = [
         f"{path}: {graph}"
         for path in writes
