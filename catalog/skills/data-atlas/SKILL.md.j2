@@ -12,6 +12,8 @@ Every tool takes `workspace`, a folder. Use the folder the user names. Else use 
 
 ## Read
 
+Read only the sources the person supplies. Do not record table rows or cell values. Record what the data is, not the data.
+
 1. Read each file with `atlas_read_source` (path, kind). Kind is an open list: catalog, code, document, transcript, or a new word. The result gives `source` (the version id) and `text`.
 2. When a person tells you something, record their words with `atlas_read_words` (words, who, when). Their words are then a source like a file.
 3. Write what the text says with `atlas_write_graphs`. Send a JSON-LD document with `"@context"` and `"@graph"`. Each entry of `@graph` is one statement: a named graph.
