@@ -1,0 +1,42 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/backup.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "03:00 UTC"
+        }
+      },
+      "prov:invalidatedAtTime": "2026-12-06T08:00:00Z",
+      "prov:wasInvalidatedBy": "_:wd",
+      "@graph": [
+        {
+          "@id": "_:b",
+          "skos:note": "run at 03:00 UTC"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:b",
+          "rdfs:label": "Backups"
+        },
+        {
+          "@id": "_:wd",
+          "prov:wasAssociatedWith": "_:ola",
+          "dct:description": "the backup job moved to another team"
+        },
+        {
+          "@id": "_:ola",
+          "rdfs:label": "Ola Nowak"
+        }
+      ]
+    }
+  ]
+}
