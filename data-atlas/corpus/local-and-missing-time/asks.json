@@ -1,0 +1,42 @@
+{
+  "answers": [
+    {
+      "name": "undated-is-unsettled",
+      "criteria": [
+        "AC7"
+      ],
+      "view": "meaning",
+      "subject": "lead",
+      "rows": [
+        {
+          "value": "any contact with a phone number",
+          "unsettled": true,
+          "sources": [
+            {
+              "source": "sources/note-undated.txt"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "latest-local-time",
+      "criteria": [
+        "AC26",
+        "AC7"
+      ],
+      "view": "meaning",
+      "subject": "Lead",
+      "rows": [
+        {
+          "value": "Kontakt mit E-Mail und Telefonnummer",
+          "sources": [
+            {
+              "who": "Paul Kern"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

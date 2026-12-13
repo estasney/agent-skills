@@ -1,0 +1,77 @@
+{
+  "reports": [
+    {
+      "name": "unknown-parts",
+      "criteria": [
+        "AC16",
+        "AC20"
+      ],
+      "view": "missing",
+      "rows": [
+        {
+          "sources": [
+            {
+              "source": "sources/loader.go",
+              "quote": "events_%s_%s"
+            }
+          ]
+        },
+        {
+          "sources": [
+            {
+              "source": "sources/archive.sh",
+              "quote": "${TENANT}_audit_log"
+            }
+          ]
+        },
+        {
+          "sources": [
+            {
+              "source": "sources/export.ts",
+              "quote": "${schema}.orders_archive_${year}"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "what": "staging_audit"
+        }
+      ]
+    },
+    {
+      "name": "questions",
+      "criteria": [
+        "AC16",
+        "AC22"
+      ],
+      "view": "questions",
+      "rows": [
+        {
+          "sources": [
+            {
+              "source": "sources/loader.go",
+              "quote": "events_%s_%s"
+            }
+          ]
+        },
+        {
+          "sources": [
+            {
+              "source": "sources/archive.sh",
+              "quote": "${TENANT}_audit_log"
+            }
+          ]
+        },
+        {
+          "sources": [
+            {
+              "source": "sources/export.ts",
+              "quote": "${schema}.orders_archive_${year}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

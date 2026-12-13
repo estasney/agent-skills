@@ -13,7 +13,7 @@
       },
       "@graph": [
         {
-          "@id": "_:wiki-2-label-v2",
+          "@id": "_:v2",
           "rdfs:label": "expédiée"
         }
       ]
@@ -30,9 +30,9 @@
       },
       "@graph": [
         {
-          "@id": "_:wiki-2-label-f",
+          "@id": "_:f",
           "rdfs:label": "statut",
-          "dct:subject": "_:wiki-2-label-sch"
+          "dct:subject": "_:sch"
         }
       ]
     },
@@ -48,9 +48,9 @@
       },
       "@graph": [
         {
-          "@id": "_:wiki-2-label-v2",
+          "@id": "_:v2",
           "skos:notation": "2",
-          "skos:inScheme": "_:wiki-2-label-sch"
+          "skos:inScheme": "_:sch"
         }
       ]
     },
@@ -66,9 +66,9 @@
       },
       "@graph": [
         {
-          "@id": "_:wiki-2-label-v3",
+          "@id": "_:v3",
           "skos:notation": "3",
-          "skos:inScheme": "_:wiki-2-label-sch"
+          "skos:inScheme": "_:sch"
         }
       ]
     }

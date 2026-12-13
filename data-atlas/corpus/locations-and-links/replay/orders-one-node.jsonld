@@ -13,9 +13,9 @@
       },
       "@graph": [
         {
-          "@id": "_:orders-one-node-np",
+          "@id": "_:np",
           "rdfs:label": "north-pg",
-          "dcat:servesDataset": "_:orders-one-node-o"
+          "dcat:servesDataset": "_:o"
         }
       ]
     },
@@ -31,9 +31,9 @@
       },
       "@graph": [
         {
-          "@id": "_:orders-one-node-sd",
+          "@id": "_:sd",
           "rdfs:label": "south-dw",
-          "dcat:servesDataset": "_:orders-one-node-o"
+          "dcat:servesDataset": "_:o"
         }
       ]
     },
@@ -49,7 +49,7 @@
       },
       "@graph": [
         {
-          "@id": "_:orders-one-node-o",
+          "@id": "_:o",
           "rdfs:label": "orders"
         }
       ]

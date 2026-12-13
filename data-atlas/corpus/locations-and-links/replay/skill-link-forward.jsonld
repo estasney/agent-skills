@@ -13,8 +13,8 @@
       },
       "@graph": [
         {
-          "@id": "_:skill-link-forward-cref",
-          "cr:references": "_:skill-link-forward-crmid"
+          "@id": "_:cref",
+          "cr:references": "_:crmid"
         }
       ]
     },
@@ -30,8 +30,8 @@
       },
       "@graph": [
         {
-          "@id": "_:skill-link-forward-cust2",
-          "cr:references": "_:skill-link-forward-crmid"
+          "@id": "_:cust2",
+          "cr:references": "_:crmid"
         }
       ]
     },
@@ -47,8 +47,8 @@
       ],
       "@graph": [
         {
-          "@id": "_:skill-link-forward-cref",
-          "prov:alternateOf": "_:skill-link-forward-cust2"
+          "@id": "_:cref",
+          "prov:alternateOf": "_:cust2"
         }
       ]
     },
@@ -62,14 +62,14 @@
           "oa:exact": "The link between cust_ref and customer_ref is wrong. south-dw uses a different CRM"
         }
       },
-      "prov:wasAttributedTo": "_:skill-link-forward-omar",
+      "prov:wasAttributedTo": "_:omar",
       "@graph": [
         {
           "@id": "_:skill-link-forward-objection",
           "@type": "oa:Annotation",
           "oa:motivatedBy": "oa:assessing",
           "oa:hasTarget": "_:skill-link-forward-k",
-          "dct:creator": "_:skill-link-forward-omar",
+          "dct:creator": "_:omar",
           "dct:created": {
             "@value": "2026-11-21T15:40:00Z",
             "@type": "xsd:dateTime"
@@ -91,7 +91,7 @@
       },
       "@graph": [
         {
-          "@id": "_:skill-link-forward-cref",
+          "@id": "_:cref",
           "rdfs:label": "cust_ref"
         }
       ]
@@ -108,7 +108,7 @@
       },
       "@graph": [
         {
-          "@id": "_:skill-link-forward-cust2",
+          "@id": "_:cust2",
           "rdfs:label": "customer_ref"
         }
       ]
@@ -125,7 +125,7 @@
       },
       "@graph": [
         {
-          "@id": "_:skill-link-forward-crmid",
+          "@id": "_:crmid",
           "rdfs:label": "crm.customer.id"
         }
       ]
@@ -142,7 +142,7 @@
       },
       "@graph": [
         {
-          "@id": "_:skill-link-forward-omar",
+          "@id": "_:omar",
           "rdfs:label": "Omar Haddad"
         }
       ]

@@ -13,8 +13,8 @@
       },
       "@graph": [
         {
-          "@id": "_:key-rs",
-          "cr:key": "_:key-id"
+          "@id": "_:rs",
+          "cr:key": "_:id"
         }
       ]
     },
@@ -30,15 +30,15 @@
       },
       "@graph": [
         {
-          "@id": "_:key-ds",
+          "@id": "_:ds",
           "rdfs:label": "pedidos",
-          "cr:recordSet": "_:key-rs"
+          "cr:recordSet": "_:rs"
         },
         {
-          "@id": "_:key-rs",
+          "@id": "_:rs",
           "cr:field": [
-            "_:key-id",
-            "_:key-valor"
+            "_:id",
+            "_:valor"
           ]
         }
       ]
@@ -55,7 +55,7 @@
       },
       "@graph": [
         {
-          "@id": "_:key-id",
+          "@id": "_:id",
           "rdfs:label": "id_pedido"
         }
       ]
@@ -72,7 +72,7 @@
       },
       "@graph": [
         {
-          "@id": "_:key-valor",
+          "@id": "_:valor",
           "rdfs:label": "valor"
         }
       ]

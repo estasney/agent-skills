@@ -1,0 +1,45 @@
+{
+  "answers": [
+    {
+      "name": "restored",
+      "criteria": [
+        "AC36",
+        "AC26"
+      ],
+      "view": "meaning",
+      "subject": "pedidos",
+      "rows": [
+        {
+          "value": "se envían en 48 horas",
+          "sources": [
+            {
+              "source": "sources/faq-antigua.md"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "reports": [
+    {
+      "name": "withdrawn-and-undone",
+      "criteria": [
+        "AC36"
+      ],
+      "view": "withdrawn",
+      "rows": [
+        {
+          "what": "faq-antigua.md",
+          "who": "Ana Ruiz",
+          "when": "2026-12-04",
+          "why": "está desactualizada",
+          "undone": {
+            "who": "Ana Ruiz",
+            "when": "2026-12-05",
+            "why": "Me equivoqué"
+          }
+        }
+      ]
+    }
+  ]
+}

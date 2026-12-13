@@ -1,0 +1,35 @@
+{
+  "answers": [
+    {
+      "name": "who-disputed",
+      "criteria": [
+        "AC27"
+      ],
+      "view": "disputes",
+      "subject": "net revenue",
+      "rows": [
+        {
+          "who": "Priya Nair",
+          "when": "2026-11-10",
+          "why": "taxes must also be subtracted"
+        },
+        {
+          "who": "Tomás Silva",
+          "when": "2026-11-10",
+          "why": "discounts are already excluded"
+        },
+        {
+          "who": "Priya Nair",
+          "when": "2026-11-12",
+          "why": "refunds are counted twice"
+        },
+        {
+          "who": "Wei Zhang",
+          "when": "2026-11-11",
+          "why": "our gross revenue includes discounts",
+          "of": "discounts are already excluded"
+        }
+      ]
+    }
+  ]
+}

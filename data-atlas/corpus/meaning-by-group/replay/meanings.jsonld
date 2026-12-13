@@ -13,7 +13,7 @@
       },
       "@graph": [
         {
-          "@id": "_:meanings-cv",
+          "@id": "_:cv",
           "skos:definition": "cliente con al menos un pedido en los últimos 90 días"
         }
       ]
@@ -65,7 +65,7 @@
       "@graph": [
         {
           "@id": "_:meanings-fr",
-          "skos:closeMatch": "_:meanings-cv"
+          "skos:closeMatch": "_:cv"
         }
       ]
     },
@@ -81,9 +81,9 @@
       },
       "@graph": [
         {
-          "@id": "_:meanings-cv",
+          "@id": "_:cv",
           "rdfs:label": "cliente activo",
-          "skos:inScheme": "_:meanings-ventas"
+          "skos:inScheme": "_:ventas"
         }
       ]
     },
@@ -99,7 +99,7 @@
       },
       "@graph": [
         {
-          "@id": "_:meanings-ventas",
+          "@id": "_:ventas",
           "rdfs:label": "Ventas"
         }
       ]

@@ -13,8 +13,8 @@
       },
       "@graph": [
         {
-          "@id": "_:places-cref",
-          "cr:references": "_:places-crmid"
+          "@id": "_:cref",
+          "cr:references": "_:crmid"
         }
       ]
     },
@@ -30,8 +30,8 @@
       },
       "@graph": [
         {
-          "@id": "_:places-cust2",
-          "cr:references": "_:places-crmid"
+          "@id": "_:cust2",
+          "cr:references": "_:crmid"
         }
       ]
     },
@@ -47,9 +47,9 @@
       },
       "@graph": [
         {
-          "@id": "_:places-np",
+          "@id": "_:np",
           "rdfs:label": "north-pg",
-          "dcat:servesDataset": "_:places-nc"
+          "dcat:servesDataset": "_:nc"
         }
       ]
     },
@@ -65,7 +65,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-nc",
+          "@id": "_:nc",
           "rdfs:label": "customers",
           "cr:recordSet": "_:places-rs"
         },
@@ -73,8 +73,8 @@
           "@id": "_:places-rs",
           "cr:field": [
             "_:places-addr",
-            "_:places-cref",
-            "_:places-email"
+            "_:cref",
+            "_:email"
           ]
         }
       ]
@@ -126,7 +126,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-cref",
+          "@id": "_:cref",
           "rdfs:label": "cust_ref"
         }
       ]
@@ -143,7 +143,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-email",
+          "@id": "_:email",
           "rdfs:label": "email"
         }
       ]
@@ -160,7 +160,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-sd",
+          "@id": "_:sd",
           "rdfs:label": "south-dw",
           "dcat:servesDataset": "_:places-sc"
         }
@@ -185,8 +185,8 @@
         {
           "@id": "_:places-rs2",
           "cr:field": [
-            "_:places-cust2",
-            "_:places-mail",
+            "_:cust2",
+            "_:mail",
             "_:places-town"
           ]
         }
@@ -204,7 +204,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-cust2",
+          "@id": "_:cust2",
           "rdfs:label": "customer_ref"
         }
       ]
@@ -221,7 +221,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-mail",
+          "@id": "_:mail",
           "rdfs:label": "mail"
         }
       ]
@@ -255,7 +255,7 @@
       },
       "@graph": [
         {
-          "@id": "_:places-crmid",
+          "@id": "_:crmid",
           "rdfs:label": "crm.customer.id"
         }
       ]

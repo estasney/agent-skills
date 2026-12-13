@@ -1,0 +1,69 @@
+{
+  "answers": [
+    {
+      "name": "finance-meanings",
+      "criteria": [
+        "AC11"
+      ],
+      "view": "meaning",
+      "subject": "active customer",
+      "rows": [
+        {
+          "value": "a customer with an open invoice",
+          "groups": [
+            "Finance"
+          ],
+          "sources": [
+            {
+              "source": "sources/finance-glossary.md"
+            }
+          ]
+        },
+        {
+          "value": "a customer who paid in the current quarter",
+          "groups": [
+            "Finance"
+          ],
+          "sources": [
+            {
+              "source": "sources/finance-glossary.md"
+            }
+          ],
+          "related": [
+            {
+              "value": "cliente con al menos un pedido",
+              "sources": [
+                {
+                  "source": "finance-glossary.md",
+                  "quote": "close to the Ventas meaning"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shared-meaning",
+      "criteria": [
+        "AC11"
+      ],
+      "view": "meaning",
+      "subject": "cliente activo",
+      "rows": [
+        {
+          "value": "cliente con al menos un pedido en los últimos 90 días",
+          "groups": [
+            "Ventas",
+            "Support"
+          ],
+          "sources": [
+            {
+              "source": "sources/glosario-ventas.md"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

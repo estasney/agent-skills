@@ -14,7 +14,7 @@
       "@graph": [
         {
           "@id": "_:deck-derived-deck",
-          "prov:wasDerivedFrom": "_:deck-derived-mnr"
+          "prov:wasDerivedFrom": "_:mnr"
         }
       ]
     },
@@ -47,7 +47,7 @@
       },
       "@graph": [
         {
-          "@id": "_:deck-derived-mnr",
+          "@id": "_:mnr",
           "rdfs:label": "月次純売上"
         }
       ]

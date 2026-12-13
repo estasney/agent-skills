@@ -13,7 +13,7 @@
       },
       "@graph": [
         {
-          "@id": "_:support-shares-concept-cv",
+          "@id": "_:cv",
           "skos:inScheme": "_:support-shares-concept-sup"
         }
       ]
@@ -30,9 +30,9 @@
       },
       "@graph": [
         {
-          "@id": "_:support-shares-concept-cv",
+          "@id": "_:cv",
           "rdfs:label": "cliente activo",
-          "skos:inScheme": "_:support-shares-concept-ventas"
+          "skos:inScheme": "_:ventas"
         }
       ]
     },
@@ -48,7 +48,7 @@
       },
       "@graph": [
         {
-          "@id": "_:support-shares-concept-ventas",
+          "@id": "_:ventas",
           "rdfs:label": "Ventas"
         }
       ]

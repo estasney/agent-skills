@@ -13,8 +13,8 @@
       },
       "@graph": [
         {
-          "@id": "_:stated-link-forward-email",
-          "prov:alternateOf": "_:stated-link-forward-mail"
+          "@id": "_:email",
+          "prov:alternateOf": "_:mail"
         }
       ]
     },
@@ -30,7 +30,7 @@
       },
       "@graph": [
         {
-          "@id": "_:stated-link-forward-email",
+          "@id": "_:email",
           "rdfs:label": "email"
         }
       ]
@@ -47,7 +47,7 @@
       },
       "@graph": [
         {
-          "@id": "_:stated-link-forward-mail",
+          "@id": "_:mail",
           "rdfs:label": "mail"
         }
       ]
