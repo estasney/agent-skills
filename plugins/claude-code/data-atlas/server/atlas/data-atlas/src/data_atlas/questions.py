@@ -1,0 +1,140 @@
+import json
+
+from pydantic import BaseModel
+from rdflib import BNode, URIRef
+from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
+
+from data_atlas.settings import load
+from data_atlas.store import Node, Quad, Term, Workspace, default, digest
+from data_atlas.terms import adms_status, atlas, oa, reason, skill, urn
+
+
+def resolved_state() -> URIRef:
+    return atlas()["statement-state/resolved"]
+
+
+def is_question(workspace: Workspace, annotation: Node) -> bool:
+    return bool(workspace.quads(annotation, oa().motivatedBy, oa().questioning, None))
+
+
+def graphs_of(workspace: Workspace, annotation: Term) -> set[Node]:
+    match annotation:
+        case URIRef() | BNode():
+            return {g for _, _, _, g in workspace.quads(annotation, oa().motivatedBy, oa().questioning, None)}
+        case _:
+            return set()
+
+
+def is_open(workspace: Workspace, annotation: Node) -> bool:
+    return not any(
+        workspace.quads(graph, adms_status(), resolved_state(), default()) for graph in graphs_of(workspace, annotation)
+    )
+
+
+def open_for(workspace: Workspace, subject: Term) -> URIRef | None:
+    found = sorted(
+        (
+            annotation
+            for annotation, _, _, _ in workspace.quads(None, DCTERMS.subject, subject, None)
+            if isinstance(annotation, URIRef) and is_question(workspace, annotation) and is_open(workspace, annotation)
+        ),
+        key=str,
+    )
+    return found[0] if found else None
+
+
+def grouped(workspace: Workspace, content: list[Quad]) -> dict[Node, URIRef]:
+    asks = sorted({s for s, p, o, _ in content if p == oa().motivatedBy and o == oa().questioning}, key=str)
+    found: dict[Node, URIRef] = {}
+    match load(workspace).questions:
+        case "one per sighting":
+            return found
+        case "one per unknown":
+            for ask in asks:
+                subjects = [o for s, p, o, _ in content if s == ask and p == DCTERMS.subject]
+                existing = next(
+                    (hit for subject in subjects if (hit := open_for(workspace, subject)) is not None), None
+                )
+                match existing:
+                    case URIRef() if existing != ask:
+                        found[ask] = existing
+                    case _:
+                        pass
+            return found
+
+
+def resolutions(workspace: Workspace, content: list[Quad]) -> list[Quad]:
+    replies = {s for s, p, o, _ in content if p == oa().motivatedBy and o == oa().replying}
+    settled = {s for s, p, o, _ in content if s in replies and p == adms_status() and o == resolved_state()}
+    return [
+        (graph, adms_status(), resolved_state(), default())
+        for reply in sorted(settled, key=str)
+        for _, _, question, _ in content
+        if (reply, oa().hasTarget, question) in {(s, p, o) for s, p, o, _ in content}
+        for graph in sorted(graphs_of(workspace, question), key=str)
+    ]
+
+
+def ask(workspace: Workspace, subject: Node, targets: list[Node]) -> None:
+    match load(workspace).questions, open_for(workspace, subject):
+        case "one per unknown", URIRef():
+            return
+        case _:
+            pass
+    key = digest(" ".join(sorted({str(subject), *(str(target) for target in targets)})))
+    graph = urn()[f"question:{key}"]
+    annotation = urn()[f"node:{key[:32]}"]
+    workspace.add(
+        [
+            (graph, PROV.wasAttributedTo, skill(), default()),
+            (skill(), RDF.type, PROV.SoftwareAgent, default()),
+            *((graph, PROV.wasDerivedFrom, target, default()) for target in sorted(set(targets), key=str)),
+            (annotation, RDF.type, oa().Annotation, graph),
+            (annotation, oa().motivatedBy, oa().questioning, graph),
+            (annotation, DCTERMS.subject, subject, graph),
+            (annotation, DCTERMS.type, reason("unresolved"), graph),
+            *((annotation, oa().hasTarget, target, graph) for target in sorted(set(targets), key=str)),
+        ]
+    )
+
+
+class Group(BaseModel):
+    subject: str | None
+    labels: list[str]
+    questions: list[str]
+    sightings: int
+
+
+def groups(workspace: Workspace) -> list[Group]:
+    asks = {s for s, _, _, _ in workspace.quads(None, oa().motivatedBy, oa().questioning, None)}
+    live = [ask for ask in asks if is_open(workspace, ask)]
+    by_subject: dict[str | None, list[Node]] = {}
+    for ask in sorted(live, key=str):
+        subjects = [str(o) for _, _, o, _ in workspace.quads(ask, DCTERMS.subject, None, None)] or [None]
+        by_subject.setdefault(subjects[0], []).append(ask)
+    return [
+        Group(
+            subject=subject,
+            labels=sorted({str(o) for _, _, o, _ in workspace.quads(URIRef(subject), RDFS.label, None, None)})
+            if subject
+            else [],
+            questions=[str(ask) for ask in members],
+            sightings=len({o for ask in members for _, _, o, _ in workspace.quads(ask, oa().hasTarget, None, None)}),
+        )
+        for subject, members in by_subject.items()
+    ]
+
+
+def surface(workspace: Workspace, *, asked: bool = False) -> list[Group]:
+    path = workspace.root / "surfaced.json"
+    seen: dict[str, int] = json.loads(path.read_text()) if path.is_file() else {}
+    current = groups(workspace)
+    fresh = [group for group in current if seen.get(str(group.subject)) != group.sightings]
+    path.write_text(json.dumps({**seen, **{str(group.subject): group.sightings for group in current}}))
+    match asked, load(workspace).surfacing:
+        case True, _:
+            return current
+        case False, "on request":
+            return []
+        case False, _:
+            return fresh

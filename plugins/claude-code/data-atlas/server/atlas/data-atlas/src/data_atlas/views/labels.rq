@@ -1,0 +1,3 @@
+SELECT ?node ?label WHERE {
+    GRAPH ?statement { ?node rdfs:label|skos:prefLabel|skos:altLabel ?label }
+}

@@ -1,0 +1,8 @@
+SELECT ?node ?statement ?value ?from ?until WHERE {
+    VALUES ?node { NODES }
+    VALUES ?property { skos:definition skos:note skos:scopeNote dct:description rdfs:comment }
+    GRAPH ?statement { ?node ?property ?value }
+    FILTER (isLiteral(?value))
+    OPTIONAL { ?statement prov:generatedAtTime ?from }
+    OPTIONAL { ?statement prov:invalidatedAtTime ?until }
+}

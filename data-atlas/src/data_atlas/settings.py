@@ -1,6 +1,7 @@
 import tomllib
 from typing import Literal
 
+import tomli_w
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from data_atlas.store import Workspace
@@ -25,6 +26,5 @@ def load(workspace: Workspace) -> Settings:
 
 def change(workspace: Workspace, key: str, value: JsonValue) -> Settings:
     updated = Settings.model_validate({**load(workspace).model_dump(), key: value})
-    lines = [f"{name} = {value!r}".replace("'", '"') for name, value in updated.model_dump().items()]
-    (workspace.root / "settings.toml").write_text("\n".join(lines) + "\n")
+    (workspace.root / "settings.toml").write_text(tomli_w.dumps(updated.model_dump()))
     return updated

@@ -1,0 +1,8 @@
+SELECT ?field ?value ?statement ?key WHERE {
+    {
+        GRAPH ?statement { ?field dct:conformsTo ?rule . ?rule dct:description ?value }
+    } UNION {
+        GRAPH ?statement { ?set cr:key ?field }
+        BIND (true AS ?key)
+    }
+}

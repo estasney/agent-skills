@@ -1,0 +1,3 @@
+SELECT ?statement ?cited WHERE {
+    ?statement prov:wasQuotedFrom|prov:hadPrimarySource ?cited
+}

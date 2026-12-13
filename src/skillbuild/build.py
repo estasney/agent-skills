@@ -89,9 +89,9 @@ def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
     )
     for group in server.tool_groups:
         bundle = bundles.get(str(group))
-        if bundle is None:
+        origin = (catalog / "server" / bundle.source).resolve() if bundle is not None else None
+        if bundle is None or origin is None or not origin.is_dir():
             continue
-        origin = (catalog / "server" / bundle.source).resolve()
         target = plugin_root / "server" / str(group) / origin.name
         for name in bundle.include:
             if (origin / name).is_dir():

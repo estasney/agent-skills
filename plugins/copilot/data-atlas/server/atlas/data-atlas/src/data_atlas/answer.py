@@ -1,0 +1,852 @@
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
+from functools import cached_property
+from pathlib import Path
+
+import pyoxigraph as ox
+from pydantic import BaseModel, ConfigDict, Field
+from rdflib import URIRef
+from rdflib.namespace import DCTERMS, PROV, SKOS
+
+from data_atlas import export
+from data_atlas.changes import kind_of, same_source, statements_from
+from data_atlas.questions import ask, is_open
+from data_atlas.settings import load
+from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
+from data_atlas.terms import adms_status, atlas, oa, skill
+
+
+class Plain(BaseModel):
+    model_config = ConfigDict(serialize_by_alias=True)
+
+
+class Source(Plain):
+    source: str | None = None
+    quote: str | None = None
+    who: str | None = None
+    when: str | None = None
+    chains: list[list[str]] = []
+    primary: str | None = None
+    copies: list[str] = []
+    loop: bool = False
+    skill: bool = False
+    inputs: list[str] = []
+
+
+class Dispute(Plain):
+    who: str | None = None
+    when: str | None = None
+    why: str | None = None
+    of: str | None = None
+
+
+class Related(Plain):
+    value: str
+    sources: list[Source] = []
+
+
+class Meaning(Plain):
+    value: str
+    sources: list[Source] = []
+    unsettled: bool = False
+    groups: list[str] = []
+    related: list[Related] = []
+    disputes: list[Dispute] = []
+
+
+class Code(Plain):
+    code: str
+    value: str
+    sources: list[Source] = []
+    unsettled: bool = False
+
+
+class Place(Plain):
+    path: list[str]
+
+
+class Link(Plain):
+    value: str | None
+    sources: list[Source] = []
+    disputes: list[Dispute] = []
+
+
+class Step(Plain):
+    value: str | None
+    inputs: list[str] = []
+    logic: str | None = None
+    sources: list[Source] = []
+    lost_input: bool = False
+
+
+class Rule(Plain):
+    field: str | None
+    value: str | None = None
+    key: bool = False
+    sources: list[Source] = []
+
+
+class Era(Plain):
+    value: str
+    begin: str | None = Field(default=None, serialization_alias="from")
+    until: str | None = None
+    sources: list[Source] = []
+
+
+type Row = Meaning | Code | Place | Link | Step | Rule | Era | Dispute | dict[str, str | None]
+
+
+class Answer(Plain):
+    subject: str
+    view: str
+    policy: list[str]
+    rows: list[Row]
+    missing: list[str] = []
+    questions: list[str] = []
+    text: str = ""
+
+
+type Binding = dict[str, Term]
+type Fact = tuple[Node, Node, str]
+
+
+def located(workspace: Workspace, folder: str, name: str) -> Path:
+    found = [
+        path
+        for root in (workspace.root, Path(__file__).parent)
+        if (path := root / folder / f"{name}.rq").is_file() and path.resolve().parent == (root / folder).resolve()
+    ]
+    match found:
+        case []:
+            raise ValueError(f"{folder}/{name}")
+        case _:
+            return found[0]
+
+
+def head() -> str:
+    return "".join(f"PREFIX {prefix}: <{iri}>\n" for prefix, iri in export.prefixes().items())
+
+
+def query(workspace: Workspace, view: str, nodes: Iterable[Node] = (), folder: str = "views") -> list[Binding]:
+    body = located(workspace, folder, view).read_text()
+    found = workspace.store.query(head() + body.replace("NODES", " ".join(str(node_to_ox(node)) for node in nodes)))
+    match found:
+        case ox.QuerySolutions():
+            names = [variable.value for variable in found.variables]
+            return [{name: from_ox(term) for name in names if (term := row[name]) is not None} for row in found]
+        case _:
+            return []
+
+
+def node(binding: Binding, name: str) -> Node | None:
+    match binding.get(name):
+        case URIRef() as found:
+            return found
+        case _:
+            return None
+
+
+def text(binding: Binding, name: str) -> str | None:
+    match binding.get(name):
+        case None:
+            return None
+        case found:
+            return str(found)
+
+
+def moment(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def unique[T](items: Iterable[T]) -> list[T]:
+    return list(dict.fromkeys(items))
+
+
+class Reader:
+    def __init__(self, workspace: Workspace, as_of: datetime | None) -> None:
+        self.workspace = workspace
+        self.as_of = as_of if as_of is None or as_of.tzinfo else as_of.replace(tzinfo=UTC)
+
+    def objects(self, subject: Node, predicate: URIRef) -> list[Term]:
+        return sorted((o for _, _, o, _ in self.workspace.quads(subject, predicate, None, default())), key=str)
+
+    def first(self, subject: Node, predicate: URIRef) -> str | None:
+        found = self.objects(subject, predicate)
+        return str(found[0]) if found else None
+
+    @cached_property
+    def labels(self) -> dict[Node, list[str]]:
+        found: dict[Node, list[str]] = {}
+        for row in query(self.workspace, "labels"):
+            match node(row, "node"), text(row, "label"):
+                case URIRef() as subject, str() as label:
+                    found.setdefault(subject, []).append(label)
+                case _:
+                    pass
+        return {subject: sorted(set(labels)) for subject, labels in found.items()}
+
+    def nodes(self, name: str) -> list[Node]:
+        wanted = name.strip().casefold()
+        return sorted(
+            (subject for subject, labels in self.labels.items() if any(label.casefold() == wanted for label in labels)),
+            key=str,
+        )
+
+    def identifier(self, subject: Node) -> str | None:
+        found = sorted(str(o) for _, _, o, _ in self.workspace.quads(subject, DCTERMS.identifier, None, None))
+        return found[0] if found else None
+
+    def label(self, subject: Node) -> str | None:
+        labels = self.labels.get(subject, [])
+        match labels, self.identifier(subject):
+            case [first, *_], _:
+                return first
+            case [], str() as identifier:
+                return identifier
+            case _:
+                return None
+
+    def name(self, subject: Node) -> str | None:
+        match self.identifier(subject):
+            case str() as identifier:
+                return identifier
+            case None:
+                return self.label(subject)
+
+    def generated(self, statement: Node) -> str | None:
+        return self.first(statement, PROV.generatedAtTime)
+
+    def ended(self, statement: Node) -> bool:
+        return bool(self.objects(statement, PROV.wasInvalidatedBy))
+
+    def current(self, statement: Node) -> bool:
+        match self.as_of, self.generated(statement), self.first(statement, PROV.invalidatedAtTime):
+            case _, _, _ if kind_of(statement) != "statement":
+                return False
+            case None, _, _:
+                return not self.ended(statement)
+            case datetime() as when, begin, until:
+                started = begin is None or moment(begin) <= when
+                return started and (until is None or moment(until) > when)
+
+    def evidence(self, statement: Node) -> list[tuple[Node, str]]:
+        return [
+            (version, str(exact))
+            for resource in self.objects(statement, PROV.wasDerivedFrom)
+            if isinstance(resource, URIRef)
+            for version in self.objects(resource, oa().hasSource)
+            if isinstance(version, URIRef)
+            for selector in self.objects(resource, oa().hasSelector)
+            if isinstance(selector, URIRef)
+            for exact in self.objects(selector, oa().exact)
+        ]
+
+    def agents(self, subject: Node) -> list[Node]:
+        return [agent for agent in self.objects(subject, PROV.wasAttributedTo) if isinstance(agent, URIRef)]
+
+    def people(self, statement: Node) -> list[str]:
+        versions = [version for version, _ in self.evidence(statement)]
+        agents = [agent for subject in [statement, *versions] for agent in self.agents(subject) if agent != skill()]
+        return unique(label for agent in agents if (label := self.label(agent)) is not None)
+
+    def by_skill(self, statement: Node) -> bool:
+        return skill() in self.agents(statement)
+
+    def inputs(self, statement: Node) -> list[Node]:
+        return [
+            found
+            for found in self.objects(statement, PROV.wasDerivedFrom)
+            if isinstance(found, URIRef) and kind_of(found) == "statement"
+        ]
+
+    def refs(self, statement: Node, predicate: URIRef) -> list[Node]:
+        return [found for found in self.objects(statement, predicate) if isinstance(found, URIRef)]
+
+    def unresolved(self, statement: Node) -> bool:
+        return atlas()["statement-state/unresolved"] in self.objects(statement, adms_status())
+
+    def about(self, subject: Node) -> list[Node]:
+        graphs = {g for _, _, _, g in self.workspace.quads(subject, None, None, None) if g != default()}
+        return sorted((graph for graph in graphs if self.current(graph)), key=str)
+
+    def from_source(self, source: Node) -> list[Node]:
+        match kind_of(source), source:
+            case "version", URIRef():
+                return sorted(statements_from(self.workspace, same_source(self.workspace, source)), key=str)
+            case _:
+                return []
+
+    def walk(self, source: Node, subject: Node, visited: frozenset[str]) -> list[tuple[list[str], bool]]:
+        name = self.name(source) or ""
+        if name in visited:
+            return [([name], True)]
+        quoted = [
+            further
+            for statement in self.from_source(source)
+            if self.current(statement) and statement in self.about(subject)
+            for further in self.refs(statement, PROV.wasQuotedFrom)
+        ]
+        match unique(quoted):
+            case []:
+                return [([name], False)]
+            case found:
+                return [
+                    ([name, *rest], loop)
+                    for further in found
+                    for rest, loop in self.walk(further, subject, visited | {name})
+                ]
+
+    def chains(self, statement: Node, subject: Node) -> list[tuple[list[str], bool]]:
+        own = frozenset(name for version, _ in self.evidence(statement) if (name := self.name(version)) is not None)
+        return [
+            found for source in self.refs(statement, PROV.wasQuotedFrom) for found in self.walk(source, subject, own)
+        ]
+
+    def unread(self, statement: Node) -> list[str]:
+        sources = self.refs(statement, PROV.wasQuotedFrom) + self.refs(statement, PROV.hadPrimarySource)
+        return unique(name for source in sources if kind_of(source) != "version" and (name := self.name(source)))
+
+    @cached_property
+    def copies(self) -> dict[str, list[str]]:
+        found: dict[str, list[str]] = {}
+        for row in query(self.workspace, "impact"):
+            match node(row, "out"), node(row, "in"), node(row, "statement"):
+                case URIRef() as copy, URIRef() as original, URIRef() as statement if self.current(statement):
+                    match self.identifier(copy), self.identifier(original):
+                        case str() as copied, str() as kept if copied != kept:
+                            found.setdefault(kept, []).append(copied)
+                        case _:
+                            pass
+                case _:
+                    pass
+        return found
+
+    def entries(self, statement: Node, subject: Node) -> list[Source]:
+        chains = self.chains(statement, subject)
+        loop = any(looped for _, looped in chains)
+        primary = (
+            None if loop else next((self.name(found) for found in self.refs(statement, PROV.hadPrimarySource)), None)
+        )
+        people = self.people(statement)
+        when = self.generated(statement) or next(
+            (stamp for version, _ in self.evidence(statement) if (stamp := self.generated(version))), None
+        )
+        base = Source(
+            who=people[0] if people else None,
+            when=when,
+            chains=[path for path, _ in chains],
+            primary=primary,
+            loop=loop,
+        )
+        match self.evidence(statement):
+            case []:
+                quotes = [quote for found in self.inputs(statement) for _, quote in self.evidence(found)]
+                return [base.model_copy(update={"skill": self.by_skill(statement), "inputs": quotes})]
+            case found:
+                return [
+                    base.model_copy(
+                        update={
+                            "source": identifier,
+                            "quote": quote,
+                            "copies": self.copies.get(identifier or "", []),
+                        }
+                    )
+                    for version, quote in found
+                    for identifier in [self.identifier(version)]
+                ]
+
+    def lost(self, statement: Node) -> bool:
+        return self.by_skill(statement) and any(self.ended(found) for found in self.inputs(statement))
+
+    @cached_property
+    def assessments(self) -> list[Binding]:
+        return [
+            row
+            for row in query(self.workspace, "disputes")
+            if (graph := node(row, "statement")) and self.current(graph)
+        ]
+
+    def disputes(self, targets: list[Node]) -> list[Dispute]:
+        reasons = {node(row, "annotation"): text(row, "why") for row in self.assessments}
+        reached = set(targets)
+        found: list[Dispute] = []
+        pending = list(self.assessments)
+        while True:
+            fresh = [row for row in pending if node(row, "target") in reached]
+            if not fresh:
+                return found
+            for row in fresh:
+                pending.remove(row)
+                annotation, target, graph = node(row, "annotation"), node(row, "target"), node(row, "statement")
+                reached |= {annotation} if annotation is not None else set()
+                creator = node(row, "creator")
+                who = self.label(creator) if creator is not None else None
+                people = self.people(graph) if graph is not None else []
+                found.append(
+                    Dispute(
+                        who=who or (people[0] if people else None),
+                        when=text(row, "created") or (self.generated(graph) if graph is not None else None),
+                        why=text(row, "why"),
+                        of=reasons.get(target),
+                    )
+                )
+
+    def open_questions(self, subjects: list[Node]) -> list[str]:
+        statements = {statement for subject in subjects for statement in self.about(subject)}
+        names = {label.casefold() for subject in subjects for label in self.labels.get(subject, [])}
+        found: dict[Node, list[str]] = {}
+        for row in query(self.workspace, "questions"):
+            annotation, subject, target = node(row, "annotation"), node(row, "subject"), node(row, "target")
+            if annotation is None or not is_open(self.workspace, annotation):
+                continue
+            named = subject is not None and (
+                subject in subjects or any(label.casefold() in names for label in self.labels.get(subject, []))
+            )
+            if not (named or target in statements):
+                continue
+            reason = text(row, "reason")
+            parts = [
+                *([reason.rsplit("/", 1)[-1]] if reason else []),
+                *([label] if subject is not None and (label := self.name(subject)) else []),
+            ]
+            found.setdefault(annotation, []).extend(parts)
+        return unique(": ".join(unique(parts)) for parts in found.values() if parts)
+
+
+def compared(workspace: Workspace, name: str) -> Callable[[Node], bool]:
+    body = located(workspace, "policy", name).read_text()
+
+    def holds(statement: Node) -> bool:
+        match workspace.store.query(head() + body.replace("STATEMENT", str(node_to_ox(statement)))):
+            case ox.QueryBoolean() as found:
+                return bool(found)
+            case _:
+                return False
+
+    return holds
+
+
+def ranker(workspace: Workspace, policy: list[str]) -> Callable[[list[Node]], tuple[int, ...]]:
+    tests = [compared(workspace, name) for name in policy]
+
+    def rank(statements: list[Node]) -> tuple[int, ...]:
+        return max(
+            (tuple(int(test(statement)) for test in tests) for statement in statements),
+            default=tuple(0 for _ in tests),
+        )
+
+    return rank
+
+
+def without_copies(sources: list[Source]) -> list[Source]:
+    copied = {copy for source in sources for copy in source.copies}
+    return [source for source in sources if source.source not in copied or not source.source]
+
+
+def settle[R: (Meaning, Code)](
+    reader: Reader, rows: list[tuple[Node, R, bool, list[Node]]], policy: list[str], subject: str
+) -> tuple[list[R], list[str]]:
+    rank = ranker(reader.workspace, policy)
+    ranks = {id(row): rank(statements) for _, row, _, statements in rows}
+    ranked = sorted(rows, key=lambda item: ranks[id(item[1])], reverse=True)
+    questions: list[str] = []
+    for group in unique(key for key, _, _, _ in ranked):
+        members = [(row, doubt, statements) for key, row, doubt, statements in ranked if key == group]
+        top = ranks[id(members[0][0])]
+        tied = [(row, statements) for row, _, statements in members if ranks[id(row)] == top]
+        split = len({row.value for row, _ in tied}) > 1
+        for row, doubt, _ in members:
+            row.unsettled = doubt or (split and any(row is other for other, _ in tied))
+        if split:
+            ask(reader.workspace, group, [statement for _, statements in tied for statement in statements])
+            questions.append(f"{subject}: " + " | ".join(unique(row.value for row, _ in tied)))
+    return [row for _, row, _, _ in ranked], questions
+
+
+def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
+    facts = sorted(
+        (
+            (found, statement, value)
+            for row in query(reader.workspace, "meaning", subjects)
+            if (found := node(row, "node")) is not None
+            and (statement := node(row, "statement")) is not None
+            and (value := text(row, "value")) is not None
+            and reader.current(statement)
+        ),
+        key=lambda fact: (str(fact[0]), fact[2], str(fact[1])),
+    )
+    keys = unique((found, value) for found, _, value in facts)
+    rows = [
+        (
+            found,
+            Meaning(
+                value=value,
+                sources=without_copies(
+                    [
+                        entry
+                        for other, statement, said in facts
+                        if (other, said) == (found, value)
+                        for entry in reader.entries(statement, found)
+                    ]
+                ),
+                groups=groups(reader, found),
+                related=related(reader, found),
+                disputes=reader.disputes([s for other, s, said in facts if (other, said) == (found, value)]),
+            ),
+            any(reader.unresolved(statement) for other, statement, said in facts if (other, said) == (found, value)),
+            [statement for other, statement, said in facts if (other, said) == (found, value)],
+        )
+        for found, value in keys
+    ]
+    settled, questions = settle(reader, rows, policy, subject)
+    result: list[Row] = [*settled]
+    return result, questions
+
+
+def groups(reader: Reader, subject: Node) -> list[str]:
+    return unique(
+        label
+        for _, _, scheme, statement in reader.workspace.quads(subject, SKOS.inScheme, None, None)
+        if isinstance(scheme, URIRef) and reader.current(statement) and (label := reader.label(scheme)) is not None
+    )
+
+
+def related(reader: Reader, subject: Node) -> list[Related]:
+    links = [
+        (other, statement)
+        for row in query(reader.workspace, "links", [subject])
+        if (other := node(row, "other")) is not None
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+    ]
+    return [
+        Related(value=value, sources=reader.entries(statement, subject))
+        for other, statement in links
+        for value in said(reader, other)
+    ]
+
+
+def said(reader: Reader, subject: Node) -> list[str]:
+    return unique(
+        value
+        for row in query(reader.workspace, "meaning", [subject])
+        if (value := text(row, "value")) is not None
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+    )
+
+
+def code(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
+    facts = sorted(
+        {
+            (found, statement, notation, value)
+            for row in query(reader.workspace, "code", subjects)
+            if (found := node(row, "node")) is not None
+            and (statement := node(row, "statement")) is not None
+            and (notation := text(row, "code")) is not None
+            and (value := text(row, "value")) is not None
+            and reader.current(statement)
+        },
+        key=lambda fact: (fact[2], fact[3], str(fact[0]), str(fact[1])),
+    )
+    keys = unique((found, notation, value) for found, _, notation, value in facts)
+    rows = [
+        (
+            found,
+            Code(
+                code=notation,
+                value=value,
+                sources=without_copies(
+                    [
+                        entry
+                        for other, statement, said_code, said in facts
+                        if (other, said_code, said) == (found, notation, value)
+                        for entry in reader.entries(statement, found)
+                    ]
+                ),
+            ),
+            False,
+            [
+                statement
+                for other, statement, said_code, said in facts
+                if (other, said_code, said) == (found, notation, value)
+            ],
+        )
+        for found, notation, value in keys
+    ]
+    settled, questions = settle(reader, rows, policy, subject)
+    ordered: list[Code] = sorted(settled, key=lambda row: row.code)
+    result: list[Row] = [*ordered]
+    return result, questions
+
+
+def edges(reader: Reader) -> list[tuple[Node, Node]]:
+    return unique(
+        (parent, child)
+        for row in query(reader.workspace, "location")
+        if (parent := node(row, "parent")) is not None
+        and (child := node(row, "child")) is not None
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+    )
+
+
+def upward(links: list[tuple[Node, Node]], subject: Node, seen: frozenset[Node]) -> list[list[Node]]:
+    parents = [parent for parent, child in links if child == subject and parent not in seen]
+    match parents:
+        case []:
+            return [[subject]]
+        case found:
+            return [[*path, subject] for parent in found for path in upward(links, parent, seen | {subject})]
+
+
+def downward(links: list[tuple[Node, Node]], subject: Node, seen: frozenset[Node]) -> list[list[Node]]:
+    children = [child for parent, child in links if parent == subject and child not in seen]
+    match children:
+        case []:
+            return [[subject]]
+        case found:
+            return [[subject, *path] for child in found for path in downward(links, child, seen | {subject})]
+
+
+def location(reader: Reader, subjects: list[Node]) -> list[Row]:
+    links = edges(reader)
+    paths = [
+        [*up[:-1], *down]
+        for subject in subjects
+        for up in upward(links, subject, frozenset())
+        for down in downward(links, subject, frozenset())
+    ]
+    named = unique(tuple(label for step in path if (label := reader.label(step)) is not None) for path in paths)
+    return [Place(path=list(path)) for path in named if path]
+
+
+def links(reader: Reader, subjects: list[Node]) -> list[Row]:
+    found = [
+        (subject, other, statement)
+        for subject in subjects
+        for row in query(reader.workspace, "links", [subject])
+        if (other := node(row, "other")) is not None
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+    ]
+    return [
+        Link(
+            value=reader.label(other),
+            sources=[
+                entry
+                for this, that, statement in found
+                if (this, that) == (subject, other)
+                for entry in reader.entries(statement, subject)
+            ],
+            disputes=reader.disputes(
+                [statement for this, that, statement in found if (this, that) == (subject, other)]
+            ),
+        )
+        for subject, other in unique((subject, other) for subject, other, _ in found)
+    ]
+
+
+def steps(reader: Reader, view: str) -> list[tuple[Node, Node, Node, str | None]]:
+    return [
+        (out, given, statement, text(row, "logic"))
+        for row in query(reader.workspace, view)
+        if (out := node(row, "out")) is not None
+        and (given := node(row, "in")) is not None
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+        and kind_of(out) != "version"
+    ]
+
+
+def step(reader: Reader, found: list[tuple[Node, Node, Node, str | None]], statement: Node, out: Node) -> Step:
+    mine = [(given, logic) for this, given, said, logic in found if (this, said) == (out, statement)]
+    return Step(
+        value=reader.label(out),
+        inputs=unique(label for given, _ in mine if (label := reader.label(given)) is not None),
+        logic=next((logic for _, logic in mine if logic), None),
+        sources=reader.entries(statement, out),
+        lost_input=reader.lost(statement),
+    )
+
+
+def derivation(reader: Reader, subjects: list[Node], view: str) -> list[Row]:
+    found = steps(reader, view)
+    downstream = view == "impact"
+    seen: set[Node] = set()
+    frontier = list(subjects)
+    rows: list[Row] = []
+    done: set[tuple[Node, Node]] = set()
+    while frontier:
+        current = frontier.pop(0)
+        if current in seen:
+            continue
+        seen.add(current)
+        for out, given, statement, _ in found:
+            match downstream:
+                case True if given == current and (statement, out) not in done:
+                    done.add((statement, out))
+                    rows.append(step(reader, found, statement, out))
+                    frontier.append(out)
+                case False if out == current and (statement, out) not in done:
+                    done.add((statement, out))
+                    rows.append(step(reader, found, statement, out))
+                    frontier += [other for this, other, said, _ in found if (this, said) == (out, statement)]
+                case _:
+                    pass
+    return rows
+
+
+def rules(reader: Reader, subjects: list[Node]) -> list[Row]:
+    links = edges(reader)
+    fields = {member for subject in subjects for path in downward(links, subject, frozenset()) for member in path}
+    facts = [
+        (field, statement, text(row, "value"), "key" in row)
+        for row in query(reader.workspace, "rules")
+        if (field := node(row, "field")) is not None
+        and field in fields
+        and (statement := node(row, "statement")) is not None
+        and reader.current(statement)
+    ]
+    keys = unique((field, value, key) for field, _, value, key in facts)
+    return [
+        Rule(
+            field=reader.label(field),
+            value=value,
+            key=key,
+            sources=[
+                entry
+                for other, statement, said, flag in facts
+                if (other, said, flag) == (field, value, key)
+                for entry in reader.entries(statement, field)
+            ],
+        )
+        for field, value, key in keys
+    ]
+
+
+def history(reader: Reader, subjects: list[Node]) -> list[Row]:
+    facts = [
+        (found, statement, value, text(row, "from"), text(row, "until"))
+        for row in query(reader.workspace, "history", subjects)
+        if (found := node(row, "node")) is not None
+        and (statement := node(row, "statement")) is not None
+        and kind_of(statement) == "statement"
+        and (value := text(row, "value")) is not None
+    ]
+    eras = [
+        Era(value=value, begin=begin, until=until, sources=reader.entries(statement, found))
+        for found, statement, value, begin, until in unique(facts)
+        if reader.as_of is None or begin is None or moment(begin) <= reader.as_of
+    ]
+    ordered: list[Era] = sorted(eras, key=lambda era: (era.begin or "", era.value))
+    result: list[Row] = [*ordered]
+    return result
+
+
+def disputes(reader: Reader, subjects: list[Node]) -> list[Row]:
+    result: list[Row] = [*reader.disputes([statement for subject in subjects for statement in reader.about(subject)])]
+    return result
+
+
+def cited(row: Row) -> list[Source]:
+    match row:
+        case Meaning() | Code() | Link() | Step() | Rule() | Era():
+            return row.sources
+        case Place() | Dispute() | dict():
+            return []
+
+
+def line(row: Row) -> str:
+    match row:
+        case Meaning() | Era() | Link() | Step():
+            head = row.value or ""
+        case Code():
+            head = f"{row.code} = {row.value}"
+        case Place():
+            head = " / ".join(row.path)
+        case Rule():
+            head = f"{row.field}: {row.value or ''}".rstrip(": ")
+        case Dispute():
+            head = f"{row.who or ''} ({row.when or ''}): {row.why or ''}"
+        case dict():
+            head = " | ".join(value for value in row.values() if value)
+    named = [found for source in cited(row) for found in [source.source or source.who] if found]
+    return head + (f" [{', '.join(unique(named))}]" if named else "")
+
+
+def plain(reader: Reader, term: Term) -> str | None:
+    match term:
+        case URIRef():
+            return reader.name(term)
+        case _:
+            return str(term)
+
+
+def columns(reader: Reader, subjects: list[Node], view: str) -> list[Row]:
+    found: list[Row] = [
+        {name: plain(reader, term) for name, term in binding.items() if name != "statement"}
+        for binding in query(reader.workspace, view, subjects)
+        if (statement := node(binding, "statement")) is None or reader.current(statement)
+    ]
+    return found
+
+
+def loops(sources: list[Source]) -> list[str]:
+    cycles = {
+        frozenset(chain): [source.source or "", *chain]
+        for source in reversed(sources)
+        if source.loop
+        for chain in source.chains
+    }
+    return [" → ".join(cycle) for cycle in cycles.values()]
+
+
+def answer(
+    workspace: Workspace,
+    subject: str,
+    view: str,
+    as_of: datetime | None = None,
+    policy: list[str] | None = None,
+) -> Answer:
+    reader = Reader(workspace, as_of)
+    chosen = policy if policy is not None else load(workspace).policy
+    subjects = reader.nodes(subject)
+    questions: list[str] = []
+    match view:
+        case "meaning":
+            rows, questions = meaning(reader, subjects, chosen, subject)
+        case "code":
+            rows, questions = code(reader, subjects, chosen, subject)
+        case "location":
+            rows = location(reader, subjects)
+        case "links":
+            rows = links(reader, subjects)
+        case "derivation" | "impact":
+            rows = derivation(reader, subjects, view)
+        case "rules":
+            rows = rules(reader, subjects)
+        case "history":
+            rows = history(reader, subjects)
+        case "disputes":
+            rows = disputes(reader, subjects)
+        case _:
+            rows = columns(reader, subjects, view)
+    sources = [source for row in rows for source in cited(row)]
+    statements = [statement for found in subjects for statement in reader.about(found)]
+    gaps: list[str] = [
+        *([subject] if not rows else []),
+        *(name for statement in statements for name in reader.unread(statement)),
+        *loops(sources),
+    ]
+    missing = unique(gaps)
+    return Answer(
+        subject=subject,
+        view=view,
+        policy=chosen,
+        rows=rows,
+        missing=missing,
+        questions=unique([*questions, *reader.open_questions(subjects)]),
+        text="\n".join(line(row) for row in rows),
+    )

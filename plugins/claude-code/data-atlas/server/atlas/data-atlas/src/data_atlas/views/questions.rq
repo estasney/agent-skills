@@ -1,0 +1,8 @@
+SELECT ?annotation ?statement ?subject ?target ?reason WHERE {
+    GRAPH ?statement {
+        ?annotation oa:motivatedBy oa:questioning
+        OPTIONAL { ?annotation dct:subject ?subject }
+        OPTIONAL { ?annotation oa:hasTarget ?target }
+        OPTIONAL { ?annotation dct:type ?reason }
+    }
+}

@@ -21,36 +21,43 @@ def opened(workspace: str) -> Workspace:
 
 
 def read_source(workspace: str, path: str, kind: str, identifier: str | None = None) -> Added:
+    """Read a file into the workspace. Returns its version id (`source`), state and text."""
     return add_source(opened(workspace), Path(path).expanduser(), kind, identifier)
 
 
 def read_words(
     workspace: str, words: str, who: str, when: datetime, name: str | None = None, kind: str = "user"
 ) -> Added:
+    """Keep a person's words as a source, with who said them and when."""
     return add_words(opened(workspace), words, who, when, name, kind)
 
 
 def write_graphs(
     workspace: str, document: dict[str, JsonValue], *, dry_run: bool = False, labels: dict[str, str] | None = None
 ) -> Written:
+    """Store JSON-LD statements. Each graph is stored, unchanged, refused with causes, or checked on a dry run."""
     return write(opened(workspace), model.Document.model_validate(document).graph, dry_run=dry_run, labels=labels)
 
 
 def ask(
     workspace: str, subject: str, view: str, as_of: datetime | None = None, policy: list[str] | None = None
 ) -> Answer:
+    """Answer a question about a subject through one view, with each value's sources and what is missing."""
     return answered(opened(workspace), subject, view, as_of=as_of, policy=policy)
 
 
 def report(workspace: str, view: str, as_of: datetime | None = None) -> Report:
+    """Report on the whole workspace through one view, such as missing, failures or withdrawn."""
     return reported(opened(workspace), view, as_of=as_of)
 
 
 def questions(workspace: str) -> list[Group]:
+    """List the open questions, grouped by what they are about."""
     return surface(opened(workspace), asked=True)
 
 
 def settings(workspace: str, key: str | None = None, value: JsonValue = None) -> Settings:
+    """Read the workspace settings, or change one setting when key is given."""
     match key:
         case None:
             return load(opened(workspace))
@@ -59,6 +66,7 @@ def settings(workspace: str, key: str | None = None, value: JsonValue = None) ->
 
 
 def export(workspace: str) -> model.Document:
+    """Export the whole workspace as one JSON-LD document."""
     return export_document(opened(workspace))
 
 

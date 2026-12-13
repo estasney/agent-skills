@@ -1,0 +1,151 @@
+from datetime import datetime
+from pathlib import Path
+from typing import Literal as Choice
+
+import pyoxigraph as ox
+from pydantic import BaseModel
+from rdflib import Literal, URIRef
+from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS, XSD
+
+from data_atlas.store import Quad, Workspace, default, digest, fresh, now
+from data_atlas.terms import cause, kind, schema, skill, urn
+
+type Extra = tuple[URIRef | None, URIRef, URIRef | Literal]
+type State = Choice["new", "unchanged", "changed", "moved", "missing", "unreadable"]
+
+
+class Added(BaseModel):
+    source: str
+    identifier: str
+    state: State
+    text: str | None
+    revises: str | None = None
+
+
+def version_iri(key: str) -> URIRef:
+    return urn()[f"version:{key}"]
+
+
+def person_iri(label: str) -> URIRef:
+    return urn()[f"person:{digest(label.strip().casefold())[:32]}"]
+
+
+def latest(workspace: Workspace, identifier: str) -> URIRef | None:
+    term = str(ox.Literal(identifier))
+    rows = workspace.store.query(
+        """
+        PREFIX prov: <http://www.w3.org/ns/prov#>
+        PREFIX dct: <http://purl.org/dc/terms/>
+        SELECT ?v ?t WHERE {
+            ?v dct:identifier TERM .
+            GRAPH ?g { ?a prov:used ?v ; prov:endedAtTime ?t ; dct:identifier TERM }
+        } ORDER BY DESC(?t) LIMIT 1
+        """.replace("TERM", term)
+    )
+    match rows:
+        case ox.QuerySolutions():
+            return next((URIRef(str(found.value)) for row in rows if isinstance(found := row["v"], ox.NamedNode)), None)
+        case _:
+            return None
+
+
+def seen_at(workspace: Workspace, version: URIRef) -> set[str]:
+    return {str(o) for _, _, o, _ in workspace.quads(version, DCTERMS.identifier, None, default())}
+
+
+def record(workspace: Workspace, version: URIRef, identifier: str, status: URIRef, extra: list[Extra]) -> None:
+    graph = fresh("read")
+    activity = fresh("activity")
+    content: list[tuple[URIRef, URIRef, URIRef | Literal]] = [
+        (activity, RDF.type, PROV.Activity),
+        (activity, PROV.used, version),
+        (activity, DCTERMS.identifier, Literal(identifier)),
+        (activity, PROV.endedAtTime, now()),
+        (activity, PROV.wasAssociatedWith, skill()),
+        (activity, schema().actionStatus, status),
+        *((activity if s is None else s, p, o) for s, p, o in extra),
+    ]
+    quads: list[Quad] = [
+        (version, DCTERMS.identifier, Literal(identifier), default()),
+        (graph, PROV.wasAttributedTo, skill(), default()),
+        (skill(), RDF.type, PROV.SoftwareAgent, default()),
+        (graph, PROV.wasDerivedFrom, version, default()),
+        *((s, p, o, graph) for s, p, o in content),
+    ]
+    workspace.add(quads)
+
+
+def state_of(workspace: Workspace, version: URIRef, identifier: str) -> tuple[State, URIRef | None]:
+    previous = latest(workspace, identifier)
+    match previous:
+        case found if found == version:
+            return "unchanged", None
+        case URIRef() as found:
+            return "changed", found
+        case None if seen_at(workspace, version):
+            return "moved", None
+        case None:
+            return "new", None
+
+
+def kind_triples(version: URIRef, name: str) -> list[Extra]:
+    return [(version, DCTERMS.type, kind(name)), (kind(name), SKOS.notation, Literal(name))]
+
+
+def add_source(workspace: Workspace, path: Path, kind_name: str, identifier: str | None = None) -> Added:
+    name = identifier or str(path)
+    if not path.is_file():
+        previous = latest(workspace, name) or urn()[f"path:{digest(name)}"]
+        record(workspace, previous, name, schema().FailedActionStatus, [(None, DCTERMS.type, cause("not-found"))])
+        return Added(source=str(previous), identifier=name, state="missing", text=None)
+    data = path.read_bytes()
+    key = digest(data)
+    version = version_iri(key)
+    workspace.keep(key, data)
+    state, previous = state_of(workspace, version, name)
+    revision: list[Extra] = [(version, PROV.wasRevisionOf, previous)] if previous is not None else []
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        record(
+            workspace,
+            version,
+            name,
+            schema().FailedActionStatus,
+            [(None, DCTERMS.type, cause("unreadable")), *kind_triples(version, kind_name), *revision],
+        )
+        return Added(source=str(version), identifier=name, state="unreadable", text=None)
+    record(workspace, version, name, schema().CompletedActionStatus, [*kind_triples(version, kind_name), *revision])
+    return Added(
+        source=str(version), identifier=name, state=state, text=text, revises=str(previous) if previous else None
+    )
+
+
+def add_words(
+    workspace: Workspace, words: str, who: str, when: datetime, name: str | None = None, kind_name: str = "user"
+) -> Added:
+    stamp = when.isoformat().replace("+00:00", "Z")
+    key = digest(f"{who}\n{stamp}\n{words}")
+    version = version_iri(key)
+    identifier = name or f"words/{who}/{stamp}"
+    workspace.keep(key, words.encode())
+    state, _ = state_of(workspace, version, identifier)
+    person = person_iri(who)
+    record(
+        workspace,
+        version,
+        identifier,
+        schema().CompletedActionStatus,
+        [
+            *kind_triples(version, kind_name),
+            (version, PROV.wasAttributedTo, person),
+            (version, PROV.generatedAtTime, Literal(stamp, datatype=XSD.dateTime)),
+            (person, RDF.type, PROV.Person),
+            (person, RDFS.label, Literal(who)),
+        ],
+    )
+    return Added(source=str(version), identifier=identifier, state=state, text=words)
+
+
+def snapshot_key(version: str) -> str:
+    return version.removeprefix(str(urn()["version:"]))
