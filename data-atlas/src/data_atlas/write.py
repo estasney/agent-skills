@@ -7,6 +7,7 @@ from rdflib import BNode, Dataset, Literal, URIRef
 from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
 from data_atlas import export, model
+from data_atlas.changes import apply
 from data_atlas.sources import person_iri, snapshot_key, version_iri
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, fresh, now
 from data_atlas.terms import adopted, cause, oa, schema, skill, urn
@@ -329,6 +330,12 @@ def write(
                 outcomes.append(Outcome(label=label_of(name), id=str(statement), outcome="unchanged"))
             case False, False:
                 workspace.add(stored)
+                apply(
+                    workspace,
+                    statement,
+                    [quad for quad in stored if quad[3] == default()],
+                    [quad for quad in stored if quad[3] == statement],
+                )
                 outcomes.append(Outcome(label=label_of(name), id=str(statement), outcome="stored"))
     return Written(
         graphs=outcomes,

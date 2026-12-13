@@ -1,0 +1,47 @@
+{
+  "criteria": [
+    "AC36",
+    "AC26"
+  ],
+  "sources": [
+    {
+      "path": "sources/v1/backup.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "dca44c4ff0496766f784f2b24745d3394f18da3eae266665621a9bb38c8f9fa0",
+      "served_as": "sources/backup.md"
+    },
+    {
+      "path": "sources/v2/backup.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "fb58177df6337c22a939a44c98aa2c245ecca0d5506b7881e3c5fbffec8d6434",
+      "served_as": "sources/backup.md"
+    },
+    {
+      "path": "sources/chat-ola.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "f63cb0534816eeeaa5071bf4816ca9ac6229cb3b22ab9ca0c0957112f4a66b5c"
+    }
+  ],
+  "reads": [
+    [
+      "sources/v1/backup.md"
+    ],
+    [
+      "sources/v2/backup.md",
+      "sources/chat-ola.txt"
+    ]
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/old-version-ended.jsonld"
+      },
+      {
+        "file": "expected/new-version-ended.jsonld"
+      }
+    ]
+  }
+}
