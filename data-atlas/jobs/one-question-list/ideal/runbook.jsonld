@@ -1,0 +1,127 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:rb-zqx",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/runbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Restart the ZQX feed if Heron stops"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:zqx",
+          "rdfs:label": "ZQX"
+        },
+        {
+          "@id": "_:heron",
+          "rdfs:label": "Heron"
+        }
+      ]
+    },
+    {
+      "@id": "_:rb-audit",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/runbook.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Row counts are in audit_log.csv"
+        }
+      },
+      "prov:wasQuotedFrom": "_:audit",
+      "@graph": [
+        {
+          "@id": "_:counts",
+          "rdfs:label": "Row counts"
+        },
+        {
+          "@id": "_:audit",
+          "rdfs:label": "audit_log.csv",
+          "dct:identifier": "audit_log.csv"
+        }
+      ]
+    },
+    {
+      "@id": "_:q-zqx-1",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:rb-zqx",
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:q-zqx-1-ask",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:zqx",
+          "oa:hasTarget": "_:q-zqx-1-at"
+        },
+        {
+          "@id": "_:q-zqx-1-at",
+          "oa:hasSource": "source:sources/runbook.md",
+          "oa:hasSelector": {
+            "@type": "oa:TextQuoteSelector",
+            "oa:exact": "ZQX"
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:q-heron-1",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:rb-zqx",
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:q-heron-1-ask",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:heron",
+          "oa:hasTarget": "_:q-heron-1-at"
+        },
+        {
+          "@id": "_:q-heron-1-at",
+          "oa:hasSource": "source:sources/runbook.md",
+          "oa:hasSelector": {
+            "@type": "oa:TextQuoteSelector",
+            "oa:exact": "Heron"
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:q-audit",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:rb-audit",
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:q-audit-ask",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:audit",
+          "oa:hasTarget": "_:q-audit-at"
+        },
+        {
+          "@id": "_:q-audit-at",
+          "oa:hasSource": "source:sources/runbook.md",
+          "oa:hasSelector": {
+            "@type": "oa:TextQuoteSelector",
+            "oa:exact": "audit_log.csv"
+          }
+        }
+      ]
+    }
+  ]
+}

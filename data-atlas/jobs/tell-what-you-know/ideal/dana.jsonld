@@ -1,0 +1,57 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:dana-subset",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:words/dana-chen-2026-12-01",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "QZR_DB is only the EMEA subset of Kestrel"
+        }
+      },
+      "prov:wasAttributedTo": "_:dana",
+      "prov:generatedAtTime": "2026-12-01T10:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:qzr",
+          "skos:note": "only the EMEA subset of Kestrel"
+        },
+        {
+          "@id": "_:dana",
+          "@type": "prov:Person",
+          "rdfs:label": "Dana Chen"
+        }
+      ]
+    },
+    {
+      "@id": "_:dana-prefix",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:words/dana-chen-2026-12-01",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Strip the SR prefix from ids"
+        }
+      },
+      "prov:wasAttributedTo": "_:dana",
+      "prov:generatedAtTime": "2026-12-01T10:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:qzr",
+          "dct:conformsTo": "_:prefix"
+        },
+        {
+          "@id": "_:prefix",
+          "dct:description": "Strip the SR prefix from ids"
+        },
+        {
+          "@id": "_:dana",
+          "@type": "prov:Person",
+          "rdfs:label": "Dana Chen"
+        }
+      ]
+    }
+  ]
+}
