@@ -11,6 +11,7 @@ class Settings(BaseModel):
 
     questions: Literal["one per unknown", "one per sighting"] = "one per unknown"
     surfacing: Literal["grouped", "each", "on request"] = "grouped"
+    policy: list[str] = ["person", "primary"]
 
 
 def load(workspace: Workspace) -> Settings:
