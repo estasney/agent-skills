@@ -57,7 +57,11 @@ def node_for(label: str) -> Node:
 
 
 def label_of(node: Node) -> str:
-    return f"_:{node}" if isinstance(node, BNode) else str(node)
+    match node:
+        case BNode():
+            return f"_:{node}"
+        case URIRef():
+            return str(node)
 
 
 def resolved(quads: list[Quad]) -> dict[Node, URIRef]:
@@ -70,7 +74,11 @@ def resolved(quads: list[Quad]) -> dict[Node, URIRef]:
 
 def substitute(quads: list[Quad], mapping: dict[Node, URIRef]) -> list[Quad]:
     def term[T: Term](node: T) -> T | URIRef:
-        return mapping.get(node, node) if isinstance(node, URIRef | BNode) else node
+        match node:
+            case URIRef() | BNode():
+                return mapping.get(node, node)
+            case _:
+                return node
 
     return [(term(s), p, term(o), term(g)) for s, p, o, g in quads]
 
@@ -85,9 +93,10 @@ def reach(quads: list[Quad], start: Node, stop: set[Node], follow: set[URIRef]) 
         for quad in (quad for quad in pool if quad[0] == subject):
             found.append(quad)
             match quad[2]:
-                case BNode() | URIRef() as nxt if (
-                    nxt not in seen and nxt not in stop and (isinstance(nxt, BNode) or nxt in follow)
-                ):
+                case BNode() as nxt if nxt not in seen and nxt not in stop:
+                    seen.add(nxt)
+                    frontier.append(nxt)
+                case URIRef() as nxt if nxt not in seen and nxt not in stop and nxt in follow:
                     seen.add(nxt)
                     frontier.append(nxt)
                 case _:
@@ -131,6 +140,9 @@ def change_causes(meta: list[Quad], content: list[Quad], graph: Node) -> set[str
         found |= {"no-time"} if not (values(both, activity, PROV.endedAtTime) or stamped) else set()
     for annotation in disputes:
         found |= {"no-person"} if not (values(both, annotation, DCTERMS.creator) or people) else set()
+        reasons = [*values(both, annotation, oa().bodyValue), *values(both, annotation, DCTERMS.description)]
+        found |= {"no-reason"} if not reasons else set()
+        found |= {"no-time"} if not (values(both, annotation, DCTERMS.created) or stamped) else set()
     return found
 
 
@@ -167,8 +179,8 @@ def show(term: Term, colors: dict[BNode, str]) -> str:
 
 def refine(rows: list[tuple[Node, URIRef, Term, str]], colors: dict[BNode, str]) -> dict[BNode, str]:
     blanks = sorted(colors, key=str)
-    for _ in range(min(len(blanks), 8) + 1):
-        colors = {
+    while True:
+        refined = {
             blank: digest(
                 colors[blank]
                 + repr(
@@ -180,16 +192,18 @@ def refine(rows: list[tuple[Node, URIRef, Term, str]], colors: dict[BNode, str])
             )
             for blank in blanks
         }
-    return colors
+        match len(set(refined.values())) == len(set(colors.values())):
+            case True:
+                return refined
+            case False:
+                colors = refined
 
 
 def context_colors(quads: list[Quad], parts: dict[Node, list[Quad]]) -> dict[BNode, str]:
     owners: dict[BNode, set[Node]] = {}
     for name, part in parts.items():
-        for s, _, o, _ in part:
-            for term in (s, o):
-                if isinstance(term, BNode) and term != name:
-                    owners.setdefault(term, set()).add(name)
+        for term in {term for s, _, o, _ in part for term in (s, o) if isinstance(term, BNode) and term != name}:
+            owners.setdefault(term, set()).add(name)
     shared = {blank for blank, found in owners.items() if len(found) > 1}
     rows = [(s, p, o, "") for s, p, o, _ in quads]
     blanks = {term for s, _, o, _ in rows for term in (s, o) if isinstance(term, BNode)}
