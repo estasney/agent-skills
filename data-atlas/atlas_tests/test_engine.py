@@ -19,7 +19,15 @@ def built() -> int:
 
 
 def due() -> dict[str, int]:
-    return {"knock-on": 3, "question-sightings": 4}
+    return {
+        "knock-on": 3,
+        "question-sightings": 4,
+        "history-and-withdrawal": 3,
+        "undo-withdrawal": 3,
+        "others-change": 3,
+        "local-and-missing-time": 3,
+        "reread-and-answer": 4,
+    }
 
 
 def replayed() -> dict[str, tuple[Loaded, Replay]]:
@@ -81,7 +89,7 @@ def test_rewrite_adds_nothing(name: str, tmp_path: Path) -> None:
     outcomes: set[str] = set()
     labels: dict[str, str] = {}
     for step in (step for step in replay.steps if isinstance(step, Write) and step.outcome == "stored"):
-        raw = swap(json.loads((loaded.root / step.write).read_text()), result.versions)
+        raw = swap(json.loads((loaded.root / step.write).read_text()), result.seen[step.write])
         written = write(workspace, model.Document.model_validate(raw).graph, labels=labels)
         labels |= written.labels
         outcomes |= {graph.outcome for graph in written.graphs}

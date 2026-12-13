@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "read": "sources/faq-antigua.md"
+    },
+    {
+      "read": "sources/chat-ana.txt"
+    },
+    {
+      "write": "replay/faq.jsonld"
+    },
+    {
+      "write": "replay/withdraw.jsonld"
+    },
+    {
+      "write": "replay/undo.jsonld"
+    }
+  ]
+}
