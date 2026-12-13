@@ -34,7 +34,7 @@
         {
           "@id": "_:containers-as-catalogs-pub",
           "rdfs:label": "public",
-          "dcat:dataset": "_:containers-as-catalogs-nc"
+          "dcat:dataset": "_:nc"
         }
       ]
     },
@@ -50,7 +50,7 @@
       },
       "@graph": [
         {
-          "@id": "_:containers-as-catalogs-nc",
+          "@id": "_:nc",
           "rdfs:label": "customers"
         }
       ]

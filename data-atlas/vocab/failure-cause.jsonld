@@ -17,7 +17,8 @@
             "atlas:failure-cause/no-person",
             "atlas:failure-cause/no-time",
             "atlas:failure-cause/no-reason",
-            "atlas:failure-cause/not-valid"
+            "atlas:failure-cause/not-valid",
+            "atlas:failure-cause/partial"
           ]
         },
         {
@@ -75,6 +76,13 @@
           "skos:inScheme": "atlas:failure-cause",
           "skos:topConceptOf": "atlas:failure-cause",
           "skos:notation": "not-valid"
+        },
+        {
+          "@id": "atlas:failure-cause/partial",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "partial"
         }
       ]
     }

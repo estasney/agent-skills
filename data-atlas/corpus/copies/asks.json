@@ -1,0 +1,54 @@
+{
+  "answers": [
+    {
+      "name": "copies-count-once",
+      "criteria": [
+        "AC6",
+        "AC8"
+      ],
+      "view": "meaning",
+      "subject": "Uptime target",
+      "rows": [
+        {
+          "value": "99.9% per month",
+          "sources": [
+            {
+              "source": "sources/status-page.html",
+              "copies": [
+                "mirror-eu.html",
+                "weekly-digest.md"
+              ]
+            },
+            {
+              "source": "sources/sre-handbook.md"
+            }
+          ]
+        },
+        {
+          "value": "99,9 % mensual",
+          "sources": [
+            {
+              "source": "sources/contrato-anexo.txt"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "sources": [
+            {
+              "source": "sources/mirror-eu.html"
+            }
+          ]
+        },
+        {
+          "sources": [
+            {
+              "source": "sources/weekly-digest.md"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

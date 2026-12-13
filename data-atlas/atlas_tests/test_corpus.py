@@ -8,6 +8,7 @@ from rdflib import Dataset
 from data_atlas import export, model
 
 from . import compare
+from .asks import load_asks
 from .corpus import Loaded, load_cases, output_dir, produced
 from .terms import governed_namespaces, official_checker
 
@@ -32,6 +33,8 @@ def generic_checks() -> dict[str, set[str]]:
         "test_only_adopted_terms": {"AC31"},
         "test_output_loads_as_rdf": {"AC32"},
         "test_known_kinds_all_present": {"AC34"},
+        "test_answer": {"AC9", "AC35"},
+        "test_report": {"AC9", "AC35"},
     }
 
 
@@ -214,6 +217,14 @@ def test_known_kinds_all_present() -> None:
 def test_every_criterion_is_mapped() -> None:
     covered = {criterion for loaded in cases().values() for criterion in loaded.case.criteria}
     covered |= {criterion for found in generic_checks().values() for criterion in found}
+    covered |= {
+        criterion
+        for loaded in cases().values()
+        for asks in [load_asks(loaded)]
+        if asks is not None
+        for ask in [*asks.answers, *asks.reports]
+        for criterion in ask.criteria
+    }
     assert all_criteria() - covered - set(deferred()) == set()
     assert set(deferred()) <= all_criteria()
 

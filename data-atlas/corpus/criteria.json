@@ -1,8 +1,5 @@
 {
   "deferred": {
-    "AC7": "answer",
-    "AC10": "answer",
-    "AC33": "tool",
-    "AC35": "answer"
+    "AC33": "tool"
   }
 }

@@ -13,7 +13,7 @@
       },
       "@graph": [
         {
-          "@id": "_:contract-conforms-valor",
+          "@id": "_:valor",
           "dct:conformsTo": "_:contract-conforms-rule"
         },
         {
@@ -34,15 +34,15 @@
       },
       "@graph": [
         {
-          "@id": "_:contract-conforms-ds",
+          "@id": "_:ds",
           "rdfs:label": "pedidos",
-          "cr:recordSet": "_:contract-conforms-rs"
+          "cr:recordSet": "_:rs"
         },
         {
-          "@id": "_:contract-conforms-rs",
+          "@id": "_:rs",
           "cr:field": [
-            "_:contract-conforms-id",
-            "_:contract-conforms-valor"
+            "_:id",
+            "_:valor"
           ]
         }
       ]
@@ -59,7 +59,7 @@
       },
       "@graph": [
         {
-          "@id": "_:contract-conforms-id",
+          "@id": "_:id",
           "rdfs:label": "id_pedido"
         }
       ]
@@ -76,7 +76,7 @@
       },
       "@graph": [
         {
-          "@id": "_:contract-conforms-valor",
+          "@id": "_:valor",
           "rdfs:label": "valor"
         }
       ]

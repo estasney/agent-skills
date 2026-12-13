@@ -13,7 +13,7 @@
       },
       "@graph": [
         {
-          "@id": "_:check-conforms-valor",
+          "@id": "_:valor",
           "dct:conformsTo": "_:check-conforms-rule"
         },
         {
@@ -34,15 +34,15 @@
       },
       "@graph": [
         {
-          "@id": "_:check-conforms-ds",
+          "@id": "_:ds",
           "rdfs:label": "pedidos",
-          "cr:recordSet": "_:check-conforms-rs"
+          "cr:recordSet": "_:rs"
         },
         {
-          "@id": "_:check-conforms-rs",
+          "@id": "_:rs",
           "cr:field": [
-            "_:check-conforms-id",
-            "_:check-conforms-valor"
+            "_:id",
+            "_:valor"
           ]
         }
       ]
@@ -59,7 +59,7 @@
       },
       "@graph": [
         {
-          "@id": "_:check-conforms-id",
+          "@id": "_:id",
           "rdfs:label": "id_pedido"
         }
       ]
@@ -76,7 +76,7 @@
       },
       "@graph": [
         {
-          "@id": "_:check-conforms-valor",
+          "@id": "_:valor",
           "rdfs:label": "valor"
         }
       ]

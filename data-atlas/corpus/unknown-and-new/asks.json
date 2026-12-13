@@ -1,0 +1,65 @@
+{
+  "reports": [
+    {
+      "name": "untyped",
+      "criteria": [
+        "AC3",
+        "AC20"
+      ],
+      "view": "untyped",
+      "rows": [
+        {
+          "what": "clickstream_raw"
+        },
+        {
+          "what": "partner_ledger"
+        }
+      ]
+    },
+    {
+      "name": "new-kind",
+      "criteria": [
+        "AC28"
+      ],
+      "view": "source-kinds",
+      "rows": [
+        {
+          "what": "ticket",
+          "sources": [
+            {
+              "source": "sources/ticket-4471.json"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "what": "catalog"
+        }
+      ]
+    },
+    {
+      "name": "missing",
+      "criteria": [
+        "AC20"
+      ],
+      "view": "missing",
+      "rows": [
+        {
+          "what": "clickstream_raw"
+        },
+        {
+          "what": "partner_ledger"
+        },
+        {
+          "sources": [
+            {
+              "source": "sources/lake-inventory.toml",
+              "quote": "kind = \"hypercube\""
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

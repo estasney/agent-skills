@@ -1,0 +1,50 @@
+{
+  "answers": [
+    {
+      "name": "gone-keeps-facts",
+      "criteria": [
+        "AC26",
+        "AC36"
+      ],
+      "view": "meaning",
+      "subject": "nightly export",
+      "rows": [
+        {
+          "value": "starts at 02:00 UTC",
+          "sources": [
+            {
+              "source": "sources/runbook.md"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "reports": [
+    {
+      "name": "gone-is-a-failure",
+      "criteria": [
+        "AC21"
+      ],
+      "view": "failures",
+      "rows": [
+        {
+          "what": "runbook.md",
+          "why": "not-found"
+        }
+      ]
+    },
+    {
+      "name": "gone-is-not-withdrawn",
+      "criteria": [
+        "AC36"
+      ],
+      "view": "withdrawn",
+      "absent": [
+        {
+          "what": "runbook.md"
+        }
+      ]
+    }
+  ]
+}

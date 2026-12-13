@@ -72,7 +72,8 @@
           "@id": "_:failures-r0",
           "@type": "prov:Activity",
           "prov:used": "source:sources/legacy-dump.sql",
-          "schema:actionStatus": "schema:FailedActionStatus"
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/unreadable"
         }
       ]
     },
@@ -88,7 +89,8 @@
           "@id": "_:failures-r1",
           "@type": "prov:Activity",
           "prov:used": "source:sources/partial-export.json",
-          "schema:actionStatus": "schema:FailedActionStatus"
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/partial"
         }
       ]
     }

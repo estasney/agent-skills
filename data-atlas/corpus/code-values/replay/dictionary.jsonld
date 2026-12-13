@@ -13,7 +13,7 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-v1",
+          "@id": "_:v1",
           "rdfs:label": "en attente"
         }
       ]
@@ -30,7 +30,7 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-v2",
+          "@id": "_:v2",
           "rdfs:label": "expédiée"
         }
       ]
@@ -47,7 +47,7 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-v3",
+          "@id": "_:v3",
           "rdfs:label": "remboursée"
         }
       ]
@@ -64,9 +64,9 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-f",
+          "@id": "_:f",
           "rdfs:label": "statut",
-          "dct:subject": "_:dictionary-sch"
+          "dct:subject": "_:sch"
         }
       ]
     },
@@ -82,9 +82,9 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-v2",
+          "@id": "_:v2",
           "skos:notation": "2",
-          "skos:inScheme": "_:dictionary-sch"
+          "skos:inScheme": "_:sch"
         }
       ]
     },
@@ -100,9 +100,9 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-v3",
+          "@id": "_:v3",
           "skos:notation": "3",
-          "skos:inScheme": "_:dictionary-sch"
+          "skos:inScheme": "_:sch"
         }
       ]
     },
@@ -118,9 +118,9 @@
       },
       "@graph": [
         {
-          "@id": "_:dictionary-v1",
+          "@id": "_:v1",
           "skos:notation": "1",
-          "skos:inScheme": "_:dictionary-sch"
+          "skos:inScheme": "_:sch"
         }
       ]
     }

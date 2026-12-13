@@ -11,12 +11,12 @@
           "oa:exact": "churn means no order in 60 days"
         }
       },
-      "prov:wasAttributedTo": "_:chains-ana",
+      "prov:wasAttributedTo": "_:ana",
       "prov:wasQuotedFrom": "source:sources/finance-wiki-churn.md",
       "prov:hadPrimarySource": "source:sources/customer-policy-v3.txt",
       "@graph": [
         {
-          "@id": "_:chains-c1",
+          "@id": "_:churn",
           "skos:note": "no order in 60 days"
         }
       ]
@@ -35,7 +35,7 @@
       "prov:hadPrimarySource": "source:sources/customer-policy-v3.txt",
       "@graph": [
         {
-          "@id": "_:chains-c2",
+          "@id": "_:churn",
           "skos:note": "no order in 60 days"
         }
       ]
@@ -52,7 +52,7 @@
       },
       "@graph": [
         {
-          "@id": "_:chains-c3",
+          "@id": "_:churn",
           "skos:note": "no order is placed in 60 days"
         }
       ]
@@ -67,7 +67,7 @@
           "oa:exact": "a lapsed account has no login for 30 days"
         }
       },
-      "prov:wasAttributedTo": "_:chains-ben",
+      "prov:wasAttributedTo": "_:ben",
       "prov:wasQuotedFrom": [
         "source:sources/memo-retencao.md",
         "source:sources/crm-export-notes.txt"
@@ -75,7 +75,7 @@
       "prov:hadPrimarySource": "source:sources/crm-export-notes.txt",
       "@graph": [
         {
-          "@id": "_:chains-l1",
+          "@id": "_:lapsed",
           "skos:note": "no login for 30 days"
         }
       ]
@@ -94,7 +94,7 @@
       "prov:hadPrimarySource": "source:sources/crm-export-notes.txt",
       "@graph": [
         {
-          "@id": "_:chains-l2",
+          "@id": "_:lapsed",
           "skos:note": "não tem login há 30 dias"
         }
       ]
@@ -111,7 +111,7 @@
       },
       "@graph": [
         {
-          "@id": "_:chains-l3",
+          "@id": "_:lapsed",
           "skos:note": "no login for 30 days"
         }
       ]
@@ -128,7 +128,7 @@
       },
       "@graph": [
         {
-          "@id": "_:chains-ana",
+          "@id": "_:ana",
           "rdfs:label": "Ana Ruiz",
           "@type": "prov:Person"
         }
@@ -146,9 +146,43 @@
       },
       "@graph": [
         {
-          "@id": "_:chains-ben",
+          "@id": "_:ben",
           "rdfs:label": "Ben Okafor",
           "@type": "prov:Person"
+        }
+      ]
+    },
+    {
+      "@id": "_:chains-label-churn",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/finance-wiki-churn.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Churn means"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:churn",
+          "rdfs:label": "churn"
+        }
+      ]
+    },
+    {
+      "@id": "_:chains-label-lapsed",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/crm-export-notes.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "lapsed account"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:lapsed",
+          "rdfs:label": "lapsed account"
         }
       ]
     }

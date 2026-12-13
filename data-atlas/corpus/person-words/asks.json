@@ -1,0 +1,42 @@
+{
+  "answers": [
+    {
+      "name": "person-first",
+      "criteria": [
+        "AC25",
+        "AC8"
+      ],
+      "view": "meaning",
+      "subject": "orders",
+      "rows": [
+        {
+          "value": "paid orders only",
+          "sources": [
+            {
+              "who": "Mei Lin"
+            }
+          ],
+          "unsettled": false
+        },
+        {
+          "value": "every order, paid or not",
+          "sources": [
+            {
+              "source": "sources/orders-doc.md"
+            }
+          ]
+        }
+      ],
+      "before": [
+        [
+          "paid orders only",
+          "every order, paid or not"
+        ]
+      ],
+      "named_policy": [
+        "person",
+        "primary"
+      ]
+    }
+  ]
+}

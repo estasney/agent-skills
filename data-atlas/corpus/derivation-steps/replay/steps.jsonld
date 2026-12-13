@@ -99,7 +99,7 @@
       },
       "@graph": [
         {
-          "@id": "_:steps-mnr",
+          "@id": "_:mnr",
           "prov:wasDerivedFrom": [
             "_:steps-nre"
           ],
@@ -221,7 +221,7 @@
       },
       "@graph": [
         {
-          "@id": "_:steps-mnr",
+          "@id": "_:mnr",
           "rdfs:label": "月次純売上"
         }
       ]
