@@ -20,5 +20,9 @@ build-backend = "uv_build"
 [tool.agent-skills-mcp]
 vexicon_requirement = "vexicon[mcp]==0.7.2"
 
+[tool.agent-skills-mcp.bundles.atlas]
+source = "../../data-atlas"
+include = ["pyproject.toml", "uv.lock", "src", "sources", "vocab"]
+
 [tool.uv]
 add-bounds = "major"

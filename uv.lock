@@ -481,6 +481,7 @@ name = "data-atlas"
 version = "0.1.0"
 source = { editable = "data-atlas" }
 dependencies = [
+    { name = "fastmcp" },
     { name = "pydantic" },
     { name = "pyoxigraph" },
     { name = "rdflib" },
@@ -488,6 +489,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "fastmcp", specifier = ">=4.0.11,<5" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pyoxigraph", specifier = ">=0.5.14,<0.6" },
     { name = "rdflib", specifier = ">=7.6,<8" },
