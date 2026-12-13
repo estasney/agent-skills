@@ -1,0 +1,23 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:t23",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-23.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "freeze window starts Friday 17:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:freeze-23",
+          "rdfs:label": "freeze window",
+          "skos:note": "Friday 17:00"
+        }
+      ]
+    }
+  ]
+}

@@ -62,3 +62,11 @@ def closed() -> list[DefinedNamespaceMeta]:
 
 def adopted(iri: str) -> bool:
     return not iri.startswith(governed()) or iri in official() or any(URIRef(iri) in found for found in closed())
+
+
+def adms_status() -> URIRef:
+    return URIRef(export.prefixes()["adms"] + "status")
+
+
+def reason(name: str) -> URIRef:
+    return atlas()[f"question-reason/{name}"]

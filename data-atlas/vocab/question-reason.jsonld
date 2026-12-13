@@ -1,0 +1,50 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "atlas:question-reason/graph",
+      "prov:wasAttributedTo": "https://github.com/estasney/agent-skills",
+      "@graph": [
+        {
+          "@id": "atlas:question-reason",
+          "@type": "skos:ConceptScheme",
+          "skos:prefLabel": "question reason",
+          "skos:hasTopConcept": [
+            "atlas:question-reason/lost-input",
+            "atlas:question-reason/unknown-name",
+            "atlas:question-reason/no-time",
+            "atlas:question-reason/unresolved"
+          ]
+        },
+        {
+          "@id": "atlas:question-reason/lost-input",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "lost-input"
+        },
+        {
+          "@id": "atlas:question-reason/unknown-name",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "unknown-name"
+        },
+        {
+          "@id": "atlas:question-reason/no-time",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "no-time"
+        },
+        {
+          "@id": "atlas:question-reason/unresolved",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "unresolved"
+        }
+      ]
+    }
+  ]
+}

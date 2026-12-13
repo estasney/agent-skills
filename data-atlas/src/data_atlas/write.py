@@ -8,9 +8,18 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
 from data_atlas import export, model
 from data_atlas.changes import apply
+from data_atlas.questions import Group, grouped, surface
 from data_atlas.sources import person_iri, snapshot_key, version_iri
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, fresh, now
 from data_atlas.terms import adopted, cause, oa, schema, skill, urn
+
+
+class Change(BaseModel):
+    kind: Choice["ending", "dispute", "revision", "undo", "reply", "question"]
+    who: list[str] = []
+    when: list[str] = []
+    why: list[str] = []
+    targets: list[str] = []
 
 
 class Outcome(BaseModel):
@@ -18,11 +27,13 @@ class Outcome(BaseModel):
     id: str | None
     outcome: Choice["stored", "unchanged", "refused", "checked"]
     causes: list[str] = []
+    changes: list[Change] = []
 
 
 class Written(BaseModel):
     graphs: list[Outcome]
     labels: dict[str, str]
+    questions: list[Group] = []
 
 
 def relabel(value: JsonValue, labels: dict[str, str]) -> JsonValue:
@@ -147,6 +158,67 @@ def change_causes(meta: list[Quad], content: list[Quad], graph: Node) -> set[str
     return found
 
 
+def named(quads: list[Quad], nodes: list[Term]) -> list[str]:
+    labels: dict[Term, str] = {s: str(o) for s, p, o, _ in quads if p == RDFS.label}
+    return sorted({labels.get(node, str(node)) for node in nodes})
+
+
+def texts(nodes: list[Term]) -> list[str]:
+    return sorted({str(node) for node in nodes})
+
+
+def describe(meta: list[Quad], content: list[Quad], graph: Node) -> list[Change]:
+    both = [*meta, *content]
+    people = [o for o in values(meta, graph, PROV.wasAttributedTo) if o != skill()]
+    stamped = values(meta, graph, PROV.generatedAtTime)
+    motivated = {(s, o) for s, p, o, _ in content if p == oa().motivatedBy}
+    endings = [(s, o) for s, p, o, _ in content if p == PROV.wasInvalidatedBy]
+    activities = {s for s, p, o, _ in content if p == RDF.type and o == PROV.Activity}
+    ending_acts = {activity for _, activity in endings}
+    undos = [(s, o) for s, p, o, _ in content if p == PROV.used and s in activities and s not in ending_acts]
+    found = [
+        Change(
+            kind="ending",
+            who=named(both, [*values(both, activity, PROV.wasAssociatedWith), *people]),
+            when=texts([*values(both, activity, PROV.endedAtTime), *stamped]),
+            why=texts(values(both, activity, DCTERMS.description)),
+            targets=[str(target)],
+        )
+        for target, activity in endings
+    ]
+    found += [
+        Change(
+            kind="undo",
+            who=named(both, [*values(both, activity, PROV.wasAssociatedWith), *people]),
+            when=texts([*values(both, activity, PROV.endedAtTime), *stamped]),
+            why=texts(values(both, activity, DCTERMS.description)),
+            targets=[str(used)],
+        )
+        for activity, used in undos
+    ]
+    kinds: dict[Term, Choice["dispute", "reply", "question"]] = {
+        oa().assessing: "dispute",
+        oa().replying: "reply",
+        oa().questioning: "question",
+    }
+    found += [
+        Change(
+            kind=kinds[motive],
+            who=named(both, [*values(both, annotation, DCTERMS.creator), *people]),
+            when=texts([*values(both, annotation, DCTERMS.created), *stamped]),
+            why=texts([*values(both, annotation, oa().bodyValue), *values(both, annotation, DCTERMS.description)]),
+            targets=texts(values(both, annotation, oa().hasTarget)),
+        )
+        for annotation, motive in sorted(motivated, key=str)
+        if motive in kinds
+    ]
+    found += [
+        Change(kind="revision", who=named(both, people), when=texts(stamped), targets=[str(old)])
+        for old in values(meta, graph, PROV.wasRevisionOf)
+    ]
+    return found
+
+
 def check(workspace: Workspace, meta: list[Quad], content: list[Quad], graph: Node) -> set[str]:
     quoted = evidence(meta, graph)
     made = (graph, PROV.wasAttributedTo, skill()) in {(s, p, o) for s, p, o, _ in meta}
@@ -262,7 +334,6 @@ def refusal(workspace: Workspace, causes: set[str], quoted: list[tuple[URIRef, s
         (activity, schema().actionStatus, schema().FailedActionStatus),
         (activity, PROV.wasAssociatedWith, skill()),
         (activity, PROV.endedAtTime, now()),
-        (activity, schema().error, Literal("Refused: " + ", ".join(sorted(causes)).replace("-", " "))),
         *((activity, DCTERMS.type, cause(name)) for name in sorted(causes)),
     ]
     for source, exact in quoted:
@@ -293,7 +364,12 @@ def write(
     quads = substitute(quads, people)
     names = [node_for(str(relabel(graph.node_id, labels or {}))) for graph in graphs]
     stop = set(names)
-    follow = set(people.values())
+    follow = {
+        node
+        for s, _, o, _ in quads
+        for node in (s, o)
+        if isinstance(node, URIRef) and (node == skill() or str(node).startswith(str(urn()["person:"])))
+    }
     parts = {
         name: [*reach(quads, name, stop - {name}, follow), *(quad for quad in quads if quad[3] == name)]
         for name in names
@@ -308,6 +384,14 @@ def write(
         target = mapping.get(name, name)
         meta = reach(current, target, {mapping.get(other, other) for other in stop} - {target}, follow)
         content = [quad for quad in current if quad[3] == target]
+        _, trial = canonical(meta, content, target, set(taken), shared)
+        known = workspace.has_statement(trial[target])
+        regroup = grouped(workspace, content) if not dry_run and not known else {}
+        if regroup:
+            mapping |= regroup
+            current = substitute(quads, mapping)
+            meta = reach(current, target, {mapping.get(other, other) for other in stop} - {target}, follow)
+            content = [quad for quad in current if quad[3] == target]
         causes = check(workspace, meta, content, target)
         causes |= (
             {"not-valid"} if any(other in (s, o) for s, _, o, _ in [*meta, *content] for other in refused) else set()
@@ -325,7 +409,14 @@ def write(
         stored = substitute([*meta, *content], minted)
         match dry_run, workspace.has_statement(statement):
             case True, _:
-                outcomes.append(Outcome(label=label_of(name), id=str(statement), outcome="checked"))
+                outcomes.append(
+                    Outcome(
+                        label=label_of(name),
+                        id=str(statement),
+                        outcome="checked",
+                        changes=describe(meta, content, target),
+                    )
+                )
             case False, True:
                 outcomes.append(Outcome(label=label_of(name), id=str(statement), outcome="unchanged"))
             case False, False:
@@ -336,8 +427,16 @@ def write(
                     [quad for quad in stored if quad[3] == default()],
                     [quad for quad in stored if quad[3] == statement],
                 )
-                outcomes.append(Outcome(label=label_of(name), id=str(statement), outcome="stored"))
+                outcomes.append(
+                    Outcome(
+                        label=label_of(name),
+                        id=str(statement),
+                        outcome="stored",
+                        changes=describe(meta, content, target),
+                    )
+                )
     return Written(
+        questions=[] if dry_run else surface(workspace),
         graphs=outcomes,
         labels={label_of(node): str(iri) for node, iri in {**people, **mapping}.items() if isinstance(node, BNode)},
     )

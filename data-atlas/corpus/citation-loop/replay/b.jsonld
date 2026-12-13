@@ -1,0 +1,46 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:sb",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/ops-b.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Response time target: 4 hours"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/ops-c.md",
+      "@graph": [
+        {
+          "@id": "_:target-ops",
+          "rdfs:label": "Response time target",
+          "skos:note": "4 hours"
+        }
+      ]
+    },
+    {
+      "@id": "_:qg-loop-b",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill-loop-b",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:sb",
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:ask-loop-b",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:loop-ops",
+          "oa:hasTarget": "_:sb"
+        },
+        {
+          "@id": "_:loop-ops",
+          "rdfs:label": "Response time target"
+        }
+      ]
+    }
+  ]
+}

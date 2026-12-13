@@ -26,6 +26,18 @@
           "@id": "_:sam",
           "@type": "prov:Person",
           "rdfs:label": "Sam Lee"
+        },
+        {
+          "@id": "_:re1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q1",
+          "dct:creator": "_:sam",
+          "dct:created": {
+            "@value": "2026-11-25T09:00:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "adms:status": "atlas:statement-state/resolved"
         }
       ]
     },
@@ -50,6 +62,18 @@
           "@id": "_:kim",
           "@type": "prov:Person",
           "rdfs:label": "Kim Park"
+        },
+        {
+          "@id": "_:re2",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q1",
+          "dct:creator": "_:kim",
+          "dct:created": {
+            "@value": "2026-11-25T09:30:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "adms:status": "atlas:statement-state/resolved"
         }
       ]
     },
@@ -75,6 +99,17 @@
           "@id": "_:kim",
           "@type": "prov:Person",
           "rdfs:label": "Kim Park"
+        },
+        {
+          "@id": "_:re3",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q2",
+          "dct:creator": "_:kim",
+          "dct:created": {
+            "@value": "2026-11-25T09:30:00Z",
+            "@type": "xsd:dateTime"
+          }
         }
       ]
     }
