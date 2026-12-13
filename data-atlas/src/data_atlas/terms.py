@@ -1,7 +1,8 @@
+import json
 from functools import cache
 from pathlib import Path
 
-from rdflib import Graph, Namespace, URIRef, namespace
+from rdflib import Dataset, Graph, Namespace, URIRef, namespace
 from rdflib.namespace import DefinedNamespaceMeta
 
 from data_atlas import export
@@ -70,3 +71,16 @@ def adms_status() -> URIRef:
 
 def reason(name: str) -> URIRef:
     return atlas()[f"question-reason/{name}"]
+
+
+@cache
+def kind_labels() -> dict[str, str]:
+    path = Path(__file__).resolve().parents[2] / "vocab" / "change-kind.jsonld"
+    document = {**json.loads(path.read_text()), "@context": export.context()["@context"]}
+    dataset = Dataset().parse(data=json.dumps(document), format="json-ld")
+    notations = {s: str(o) for s, p, o, _ in dataset.quads() if p == namespace.SKOS.notation}
+    return {
+        notations[s]: str(o)
+        for s, p, o, _ in sorted(dataset.quads(), key=str)
+        if p == namespace.SKOS.prefLabel and s in notations
+    }

@@ -1,0 +1,4 @@
+SELECT ?parent ?child ?statement WHERE {
+    VALUES ?part { dcat:servesDataset dcat:catalog dcat:dataset dcat:distribution dcat:service cr:recordSet cr:field cr:subField cr:distribution }
+    GRAPH ?statement { ?parent ?part ?child }
+}

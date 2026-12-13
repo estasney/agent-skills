@@ -11,7 +11,7 @@ from data_atlas.changes import apply
 from data_atlas.questions import Group, grouped, surface
 from data_atlas.sources import person_iri, snapshot_key, version_iri
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, fresh, now
-from data_atlas.terms import adopted, cause, oa, schema, skill, urn
+from data_atlas.terms import adopted, cause, kind_labels, oa, schema, skill, urn
 
 
 class Change(BaseModel):
@@ -20,6 +20,7 @@ class Change(BaseModel):
     when: list[str] = []
     why: list[str] = []
     targets: list[str] = []
+    text: str = ""
 
 
 class Outcome(BaseModel):
@@ -167,7 +168,36 @@ def texts(nodes: list[Term]) -> list[str]:
     return sorted({str(node) for node in nodes})
 
 
-def describe(meta: list[Quad], content: list[Quad], graph: Node) -> list[Change]:
+def target_names(workspace: Workspace, quads: list[Quad], target: str) -> list[str]:
+    node: Node = URIRef(target) if ":" in target else BNode(target)
+    labels = sorted({str(o) for s, p, o, _ in quads if s == node and p == RDFS.label})
+    identifiers = sorted({str(o) for _, _, o, _ in workspace.quads(node, DCTERMS.identifier, None, None)})
+    inner = sorted(
+        {
+            str(label)
+            for subject, _, _, _ in workspace.quads(None, None, None, node)
+            if not str(subject).startswith(str(urn()["person:"]))
+            for _, _, label, _ in workspace.quads(subject, RDFS.label, None, None)
+        }
+    )
+    match identifiers, labels:
+        case [first, *_], _:
+            return [first]
+        case [], [_, *_]:
+            return labels
+        case _:
+            return inner
+
+
+def spoken(workspace: Workspace, quads: list[Quad], change: Change) -> Change:
+    what = sorted({name for target in change.targets for name in target_names(workspace, quads, target)})
+    head = ", ".join(change.who) + (f" ({', '.join(change.when)})" if change.when else "")
+    parts = [part for part in ["; ".join(change.why), ", ".join(what)] if part]
+    kind = kind_labels().get(change.kind, change.kind)
+    return change.model_copy(update={"text": ": ".join([part for part in [kind, head, " → ".join(parts)] if part])})
+
+
+def describe(workspace: Workspace, meta: list[Quad], content: list[Quad], graph: Node) -> list[Change]:
     both = [*meta, *content]
     people = [o for o in values(meta, graph, PROV.wasAttributedTo) if o != skill()]
     stamped = values(meta, graph, PROV.generatedAtTime)
@@ -216,7 +246,7 @@ def describe(meta: list[Quad], content: list[Quad], graph: Node) -> list[Change]
         Change(kind="revision", who=named(both, people), when=texts(stamped), targets=[str(old)])
         for old in values(meta, graph, PROV.wasRevisionOf)
     ]
-    return found
+    return [spoken(workspace, both, change) for change in found]
 
 
 def check(workspace: Workspace, meta: list[Quad], content: list[Quad], graph: Node) -> set[str]:
@@ -414,7 +444,7 @@ def write(
                         label=label_of(name),
                         id=str(statement),
                         outcome="checked",
-                        changes=describe(meta, content, target),
+                        changes=describe(workspace, meta, content, target),
                     )
                 )
             case False, True:
@@ -432,7 +462,7 @@ def write(
                         label=label_of(name),
                         id=str(statement),
                         outcome="stored",
-                        changes=describe(meta, content, target),
+                        changes=describe(workspace, meta, content, target),
                     )
                 )
     return Written(
