@@ -364,7 +364,12 @@ def write(
     quads = substitute(quads, people)
     names = [node_for(str(relabel(graph.node_id, labels or {}))) for graph in graphs]
     stop = set(names)
-    follow = set(people.values())
+    follow = {
+        node
+        for s, _, o, _ in quads
+        for node in (s, o)
+        if isinstance(node, URIRef) and (node == skill() or str(node).startswith(str(urn()["person:"])))
+    }
     parts = {
         name: [*reach(quads, name, stop - {name}, follow), *(quad for quad in quads if quad[3] == name)]
         for name in names
