@@ -213,6 +213,20 @@ def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
     return unique_findings(found)
 
 
+def read(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    names = sorted(unique(name for row in rows if (name := text(row, "identifier")) is not None))
+    return [
+        Finding(
+            what=name,
+            when=max(
+                (time for row in rows if text(row, "identifier") == name and (time := text(row, "time"))), default=None
+            ),
+            sources=[Source(source=name)],
+        )
+        for name in names
+    ]
+
+
 def unique_findings(found: list[Finding]) -> list[Finding]:
     return list({finding.model_dump_json(): finding for finding in found}.values())
 
@@ -252,6 +266,8 @@ def report(workspace: Workspace, view: str, as_of: datetime | None = None) -> Re
             lines = [*source_kinds(reader, rows)]
         case "withdrawn":
             lines = [*withdrawn(reader, rows)]
+        case "read":
+            lines = [*read(reader, rows)]
         case _:
             lines = columns(reader, rows)
     return Report(view=view, rows=lines, text="\n".join(line(row) for row in lines))

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Literal as Choice
 
 from pydantic import BaseModel, JsonValue
@@ -85,8 +85,8 @@ def resolved(quads: list[Quad]) -> dict[Node, URIRef]:
     return {**people, **agents}
 
 
-def substitute(quads: list[Quad], mapping: dict[Node, URIRef]) -> list[Quad]:
-    def term[T: Term](node: T) -> T | URIRef:
+def substitute(quads: list[Quad], mapping: Mapping[Node, Node]) -> list[Quad]:
+    def term[T: Term](node: T) -> T | Node:
         match node:
             case URIRef() | BNode():
                 return mapping.get(node, node)
@@ -386,13 +386,30 @@ def refusal(workspace: Workspace, causes: set[str], quoted: list[tuple[URIRef, s
     )
 
 
+def restored(quads: list[Quad], names: list[Node]) -> dict[Node, BNode]:
+    statement, node = str(urn()["statement:"]), str(urn()["node:"])
+    given = {str(name): name for name in names if str(name).startswith(statement)}
+    keys = {name.removeprefix(statement)[:32] for name in given}
+    return {
+        term: BNode(f"atlasre{digest(str(term))[:24]}")
+        for s, _, o, g in quads
+        for term in (s, o, g)
+        if isinstance(term, URIRef)
+        and (str(term) in given or (str(term).startswith(node) and str(term).removeprefix(node).split(":")[0] in keys))
+    } | {name: BNode(f"atlasre{digest(str(name))[:24]}") for name in given.values()}
+
+
 def write(
     workspace: Workspace, graphs: list[model.NamedGraph], *, dry_run: bool = False, labels: dict[str, str] | None = None
 ) -> Written:
     quads = parse(graphs, labels or {})
     people = resolved(quads)
     quads = substitute(quads, people)
-    names = [node_for(str(relabel(graph.node_id, labels or {}))) for graph in graphs]
+    given = [node_for(str(relabel(graph.node_id, labels or {}))) for graph in graphs]
+    back = restored(quads, given)
+    quads = substitute(quads, back)
+    names = sorted((back.get(name, name) for name in given), key=lambda name: name not in back.values())
+    shown: dict[Node, Node] = {synthetic: original for original, synthetic in back.items()}
     stop = set(names)
     follow = {
         node
@@ -430,7 +447,9 @@ def write(
             refused.add(name)
             if not dry_run:
                 refusal(workspace, causes, evidence(meta, target))
-            outcomes.append(Outcome(label=label_of(name), id=None, outcome="refused", causes=sorted(causes)))
+            outcomes.append(
+                Outcome(label=label_of(shown.get(name, name)), id=None, outcome="refused", causes=sorted(causes))
+            )
             continue
         _, minted = canonical(meta, content, target, taken, shared)
         mapping |= {node: iri for node, iri in minted.items() if node not in mapping}
@@ -441,14 +460,14 @@ def write(
             case True, _:
                 outcomes.append(
                     Outcome(
-                        label=label_of(name),
+                        label=label_of(shown.get(name, name)),
                         id=str(statement),
                         outcome="checked",
                         changes=describe(workspace, meta, content, target),
                     )
                 )
             case False, True:
-                outcomes.append(Outcome(label=label_of(name), id=str(statement), outcome="unchanged"))
+                outcomes.append(Outcome(label=label_of(shown.get(name, name)), id=str(statement), outcome="unchanged"))
             case False, False:
                 workspace.add(stored)
                 apply(
@@ -459,7 +478,7 @@ def write(
                 )
                 outcomes.append(
                     Outcome(
-                        label=label_of(name),
+                        label=label_of(shown.get(name, name)),
                         id=str(statement),
                         outcome="stored",
                         changes=describe(workspace, meta, content, target),
@@ -468,5 +487,9 @@ def write(
     return Written(
         questions=[] if dry_run else surface(workspace),
         graphs=outcomes,
-        labels={label_of(node): str(iri) for node, iri in {**people, **mapping}.items() if isinstance(node, BNode)},
+        labels={
+            label_of(node): str(iri)
+            for node, iri in {**people, **mapping}.items()
+            if isinstance(node, BNode) and not str(node).startswith("atlasre")
+        },
     )
