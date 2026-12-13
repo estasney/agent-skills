@@ -107,16 +107,31 @@ def untyped(reader: Reader, rows: list[Binding]) -> list[Finding]:
 
 
 def missing(reader: Reader, rows: list[Binding]) -> list[Finding]:
-    marked = [row for row in rows if "cited" not in row and "identifier" not in row]
+    marked = [row for row in rows if "statement" in row and "cited" not in row]
     cited = [row for row in rows if "cited" in row]
-    gone = unique(identifier for row in rows if (identifier := text(row, "identifier")) is not None)
+    failed = [row for row in rows if "activity" in row]
+    lost = unique(made for row in rows if (made := node(row, "made")) is not None and reader.current(made))
     return unique_findings(
         [
             *untyped(reader, marked),
             *unread(reader, cited),
-            *(Finding(what=identifier, why="not-found") for identifier in gone),
+            *failures(reader, failed),
+            *(Finding(what=about(reader, made), why="lost-input", sources=inputs(reader, made)) for made in lost),
         ]
     )
+
+
+def about(reader: Reader, statement: Node) -> str | None:
+    labels = unique(
+        label
+        for subject, _, _, _ in reader.workspace.quads(None, None, None, statement)
+        if (label := reader.label(subject)) is not None
+    )
+    return ", ".join(labels) or None
+
+
+def inputs(reader: Reader, statement: Node) -> list[Source]:
+    return [source for found in reader.inputs(statement) for source in quotes(reader, found)]
 
 
 def questions(reader: Reader, rows: list[Binding]) -> list[Finding]:
