@@ -19,6 +19,7 @@ Read only the sources the person supplies. Do not record table rows or cell valu
    - Its inner `@graph` holds what the quote says, with the vocabularies PROV-O, DCAT 3, SKOS, Web Annotation, Croissant and Dublin Core. Examples: a name is `rdfs:label`, a meaning is `skos:definition` or `skos:note`, a code is `skos:notation` in a `skos:inScheme`, a table is a `cr:recordSet` with `cr:field`, a derivation is `prov:wasDerivedFrom` with `prov:qualifiedDerivation`, a rule is `dct:conformsTo`.
    - Use one blank node label for one thing in all graphs of a call. Send back the `labels` from earlier results to refer to things again. When you read a source again, send the same graphs with the same labels. Graphs that did not change come back `unchanged` and add nothing.
    - An owner is `prov:wasAttributedTo` on the thing, inside the inner `@graph`. Put the owner in as a `prov:Organization` or `prov:Person` with `rdfs:label`.
+   - A dataset needs both types: `"@type": ["dcat:Dataset", "schema:Dataset"]`. The tool refuses a `dcat:Dataset` without `schema:Dataset`.
    - Write times as plain strings, such as `"2026-12-04T08:00:00Z"`. Write terms such as `"oa:questioning"` as plain strings.
    - Put a person in as `{"@type": "prov:Person", "rdfs:label": name}` and use `prov:wasAttributedTo` on the statement.
    - A fact you made from other facts has no quote. Attribute it to `{"@type": "prov:SoftwareAgent"}` and list the input statements in `prov:wasDerivedFrom`.
