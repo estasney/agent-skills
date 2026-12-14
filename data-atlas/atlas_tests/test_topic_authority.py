@@ -1,9 +1,10 @@
+import gc
 from pathlib import Path
 
 import pytest
 from pydantic import JsonValue
 
-from data_atlas import settings
+from data_atlas import mcp, settings
 from data_atlas.sources import person_iri
 from data_atlas.store import Workspace
 
@@ -27,7 +28,11 @@ def tagged(room: Room, who: str, label: str, topic: str) -> None:
     )
 
 
-@pytest.fixture
+@pytest.fixture(name="room")
+def room_fixture(tmp_path: Path) -> Room:
+    return room(tmp_path)
+
+
 def room(tmp_path: Path) -> Room:
     room = Room(Workspace(tmp_path))
     tagged(room, "Abel Fenn", "float margin", "treasury")
@@ -135,3 +140,19 @@ def test_rule_names_a_person_by_a_short_name(room: Room) -> None:
 def test_rule_names_a_person_by_iri(room: Room) -> None:
     settings.change(room.workspace, "authority", [{"topic": "treasury", "people": [str(person_iri("Yara Quell"))]}])
     assert "Yara Quell" in first(room, "float margin")
+
+
+def test_unmatched_rule_entries_are_reported(tmp_path: Path) -> None:
+    built(tmp_path)
+    gc.collect()
+    rules: list[JsonValue] = [*RULES, {"topic": "no such topic", "people": ["Nobody Known", "Yara Quell"]}]
+    changed = mcp.settings(str(tmp_path), "authority", rules).model_dump(mode="json")
+    read = mcp.settings(str(tmp_path)).model_dump(mode="json")
+    for shown in (changed, read):
+        assert shown["authority"] == rules
+        assert shown["unmatched_people"] == ["Nobody Known"]
+        assert shown["unmatched_topics"] == ["no such topic"]
+
+
+def built(tmp_path: Path) -> None:
+    room(tmp_path)
