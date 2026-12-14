@@ -7,12 +7,20 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from data_atlas.store import Workspace
 
 
+class Authority(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: str
+    people: list[str]
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     questions: Literal["one per unknown", "one per sighting"] = "one per unknown"
     surfacing: Literal["grouped", "each", "on request"] = "grouped"
     policy: list[str] = ["person", "primary"]
+    authority: list[Authority] = []
 
 
 def load(workspace: Workspace) -> Settings:

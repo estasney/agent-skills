@@ -1,17 +1,17 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
 
 import pyoxigraph as ox
 from pydantic import BaseModel, ConfigDict, Field
-from rdflib import URIRef
+from rdflib import BNode, URIRef
 from rdflib.namespace import DCTERMS, PROV, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
 from data_atlas.questions import ask, is_open
-from data_atlas.settings import load
+from data_atlas.settings import Authority, load
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
 from data_atlas.terms import adms_status, atlas, oa, reason, skill
 from data_atlas.terms import part as profile_part
@@ -172,8 +172,9 @@ def unique[T](items: Iterable[T]) -> list[T]:
 
 
 class Reader:
-    def __init__(self, workspace: Workspace, as_of: datetime | None) -> None:
+    def __init__(self, workspace: Workspace, as_of: datetime | None, authority: Sequence[Authority] = ()) -> None:
         self.workspace = workspace
+        self.authority = list(authority)
         self.as_of = as_of if as_of is None or as_of.tzinfo else as_of.replace(tzinfo=UTC)
 
     def objects(self, subject: Node, predicate: URIRef) -> list[Term]:
@@ -252,6 +253,26 @@ class Reader:
 
     def agents(self, subject: Node) -> list[Node]:
         return [agent for agent in self.objects(subject, PROV.wasAttributedTo) if isinstance(agent, URIRef)]
+
+    def topics(self, subject: Node) -> set[str]:
+        concepts = [
+            concept
+            for _, _, concept, statement in self.workspace.quads(subject, DCTERMS.subject, None, None)
+            if isinstance(concept, URIRef | BNode) and self.current(statement)
+        ]
+        return {
+            *(str(concept) for concept in concepts if isinstance(concept, URIRef)),
+            *(
+                str(label)
+                for concept in concepts
+                for _, _, label, statement in self.workspace.quads(concept, SKOS.prefLabel, None, None)
+                if self.current(statement)
+            ),
+        }
+
+    def trusted(self, subject: Node) -> list[str]:
+        topics: set[str] = self.topics(subject) if self.authority else set()
+        return unique(person for rule in self.authority if rule.topic in topics for person in rule.people)
 
     def people(self, statement: Node) -> list[str]:
         versions = [version for version, _ in self.evidence(statement)]
@@ -456,7 +477,22 @@ def settle[R: (Meaning, Code)](
     reader: Reader, rows: list[tuple[Node, R, bool, list[Node]]], policy: list[str], subject: str
 ) -> tuple[list[R], list[str]]:
     rank = ranker(reader.workspace, policy)
-    ranks = {id(row): rank(statements) for _, row, _, statements in rows}
+    trusted = {key: reader.trusted(key) for key, _, _, _ in rows}
+    ranks = {
+        id(row): (
+            max(
+                (
+                    len(trusted[key]) - trusted[key].index(person)
+                    for statement in statements
+                    for person in reader.people(statement)
+                    if person in trusted[key]
+                ),
+                default=0,
+            ),
+            *rank(statements),
+        )
+        for key, row, _, statements in rows
+    }
     ranked = sorted(rows, key=lambda item: ranks[id(item[1])], reverse=True)
     questions: list[str] = []
     for group in unique(key for key, _, _, _ in ranked):
@@ -899,8 +935,9 @@ def answer(
     as_of: datetime | None = None,
     policy: list[str] | None = None,
 ) -> Answer:
-    reader = Reader(workspace, as_of)
-    chosen = policy if policy is not None else load(workspace).policy
+    settings = load(workspace)
+    reader = Reader(workspace, as_of, settings.authority if policy is None else ())
+    chosen = policy if policy is not None else settings.policy
     subjects = reader.nodes(subject)
     questions: list[str] = []
     unknown: list[str] = []

@@ -92,7 +92,7 @@ If you are not sure which change the person meant, use `dry_run` and read the ch
 - `atlas_ask` (subject, view): views are profile, meaning, code, location, links, derivation, impact, rules, history, disputes. Use `profile` when the user asks about a thing in general. Its rows each have a `part`: meaning, system, tables, owner, access, origin, rules. `missing` names the parts that no source gives. The atlas raises a question for them. `as_of` gives the answer at a past time. `policy` orders the values for this call only.
 - Show every value with its sources. Values marked `unsettled` are not decided. Say so and show the question. Never drop a value.
 - `atlas_report` (view): read, missing, failures, unread, untyped, questions, source-kinds, withdrawn. `read` lists the sources the atlas read.
-- `atlas_questions` lists open questions. `atlas_settings` reads or changes a setting. `atlas_export` gives the whole atlas as JSON-LD.
+- `atlas_questions` lists open questions, each with its kind and ask. `atlas_settings` reads or changes a setting. When the owner says to trust some people first on a topic, set `authority`: a list of `{"topic": ..., "people": [...]}`. A topic matches a thing's `dct:subject` concept by its `skos:prefLabel` or identifier. Remove a rule to restore the default order. `atlas_export` gives the whole atlas as JSON-LD.
 
 Any text below names the sources or the question.
 
