@@ -7,7 +7,8 @@ from pydantic import JsonValue
 from data_atlas import model
 from data_atlas.answer import Answer
 from data_atlas.answer import answer as answered
-from data_atlas.questions import Group, surface
+from data_atlas.asking import Asked, described
+from data_atlas.questions import surface
 from data_atlas.report import Report
 from data_atlas.report import report as reported
 from data_atlas.settings import Settings, change, load
@@ -51,9 +52,10 @@ def report(workspace: str, view: str, as_of: datetime | None = None) -> Report:
     return reported(opened(workspace), view, as_of=as_of)
 
 
-def questions(workspace: str) -> list[Group]:
-    """List the open questions, grouped by what they are about."""
-    return surface(opened(workspace), asked=True)
+def questions(workspace: str) -> list[Asked]:
+    """List the open questions, grouped by what they are about, with each question's kind, ask and competing values."""
+    found = opened(workspace)
+    return described(found, surface(found, asked=True))
 
 
 def settings(workspace: str, key: str | None = None, value: JsonValue = None) -> Settings:

@@ -13,7 +13,9 @@
             "atlas:question-reason/lost-input",
             "atlas:question-reason/unknown-name",
             "atlas:question-reason/no-time",
-            "atlas:question-reason/unresolved"
+            "atlas:question-reason/unresolved",
+            "atlas:question-reason/conflict",
+            "atlas:question-reason/missing"
           ]
         },
         {
@@ -21,28 +23,66 @@
           "@type": "skos:Concept",
           "skos:inScheme": "atlas:question-reason",
           "skos:topConceptOf": "atlas:question-reason",
-          "skos:notation": "lost-input"
+          "skos:notation": "lost-input",
+          "skos:prefLabel": {
+            "@value": "an input was withdrawn",
+            "@language": "en"
+          }
         },
         {
           "@id": "atlas:question-reason/unknown-name",
           "@type": "skos:Concept",
           "skos:inScheme": "atlas:question-reason",
           "skos:topConceptOf": "atlas:question-reason",
-          "skos:notation": "unknown-name"
+          "skos:notation": "unknown-name",
+          "skos:prefLabel": {
+            "@value": "what is this",
+            "@language": "en"
+          }
         },
         {
           "@id": "atlas:question-reason/no-time",
           "@type": "skos:Concept",
           "skos:inScheme": "atlas:question-reason",
           "skos:topConceptOf": "atlas:question-reason",
-          "skos:notation": "no-time"
+          "skos:notation": "no-time",
+          "skos:prefLabel": {
+            "@value": "when was this said",
+            "@language": "en"
+          }
         },
         {
           "@id": "atlas:question-reason/unresolved",
           "@type": "skos:Concept",
           "skos:inScheme": "atlas:question-reason",
           "skos:topConceptOf": "atlas:question-reason",
-          "skos:notation": "unresolved"
+          "skos:notation": "unresolved",
+          "skos:prefLabel": {
+            "@value": "not settled",
+            "@language": "en"
+          }
+        },
+        {
+          "@id": "atlas:question-reason/conflict",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "conflict",
+          "skos:prefLabel": {
+            "@value": "which value is right",
+            "@language": "en"
+          }
+        },
+        {
+          "@id": "atlas:question-reason/missing",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "missing",
+          "skos:prefLabel": {
+            "@value": "no source gives",
+            "@language": "en"
+          }
         }
       ]
     }
