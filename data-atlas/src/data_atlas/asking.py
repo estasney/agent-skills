@@ -110,10 +110,7 @@ def topical(name: str, values: list[Related]) -> str:
 
 
 def shown(values: list[Related]) -> str:
-    return " | ".join(
-        f"{value.value} [{said_by(value.sources)}]"
-        for value in values
-    )
+    return " | ".join(f"{value.value} [{said_by(value.sources)}]" for value in values)
 
 
 def phrased(name: str, kind: str, body: str | None, values: list[Related]) -> str:

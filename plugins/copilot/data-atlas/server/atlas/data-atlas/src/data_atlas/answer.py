@@ -27,7 +27,7 @@ from data_atlas.questions import (
 from data_atlas.settings import Authority, load
 from data_atlas.sources import person_iri
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
-from data_atlas.terms import adms_status, atlas, oa, reason, skill
+from data_atlas.terms import adms_status, atlas, cr, kind, oa, reason, skill
 from data_atlas.terms import part as profile_part
 
 
@@ -67,6 +67,7 @@ class Meaning(Plain):
     unsettled: bool = False
     groups: list[str] = []
     related: list[Related] = []
+    lineage: list[str] = []
     notes: list[Related] = []
     disputes: list[Dispute] = []
 
@@ -192,6 +193,7 @@ class Reader:
         self.workspace = workspace
         self.authority = list(authority)
         self.as_of = as_of if as_of is None or as_of.tzinfo else as_of.replace(tzinfo=UTC)
+        self.found_steps: dict[str, list[tuple[Node, Node, Node, str | None]]] = {}
 
     def objects(self, subject: Node, predicate: URIRef) -> list[Term]:
         return sorted((o for _, _, o, _ in self.workspace.quads(subject, predicate, None, default())), key=str)
@@ -243,7 +245,9 @@ class Reader:
         return self.first(statement, PROV.generatedAtTime)
 
     def dated(self, version: Node) -> str | None:
-        return min((str(o) for _, _, o, _ in self.workspace.quads(version, PROV.generatedAtTime, None, None)), default=None)
+        return min(
+            (str(o) for _, _, o, _ in self.workspace.quads(version, PROV.generatedAtTime, None, None)), default=None
+        )
 
     def ended(self, statement: Node) -> bool:
         return bool(self.objects(statement, PROV.wasInvalidatedBy))
@@ -411,6 +415,9 @@ class Reader:
             ),
         ]
         return unique(label for agent in agents if agent != skill() and (label := self.agent_label(agent)) is not None)
+
+    def steps(self, view: str) -> list[tuple[Node, Node, Node, str | None]]:
+        return self.found_steps.setdefault(view, steps(self, view))
 
     def agent_label(self, agent: Node) -> str | None:
         return self.label(agent) or self.first(agent, RDFS.label)
@@ -740,6 +747,7 @@ def meaning(
                 ),
                 groups=groups(reader, found),
                 related=related(reader, found),
+                lineage=lineage(reader, found),
                 notes=notes(reader, context, found),
                 disputes=reader.disputes([s for other, s, said in facts if (other, said) == (found, value)]),
             ),
@@ -925,31 +933,81 @@ def step(reader: Reader, found: list[tuple[Node, Node, Node, str | None]], state
     )
 
 
-def derivation(reader: Reader, subjects: list[Node], view: str) -> list[Row]:
-    found = steps(reader, view)
+def parts(reader: Reader, subject: Node) -> list[Node]:
+    return unique(
+        part
+        for predicate in (cr().field, DCTERMS.hasPart)
+        for _, _, part, statement in reader.workspace.quads(subject, predicate, None, None)
+        if isinstance(part, URIRef) and reader.current(statement)
+    )
+
+
+def kin(reader: Reader, subject: Node) -> list[Node]:
+    return unique([subject, *(found for label in reader.labels.get(subject, []) for found in reader.nodes(label))])
+
+
+def from_code(reader: Reader, statement: Node) -> bool:
+    return any(
+        reader.workspace.quads(version, DCTERMS.type, kind("code"), None) for version, _ in reader.evidence(statement)
+    )
+
+
+def walk(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[Node], set[Node]]:
+    found = reader.steps(view)
     downstream = view == "impact"
     seen: set[Node] = set()
-    frontier = list(subjects)
+    frontier = [found for subject in subjects for found in kin(reader, subject)]
     rows: list[Row] = []
     done: set[tuple[Node, Node]] = set()
+    ends: list[Node] = []
+    read: set[Node] = set()
     while frontier:
         current = frontier.pop(0)
         if current in seen:
             continue
         seen.add(current)
-        for out, given, statement, _ in found:
+        mine = [(out, statement) for out, given, statement, _ in found if (given if downstream else out) == current]
+        for out, statement in mine:
+            if (statement, out) in done:
+                continue
+            done.add((statement, out))
+            rows.append(step(reader, found, statement, out))
             match downstream:
-                case True if given == current and (statement, out) not in done:
-                    done.add((statement, out))
-                    rows.append(step(reader, found, statement, out))
-                    frontier.append(out)
-                case False if out == current and (statement, out) not in done:
-                    done.add((statement, out))
-                    rows.append(step(reader, found, statement, out))
-                    frontier += [other for this, other, said, _ in found if (this, said) == (out, statement)]
-                case _:
-                    pass
-    return rows
+                case True:
+                    frontier += kin(reader, out)
+                case False:
+                    inputs = [other for this, other, said, _ in found if (this, said) == (out, statement)]
+                    read |= set(inputs) if from_code(reader, statement) else set()
+                    frontier += [near for other in inputs for near in kin(reader, other)]
+        stepped = [
+            part
+            for part in parts(reader, current)
+            if any((given if downstream else out) == part for out, given, _, _ in found)
+        ]
+        frontier += stepped
+        if not mine and not stepped:
+            ends.append(current)
+    return rows, ends, read
+
+
+def derivation(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[str]]:
+    rows, ends, read = walk(reader, subjects, view)
+    if view == "impact":
+        return rows, []
+    settled = {label for end in read for label in reader.labels.get(end, [])}
+    named: list[str] = []
+    for end in unique(ends):
+        labels = reader.labels.get(end, [])
+        if end in read or not labels or any(label in settled for label in labels):
+            continue
+        ask(reader.workspace, end, reader.about(end), (reason("missing"), profile_part("origin")))
+        named.append(f"the step that makes {labels[0]} is not in any source read")
+    return rows, unique(named)
+
+
+def lineage(reader: Reader, subject: Node) -> list[str]:
+    rows, _, _ = walk(reader, [subject], "derivation")
+    return unique(label for row in rows if isinstance(row, Step) for label in row.inputs)
 
 
 def rules(reader: Reader, subjects: list[Node]) -> list[Row]:
@@ -1140,7 +1198,7 @@ def answer(
         case "links":
             rows = links(reader, subjects)
         case "derivation" | "impact":
-            rows = derivation(reader, subjects, view)
+            rows, unknown = derivation(reader, subjects, view)
         case "rules":
             rows = rules(reader, subjects)
         case "history":
