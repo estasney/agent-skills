@@ -2,7 +2,7 @@
 name: data-atlas
 description: Record what sources and people say about data (meanings, codes, locations, links, derivations, rules) in a Data Atlas workspace, with a quote for each fact, and answer questions from it. Use when the user asks to read data documentation, catalogs, code or chats into the atlas, to record or change what a person says, or to ask what something means, where it is, how it is made, what it affects, or what is missing.
 {% if harness == "claude-code" %}
-allowed-tools: {{ tool_prefix }}atlas_read_source, {{ tool_prefix }}atlas_read_words, {{ tool_prefix }}atlas_write_graphs, {{ tool_prefix }}atlas_ask, {{ tool_prefix }}atlas_report, {{ tool_prefix }}atlas_questions, {{ tool_prefix }}atlas_settings, {{ tool_prefix }}atlas_export
+allowed-tools: {{ tool_prefix }}atlas_read_source, {{ tool_prefix }}atlas_read_words, {{ tool_prefix }}atlas_write_graphs, {{ tool_prefix }}atlas_ask, {{ tool_prefix }}atlas_find, {{ tool_prefix }}atlas_report, {{ tool_prefix }}atlas_questions, {{ tool_prefix }}atlas_settings, {{ tool_prefix }}atlas_export
 {% endif %}
 ---
 
@@ -23,7 +23,7 @@ In a workspace that already holds facts, run `atlas_report` with view `links` fi
    - Its `prov:wasDerivedFrom` is an `oa:SpecificResource` with `oa:hasSource` set to the `source` id and an `oa:TextQuoteSelector` whose `oa:exact` is a quote copied from the text.
    - A time offset in a transcript, such as 00:12:05, is a place in the source, not a date. Add a second selector next to the quote: an `oa:FragmentSelector` with `rdf:value` "t=00:12:05" and `dct:conformsTo` http://www.w3.org/TR/media-frags/ as a plain string. Evidence rows show it as `at`.
    - Its inner `@graph` holds what the quote says, with the vocabularies PROV-O, DCAT 3, SKOS, Web Annotation, Croissant and Dublin Core. Examples: a name is `rdfs:label`, a meaning is `skos:definition`, a remark around a meaning is `skos:note` or `skos:scopeNote`, a code is `skos:notation` in a `skos:inScheme`, a table is a `cr:recordSet` with `cr:field`, a derivation is `prov:wasDerivedFrom` with `prov:qualifiedDerivation`, where a meaning is held is `prov:wasDerivedFrom` from the meaning to the table or field, a rule is `dct:conformsTo`.
-   - Use one blank node label for one thing in all graphs of a call. Send back the `labels` from earlier results to refer to things again. When you read a source again, send the same graphs with the same labels. Graphs that did not change come back `unchanged` and add nothing.
+   - Use one blank node label for one thing in all graphs of a call. Send back the `labels` from earlier results to refer to things again, or use a stored thing's id. `atlas_find` (name) gives each stored thing of that name, or table.field, with its id and the current statements about it, each with its statement id and quotes. When you read a source again, send the same graphs with the same labels. Graphs that did not change come back `unchanged` and add nothing.
    - Put a person in as `{"@type": "prov:Person", "rdfs:label": name}` and use `prov:wasAttributedTo` on the statement. An owner is `prov:wasAttributedTo` on the thing, inside the inner `@graph`, as a `prov:Organization` or `prov:Person` with `rdfs:label`.
    - A dataset needs both types: `"@type": ["dcat:Dataset", "schema:Dataset"]`. The tool refuses a `dcat:Dataset` without `schema:Dataset`.
    - Write times as plain strings, such as `"2026-12-04T08:00:00Z"`. When a source gives the date a fact was said or written, such as a meeting date or a document date, put it on the statement as `prov:generatedAtTime`, not only in the value text. When a whole file has one date, also pass it as `when` to `atlas_read_source`. Never invent a date. Write terms such as `"oa:questioning"` as plain strings.
@@ -87,7 +87,7 @@ When a person answers, record their words with `atlas_read_words`. Write the fac
 
 People change facts with `atlas_write_graphs` too. Every change needs who, when and why, from the person's words. To revise, withdraw, dispute or undo, read [change.md](change.md) first.
 
-- Replace your own statement: when a statement you wrote yourself (attributed to `{"@type": "prov:SoftwareAgent"}`) was wrong and you write a better one, withdraw the old one in the same call. Use its statement id from `labels`. The withdrawal is its own statement attributed to `{"@type": "prov:SoftwareAgent"}`, with the new statement in its `prov:wasDerivedFrom`, and `dct:description` says what replaced it. A question about only withdrawn statements closes. Never withdraw what a person or a source said: raise a question instead.
+- Replace your own statement: when a statement you wrote yourself (attributed to `{"@type": "prov:SoftwareAgent"}`) was wrong and you write a better one, withdraw the old one in the same call. Use its statement id from `labels` or `atlas_find`. The withdrawal is its own statement attributed to `{"@type": "prov:SoftwareAgent"}`, with the new statement in its `prov:wasDerivedFrom`, and `dct:description` says what replaced it. A question about only withdrawn statements closes. Never withdraw what a person or a source said: raise a question instead.
 
 ## Ask
 
@@ -96,7 +96,7 @@ People change facts with `atlas_write_graphs` too. Every change needs who, when 
 - `atlas_report` (view): read, missing, failures, unread, untyped, questions, source-kinds, withdrawn, links. `read` lists the sources the atlas read. `links` lists every link with its quote, links with no quote first, and marks a quote that does not name its input.
 - `atlas_questions` lists open questions, each with its kind and ask. `atlas_settings` reads or changes a setting. When the owner says to trust some people first on a topic, or puts terms under a topic, read [topics.md](topics.md) first.
 - When a person or source says where a meaning is held or read from, write `prov:wasDerivedFrom` from the meaning's `skos:Concept` to each table or field they name, with the quote and the speaker. A table is enough when they name no column. When no one says it but the evidence points to a field, propose the link (see Proposals), with the evidence statements and the quoted line that points to the field. The atlas asks the owner one question for all proposed links. `dct:subject` is for topics only, never for where a meaning is held.
-- `atlas_export` gives the whole atlas as JSON-LD. It is large: do not use it to look up one thing.
+- `atlas_export` gives the whole atlas as JSON-LD. It is large: use `atlas_find` to look up one thing.
 - Proposals: write each proposed link or tag as its own statement attributed to `{"@type": "prov:SoftwareAgent"}`, with its evidence in `prov:wasDerivedFrom`. Do not ask about each one. `atlas_questions` lists each with its evidence. The owner confirms all with a reply whose `adms:status` is atlas:statement-state/resolved, rejects all with atlas:statement-state/rejected, or rejects one by withdrawing that statement. A rejected or withdrawn one is never counted again, so do not propose it again.
 
 Any text below names the sources or the question.

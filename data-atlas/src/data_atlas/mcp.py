@@ -12,6 +12,8 @@ from data_atlas import model
 from data_atlas.answer import Answer, topic_questions, unmatched
 from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
+from data_atlas.find import Found
+from data_atlas.find import find as found_things
 from data_atlas.questions import surface
 from data_atlas.report import Report
 from data_atlas.report import report as reported
@@ -59,6 +61,11 @@ def ask(
 ) -> Answer:
     """Answer a question about a subject through one view, with each value's sources and what is missing."""
     return answered(opened(workspace), subject, view, as_of=as_of, policy=policy)
+
+
+def find(workspace: str, name: str) -> Found:
+    """Find stored things by name or table.field, with their ids and the current statements about each, with statement ids and quotes. Use it to refer to a stored thing or to withdraw a statement."""
+    return found_things(opened(workspace), name)
 
 
 def report(workspace: str, view: str, as_of: datetime | None = None) -> Report:
@@ -179,7 +186,7 @@ class Lean(Middleware):
 
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (read_source, read_words, offer_sources, write_graphs, ask, report, questions, settings, export):
+    for tool in (read_source, read_words, offer_sources, write_graphs, ask, find, report, questions, settings, export):
         mcp.tool(tool, output_schema=None)
     return mcp
 
