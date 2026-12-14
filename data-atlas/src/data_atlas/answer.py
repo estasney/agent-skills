@@ -10,7 +10,7 @@ from rdflib.namespace import DCTERMS, PROV, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
-from data_atlas.questions import ask, is_open
+from data_atlas.questions import ask, conflict_open, is_open, open_for, open_targets
 from data_atlas.settings import Authority, load
 from data_atlas.sources import person_iri
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
@@ -533,18 +533,23 @@ def settle[R: (Meaning, Code)](
     questions: dict[Node, str] = {}
     for group in unique(key for key, _, _, _ in ranked):
         members = [(row, doubt, statements) for key, row, doubt, statements in ranked if key == group]
-        top = ranks[id(members[0][0])]
-        tied = [(row, statements) for row, _, statements in members if ranks[id(row)] == top]
-        split = len({row.value for row, _ in tied}) > 1
-        for row, doubt, _ in members:
-            row.unsettled = doubt or (split and any(row is other for other, _ in tied))
-        if len({row.value for row, _, _ in members}) > 1:
+        disagree = len({row.value for row, _, _ in members}) > 1
+        if disagree:
             ask(
                 reader.workspace,
                 group,
                 [statement for _, _, statements in members for statement in statements],
                 (reason("conflict"),),
             )
+        open_conflict = disagree and conflict_open(reader.workspace, group)
+        doubted = [statement for _, doubt, statements in members if doubt for statement in statements]
+        if doubted and not open_conflict and open_for(reader.workspace, group) is None:
+            ask(reader.workspace, group, doubted, (reason("unresolved"),))
+        asked = open_targets(reader.workspace)
+        held = open_for(reader.workspace, group) is not None
+        for row, doubt, statements in members:
+            row.unsettled = open_conflict or (doubt and held) or any(statement in asked for statement in statements)
+        if open_conflict:
             questions[group] = f"{subject}: " + " | ".join(
                 unique(
                     f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members
