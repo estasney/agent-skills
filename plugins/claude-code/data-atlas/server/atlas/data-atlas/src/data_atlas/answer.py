@@ -290,9 +290,7 @@ class Reader:
     def standing(self, statement: Node, order: list[str]) -> int:
         versions = [version for version, _ in self.evidence(statement)]
         agents = [agent for found in [statement, *versions] for agent in self.agents(found) if agent != skill()]
-        names = [
-            {str(agent), *(label.casefold() for label in self.labels.get(agent, []))} for agent in agents
-        ]
+        names = [{str(agent), *(label.casefold() for label in self.labels.get(agent, []))} for agent in agents]
         return max(
             (
                 len(order) - index
@@ -1001,3 +999,27 @@ def answer(
         questions=unique([*questions, *reader.open_questions(subjects)]),
         text="\n".join(line(row) for row in rows),
     )
+
+
+def unmatched(workspace: Workspace, rules: Sequence[Authority]) -> tuple[list[str], list[str]]:
+    reader = Reader(workspace, None)
+    agents = {agent for _, _, agent, _ in workspace.quads(None, PROV.wasAttributedTo, None, None) if agent != skill()}
+    known = {
+        key for agent in agents for key in [str(agent), *(label.casefold() for label in reader.labels.get(agent, []))]
+    }
+    concepts = {concept for _, _, concept, _ in workspace.quads(None, DCTERMS.subject, None, None)}
+    topics = {
+        name
+        for concept in reader.broader([concept for concept in concepts if isinstance(concept, URIRef | BNode)])
+        for name in [
+            str(concept),
+            *(str(label) for _, _, label, _ in workspace.quads(concept, SKOS.prefLabel, None, None)),
+        ]
+    }
+    people = unique(
+        person
+        for rule in rules
+        for person in rule.people
+        if not {person, person.casefold(), str(person_iri(person))} & known
+    )
+    return people, unique(rule.topic for rule in rules if rule.topic not in topics)
