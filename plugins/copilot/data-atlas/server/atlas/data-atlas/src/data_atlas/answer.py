@@ -289,7 +289,12 @@ class Reader:
 
     def standing(self, statement: Node, order: list[str]) -> int:
         versions = [version for version, _ in self.evidence(statement)]
-        agents = [agent for found in [statement, *versions] for agent in self.agents(found) if agent != skill()]
+        agents = [
+            agent
+            for found in [statement, *versions]
+            for _, _, agent, _ in self.workspace.quads(found, PROV.wasAttributedTo, None, None)
+            if isinstance(agent, URIRef) and agent != skill()
+        ]
         names = [{str(agent), *(label.casefold() for label in self.labels.get(agent, []))} for agent in agents]
         return max(
             (
@@ -1003,7 +1008,11 @@ def answer(
 
 def unmatched(workspace: Workspace, rules: Sequence[Authority]) -> tuple[list[str], list[str]]:
     reader = Reader(workspace, None)
-    agents = {agent for _, _, agent, _ in workspace.quads(None, PROV.wasAttributedTo, None, None) if agent != skill()}
+    agents = {
+        agent
+        for _, _, agent, _ in workspace.quads(None, PROV.wasAttributedTo, None, None)
+        if isinstance(agent, URIRef) and agent != skill()
+    }
     known = {
         key for agent in agents for key in [str(agent), *(label.casefold() for label in reader.labels.get(agent, []))]
     }
