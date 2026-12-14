@@ -205,7 +205,11 @@ def proposed_tie(workspace: Workspace) -> list[JsonValue]:
         {
             "@id": "_:s_tie",
             "prov:wasAttributedTo": SOFTWARE,
-            "prov:wasDerivedFrom": ["_:s_def", "_:s_fs"],
+            "prov:wasDerivedFrom": [
+                "_:s_def",
+                "_:s_fs",
+                quoted(workspace, FACT_SALE, "[Total Excluding Tax]  DECIMAL (18, 2) NOT NULL"),
+            ],
             "@graph": [{"@id": "_:rev", "prov:wasDerivedFrom": "_:fs_tet"}],
         }
     ]

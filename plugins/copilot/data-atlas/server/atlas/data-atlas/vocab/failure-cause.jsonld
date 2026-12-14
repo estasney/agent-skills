@@ -40,14 +40,16 @@
           "@type": "skos:Concept",
           "skos:inScheme": "atlas:failure-cause",
           "skos:topConceptOf": "atlas:failure-cause",
-          "skos:notation": "no-quote"
+          "skos:notation": "no-quote",
+          "skos:definition": "No quoted line. Every statement and every link, proposed ones too, needs the quoted line from the file or the person that states it."
         },
         {
           "@id": "atlas:failure-cause/quote-not-in-source",
           "@type": "skos:Concept",
           "skos:inScheme": "atlas:failure-cause",
           "skos:topConceptOf": "atlas:failure-cause",
-          "skos:notation": "quote-not-in-source"
+          "skos:notation": "quote-not-in-source",
+          "skos:definition": "The quoted line is not in the text of the source it cites."
         },
         {
           "@id": "atlas:failure-cause/no-person",

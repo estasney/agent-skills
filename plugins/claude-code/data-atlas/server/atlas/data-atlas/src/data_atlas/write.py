@@ -9,10 +9,11 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 from data_atlas import export, model
 from data_atlas.asking import Asked, described
 from data_atlas.changes import apply
+from data_atlas.links import link_quads
 from data_atlas.questions import grouped, surface
 from data_atlas.sources import person_iri, snapshot_key, version_iri
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, fresh, now
-from data_atlas.terms import adopted, cause, kind_labels, oa, schema, skill, urn
+from data_atlas.terms import adopted, cause, cause_reasons, kind_labels, oa, schema, skill, urn
 
 
 class Change(BaseModel):
@@ -29,6 +30,7 @@ class Outcome(BaseModel):
     id: str | None
     outcome: Choice["stored", "unchanged", "refused", "checked"]
     causes: list[str] = []
+    reasons: list[str] = []
     changes: list[Change] = []
 
 
@@ -254,8 +256,12 @@ def check(workspace: Workspace, meta: list[Quad], content: list[Quad], graph: No
     quoted = evidence(meta, graph)
     made = (graph, PROV.wasAttributedTo, skill()) in {(s, p, o) for s, p, o, _ in meta}
     inputs = values(meta, graph, PROV.wasDerivedFrom)
+    ended = {o for _, _, o, _ in workspace.quads(None, PROV.wasInvalidatedBy, None, None)} | {
+        o for _, p, o, _ in content if p == PROV.wasInvalidatedBy
+    }
+    linked = bool(link_quads(content, ended))
     found: set[str] = set()
-    match quoted, made and bool(inputs):
+    match quoted, made and bool(inputs) and not linked:
         case [], False:
             found.add("no-quote")
         case [], True:
@@ -565,7 +571,13 @@ def write(
             if not dry_run:
                 refusal(workspace, causes, evidence(meta, target))
             outcomes.append(
-                Outcome(label=label_of(shown.get(name, name)), id=None, outcome="refused", causes=sorted(causes))
+                Outcome(
+                    label=label_of(shown.get(name, name)),
+                    id=None,
+                    outcome="refused",
+                    causes=sorted(causes),
+                    reasons=[f"{code}: {why}" for code, why in sorted(cause_reasons().items()) if code in causes],
+                )
             )
             continue
         _, minted = canonical(meta, content, target, taken, shared)
