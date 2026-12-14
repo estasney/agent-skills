@@ -345,6 +345,7 @@ class Reader:
         for subject, _, concept, statement in self.workspace.quads(None, DCTERMS.subject, None, None):
             if (
                 isinstance(concept, URIRef | BNode)
+                and not self.workspace.quads(subject, oa().motivatedBy, None, None)
                 and self.current(statement)
                 and self.tag(statement, subject, concept) == "proposed"
                 and not any(
