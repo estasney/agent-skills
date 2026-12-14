@@ -1,12 +1,12 @@
 from pydantic import BaseModel
-from rdflib import BNode, Literal, URIRef
-from rdflib.namespace import DCTERMS, RDFS, SKOS
+from rdflib import Literal, URIRef
+from rdflib.namespace import DCTERMS, RDFS
 
-from data_atlas.answer import Reader, Related, ordering, unique, without_copies
-from data_atlas.questions import Group
+from data_atlas.answer import Reader, Related, ordering, said_by, unique, without_copies
+from data_atlas.questions import Group, kinds_of, plain_ask
 from data_atlas.settings import load
-from data_atlas.store import Node, Term, Workspace
-from data_atlas.terms import atlas, oa, reason_labels
+from data_atlas.store import Node, Workspace
+from data_atlas.terms import oa
 
 
 class Ask(BaseModel):
@@ -26,34 +26,27 @@ class Asked(BaseModel):
     asks: list[Ask] = []
 
 
-def notation(workspace: Workspace, kind: Term) -> str:
-    match kind:
-        case Literal():
-            return str(kind)
-        case URIRef():
-            found = sorted(str(o) for _, _, o, _ in workspace.quads(kind, SKOS.notation, None, None))
-            return found[0] if found else str(kind).rstrip("/").rsplit("/", 1)[-1]
-        case BNode():
-            found = sorted(str(o) for _, _, o, _ in workspace.quads(kind, SKOS.notation, None, None))
-            return found[0] if found else "open"
-
-
-def kinds_of(workspace: Workspace, annotation: Node) -> tuple[list[str], bool]:
-    found = [o for _, _, o, _ in workspace.quads(annotation, DCTERMS.type, None, None)]
-    parts = str(atlas()["profile-part/"])
-    missing = atlas()["question-reason/missing"] in found
-    named = sorted(
-        {
-            notation(workspace, kind)
-            for kind in found
-            if not (missing and kind == atlas()["question-reason/missing"])
-            and not (not missing and str(kind).startswith(parts))
-        }
+def competing(reader: Reader, subject: Node, asked: list[Node]) -> list[Related]:
+    kept = {
+        p
+        for target in asked
+        for _, p, o, _ in reader.workspace.quads(subject, None, None, target)
+        if isinstance(o, Literal) and p != RDFS.label
+    }
+    targets = unique(
+        [
+            *asked,
+            *(
+                statement
+                for statement in reader.about(subject)
+                if any(
+                    isinstance(o, Literal)
+                    for p in kept
+                    for _, _, o, _ in reader.workspace.quads(subject, p, None, statement)
+                )
+            ),
+        ]
     )
-    return named or ["open"], missing
-
-
-def competing(reader: Reader, subject: Node, targets: list[Node]) -> list[Related]:
     said = {
         target: [
             str(o)
@@ -109,6 +102,8 @@ def tagged(reader: Reader, subject: Node, targets: list[Node]) -> list[Related]:
 
 
 def topical(name: str, values: list[Related]) -> str:
+    if len(values) == 1:
+        return f"Is {values[0].value} a {name} term?"
     first = [value.value for value in values[:5]]
     more = ", …" if len(values) > len(first) else ""
     return f"Are these {len(values)} terms {name} terms? {', '.join(first)}{more}"
@@ -116,27 +111,20 @@ def topical(name: str, values: list[Related]) -> str:
 
 def shown(values: list[Related]) -> str:
     return " | ".join(
-        f"{value.value} [{', '.join(unique(found for source in value.sources for found in [source.who or source.source] if found))}]"
+        f"{value.value} [{said_by(value.sources)}]"
         for value in values
     )
 
 
-def phrased(name: str, kind: str, body: str | None, values: list[Related], *, missing: bool) -> str:
-    labels = reason_labels()
-    match body, missing:
-        case str(), _:
-            head = body
-        case None, True:
-            head = f"{name}: {labels.get('missing', 'missing')} {kind}"
-        case None, False:
-            head = f"{name}: {labels.get(kind, kind)}"
-    return f"{head}: {shown(values)}" if values else head
+def phrased(name: str, kind: str, body: str | None, values: list[Related]) -> str:
+    head = body if body is not None else plain_ask(kind, name)
+    return f"{head} {shown(values)}" if values else head
 
 
 def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
     workspace = reader.workspace
     annotation = URIRef(question)
-    kinds, missing = kinds_of(workspace, annotation)
+    kinds, _ = kinds_of(workspace, annotation)
     body = next((str(o) for _, _, o, _ in workspace.quads(annotation, oa().bodyValue, None, None)), None)
     targets: list[Node] = [
         o for _, _, o, _ in workspace.quads(annotation, oa().hasTarget, None, None) if isinstance(o, URIRef)
@@ -145,9 +133,7 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
     return [
         Ask(
             kind=kind,
-            ask=topical(name, values)
-            if kind == "topic" and body is None
-            else phrased(name, kind, body, values, missing=missing),
+            ask=topical(name, values) if kind == "topic" and body is None else phrased(name, kind, body, values),
             values=values,
         )
         for kind in kinds

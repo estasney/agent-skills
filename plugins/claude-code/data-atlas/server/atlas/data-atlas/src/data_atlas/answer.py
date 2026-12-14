@@ -6,7 +6,7 @@ from pathlib import Path
 import pyoxigraph as ox
 from pydantic import BaseModel, ConfigDict, Field
 from rdflib import BNode, URIRef
-from rdflib.namespace import DCTERMS, PROV, SKOS
+from rdflib.namespace import DCTERMS, PROV, RDF, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
@@ -16,8 +16,10 @@ from data_atlas.questions import (
     gather,
     is_open,
     is_question,
+    kinds_of,
     open_for,
     open_targets,
+    plain_ask,
     rejected_state,
     resolved_state,
     state_of,
@@ -37,6 +39,7 @@ class Source(Plain):
     source: str | None = None
     quote: str | None = None
     who: str | None = None
+    at: str | None = None
     when: str | None = None
     chains: list[list[str]] = []
     primary: str | None = None
@@ -264,6 +267,17 @@ class Reader:
             for exact in self.objects(selector, oa().exact)
         ]
 
+    def position(self, statement: Node, version: Node) -> str | None:
+        found = sorted(
+            str(value).removeprefix("t=")
+            for resource in self.objects(statement, PROV.wasDerivedFrom)
+            if isinstance(resource, URIRef) and version in self.objects(resource, oa().hasSource)
+            for selector in self.objects(resource, oa().hasSelector)
+            if isinstance(selector, URIRef) and oa().FragmentSelector in self.objects(selector, RDF.type)
+            for value in self.objects(selector, RDF.value)
+        )
+        return found[0] if found else None
+
     def agents(self, subject: Node) -> list[Node]:
         return [agent for agent in self.objects(subject, PROV.wasAttributedTo) if isinstance(agent, URIRef)]
 
@@ -380,9 +394,32 @@ class Reader:
         )
 
     def people(self, statement: Node) -> list[str]:
+        return self.named(statement) or self.speakers(statement)
+
+    def named(self, statement: Node) -> list[str]:
         versions = [version for version, _ in self.evidence(statement)]
-        agents = [agent for subject in [statement, *versions] for agent in self.agents(subject) if agent != skill()]
-        return unique(label for agent in agents if (label := self.label(agent)) is not None)
+        agents = [
+            *self.agents(statement),
+            *(
+                agent
+                for version in versions
+                for _, _, agent, _ in self.workspace.quads(version, PROV.wasAttributedTo, None, None)
+                if isinstance(agent, URIRef)
+            ),
+        ]
+        return unique(label for agent in agents if agent != skill() and (label := self.label(agent)) is not None)
+
+    def speakers(self, statement: Node) -> list[str]:
+        quotes = set(self.evidence(statement))
+        return unique(
+            label
+            for version, _ in quotes
+            for resource, _, _, _ in self.workspace.quads(None, oa().hasSource, version, default())
+            for other, _, _, _ in self.workspace.quads(None, PROV.wasDerivedFrom, resource, default())
+            if other != statement and quotes & set(self.evidence(other)) and self.current(other)
+            for agent in self.agents(other)
+            if agent != skill() and (label := self.label(agent)) is not None
+        )
 
     def by_skill(self, statement: Node) -> bool:
         return skill() in self.agents(statement)
@@ -483,6 +520,7 @@ class Reader:
                         update={
                             "source": identifier,
                             "quote": quote,
+                            "at": self.position(statement, version),
                             "copies": self.copies.get(identifier or "", []),
                         }
                     )
@@ -535,7 +573,7 @@ class Reader:
     def open_questions(self, subjects: list[Node], covered: Sequence[Node] = ()) -> list[str]:
         statements = {statement for subject in subjects for statement in self.about(subject)}
         names = {label.casefold() for subject in subjects for label in self.labels.get(subject, [])}
-        found: dict[Node, list[str]] = {}
+        found: dict[Node, Node | None] = {}
         for row in query(self.workspace, "questions"):
             annotation, subject, target = node(row, "annotation"), node(row, "subject"), node(row, "target")
             if annotation is None or not is_open(self.workspace, annotation):
@@ -548,12 +586,14 @@ class Reader:
             reason = text(row, "reason")
             if reason == str(atlas()["question-reason/conflict"]) and self.covers(subject, covered):
                 continue
-            parts = [
-                *([reason.rsplit("/", 1)[-1]] if reason else []),
-                *([label] if subject is not None and (label := self.name(subject)) else []),
-            ]
-            found.setdefault(annotation, []).extend(parts)
-        return unique(": ".join(unique(parts)) for parts in found.values() if parts)
+            found.setdefault(annotation, subject)
+        return unique(ask for annotation, subject in found.items() for ask in self.asks(annotation, subject))
+
+    def asks(self, annotation: Node, subject: Node | None) -> list[str]:
+        body = next((str(o) for _, _, o, _ in self.workspace.quads(annotation, oa().bodyValue, None, None)), None)
+        name = (self.name(subject) if subject is not None else None) or ""
+        kinds, _ = kinds_of(self.workspace, annotation)
+        return [body] if body is not None else [plain_ask(kind, name) for kind in kinds]
 
 
 def compared(workspace: Workspace, name: str) -> Callable[[Node], bool]:
@@ -630,8 +670,16 @@ def settle[R: (Meaning, Code)](
     return [row for _, row, _, _ in ranked], questions
 
 
+def speaker(source: Source) -> str | None:
+    match source.who or source.source, source.at:
+        case str() as name, str() as at:
+            return f"{name} at {at}"
+        case name, _:
+            return name
+
+
 def said_by(sources: list[Source]) -> str:
-    return ", ".join(unique(name for source in sources if (name := source.who or source.source)))
+    return ", ".join(unique(name for source in sources if (name := speaker(source))))
 
 
 def facts_of(reader: Reader, view: str, subjects: list[Node]) -> list[tuple[Node, Node, str]]:
@@ -979,7 +1027,8 @@ def profile(reader: Reader, subjects: list[Node]) -> tuple[list[Row], list[str]]
         for part, value in keys
     ]
     unknown = [part for part in parts if part not in {part for part, _ in keys}]
-    for subject in subjects if unknown else []:
+    assets = [subject for subject in subjects if not reader.workspace.quads(subject, RDF.type, SKOS.Concept, None)]
+    for subject in assets if unknown else []:
         ask(reader.workspace, subject, reader.about(subject), (reason("missing"), *map(profile_part, unknown)))
     return rows, unknown
 
