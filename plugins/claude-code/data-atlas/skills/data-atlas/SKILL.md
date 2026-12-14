@@ -86,6 +86,7 @@ People change facts with `atlas_write_graphs` too. Every change needs who, when 
 - Withdraw a statement or a source: `prov:wasInvalidatedBy` an activity with `prov:wasAssociatedWith`, `prov:endedAtTime` and `dct:description`.
 - Dispute: an `oa:Annotation` with `oa:motivatedBy` `oa:assessing`, `oa:hasTarget`, `dct:creator`, `dct:created` and `oa:bodyValue`.
 - Undo a withdrawal: an activity that `prov:used` the withdrawal activity.
+- Replace your own statement: when a statement you wrote yourself (attributed to `{"@type": "prov:SoftwareAgent"}`) was wrong and you write a better one, withdraw the old one in the same call. Use its statement id from `labels`. The withdrawal is its own statement attributed to `{"@type": "prov:SoftwareAgent"}`, with the new statement in its `prov:wasDerivedFrom`, and `dct:description` says what replaced it. A question about only withdrawn statements closes. Never withdraw what a person or a source said: raise a question instead.
 
 If you are not sure which change the person meant, use `dry_run` and read the change `text` back to them.
 

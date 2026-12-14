@@ -106,8 +106,16 @@ def state_of(workspace: Workspace, annotation: Node) -> URIRef | None:
     )
 
 
+def moot(workspace: Workspace, annotation: Node) -> bool:
+    targets = [target for _, _, target, _ in workspace.quads(annotation, oa().hasTarget, None, None)]
+    return bool(targets) and all(
+        isinstance(target, URIRef) and workspace.quads(target, PROV.wasInvalidatedBy, None, default())
+        for target in targets
+    )
+
+
 def is_open(workspace: Workspace, annotation: Node) -> bool:
-    return state_of(workspace, annotation) is None
+    return state_of(workspace, annotation) is None and not moot(workspace, annotation)
 
 
 def open_for(workspace: Workspace, subject: Term) -> URIRef | None:
