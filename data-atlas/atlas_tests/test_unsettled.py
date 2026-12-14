@@ -5,7 +5,18 @@ from pydantic import JsonValue
 
 from data_atlas.store import Workspace
 
-from .conflict import CODE_VALUE, DOCUMENT_VALUE, LABEL, SETTINGS, VALUES, configured, disagree, open_asks, resolve
+from .conflict import (
+    CODE_VALUE,
+    DOCUMENT_VALUE,
+    LABEL,
+    SETTINGS,
+    VALUES,
+    asked_values,
+    configured,
+    disagree,
+    open_asks,
+    resolve,
+)
 from .people import Room, meanings
 
 
@@ -38,4 +49,15 @@ def test_skill_says_what_unsettled_means() -> None:
     skill = Path(__file__).resolve().parents[2] / "catalog" / "skills" / "data-atlas"
     text = "\n".join(path.read_text() for path in skill.rglob("*") if path.is_file())
     lines = [line for line in text.splitlines() if "unsettled" in line.lower()]
-    assert any("disagree" in line.lower() and "decide" in line.lower() for line in lines)
+    assert any("open question" in line.lower() for line in lines)
+
+
+@pytest.mark.parametrize(("setting", "value"), SETTINGS, ids=[name for name, _ in SETTINGS])
+def test_unsettled_matches_open_questions(tmp_path: Path, setting: str, value: JsonValue) -> None:
+    room = Room(Workspace(tmp_path))
+    disagree(room)
+    policy = configured(room, setting, value)
+    rows = meanings(room.ask(LABEL, policy))
+    del room
+    asked = {found for found, _ in asked_values(tmp_path)}
+    assert sorted(row.value for row in rows if row.unsettled) == sorted(asked)
