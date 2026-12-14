@@ -92,6 +92,8 @@ class Link(Plain):
 class Step(Plain):
     value: str | None
     inputs: list[str] = []
+    via: str | None = None
+    description: str | None = None
     logic: str | None = None
     sources: list[Source] = []
     lost_input: bool = False
@@ -194,6 +196,7 @@ class Reader:
         self.authority = list(authority)
         self.as_of = as_of if as_of is None or as_of.tzinfo else as_of.replace(tzinfo=UTC)
         self.found_steps: dict[str, list[tuple[Node, Node, Node, str | None]]] = {}
+        self.candidates: dict[Node, str] = {}
 
     def objects(self, subject: Node, predicate: URIRef) -> list[Term]:
         return sorted((o for _, _, o, _ in self.workspace.quads(subject, predicate, None, default())), key=str)
@@ -239,7 +242,57 @@ class Reader:
             case str() as identifier:
                 return identifier
             case None:
-                return self.label(subject)
+                return self.qualified(subject)
+
+    def holders(self, subject: Node) -> list[Node]:
+        return unique(
+            holder
+            for predicate in (cr().field, DCTERMS.hasPart)
+            for holder, _, _, statement in self.workspace.quads(None, predicate, subject, None)
+            if isinstance(holder, URIRef) and self.current(statement)
+        )
+
+    def qualified(self, subject: Node) -> str | None:
+        match self.label(subject), [found for holder in self.holders(subject) if (found := self.label(holder))]:
+            case str() as label, [*tables] if tables:
+                return " | ".join(label if label.startswith(f"{table}.") else f"{table}.{label}" for table in tables)
+            case label, _:
+                return label
+
+    def activities(self, out: Node, statement: Node) -> list[Node]:
+        made = [o for _, _, o, _ in self.workspace.quads(out, PROV.wasGeneratedBy, None, statement)]
+        derived = [
+            activity
+            for _, _, qualified, _ in self.workspace.quads(out, PROV.qualifiedDerivation, None, statement)
+            if isinstance(qualified, URIRef)
+            for _, _, activity, _ in self.workspace.quads(qualified, PROV.hadActivity, None, statement)
+        ]
+        return unique(activity for activity in [*made, *derived] if isinstance(activity, URIRef))
+
+    def plan(self, activity: Node) -> str | None:
+        return min(
+            (
+                str(value)
+                for _, _, association, _ in self.workspace.quads(activity, PROV.qualifiedAssociation, None, None)
+                if isinstance(association, URIRef)
+                for _, _, plan, _ in self.workspace.quads(association, PROV.hadPlan, None, None)
+                if isinstance(plan, URIRef)
+                for predicate in (PROV.value, DCTERMS.description)
+                for _, _, value, statement in self.workspace.quads(plan, predicate, None, None)
+                if self.current(statement)
+            ),
+            default=None,
+        )
+
+    def described(self, subject: Node) -> str | None:
+        return min(
+            (
+                str(o)
+                for _, _, o, statement in self.workspace.quads(subject, DCTERMS.description, None, None)
+                if self.current(statement)
+            ),
+            default=None,
+        )
 
     def generated(self, statement: Node) -> str | None:
         return self.first(statement, PROV.generatedAtTime)
@@ -606,7 +659,8 @@ class Reader:
         body = next((str(o) for _, _, o, _ in self.workspace.quads(annotation, oa().bodyValue, None, None)), None)
         name = (self.name(subject) if subject is not None else None) or ""
         kinds, _ = kinds_of(self.workspace, annotation)
-        return [body] if body is not None else [plain_ask(kind, name) for kind in kinds]
+        more = self.candidates.get(subject, "") if subject is not None else ""
+        return [body] if body is not None else [plain_ask(kind, name) + more for kind in kinds]
 
 
 def compared(workspace: Workspace, name: str) -> Callable[[Node], bool]:
@@ -924,10 +978,14 @@ def steps(reader: Reader, view: str) -> list[tuple[Node, Node, Node, str | None]
 
 def step(reader: Reader, found: list[tuple[Node, Node, Node, str | None]], statement: Node, out: Node) -> Step:
     mine = [(given, logic) for this, given, said, logic in found if (this, said) == (out, statement)]
+    activities = reader.activities(out, statement)
     return Step(
-        value=reader.label(out),
-        inputs=unique(label for given, _ in mine if (label := reader.label(given)) is not None),
-        logic=next((logic for _, logic in mine if logic), None),
+        value=reader.qualified(out),
+        inputs=unique(label for given, _ in mine if (label := reader.qualified(given)) is not None),
+        via=" | ".join(label for activity in activities if (label := reader.label(activity))) or None,
+        description=" | ".join(text for activity in activities if (text := reader.described(activity))) or None,
+        logic=next((logic for _, logic in mine if logic), None)
+        or next((logic for activity in activities if (logic := reader.plan(activity))), None),
         sources=reader.entries(statement, out),
         lost_input=reader.lost(statement),
     )
@@ -948,7 +1006,7 @@ def from_code(reader: Reader, statement: Node) -> bool:
     )
 
 
-def walk(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[Node], set[Node]]:
+def walk(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[Node], set[Node], set[Node]]:
     found = reader.steps(view)
     downstream = view == "impact"
     seen: set[Node] = set()
@@ -989,23 +1047,62 @@ def walk(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], li
                 ends.append(current)
             case _:
                 pass
-    return rows, ends, read
+    return rows, ends, read, seen
 
 
 def derivation(
     reader: Reader, subjects: list[Node], view: str, skip: Sequence[Node] = ()
 ) -> tuple[list[Row], list[str], list[Node]]:
-    rows, ends, read = walk(reader, subjects, view)
+    rows, ends, read, seen = walk(reader, subjects, view)
     if view == "impact":
         return rows, [], []
     gaps = [end for end in unique(ends) if end not in read and end not in skip and reader.labels.get(end)]
+    named: list[str] = []
     for end in gaps:
         ask(reader.workspace, end, reader.about(end), (reason("missing"), profile_part("origin")))
-    return rows, unique(f"the step that makes {reader.labels[end][0]} is not in any source read" for end in gaps), gaps
+        others = candidates(reader, end, seen)
+        reader.candidates[end] = f" {unlinked(others, 3)}".rstrip()
+        named.append(" ".join([f"the step that makes {reader.qualified(end)} is not in any source read.", unlinked(others, None)]).strip())
+    return rows, unique(named), gaps
+
+
+def candidates(reader: Reader, end: Node, seen: set[Node]) -> list[str]:
+    others = [
+        other
+        for label in reader.labels.get(end, [])
+        for other in reader.nodes(label)
+        if other not in seen and other != end and kind_of(other) != "version"
+    ]
+    return unique(f"{reader.qualified(other)}{chain(reader, other)}" for other in others)
+
+
+def chain(reader: Reader, subject: Node) -> str:
+    rows, _, _, _ = walk(reader, [subject], "derivation")
+    found = [row for row in rows if isinstance(row, Step)]
+    inputs = unique(given for row in found for given in row.inputs)
+    vias = unique(row.via for row in found if row.via)
+    match inputs, vias:
+        case [], _:
+            return ""
+        case _, []:
+            return f" (from {', '.join(inputs)})"
+        case _:
+            return f" (from {', '.join(inputs)} via {', '.join(vias)})"
+
+
+def unlinked(others: list[str], shown: int | None) -> str:
+    listed = others if shown is None else others[:shown]
+    rest = len(others) - len(listed)
+    match others:
+        case []:
+            return ""
+        case _:
+            more = f" and {rest} more" if rest else ""
+            return f"No source links it to {len(others)} of the same name: {'; '.join(listed)}{more}."
 
 
 def lineage(reader: Reader, subject: Node) -> list[str]:
-    rows, _, _ = walk(reader, [subject], "derivation")
+    rows, _, _, _ = walk(reader, [subject], "derivation")
     return unique(label for row in rows if isinstance(row, Step) for label in row.inputs)
 
 
@@ -1120,7 +1217,18 @@ def line(row: Row) -> str:
     match row:
         case Meaning():
             head = " | ".join(value for value in [row.value, *(note.value for note in row.notes)] if value)
-        case Era() | Link() | Step():
+        case Step():
+            head = " ".join(
+                part
+                for part in [
+                    row.value or "",
+                    f"<- {', '.join(row.inputs)}" if row.inputs else "",
+                    f"via {row.via}" if row.via else "",
+                    f"({row.description})" if row.description else "",
+                ]
+                if part
+            )
+        case Era() | Link():
             head = row.value or ""
         case Code():
             head = f"{row.code} = {row.value}"
