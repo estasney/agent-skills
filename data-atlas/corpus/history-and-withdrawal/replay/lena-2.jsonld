@@ -16,7 +16,7 @@
       "@graph": [
         {
           "@id": "_:ke",
-          "skos:note": "nur Kunden aus der EU"
+          "skos:definition": "nur Kunden aus der EU"
         },
         {
           "@id": "_:lena",

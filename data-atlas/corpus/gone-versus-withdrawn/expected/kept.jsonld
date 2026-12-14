@@ -14,7 +14,7 @@
       "@graph": [
         {
           "@id": "_:j",
-          "skos:note": "starts at 02:00 UTC"
+          "skos:definition": "starts at 02:00 UTC"
         }
       ]
     },

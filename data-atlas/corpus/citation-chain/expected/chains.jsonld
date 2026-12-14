@@ -17,7 +17,7 @@
       "@graph": [
         {
           "@id": "_:c1",
-          "skos:note": "no order in 60 days"
+          "skos:definition": "no order in 60 days"
         }
       ]
     },
@@ -36,7 +36,7 @@
       "@graph": [
         {
           "@id": "_:c2",
-          "skos:note": "no order in 60 days"
+          "skos:definition": "no order in 60 days"
         }
       ]
     },
@@ -53,7 +53,7 @@
       "@graph": [
         {
           "@id": "_:c3",
-          "skos:note": "no order is placed in 60 days"
+          "skos:definition": "no order is placed in 60 days"
         }
       ]
     },
@@ -76,7 +76,7 @@
       "@graph": [
         {
           "@id": "_:l1",
-          "skos:note": "no login for 30 days"
+          "skos:definition": "no login for 30 days"
         }
       ]
     },
@@ -95,7 +95,7 @@
       "@graph": [
         {
           "@id": "_:l2",
-          "skos:note": "não tem login há 30 dias"
+          "skos:definition": "não tem login há 30 dias"
         }
       ]
     },
@@ -112,7 +112,7 @@
       "@graph": [
         {
           "@id": "_:l3",
-          "skos:note": "no login for 30 days"
+          "skos:definition": "no login for 30 days"
         }
       ]
     },

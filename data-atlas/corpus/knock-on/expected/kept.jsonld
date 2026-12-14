@@ -52,7 +52,7 @@
       "@graph": [
         {
           "@id": "_:sd",
-          "skos:note": "refreshed hourly"
+          "skos:definition": "refreshed hourly"
         }
       ]
     },
@@ -69,7 +69,7 @@
       "@graph": [
         {
           "@id": "_:sd",
-          "skos:note": "refreshed hourly"
+          "skos:definition": "refreshed hourly"
         }
       ]
     },

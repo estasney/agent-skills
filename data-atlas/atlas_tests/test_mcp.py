@@ -62,9 +62,7 @@ def test_case_runs_through_the_tools(tmp_path: Path) -> None:
                         versions[path] = str(content(added).get("source"))
                     case Write(write=path):
                         document = swap(json.loads((loaded.root / path).read_text()), versions)
-                        written = await client.call_tool(
-                            "write_graphs", {"workspace": workspace, "document": document}
-                        )
+                        written = await client.call_tool("write_graphs", {"workspace": workspace, "document": document})
                         outcomes += [
                             str(graph.get("outcome"))
                             for graph in listed_of(content(written).get("graphs"))

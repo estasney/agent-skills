@@ -16,7 +16,7 @@
         {
           "@id": "_:target-nirdesh",
           "rdfs:label": "प्रतिक्रिया समय लक्ष्य",
-          "skos:note": "2 घंटे"
+          "skos:definition": "2 घंटे"
         }
       ]
     },
