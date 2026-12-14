@@ -15,6 +15,7 @@ Every tool takes `workspace`, a folder. Use the folder the user names. Else use 
 Read only the sources the person supplies. Do not record table rows or cell values. Record what the data is, not the data.
 
 1. Read each file with `atlas_read_source` (path, kind, identifier). Kind is an open list: catalog, code, document, transcript, or a new word. Set `identifier` to the path as the person names it, relative to the project. Use the same identifier when you read the file again. The result gives `source` (the version id) and `text`.
+   Register every source the owner offers or lists that you do not read now with `atlas_offer_sources` (identifiers, reason). The read report then lists it as skipped. Read each file by its own path: a pattern such as docs/*.md is refused.
 2. When a person tells you something, record their words with `atlas_read_words` (words, who, when). Their words are then a source like a file.
 3. Write what the text says with `atlas_write_graphs`. Send a JSON-LD document with `"@context"` and `"@graph"`. The atlas uses its own context, so `"@context"` can be any value. Use these prefixes: prov, dcat, skos, oa, adms, dct, schema, cr, owl, rdf, rdfs, xsd, atlas. Each entry of `@graph` is one statement: a named graph.
    - Its `prov:wasDerivedFrom` is an `oa:SpecificResource` with `oa:hasSource` set to the `source` id and an `oa:TextQuoteSelector` whose `oa:exact` is a quote copied from the text.

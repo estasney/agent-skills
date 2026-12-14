@@ -14,7 +14,17 @@ from .replay import Read, Write, load_replay
 
 
 def names() -> set[str]:
-    return {"read_source", "read_words", "write_graphs", "ask", "report", "questions", "settings", "export"}
+    return {
+        "read_source",
+        "read_words",
+        "offer_sources",
+        "write_graphs",
+        "ask",
+        "report",
+        "questions",
+        "settings",
+        "export",
+    }
 
 
 def content(result: CallToolResult) -> dict[str, JsonValue]:

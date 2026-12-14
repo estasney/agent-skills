@@ -12,7 +12,8 @@ from data_atlas.questions import surface
 from data_atlas.report import Report
 from data_atlas.report import report as reported
 from data_atlas.settings import Settings, change, load
-from data_atlas.sources import Added, add_source, add_words
+from data_atlas.sources import Added, add_source, add_words, refuse_pattern
+from data_atlas.sources import offer_sources as offered
 from data_atlas.store import Workspace, export_document
 from data_atlas.write import Written, write
 
@@ -25,7 +26,9 @@ def read_source(
     workspace: str, path: str, kind: str, identifier: str | None = None, when: datetime | None = None
 ) -> Added:
     """Read a file into the workspace. Set identifier to the path as the person names it. Set when to the file's own date, if it gives one. Returns its version id (`source`), state and text."""
-    return add_source(opened(workspace), Path(path).expanduser(), kind, identifier, when)
+    file = Path(path).expanduser()
+    refuse_pattern(file)
+    return add_source(opened(workspace), file, kind, identifier, when)
 
 
 def read_words(
@@ -33,6 +36,11 @@ def read_words(
 ) -> Added:
     """Keep a person's words as a source, with who said them and when."""
     return add_words(opened(workspace), words, who, when, name, kind)
+
+
+def offer_sources(workspace: str, identifiers: list[str], reason: str | None = None) -> list[str]:
+    """Register sources the person offers or lists that you do not read now, with the reason if known. The read report lists them as skipped until they are read."""
+    return offered(opened(workspace), identifiers, reason)
 
 
 def write_graphs(
@@ -81,7 +89,7 @@ def export(workspace: str) -> dict[str, JsonValue]:
 
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas")
-    for tool in (read_source, read_words, write_graphs, ask, report, questions, settings, export):
+    for tool in (read_source, read_words, offer_sources, write_graphs, ask, report, questions, settings, export):
         mcp.tool(tool)
     return mcp
 
