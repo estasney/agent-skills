@@ -92,7 +92,9 @@ def kind_triples(version: URIRef, name: str) -> list[Extra]:
     return [(version, DCTERMS.type, kind(name)), (kind(name), SKOS.notation, Literal(name))]
 
 
-def add_source(workspace: Workspace, path: Path, kind_name: str, identifier: str | None = None) -> Added:
+def add_source(
+    workspace: Workspace, path: Path, kind_name: str, identifier: str | None = None, when: datetime | None = None
+) -> Added:
     name = identifier or str(path)
     if not path.is_file():
         previous = latest(workspace, name) or urn()[f"path:{digest(name)}"]
@@ -104,6 +106,9 @@ def add_source(workspace: Workspace, path: Path, kind_name: str, identifier: str
     workspace.keep(key, data)
     state, previous = state_of(workspace, version, name)
     revision: list[Extra] = [(version, PROV.wasRevisionOf, previous)] if previous is not None else []
+    if when is not None:
+        stamp = when.isoformat().replace("+00:00", "Z")
+        revision.append((version, PROV.generatedAtTime, Literal(stamp, datatype=XSD.dateTime)))
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
