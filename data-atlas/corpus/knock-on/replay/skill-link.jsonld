@@ -9,7 +9,15 @@
       },
       "prov:wasDerivedFrom": [
         "_:a",
-        "_:b1"
+        "_:b1",
+        {
+          "@type": "oa:SpecificResource",
+          "oa:hasSource": "source:sources/warehouse-notes.md",
+          "oa:hasSelector": {
+            "@type": "oa:TextQuoteSelector",
+            "oa:exact": "stock_daily is built from stock_raw"
+          }
+        }
       ],
       "@graph": [
         {
