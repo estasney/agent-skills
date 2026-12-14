@@ -17,7 +17,7 @@
       "@graph": [
         {
           "@id": "_:ak",
-          "skos:note": "Bestellung in den letzten 90 Tagen"
+          "skos:definition": "Bestellung in den letzten 90 Tagen"
         },
         {
           "@id": "_:lena",

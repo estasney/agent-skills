@@ -15,7 +15,7 @@
       "@graph": [
         {
           "@id": "_:o",
-          "skos:note": "47 minutes"
+          "skos:definition": "47 minutes"
         }
       ]
     },

@@ -83,7 +83,9 @@ def agent(name: str, job: Job, base: Path) -> dict[str, tuple[dict[str, JsonValu
 
 
 @pytest.fixture(scope="module")
-def outcomes(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str], dict[str, tuple[dict[str, JsonValue], str | None]]]:
+def outcomes(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[str], dict[str, tuple[dict[str, JsonValue], str | None]]]:
     found: dict[str, dict[str, tuple[dict[str, JsonValue], str | None]]] = {}
 
     def get(name: str) -> dict[str, tuple[dict[str, JsonValue], str | None]]:
@@ -150,7 +152,9 @@ def shaped() -> dict[str, list[tuple[str, str]]]:
         for tag, pairs in shaped().items()
     ],
 )
-def test_same_answer_shape(tag: str, outcomes: Callable[[str], dict[str, tuple[dict[str, JsonValue], str | None]]]) -> None:
+def test_same_answer_shape(
+    tag: str, outcomes: Callable[[str], dict[str, tuple[dict[str, JsonValue], str | None]]]
+) -> None:
     found = [outcomes(name)[check] for name, check in shaped()[tag]]
     assert all(error is None for _, error in found)
     tops = {frozenset(dumped) for dumped, _ in found}

@@ -15,7 +15,7 @@
         {
           "@id": "_:o",
           "rdfs:label": "orders",
-          "skos:note": "every order, paid or not"
+          "skos:definition": "every order, paid or not"
         }
       ]
     },
@@ -33,7 +33,7 @@
       "@graph": [
         {
           "@id": "_:o",
-          "skos:note": "paid orders only"
+          "skos:definition": "paid orders only"
         },
         {
           "@id": "_:mei",

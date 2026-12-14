@@ -148,7 +148,9 @@ def row_problems(ask: Ask, dumped: dict[str, JsonValue]) -> list[str]:
         case _:
             return [f"{ask.name}: no rows list"]
     problems = [f"{ask.name}: no row fits {row}" for row in ask.rows if not any(fits(row, found) for found in rows)]
-    problems += [f"{ask.name}: a row fits absent {row}" for row in ask.absent if any(fits(row, found) for found in rows)]
+    problems += [
+        f"{ask.name}: a row fits absent {row}" for row in ask.absent if any(fits(row, found) for found in rows)
+    ]
     problems += [f"{ask.name}: rows not empty"] if ask.empty and rows else []
     for earlier, later in ask.before:
         match first(rows, earlier), first(rows, later):

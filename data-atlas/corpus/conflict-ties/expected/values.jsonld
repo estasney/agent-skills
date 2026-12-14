@@ -14,7 +14,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "Date the order was placed"
+          "skos:definition": "Date the order was placed"
         }
       ]
     },
@@ -31,7 +31,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "date the order was placed"
+          "skos:definition": "date the order was placed"
         }
       ]
     },
@@ -48,7 +48,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "date the order shipped"
+          "skos:definition": "date the order shipped"
         }
       ]
     },
@@ -65,7 +65,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "local time zone"
+          "skos:definition": "local time zone"
         }
       ]
     },
@@ -83,7 +83,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "date the order was paid"
+          "skos:definition": "date the order was paid"
         }
       ]
     },
@@ -101,7 +101,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "date the order shipped"
+          "skos:definition": "date the order shipped"
         }
       ]
     },

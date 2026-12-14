@@ -16,7 +16,7 @@
         {
           "@id": "_:ab",
           "rdfs:label": "Abwanderung",
-          "skos:note": "keine Bestellung seit 30 Tagen"
+          "skos:definition": "keine Bestellung seit 30 Tagen"
         }
       ]
     }

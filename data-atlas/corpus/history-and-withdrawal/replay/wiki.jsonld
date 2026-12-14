@@ -15,7 +15,7 @@
         {
           "@id": "_:ke",
           "rdfs:label": "kunden_eu",
-          "skos:note": "stündlich geladen"
+          "skos:definition": "stündlich geladen"
         }
       ]
     }

@@ -16,7 +16,7 @@
         {
           "@id": "_:o",
           "rdfs:label": "outage",
-          "skos:note": "lasted 47 minutes"
+          "skos:definition": "lasted 47 minutes"
         },
         {
           "@id": "_:m",

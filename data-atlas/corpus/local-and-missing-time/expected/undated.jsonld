@@ -14,7 +14,7 @@
       "@graph": [
         {
           "@id": "_:l2",
-          "skos:note": "any contact with a phone number"
+          "skos:definition": "any contact with a phone number"
         }
       ]
     }

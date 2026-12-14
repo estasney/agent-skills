@@ -15,7 +15,7 @@
         {
           "@id": "_:j",
           "rdfs:label": "nightly export",
-          "skos:note": "starts at 02:00 UTC"
+          "skos:definition": "starts at 02:00 UTC"
         }
       ]
     }

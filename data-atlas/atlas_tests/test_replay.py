@@ -13,9 +13,7 @@ from .replay import Move, Read, Remove, Replay, Say, Write, load_replay
 
 def replayed() -> dict[str, tuple[Loaded, Replay]]:
     return {
-        name: (loaded, found)
-        for name, loaded in load_cases().items()
-        if (found := load_replay(loaded)) is not None
+        name: (loaded, found) for name, loaded in load_cases().items() if (found := load_replay(loaded)) is not None
     }
 
 
