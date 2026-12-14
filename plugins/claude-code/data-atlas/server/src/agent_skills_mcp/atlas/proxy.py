@@ -1,5 +1,7 @@
+import os
 from pathlib import Path
 
+from fastmcp.mcp_config import MCPConfig, StdioMCPServer
 from fastmcp.server import create_proxy
 from fastmcp.server.providers.proxy import FastMCPProxy
 
@@ -27,8 +29,11 @@ def atlas_command(settings: ServerSettings) -> list[str] | None:
             return None
 
 
-def build_atlas_proxy(command: list[str]) -> FastMCPProxy:
-    return create_proxy(
-        {"mcpServers": {"atlas": {"command": command[0], "args": command[1:]}}},
-        name="atlas",
+def atlas_config(command: list[str]) -> MCPConfig:
+    return MCPConfig(
+        mcpServers={"atlas": StdioMCPServer(command=command[0], args=command[1:], env=dict(os.environ))}
     )
+
+
+def build_atlas_proxy(command: list[str]) -> FastMCPProxy:
+    return create_proxy(atlas_config(command), name="atlas")
