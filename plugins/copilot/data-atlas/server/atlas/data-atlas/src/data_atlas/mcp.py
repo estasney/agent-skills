@@ -101,10 +101,59 @@ def lean(value: JsonValue) -> JsonValue:
             return value
 
 
-def leaned(result: ToolResult) -> ToolResult:
+def brief(group: JsonValue, view: JsonValue) -> list[JsonValue]:
+    match group, view:
+        case _, "derivation" | "impact":
+            return []
+        case dict(), _:
+            return [{key: item for key, item in group.items() if key != "text"}]
+        case _:
+            return [group]
+
+
+def joined(rows: list[JsonValue]) -> list[JsonValue]:
+    plain = [row for row in rows if isinstance(row, dict) and row.keys() <= {"state", "what", "why"}]
+    keys = [(row.get("state"), row.get("why")) for row in plain]
+    shared = {key for key in keys if keys.count(key) > 1}
+    seen: set[tuple[JsonValue, JsonValue]] = set()
+    found: list[JsonValue] = []
+    for row in rows:
+        match row:
+            case dict() if row in plain and (key := (row.get("state"), row.get("why"))) in shared:
+                if key not in seen:
+                    seen.add(key)
+                    found.append(
+                        lean(
+                            {
+                                "state": key[0],
+                                "why": key[1],
+                                "what": [
+                                    other.get("what")
+                                    for other in plain
+                                    if (other.get("state"), other.get("why")) == key
+                                ],
+                            }
+                        )
+                    )
+            case _:
+                found.append(row)
+    return found
+
+
+def shaped(name: str, data: JsonValue) -> JsonValue:
+    match name, data:
+        case "ask", {"groups": list() as groups, **rest}:
+            return lean({**rest, "groups": [kept for group in groups for kept in brief(group, rest.get("view"))]})
+        case "report", {"rows": list() as rows, **rest}:
+            return {key: item for key, item in {**rest, "rows": joined(rows)}.items() if key != "text"}
+        case _:
+            return data
+
+
+def leaned(name: str, result: ToolResult) -> ToolResult:
     match result.content:
         case [mt.TextContent(text=text)] if not result.is_error:
-            match lean(TypeAdapter(JsonValue).validate_json(text)):
+            match shaped(name, lean(TypeAdapter(JsonValue).validate_json(text))):
                 case dict() as found:
                     data = found
                 case other:
@@ -125,7 +174,7 @@ class Lean(Middleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        return leaned(await call_next(context))
+        return leaned(context.message.name, await call_next(context))
 
 
 def server() -> FastMCP:
