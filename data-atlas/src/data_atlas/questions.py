@@ -70,6 +70,12 @@ def plain_ask(kind: str, name: str) -> str:
             return f"What is open about {name} ({other})?"
 
 
+def lost_ask(made: str, gone: str) -> str:
+    return (
+        f"An input of {made or 'this fact'} was withdrawn: {gone or 'an input'}. Does {made or 'this fact'} still hold?"
+    )
+
+
 def resolved_state() -> URIRef:
     return atlas()["statement-state/resolved"]
 

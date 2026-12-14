@@ -14,7 +14,7 @@ from data_atlas.answer import (
     unlinked,
     without_copies,
 )
-from data_atlas.questions import Group, kinds_of, plain_ask
+from data_atlas.questions import Group, kinds_of, lost_ask, plain_ask
 from data_atlas.settings import load
 from data_atlas.store import Node, Workspace
 from data_atlas.terms import oa
@@ -153,6 +153,8 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
             if kind == "topic" and body is None
             else held(values)
             if kind == "tie" and body is None
+            else lost_ask(*reader.lost_names(annotation))
+            if kind == "lost-input" and body is None
             else phrased(name, kind, body, values),
             values=values,
         )

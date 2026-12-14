@@ -10,7 +10,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
-from data_atlas.links import names, one_line
+from data_atlas.links import link_predicates, names, one_line
 from data_atlas.questions import (
     ask,
     conflict_open,
@@ -18,6 +18,7 @@ from data_atlas.questions import (
     is_open,
     is_question,
     kinds_of,
+    lost_ask,
     open_for,
     open_targets,
     plain_ask,
@@ -705,6 +706,40 @@ class Reader:
             found.setdefault(annotation, subject)
         return unique(ask for annotation, subject in found.items() for ask in self.asks(annotation, subject, more=more))
 
+    def statement_names(self, statement: Node) -> list[str]:
+        inside = [(s, p, o) for s, p, o, _ in self.workspace.quads(None, None, None, statement)]
+        linked = unique(s for s, p, _ in inside if p in link_predicates())
+        held = {o: s for s, p, o in inside if p in (cr().field, DCTERMS.hasPart)}
+        return unique(
+            name
+            for subject in linked or unique(s for s, _, _ in inside if s not in held.values())
+            if (name := self.within(subject, held.get(subject)) if subject in held else self.qualified(subject))
+            is not None
+        )
+
+    def within(self, subject: Node, holder: Node | None) -> str | None:
+        match self.label(subject), self.label(holder) if holder is not None else None:
+            case str() as label, str() as table:
+                return f"{table}.{label}"
+            case label, _:
+                return label
+
+    def lost_names(self, annotation: Node) -> tuple[str, str]:
+        graphs = unique(graph for _, _, _, graph in self.workspace.quads(annotation, oa().hasTarget, None, None))
+        made = [
+            o for _, _, o, _ in self.workspace.quads(annotation, oa().hasTarget, None, None) if isinstance(o, URIRef)
+        ]
+        gone = [
+            o
+            for graph in graphs
+            for _, _, o, _ in self.workspace.quads(graph, PROV.wasDerivedFrom, None, default())
+            if isinstance(o, URIRef)
+        ]
+        return (
+            ", ".join(unique(name for found in made for name in self.statement_names(found))),
+            ", ".join(unique(name for found in gone for name in self.statement_names(found))),
+        )
+
     def asks(self, annotation: Node, subject: Node | None, *, more: bool = True) -> list[str]:
         body = next((str(o) for _, _, o, _ in self.workspace.quads(annotation, oa().bodyValue, None, None)), None)
         name = (self.name(subject) if subject is not None else None) or ""
@@ -718,7 +753,14 @@ class Reader:
         return (
             [body]
             if body is not None
-            else [held(tied(self, targets)) if kind == "tie" else plain_ask(kind, name) + extra for kind in kinds]
+            else [
+                held(tied(self, targets))
+                if kind == "tie"
+                else lost_ask(*self.lost_names(annotation))
+                if kind == "lost-input"
+                else plain_ask(kind, name) + extra
+                for kind in kinds
+            ]
         )
 
 
