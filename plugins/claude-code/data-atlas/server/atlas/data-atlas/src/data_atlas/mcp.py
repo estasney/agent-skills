@@ -21,9 +21,11 @@ def opened(workspace: str) -> Workspace:
     return Workspace(Path(workspace).expanduser())
 
 
-def read_source(workspace: str, path: str, kind: str, identifier: str | None = None) -> Added:
-    """Read a file into the workspace. Set identifier to the path as the person names it. Returns its version id (`source`), state and text."""
-    return add_source(opened(workspace), Path(path).expanduser(), kind, identifier)
+def read_source(
+    workspace: str, path: str, kind: str, identifier: str | None = None, when: datetime | None = None
+) -> Added:
+    """Read a file into the workspace. Set identifier to the path as the person names it. Set when to the file's own date, if it gives one. Returns its version id (`source`), state and text."""
+    return add_source(opened(workspace), Path(path).expanduser(), kind, identifier, when)
 
 
 def read_words(
@@ -72,9 +74,9 @@ def settings(workspace: str, key: str | None = None, value: JsonValue = None) ->
     return Shown(**current.model_dump(), unmatched_people=people, unmatched_topics=topics)
 
 
-def export(workspace: str) -> model.Document:
-    """Export the whole workspace as one JSON-LD document."""
-    return export_document(opened(workspace))
+def export(workspace: str) -> dict[str, JsonValue]:
+    """Export the whole workspace as one JSON-LD document. Keys with no value are left out."""
+    return export_document(opened(workspace)).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 def server() -> FastMCP:

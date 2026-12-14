@@ -242,6 +242,9 @@ class Reader:
     def generated(self, statement: Node) -> str | None:
         return self.first(statement, PROV.generatedAtTime)
 
+    def dated(self, version: Node) -> str | None:
+        return min((str(o) for _, _, o, _ in self.workspace.quads(version, PROV.generatedAtTime, None, None)), default=None)
+
     def ended(self, statement: Node) -> bool:
         return bool(self.objects(statement, PROV.wasInvalidatedBy))
 
@@ -501,7 +504,7 @@ class Reader:
         )
         people = self.people(statement)
         when = self.generated(statement) or next(
-            (stamp for version, _ in self.evidence(statement) if (stamp := self.generated(version))), None
+            (stamp for version, _ in self.evidence(statement) if (stamp := self.dated(version))), None
         )
         base = Source(
             who=people[0] if people else None,

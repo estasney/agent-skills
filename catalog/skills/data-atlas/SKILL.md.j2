@@ -23,7 +23,7 @@ Read only the sources the person supplies. Do not record table rows or cell valu
    - Use one blank node label for one thing in all graphs of a call. Send back the `labels` from earlier results to refer to things again. When you read a source again, send the same graphs with the same labels. Graphs that did not change come back `unchanged` and add nothing.
    - An owner is `prov:wasAttributedTo` on the thing, inside the inner `@graph`. Put the owner in as a `prov:Organization` or `prov:Person` with `rdfs:label`.
    - A dataset needs both types: `"@type": ["dcat:Dataset", "schema:Dataset"]`. The tool refuses a `dcat:Dataset` without `schema:Dataset`.
-   - Write times as plain strings, such as `"2026-12-04T08:00:00Z"`. Write terms such as `"oa:questioning"` as plain strings.
+   - Write times as plain strings, such as `"2026-12-04T08:00:00Z"`. When the source gives the time a fact was said or written, such as a transcript time or a document date, put it on the statement as `prov:generatedAtTime`, not only in the value text. When a whole file has one date, also pass it as `when` to `atlas_read_source`. Write terms such as `"oa:questioning"` as plain strings.
    - Put a person in as `{"@type": "prov:Person", "rdfs:label": name}` and use `prov:wasAttributedTo` on the statement.
    - A fact you made from other facts has no quote. Attribute it to `{"@type": "prov:SoftwareAgent"}` and list the input statements in `prov:wasDerivedFrom`.
    - If you cannot type something or cannot name it, keep it. Set `adms:status` to the unresolved statement state, atlas:statement-state/unresolved.
