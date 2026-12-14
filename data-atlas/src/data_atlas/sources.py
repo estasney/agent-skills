@@ -92,12 +92,16 @@ def kind_triples(version: URIRef, name: str) -> list[Extra]:
     return [(version, DCTERMS.type, kind(name)), (kind(name), SKOS.notation, Literal(name))]
 
 
+def refuse_pattern(path: Path) -> None:
+    if not path.is_file() and any(char in str(path) for char in "*?["):
+        raise ValueError(f"{path} is a pattern, not a file. Read each file by its own path.")
+
+
 def add_source(
     workspace: Workspace, path: Path, kind_name: str, identifier: str | None = None, when: datetime | None = None
 ) -> Added:
     name = identifier or str(path)
-    if not path.is_file() and any(char in str(path) for char in "*?["):
-        raise ValueError(f"{path} is a pattern, not a file. Read each file by its own path.")
+    refuse_pattern(path)
     if not path.is_file():
         previous = latest(workspace, name) or urn()[f"path:{digest(name)}"]
         record(workspace, previous, name, schema().FailedActionStatus, [(None, DCTERMS.type, cause("not-found"))])
