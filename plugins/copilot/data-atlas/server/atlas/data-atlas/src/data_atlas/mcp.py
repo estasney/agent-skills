@@ -1,8 +1,12 @@
+import json
 from datetime import datetime
 from pathlib import Path
 
+import mcp.types as mt
 from fastmcp import FastMCP
-from pydantic import Field, JsonValue
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.tools import ToolResult
+from pydantic import Field, JsonValue, TypeAdapter
 
 from data_atlas import model
 from data_atlas.answer import Answer, topic_questions, unmatched
@@ -87,10 +91,47 @@ def export(workspace: str) -> dict[str, JsonValue]:
     return export_document(opened(workspace)).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
+def lean(value: JsonValue) -> JsonValue:
+    match value:
+        case dict():
+            return {key: kept for key, item in value.items() if (kept := lean(item)) not in (None, [], {}, False)}
+        case list():
+            return [lean(item) for item in value]
+        case _:
+            return value
+
+
+def leaned(result: ToolResult) -> ToolResult:
+    match result.content:
+        case [mt.TextContent(text=text)] if not result.is_error:
+            match lean(TypeAdapter(JsonValue).validate_json(text)):
+                case dict() as found:
+                    data = found
+                case other:
+                    data = {"result": other}
+            return ToolResult(
+                content=json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+                structured_content=data,
+                meta=result.meta,
+                is_error=result.is_error,
+            )
+        case _:
+            return result
+
+
+class Lean(Middleware):
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        return leaned(await call_next(context))
+
+
 def server() -> FastMCP:
-    mcp = FastMCP("data-atlas")
+    mcp = FastMCP("data-atlas", middleware=[Lean()])
     for tool in (read_source, read_words, offer_sources, write_graphs, ask, report, questions, settings, export):
-        mcp.tool(tool)
+        mcp.tool(tool, output_schema=None)
     return mcp
 
 
