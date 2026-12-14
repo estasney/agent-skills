@@ -144,6 +144,8 @@ def gather(workspace: Workspace, subject: Node, targets: list[Node], kind: URIRe
                     )
                 ]
             )
+        case _:
+            pass
 
 
 class Group(BaseModel):

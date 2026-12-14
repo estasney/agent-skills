@@ -11,7 +11,8 @@
           "skos:prefLabel": "statement state",
           "skos:hasTopConcept": [
             "atlas:statement-state/unresolved",
-            "atlas:statement-state/resolved"
+            "atlas:statement-state/resolved",
+            "atlas:statement-state/rejected"
           ]
         },
         {
@@ -27,6 +28,13 @@
           "skos:inScheme": "atlas:statement-state",
           "skos:topConceptOf": "atlas:statement-state",
           "skos:notation": "resolved"
+        },
+        {
+          "@id": "atlas:statement-state/rejected",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:statement-state",
+          "skos:topConceptOf": "atlas:statement-state",
+          "skos:notation": "rejected"
         }
       ]
     }

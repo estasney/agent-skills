@@ -92,6 +92,28 @@ def competing(reader: Reader, subject: Node, targets: list[Node]) -> list[Relate
     ]
 
 
+def tagged(reader: Reader, subject: Node, targets: list[Node]) -> list[Related]:
+    terms: dict[Node, list[Node]] = {}
+    for statement in targets:
+        if not reader.current(statement):
+            continue
+        for term, _, _, _ in reader.workspace.quads(None, DCTERMS.subject, subject, statement):
+            terms.setdefault(term, []).append(statement)
+    return [
+        Related(
+            value=reader.label(term) or str(term),
+            sources=without_copies([entry for statement in statements for entry in reader.entries(statement, term)]),
+        )
+        for term, statements in sorted(terms.items(), key=lambda item: reader.label(item[0]) or str(item[0]))
+    ]
+
+
+def topical(name: str, values: list[Related]) -> str:
+    first = [value.value for value in values[:5]]
+    more = ", …" if len(values) > len(first) else ""
+    return f"Are these {len(values)} terms {name} terms? {', '.join(first)}{more}"
+
+
 def shown(values: list[Related]) -> str:
     return " | ".join(
         f"{value.value} [{', '.join(unique(found for source in value.sources for found in [source.who or source.source] if found))}]"
@@ -121,9 +143,21 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
     ]
     name = (reader.label(subject) if subject is not None else None) or ""
     return [
-        Ask(kind=kind, ask=phrased(name, kind, body, values, missing=missing), values=values)
+        Ask(
+            kind=kind,
+            ask=topical(name, values)
+            if kind == "topic" and body is None
+            else phrased(name, kind, body, values, missing=missing),
+            values=values,
+        )
         for kind in kinds
-        for values in [competing(reader, subject, targets) if kind == "conflict" and subject is not None else []]
+        for values in [
+            competing(reader, subject, targets)
+            if kind == "conflict" and subject is not None
+            else tagged(reader, subject, targets)
+            if kind == "topic" and subject is not None
+            else []
+        ]
     ]
 
 

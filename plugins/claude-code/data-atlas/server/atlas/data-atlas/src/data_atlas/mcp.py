@@ -5,7 +5,7 @@ from fastmcp import FastMCP
 from pydantic import Field, JsonValue
 
 from data_atlas import model
-from data_atlas.answer import Answer, unmatched
+from data_atlas.answer import Answer, topic_questions, unmatched
 from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
 from data_atlas.questions import surface
@@ -55,6 +55,7 @@ def report(workspace: str, view: str, as_of: datetime | None = None) -> Report:
 def questions(workspace: str) -> list[Asked]:
     """List the open questions, grouped by what they are about, with each question's kind, ask and competing values."""
     found = opened(workspace)
+    topic_questions(found)
     return described(found, surface(found, asked=True))
 
 

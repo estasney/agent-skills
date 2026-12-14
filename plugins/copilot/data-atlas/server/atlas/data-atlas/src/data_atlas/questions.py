@@ -13,6 +13,14 @@ def resolved_state() -> URIRef:
     return atlas()["statement-state/resolved"]
 
 
+def rejected_state() -> URIRef:
+    return atlas()["statement-state/rejected"]
+
+
+def closing() -> set[URIRef]:
+    return {resolved_state(), rejected_state()}
+
+
 def is_question(workspace: Workspace, annotation: Node) -> bool:
     return bool(workspace.quads(annotation, oa().motivatedBy, oa().questioning, None))
 
@@ -25,10 +33,20 @@ def graphs_of(workspace: Workspace, annotation: Term) -> set[Node]:
             return set()
 
 
-def is_open(workspace: Workspace, annotation: Node) -> bool:
-    return not any(
-        workspace.quads(graph, adms_status(), resolved_state(), default()) for graph in graphs_of(workspace, annotation)
+def state_of(workspace: Workspace, annotation: Node) -> URIRef | None:
+    return next(
+        (
+            state
+            for graph in sorted(graphs_of(workspace, annotation), key=str)
+            for state in (rejected_state(), resolved_state())
+            if workspace.quads(graph, adms_status(), state, default())
+        ),
+        None,
     )
+
+
+def is_open(workspace: Workspace, annotation: Node) -> bool:
+    return state_of(workspace, annotation) is None
 
 
 def open_for(workspace: Workspace, subject: Term) -> URIRef | None:
@@ -65,10 +83,10 @@ def grouped(workspace: Workspace, content: list[Quad]) -> dict[Node, URIRef]:
 
 def resolutions(workspace: Workspace, content: list[Quad]) -> list[Quad]:
     replies = {s for s, p, o, _ in content if p == oa().motivatedBy and o == oa().replying}
-    settled = {s for s, p, o, _ in content if s in replies and p == adms_status() and o == resolved_state()}
+    settled = {(s, o) for s, p, o, _ in content if s in replies and p == adms_status() and o in closing()}
     return [
-        (graph, adms_status(), resolved_state(), default())
-        for reply in sorted(settled, key=str)
+        (graph, adms_status(), state, default())
+        for reply, state in sorted(settled, key=str)
         for _, _, question, _ in content
         if (reply, oa().hasTarget, question) in {(s, p, o) for s, p, o, _ in content}
         for graph in sorted(graphs_of(workspace, question), key=str)
@@ -96,6 +114,38 @@ def ask(workspace: Workspace, subject: Node, targets: list[Node], kinds: tuple[U
             *((annotation, oa().hasTarget, target, graph) for target in sorted(set(targets), key=str)),
         ]
     )
+
+
+def gather(workspace: Workspace, subject: Node, targets: list[Node], kind: URIRef) -> None:
+    found = sorted(
+        (
+            annotation
+            for annotation, _, _, _ in workspace.quads(None, DCTERMS.subject, subject, None)
+            if is_question(workspace, annotation)
+            and is_open(workspace, annotation)
+            and workspace.quads(annotation, DCTERMS.type, kind, None)
+        ),
+        key=str,
+    )
+    match found, targets:
+        case _, []:
+            return
+        case [], _:
+            ask(workspace, subject, targets, (kind,))
+        case [annotation, *_], _:
+            workspace.add(
+                [
+                    quad
+                    for graph in sorted(graphs_of(workspace, annotation), key=str)
+                    for target in targets
+                    for quad in (
+                        (graph, PROV.wasDerivedFrom, target, default()),
+                        (annotation, oa().hasTarget, target, graph),
+                    )
+                ]
+            )
+        case _:
+            pass
 
 
 class Group(BaseModel):

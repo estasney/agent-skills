@@ -93,12 +93,12 @@ def competing(reader: Reader, subject: Node, targets: list[Node]) -> list[Relate
 
 
 def tagged(reader: Reader, subject: Node, targets: list[Node]) -> list[Related]:
-    terms = {
-        term: [statement for statement in targets if (term, DCTERMS.subject, subject) in found]
-        for statement in targets
-        for found in [{(s, p, o) for s, p, o, _ in reader.workspace.quads(None, DCTERMS.subject, subject, statement)}]
-        for term, _, _ in found
-    }
+    terms: dict[Node, list[Node]] = {}
+    for statement in targets:
+        if not reader.current(statement):
+            continue
+        for term, _, _, _ in reader.workspace.quads(None, DCTERMS.subject, subject, statement):
+            terms.setdefault(term, []).append(statement)
     return [
         Related(
             value=reader.label(term) or str(term),

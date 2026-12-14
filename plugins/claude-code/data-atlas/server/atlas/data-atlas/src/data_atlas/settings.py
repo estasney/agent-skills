@@ -21,6 +21,7 @@ class Settings(BaseModel):
     surfacing: Literal["grouped", "each", "on request"] = "grouped"
     policy: list[str] = ["person", "primary"]
     authority: list[Authority] = []
+    proposed_topics: Literal["count", "ignore"] = "count"
 
 
 def load(workspace: Workspace) -> Settings:
