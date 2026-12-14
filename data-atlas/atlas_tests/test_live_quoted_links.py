@@ -7,6 +7,7 @@ from rdflib import RDFS, SKOS, URIRef
 
 from data_atlas import model
 from data_atlas.answer import Answer, answer
+from data_atlas.report import Finding, report
 from data_atlas.sources import latest, snapshot_key
 from data_atlas.store import Workspace
 from data_atlas.terms import cr
@@ -307,3 +308,53 @@ def test_live6_get_sale_updates_reads_sales_invoices(tmp_path: Path) -> None:
     }
     assert {"Sales.Invoices", "Sales.InvoiceLines"} <= read, read
     assert statement_of(workspace, "FROM Sales.Invoices")
+
+
+def link_rows(workspace: Workspace) -> list[Finding]:
+    return [row for row in report(workspace, "links").rows if isinstance(row, Finding)]
+
+
+def test_live6_link_report_lists_unquoted_links_first(tmp_path: Path) -> None:
+    rows = link_rows(live6(tmp_path))
+    states = [row.state for row in rows]
+    assert "no quote" in states and "quoted" in states, states
+    assert states == sorted(states, key=lambda state: state != "no quote"), states
+    match [row for row in rows if row.state == "no quote"]:
+        case [row]:
+            assert row.what == "revenue excluding tax wasDerivedFrom Fact.Sale.Total Excluding Tax", row
+        case other:
+            raise AssertionError(other)
+    assert all(source.quote for row in rows if row.state == "quoted" for source in row.sources), rows
+    assert all(row.sources for row in rows if row.state == "quoted"), rows
+
+
+def test_live6_link_report_marks_the_false_link(tmp_path: Path) -> None:
+    rows = link_rows(live6(tmp_path))
+    match [
+        row
+        for row in rows
+        if any(source.source == POPULATE for source in row.sources) and "Sale_Staging" in (row.what or "")
+    ]:
+        case [row]:
+            assert "quote does not name integration.sale_staging" in (row.why or "").lower(), row
+        case other:
+            raise AssertionError(other)
+
+
+def test_live6_link_report_lists_and_marks_the_tomas_tie(tmp_path: Path) -> None:
+    rows = link_rows(live6(tmp_path))
+    match [row for row in rows if any(source.source == TRANSCRIPT for source in row.sources)]:
+        case [row]:
+            assert row.what == "revenue excluding tax wasDerivedFrom Fact.Sale", row
+            assert "quote does not name fact.sale" in (row.why or "").lower(), row
+        case other:
+            raise AssertionError((other, [row.what for row in rows]))
+
+
+def test_live6_link_report_shows_sales_invoices_read(tmp_path: Path) -> None:
+    rows = link_rows(live6(tmp_path))
+    match [row for row in rows if row.what == "Integration.GetSaleUpdates used Sales.Invoices"]:
+        case [row]:
+            assert row.state == "quoted" and [source.quote for source in row.sources] == ["FROM Sales.Invoices"], row
+        case other:
+            raise AssertionError(other)
