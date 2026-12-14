@@ -621,10 +621,11 @@ class Reader:
             primary=primary,
             loop=loop,
         )
+        quotes = [quote for found in self.inputs(statement) for _, quote in self.evidence(found)]
+        base = base.model_copy(update={"skill": self.by_skill(statement), "inputs": quotes})
         match self.evidence(statement):
             case []:
-                quotes = [quote for found in self.inputs(statement) for _, quote in self.evidence(found)]
-                return [base.model_copy(update={"skill": self.by_skill(statement), "inputs": quotes})]
+                return [base]
             case found:
                 return [
                     base.model_copy(
