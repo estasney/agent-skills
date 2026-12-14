@@ -1,8 +1,10 @@
-SELECT ?version ?identifier ?time WHERE {
+SELECT ?version ?identifier ?time ?status ?cause ?why WHERE {
     GRAPH ?graph {
-        ?activity schema:actionStatus schema:CompletedActionStatus ;
-            prov:used ?version ;
+        ?activity schema:actionStatus ?status ;
             dct:identifier ?identifier
+        OPTIONAL { ?activity prov:used ?version }
         OPTIONAL { ?activity prov:endedAtTime ?time }
+        OPTIONAL { ?activity dct:type ?cause }
+        OPTIONAL { ?activity dct:description ?why }
     }
 }
