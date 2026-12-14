@@ -78,3 +78,16 @@ def resolve(room: Room) -> None:
             }
         ],
     )
+
+
+def asked_values(tmp_path: Path) -> list[tuple[str, list[str]]]:
+    gc.collect()
+    shown = TypeAdapter(JsonValue).validate_python(
+        [group.model_dump(mode="json") for group in mcp.questions(str(tmp_path))]
+    )
+    entry = next(found for found in walk(shown) if found.get("kind") == "conflict")
+    return [
+        (str(found["value"]), [str(source.get("source")) for source in walk(found.get("sources"))])
+        for found in walk(entry.get("values"))
+        if "value" in found
+    ]
