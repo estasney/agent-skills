@@ -15,7 +15,8 @@
             "atlas:question-reason/no-time",
             "atlas:question-reason/unresolved",
             "atlas:question-reason/conflict",
-            "atlas:question-reason/missing"
+            "atlas:question-reason/missing",
+            "atlas:question-reason/topic"
           ]
         },
         {
@@ -81,6 +82,17 @@
           "skos:notation": "missing",
           "skos:prefLabel": {
             "@value": "no source gives",
+            "@language": "en"
+          }
+        },
+        {
+          "@id": "atlas:question-reason/topic",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "topic",
+          "skos:prefLabel": {
+            "@value": "which topic a term belongs to",
             "@language": "en"
           }
         }

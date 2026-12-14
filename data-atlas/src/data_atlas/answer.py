@@ -10,7 +10,7 @@ from rdflib.namespace import DCTERMS, PROV, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
-from data_atlas.questions import ask, is_open
+from data_atlas.questions import ask, gather, is_open, is_question, rejected_state, resolved_state, state_of
 from data_atlas.settings import Authority, load
 from data_atlas.sources import person_iri
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
@@ -270,7 +270,9 @@ class Reader:
             [
                 concept
                 for _, _, concept, statement in self.workspace.quads(subject, DCTERMS.subject, None, None)
-                if isinstance(concept, URIRef | BNode) and self.current(statement)
+                if isinstance(concept, URIRef | BNode)
+                and self.current(statement)
+                and self.counts(statement, subject, concept)
             ]
         )
         return {
@@ -282,6 +284,64 @@ class Reader:
                 if self.current(statement)
             ),
         }
+
+    @cached_property
+    def proposals_count(self) -> bool:
+        return load(self.workspace).proposed_topics == "count"
+
+    def answers(self, statement: Node) -> set[URIRef]:
+        return {
+            state
+            for annotation, _, _, _ in self.workspace.quads(None, oa().hasTarget, statement, None)
+            if is_question(self.workspace, annotation) and (state := state_of(self.workspace, annotation)) is not None
+        }
+
+    def withdrawn(self, statement: Node) -> bool:
+        return any(
+            not self.objects(activity, PROV.generated)
+            for activity in self.objects(statement, PROV.wasInvalidatedBy)
+            if isinstance(activity, URIRef)
+        )
+
+    def tag(self, statement: Node, subject: Node, concept: Node) -> str:
+        if not self.by_skill(statement):
+            return "person"
+        answered = self.answers(statement)
+        refused = any(
+            self.by_skill(other) and (self.withdrawn(other) or rejected_state() in self.answers(other))
+            for _, _, _, other in self.workspace.quads(subject, DCTERMS.subject, concept, None)
+        )
+        match refused or rejected_state() in answered, resolved_state() in answered:
+            case True, _:
+                return "rejected"
+            case False, True:
+                return "confirmed"
+            case _:
+                return "proposed"
+
+    def counts(self, statement: Node, subject: Node, concept: Node) -> bool:
+        match self.tag(statement, subject, concept):
+            case "person" | "confirmed":
+                return True
+            case "proposed":
+                return self.proposals_count
+            case _:
+                return False
+
+    def proposals(self) -> dict[Node, list[Node]]:
+        found: dict[Node, list[Node]] = {}
+        for subject, _, concept, statement in self.workspace.quads(None, DCTERMS.subject, None, None):
+            if (
+                isinstance(concept, URIRef | BNode)
+                and self.current(statement)
+                and self.tag(statement, subject, concept) == "proposed"
+                and not any(
+                    is_question(self.workspace, annotation)
+                    for annotation, _, _, _ in self.workspace.quads(None, oa().hasTarget, statement, None)
+                )
+            ):
+                found.setdefault(concept, []).append(statement)
+        return {concept: sorted(set(statements), key=str) for concept, statements in found.items()}
 
     def trusted(self, subject: Node) -> list[str]:
         topics: set[str] = self.topics(subject) if self.authority else set()
@@ -545,7 +605,9 @@ def settle[R: (Meaning, Code)](
                 (reason("conflict"),),
             )
             questions[group] = f"{subject}: " + " | ".join(
-                unique(f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members)
+                unique(
+                    f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members
+                )
             )
     return [row for _, row, _, _ in ranked], questions
 
@@ -585,9 +647,7 @@ def notes(reader: Reader, facts: list[tuple[Node, Node, str]], found: Node) -> l
     ]
 
 
-def meaning(
-    reader: Reader, subjects: list[Node], policy: list[str], subject: str
-) -> tuple[list[Row], dict[Node, str]]:
+def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], dict[Node, str]]:
     facts = facts_of(reader, "meaning", subjects)
     context = facts_of(reader, "notes", subjects)
     keys = [
@@ -971,6 +1031,11 @@ def loops(sources: list[Source]) -> list[str]:
     return [" → ".join(cycle) for cycle in cycles.values()]
 
 
+def topic_questions(workspace: Workspace) -> None:
+    for concept, statements in Reader(workspace, None).proposals().items():
+        gather(workspace, concept, statements, reason("topic"))
+
+
 def answer(
     workspace: Workspace,
     subject: str,
@@ -978,6 +1043,7 @@ def answer(
     as_of: datetime | None = None,
     policy: list[str] | None = None,
 ) -> Answer:
+    topic_questions(workspace)
     settings = load(workspace)
     reader = Reader(workspace, as_of, settings.authority if policy is None else ())
     chosen = policy if policy is not None else settings.policy
