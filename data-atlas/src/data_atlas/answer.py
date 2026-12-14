@@ -98,6 +98,7 @@ class Step(Plain):
     sources: list[Source] = []
     lost_input: bool = False
     held: bool = False
+    proposed: bool = False
 
 
 class Rule(Plain):
@@ -1037,6 +1038,8 @@ def step(reader: Reader, found: list[tuple[Node, Node, Node, str | None]], state
         sources=reader.entries(statement, out),
         lost_input=reader.lost(statement),
         held=reader.meaning(out),
+        proposed=reader.meaning(out)
+        and any(reader.tag(statement, out, given, PROV.wasDerivedFrom) == "proposed" for given, _ in mine),
     )
 
 
@@ -1319,7 +1322,9 @@ def line(row: Row) -> str:
         case Meaning():
             head = " | ".join(value for value in [row.value, *(note.value for note in row.notes)] if value)
         case Step() if row.held:
-            head = f"{row.value} is held in {', '.join(row.inputs)}"
+            head = (
+                f"{row.value} is held in {', '.join(row.inputs)}{' (proposed, not confirmed)' if row.proposed else ''}"
+            )
         case Step():
             head = " ".join(
                 part
