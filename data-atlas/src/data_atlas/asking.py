@@ -2,7 +2,18 @@ from pydantic import BaseModel
 from rdflib import Literal, URIRef
 from rdflib.namespace import DCTERMS, RDFS
 
-from data_atlas.answer import Reader, Related, candidates, ordering, said_by, unique, unlinked, without_copies
+from data_atlas.answer import (
+    Reader,
+    Related,
+    candidates,
+    held,
+    ordering,
+    said_by,
+    tied,
+    unique,
+    unlinked,
+    without_copies,
+)
 from data_atlas.questions import Group, kinds_of, plain_ask
 from data_atlas.settings import load
 from data_atlas.store import Node, Workspace
@@ -138,7 +149,11 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
         if kind == "origin" and subject is not None
         else Ask(
             kind=kind,
-            ask=topical(name, values) if kind == "topic" and body is None else phrased(name, kind, body, values),
+            ask=topical(name, values)
+            if kind == "topic" and body is None
+            else held(values)
+            if kind == "tie" and body is None
+            else phrased(name, kind, body, values),
             values=values,
         )
         for kind in kinds
@@ -147,6 +162,8 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
             if kind == "conflict" and subject is not None
             else tagged(reader, subject, targets)
             if kind == "topic" and subject is not None
+            else tied(reader, targets)
+            if kind == "tie"
             else []
         ]
     ]

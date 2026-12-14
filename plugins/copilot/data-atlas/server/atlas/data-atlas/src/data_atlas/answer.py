@@ -398,13 +398,13 @@ class Reader:
             if isinstance(activity, URIRef)
         )
 
-    def tag(self, statement: Node, subject: Node, concept: Node) -> str:
+    def tag(self, statement: Node, subject: Node, concept: Node, predicate: URIRef = DCTERMS.subject) -> str:
         if not self.by_skill(statement):
             return "person"
         answered = self.answers(statement)
         refused = any(
             self.by_skill(other) and (self.withdrawn(other) or rejected_state() in self.answers(other))
-            for _, _, _, other in self.workspace.quads(subject, DCTERMS.subject, concept, None)
+            for _, _, _, other in self.workspace.quads(subject, predicate, concept, None)
         )
         match refused or rejected_state() in answered, resolved_state() in answered:
             case True, _:
@@ -438,6 +438,30 @@ class Reader:
             ):
                 found.setdefault(concept, []).append(statement)
         return {concept: sorted(set(statements), key=str) for concept, statements in found.items()}
+
+    def asked(self, statement: Node) -> bool:
+        return any(
+            is_question(self.workspace, annotation)
+            for annotation, _, _, _ in self.workspace.quads(None, oa().hasTarget, statement, None)
+        )
+
+    def meaning(self, subject: Node) -> bool:
+        return bool(self.workspace.quads(subject, RDF.type, SKOS.Concept, None))
+
+    def ties(self) -> list[Node]:
+        return sorted(
+            {
+                statement
+                for meaning, _, held, statement in self.workspace.quads(None, PROV.wasDerivedFrom, None, None)
+                if statement != default()
+                and isinstance(held, URIRef | BNode)
+                and self.meaning(meaning)
+                and self.current(statement)
+                and self.tag(statement, meaning, held, PROV.wasDerivedFrom) == "proposed"
+                and not self.asked(statement)
+            },
+            key=str,
+        )
 
     def trusted(self, subject: Node) -> list[str]:
         topics: set[str] = self.topics(subject) if self.authority else set()
@@ -673,7 +697,16 @@ class Reader:
         name = (self.name(subject) if subject is not None else None) or ""
         kinds, _ = kinds_of(self.workspace, annotation)
         extra = self.candidates.get(subject, "") if subject is not None and more else ""
-        return [body] if body is not None else [plain_ask(kind, name) + extra for kind in kinds]
+        targets: list[Node] = [
+            target
+            for _, _, target, _ in self.workspace.quads(annotation, oa().hasTarget, None, None)
+            if isinstance(target, URIRef)
+        ]
+        return (
+            [body]
+            if body is not None
+            else [held(tied(self, targets)) if kind == "tie" else plain_ask(kind, name) + extra for kind in kinds]
+        )
 
 
 def compared(workspace: Workspace, name: str) -> Callable[[Node], bool]:
@@ -986,6 +1019,7 @@ def steps(reader: Reader, view: str) -> list[tuple[Node, Node, Node, str | None]
         and (statement := node(row, "statement")) is not None
         and reader.current(statement)
         and kind_of(out) != "version"
+        and reader.tag(statement, out, given, PROV.wasDerivedFrom) != "rejected"
     ]
 
 
@@ -1336,9 +1370,38 @@ def loops(sources: list[Source]) -> list[str]:
     return [" → ".join(cycle) for cycle in cycles.values()]
 
 
+def tied(reader: Reader, targets: list[Node]) -> list[Related]:
+    return [
+        Related(
+            value=f"{reader.label(meaning) or meaning} is held in {reader.qualified(home) or reader.label(home) or home}",
+            sources=without_copies(reader.entries(statement, meaning)),
+        )
+        for statement in sorted(targets, key=str)
+        if reader.current(statement)
+        for meaning, _, home, _ in reader.workspace.quads(None, PROV.wasDerivedFrom, None, statement)
+        if isinstance(home, URIRef | BNode)
+        and reader.meaning(meaning)
+        and reader.tag(statement, meaning, home, PROV.wasDerivedFrom) == "proposed"
+    ]
+
+
+def held(values: list[Related]) -> str:
+    match values:
+        case []:
+            return plain_ask("tie", "")
+        case [one]:
+            return f"{one.value}. Is that right?"
+        case _:
+            first = [value.value for value in values[:3]]
+            more = f" and {len(values) - len(first)} more" if len(values) > len(first) else ""
+            return f"Are these {len(values)} proposed homes of meanings right? {'; '.join(first)}{more}."
+
+
 def topic_questions(workspace: Workspace) -> None:
-    for concept, statements in Reader(workspace, None).proposals().items():
+    reader = Reader(workspace, None)
+    for concept, statements in reader.proposals().items():
         gather(workspace, concept, statements, reason("topic"))
+    gather(workspace, atlas()["meaning-ties"], reader.ties(), reason("tie"))
 
 
 def answer(

@@ -117,8 +117,8 @@ def missing(reader: Reader, rows: list[Binding]) -> list[Finding]:
         for finding in unique_findings(
             [
                 *untyped(reader, marked),
-            *unread(reader, cited),
-            *failures(reader, failed),
+                *unread(reader, cited),
+                *failures(reader, failed),
                 *(Finding(what=about(reader, made), why="lost-input", sources=inputs(reader, made)) for made in lost),
             ]
         )
@@ -221,7 +221,9 @@ def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
 def read(reader: Reader, rows: list[Binding]) -> list[Finding]:
     done = str(schema().CompletedActionStatus)
     names = sorted(unique(name for row in rows if (name := text(row, "identifier")) is not None))
-    kept = [name for name in names if any(text(row, "status") == done for row in rows if text(row, "identifier") == name)]
+    kept = [
+        name for name in names if any(text(row, "status") == done for row in rows if text(row, "identifier") == name)
+    ]
     return [
         *(
             Finding(
@@ -249,8 +251,7 @@ def read(reader: Reader, rows: list[Binding]) -> list[Finding]:
                     (
                         why
                         for row in rows
-                        if text(row, "identifier") == name
-                        and (why := text(row, "why") or tail(text(row, "cause")))
+                        if text(row, "identifier") == name and (why := text(row, "why") or tail(text(row, "cause")))
                     ),
                     None,
                 ),
