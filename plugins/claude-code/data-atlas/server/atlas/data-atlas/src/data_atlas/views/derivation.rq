@@ -10,7 +10,7 @@ SELECT ?out ?in ?statement ?logic WHERE {
                 ?plan prov:value|dct:description ?logic
             }
         } UNION {
-            ?out prov:wasGeneratedBy/prov:used ?in
+            ?out prov:wasGeneratedBy/prov:used|prov:used ?in
         }
     }
 }
