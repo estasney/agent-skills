@@ -12,6 +12,7 @@ from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
 from data_atlas.questions import ask, is_open
 from data_atlas.settings import Authority, load
+from data_atlas.sources import person_iri
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
 from data_atlas.terms import adms_status, atlas, oa, reason, skill
 from data_atlas.terms import part as profile_part
@@ -254,12 +255,24 @@ class Reader:
     def agents(self, subject: Node) -> list[Node]:
         return [agent for agent in self.objects(subject, PROV.wasAttributedTo) if isinstance(agent, URIRef)]
 
+    def broader(self, concepts: list[Node]) -> list[Node]:
+        found = list(concepts)
+        for concept in found:
+            found.extend(
+                upper
+                for _, _, upper, statement in self.workspace.quads(concept, SKOS.broader, None, None)
+                if isinstance(upper, URIRef | BNode) and upper not in found and self.current(statement)
+            )
+        return found
+
     def topics(self, subject: Node) -> set[str]:
-        concepts = [
-            concept
-            for _, _, concept, statement in self.workspace.quads(subject, DCTERMS.subject, None, None)
-            if isinstance(concept, URIRef | BNode) and self.current(statement)
-        ]
+        concepts = self.broader(
+            [
+                concept
+                for _, _, concept, statement in self.workspace.quads(subject, DCTERMS.subject, None, None)
+                if isinstance(concept, URIRef | BNode) and self.current(statement)
+            ]
+        )
         return {
             *(str(concept) for concept in concepts if isinstance(concept, URIRef)),
             *(
@@ -273,6 +286,22 @@ class Reader:
     def trusted(self, subject: Node) -> list[str]:
         topics: set[str] = self.topics(subject) if self.authority else set()
         return unique(person for rule in self.authority if rule.topic in topics for person in rule.people)
+
+    def standing(self, statement: Node, order: list[str]) -> int:
+        versions = [version for version, _ in self.evidence(statement)]
+        agents = [agent for found in [statement, *versions] for agent in self.agents(found) if agent != skill()]
+        names = [
+            {str(agent), *(label.casefold() for label in self.labels.get(agent, []))} for agent in agents
+        ]
+        return max(
+            (
+                len(order) - index
+                for index, person in enumerate(order)
+                for keys in names
+                if {person, person.casefold(), str(person_iri(person))} & keys
+            ),
+            default=0,
+        )
 
     def people(self, statement: Node) -> list[str]:
         versions = [version for version, _ in self.evidence(statement)]
@@ -480,15 +509,7 @@ def settle[R: (Meaning, Code)](
     trusted = {key: reader.trusted(key) for key, _, _, _ in rows}
     ranks = {
         id(row): (
-            max(
-                (
-                    len(trusted[key]) - trusted[key].index(person)
-                    for statement in statements
-                    for person in reader.people(statement)
-                    if person in trusted[key]
-                ),
-                default=0,
-            ),
+            max((reader.standing(statement, trusted[key]) for statement in statements), default=0),
             *rank(statements),
         )
         for key, row, _, statements in rows
