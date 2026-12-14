@@ -10,7 +10,18 @@ from rdflib.namespace import DCTERMS, PROV, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
-from data_atlas.questions import ask, gather, is_open, is_question, rejected_state, resolved_state, state_of
+from data_atlas.questions import (
+    ask,
+    conflict_open,
+    gather,
+    is_open,
+    is_question,
+    open_for,
+    open_targets,
+    rejected_state,
+    resolved_state,
+    state_of,
+)
 from data_atlas.settings import Authority, load
 from data_atlas.sources import person_iri
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
@@ -112,6 +123,7 @@ class Answer(Plain):
     rows: list[Row]
     missing: list[str] = []
     questions: list[str] = []
+    notes: list[Related] = []
     text: str = ""
 
 
@@ -592,18 +604,23 @@ def settle[R: (Meaning, Code)](
     questions: dict[Node, str] = {}
     for group in unique(key for key, _, _, _ in ranked):
         members = [(row, doubt, statements) for key, row, doubt, statements in ranked if key == group]
-        top = ranks[id(members[0][0])]
-        tied = [(row, statements) for row, _, statements in members if ranks[id(row)] == top]
-        split = len({row.value for row, _ in tied}) > 1
-        for row, doubt, _ in members:
-            row.unsettled = doubt or (split and any(row is other for other, _ in tied))
-        if len({row.value for row, _, _ in members}) > 1:
+        disagree = len({row.value for row, _, _ in members}) > 1
+        if disagree:
             ask(
                 reader.workspace,
                 group,
                 [statement for _, _, statements in members for statement in statements],
                 (reason("conflict"),),
             )
+        open_conflict = disagree and conflict_open(reader.workspace, group)
+        doubted = [statement for _, doubt, statements in members if doubt for statement in statements]
+        if doubted and not open_conflict and open_for(reader.workspace, group) is None:
+            ask(reader.workspace, group, doubted, (reason("unresolved"),))
+        asked = open_targets(reader.workspace)
+        held = open_for(reader.workspace, group) is not None
+        for row, doubt, statements in members:
+            row.unsettled = open_conflict or (doubt and held) or any(statement in asked for statement in statements)
+        if open_conflict:
             questions[group] = f"{subject}: " + " | ".join(
                 unique(
                     f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members
@@ -647,13 +664,12 @@ def notes(reader: Reader, facts: list[tuple[Node, Node, str]], found: Node) -> l
     ]
 
 
-def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], dict[Node, str]]:
+def meaning(
+    reader: Reader, subjects: list[Node], policy: list[str], subject: str
+) -> tuple[list[Row], dict[Node, str], list[Related]]:
     facts = facts_of(reader, "meaning", subjects)
     context = facts_of(reader, "notes", subjects)
-    keys = [
-        *unique((found, value) for found, _, value in facts),
-        *unique((found, "") for found, _, _ in context if found not in {other for other, _, _ in facts}),
-    ]
+    keys = unique((found, value) for found, _, value in facts)
     rows = [
         (
             found,
@@ -677,9 +693,14 @@ def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: st
         )
         for found, value in keys
     ]
-    settled, questions = settle(reader, [row for row in rows if row[1].value], policy, subject)
-    result: list[Row] = [*settled, *(row for _, row, _, _ in rows if not row.value)]
-    return result, questions
+    settled, questions = settle(reader, rows, policy, subject)
+    defined = {found for found, _, _ in facts}
+    loose = [
+        note
+        for found in unique(found for found, _, _ in context if found not in defined)
+        for note in notes(reader, context, found)
+    ]
+    return [*settled], questions, loose
 
 
 def groups(reader: Reader, subject: Node) -> list[str]:
@@ -1050,11 +1071,12 @@ def answer(
     subjects = reader.nodes(subject)
     questions: dict[Node, str] = {}
     unknown: list[str] = []
+    loose: list[Related] = []
     match view:
         case "profile":
             rows, unknown = profile(reader, subjects)
         case "meaning":
-            rows, questions = meaning(reader, subjects, chosen, subject)
+            rows, questions, loose = meaning(reader, subjects, chosen, subject)
         case "code":
             rows, questions = code(reader, subjects, chosen, subject)
         case "location":
@@ -1087,6 +1109,7 @@ def answer(
         rows=rows,
         missing=missing,
         questions=unique([*questions.values(), *reader.open_questions(subjects, list(questions))]),
+        notes=loose,
         text="\n".join(line(row) for row in rows),
     )
 
