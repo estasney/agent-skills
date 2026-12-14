@@ -16,7 +16,7 @@
               "who": "Mei Lin"
             }
           ],
-          "unsettled": false
+          "unsettled": true
         },
         {
           "value": "every order, paid or not",
@@ -24,7 +24,8 @@
             {
               "source": "sources/orders-doc.md"
             }
-          ]
+          ],
+          "unsettled": true
         }
       ],
       "before": [
