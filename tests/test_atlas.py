@@ -1,10 +1,11 @@
 import asyncio
+import sys
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
 
-from agent_skills_mcp.atlas.proxy import atlas_command
+from agent_skills_mcp.atlas.proxy import atlas_command, build_atlas_proxy
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from skillbuild.build import bundle_groups
@@ -47,3 +48,30 @@ def test_atlas_group_without_library_mounts_nothing(tmp_path: Path) -> None:
             return [tool.name for tool in await client.list_tools()]
 
     assert [name for name in asyncio.run(listed()) if name.startswith("atlas")] == []
+
+
+def test_atlas_proxy_passes_the_parent_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import os\n"
+        "from fastmcp import FastMCP\n"
+        "mcp = FastMCP('probe')\n"
+        "@mcp.tool\n"
+        "def probe(name: str) -> str:\n"
+        "    return os.environ.get(name, '')\n"
+        "mcp.run(show_banner=False)\n"
+    )
+    wanted = {
+        "HTTPS_PROXY": "http://proxy.invalid:3128",
+        "SSL_CERT_FILE": str(tmp_path / "ca.pem"),
+        "UV_SYSTEM_CERTS": "1",
+    }
+    for name, value in wanted.items():
+        monkeypatch.setenv(name, value)
+
+    async def seen() -> dict[str, str]:
+        async with Client(build_atlas_proxy([sys.executable, str(script)])) as client:
+            tool = next(tool.name for tool in await client.list_tools() if tool.name.endswith("probe"))
+            return {name: str((await client.call_tool(tool, {"name": name})).data) for name in wanted}
+
+    assert asyncio.run(seen()) == wanted
