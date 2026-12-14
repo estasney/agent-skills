@@ -97,6 +97,7 @@ class Step(Plain):
     logic: str | None = None
     sources: list[Source] = []
     lost_input: bool = False
+    held: bool = False
 
 
 class Rule(Plain):
@@ -1035,6 +1036,7 @@ def step(reader: Reader, found: list[tuple[Node, Node, Node, str | None]], state
         or next((logic for activity in activities if (logic := reader.plan(activity))), None),
         sources=reader.entries(statement, out),
         lost_input=reader.lost(statement),
+        held=reader.meaning(out),
     )
 
 
@@ -1128,8 +1130,10 @@ def alike(reader: Reader, end: Node, skip: Collection[Node] = ()) -> list[Node]:
     )
 
 
-def grouped(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[str], list[Node], list[Group]]:
-    found = [(subject, *derivation(reader, [subject], view)) for subject in subjects]
+def grouped(
+    reader: Reader, subjects: list[Node], view: str, skip: Sequence[Node] = ()
+) -> tuple[list[Row], list[str], list[Node], list[Group]]:
+    found = [(subject, *derivation(reader, [subject], view, skip)) for subject in subjects]
     groups = [
         Group(
             subject=reader.qualified(subject) or reader.label(subject) or str(subject),
@@ -1314,6 +1318,8 @@ def line(row: Row) -> str:
     match row:
         case Meaning():
             head = " | ".join(value for value in [row.value, *(note.value for note in row.notes)] if value)
+        case Step() if row.held:
+            head = f"{row.value} is held in {', '.join(row.inputs)}"
         case Step():
             head = " ".join(
                 part
@@ -1426,7 +1432,8 @@ def answer(
             rows, unknown = profile(reader, subjects)
         case "meaning":
             rows, questions, loose = meaning(reader, subjects, chosen, subject)
-            _, unknown, ends = derivation(reader, subjects, "derivation", subjects)
+            _, unknown, ends, sets = grouped(reader, subjects, "derivation", subjects)
+            sets = [found for found in sets if found.rows]
         case "code":
             rows, questions = code(reader, subjects, chosen, subject)
         case "location":
@@ -1461,7 +1468,12 @@ def answer(
         questions=unique([*questions.values(), *reader.open_questions([*subjects, *ends], list(questions))]),
         notes=loose,
         groups=sets,
-        text="\n\n".join(spoken(group) for group in sets) if sets else "\n".join(line(row) for row in rows),
+        text="\n\n".join(
+            [
+                *(["\n".join(line(row) for row in rows)] if view == "meaning" or not sets else []),
+                *(spoken(group) for group in sets),
+            ]
+        ),
     )
 
 
