@@ -122,6 +122,14 @@ class Part(Plain):
 type Row = Meaning | Code | Place | Link | Step | Rule | Era | Part | Dispute | dict[str, str | None]
 
 
+class Group(Plain):
+    subject: str
+    rows: list[Row]
+    missing: list[str] = []
+    questions: list[str] = []
+    text: str = ""
+
+
 class Answer(Plain):
     subject: str
     view: str
@@ -130,6 +138,7 @@ class Answer(Plain):
     missing: list[str] = []
     questions: list[str] = []
     notes: list[Related] = []
+    groups: list[Group] = []
     text: str = ""
 
 
@@ -636,9 +645,13 @@ class Reader:
             subject in covered or any(label.casefold() in names for label in self.labels.get(subject, []))
         )
 
-    def open_questions(self, subjects: list[Node], covered: Sequence[Node] = ()) -> list[str]:
+    def open_questions(
+        self, subjects: list[Node], covered: Sequence[Node] = (), *, by_name: bool = True, more: bool = True
+    ) -> list[str]:
         statements = {statement for subject in subjects for statement in self.about(subject)}
-        names = {label.casefold() for subject in subjects for label in self.labels.get(subject, [])}
+        names: set[str] = {
+            label.casefold() for subject in subjects if by_name for label in self.labels.get(subject, [])
+        }
         found: dict[Node, Node | None] = {}
         for row in query(self.workspace, "questions"):
             annotation, subject, target = node(row, "annotation"), node(row, "subject"), node(row, "target")
@@ -653,14 +666,14 @@ class Reader:
             if reason == str(atlas()["question-reason/conflict"]) and self.covers(subject, covered):
                 continue
             found.setdefault(annotation, subject)
-        return unique(ask for annotation, subject in found.items() for ask in self.asks(annotation, subject))
+        return unique(ask for annotation, subject in found.items() for ask in self.asks(annotation, subject, more=more))
 
-    def asks(self, annotation: Node, subject: Node | None) -> list[str]:
+    def asks(self, annotation: Node, subject: Node | None, *, more: bool = True) -> list[str]:
         body = next((str(o) for _, _, o, _ in self.workspace.quads(annotation, oa().bodyValue, None, None)), None)
         name = (self.name(subject) if subject is not None else None) or ""
         kinds, _ = kinds_of(self.workspace, annotation)
-        more = self.candidates.get(subject, "") if subject is not None else ""
-        return [body] if body is not None else [plain_ask(kind, name) + more for kind in kinds]
+        extra = self.candidates.get(subject, "") if subject is not None and more else ""
+        return [body] if body is not None else [plain_ask(kind, name) + extra for kind in kinds]
 
 
 def compared(workspace: Workspace, name: str) -> Callable[[Node], bool]:
@@ -1056,24 +1069,65 @@ def derivation(
     rows, ends, read, seen = walk(reader, subjects, view)
     if view == "impact":
         return rows, [], []
-    gaps = [end for end in unique(ends) if end not in read and end not in skip and reader.labels.get(end)]
+    found = {end: alike(reader, end, seen) for end in unique(ends) if end not in skip and reader.labels.get(end)}
+    gaps = [end for end, others in found.items() if end not in read or any(chain(reader, other) for other in others)]
     named: list[str] = []
     for end in gaps:
         ask(reader.workspace, end, reader.about(end), (reason("missing"), profile_part("origin")))
         others = [other.value for other in candidates(reader, end, seen)]
         reader.candidates[end] = f" {unlinked(others, 3)}".rstrip()
-        named.append(" ".join([f"the step that makes {reader.qualified(end)} is not in any source read.", unlinked(others, None)]).strip())
+        named.append(
+            " ".join(
+                [f"{reader.qualified(end)}: stops here. No source says what loads it.", unlinked(others, None)]
+            ).strip()
+        )
     return rows, unique(named), gaps
 
 
-def candidates(reader: Reader, end: Node, skip: Collection[Node] = ()) -> list[Related]:
+def alike(reader: Reader, end: Node, skip: Collection[Node] = ()) -> list[Node]:
     _, _, _, below = walk(reader, [end], "impact")
-    others = unique(
+    return unique(
         other
         for label in reader.labels.get(end, [])
         for other in reader.nodes(label)
         if other not in below and other not in skip and kind_of(other) != "version"
     )
+
+
+def grouped(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[str], list[Node], list[Group]]:
+    found = [(subject, *derivation(reader, [subject], view)) for subject in subjects]
+    groups = [
+        Group(
+            subject=reader.qualified(subject) or reader.label(subject) or str(subject),
+            rows=rows,
+            missing=named,
+            questions=reader.open_questions(ends, by_name=False, more=False),
+            text="\n".join(line(row) for row in rows),
+        )
+        for subject, rows, named, ends in found
+    ]
+    rows = [row for _, found_rows, _, _ in found for row in found_rows]
+    return (
+        [row for index, row in enumerate(rows) if row not in rows[:index]],
+        unique(name for _, _, named, _ in found for name in named),
+        unique(end for _, _, _, ends in found for end in ends),
+        groups,
+    )
+
+
+def spoken(group: Group) -> str:
+    return "\n".join(
+        [
+            f"From {group.subject}:",
+            *(f"  {text}" for text in group.text.splitlines()),
+            *(f"  {gap}" for gap in group.missing),
+            *(f"  Question: {ask}" for ask in group.questions),
+        ]
+    )
+
+
+def candidates(reader: Reader, end: Node, skip: Collection[Node] = ()) -> list[Related]:
+    others = alike(reader, end, skip)
     return [
         Related(
             value=f"{reader.qualified(other)}{chain(reader, other)}",
@@ -1303,6 +1357,7 @@ def answer(
     unknown: list[str] = []
     ends: list[Node] = []
     loose: list[Related] = []
+    sets: list[Group] = []
     match view:
         case "profile":
             rows, unknown = profile(reader, subjects)
@@ -1316,7 +1371,7 @@ def answer(
         case "links":
             rows = links(reader, subjects)
         case "derivation" | "impact":
-            rows, unknown, ends = derivation(reader, subjects, view)
+            rows, unknown, ends, sets = grouped(reader, subjects, view)
         case "rules":
             rows = rules(reader, subjects)
         case "history":
@@ -1342,7 +1397,8 @@ def answer(
         missing=missing,
         questions=unique([*questions.values(), *reader.open_questions([*subjects, *ends], list(questions))]),
         notes=loose,
-        text="\n".join(line(row) for row in rows),
+        groups=sets,
+        text="\n\n".join(spoken(group) for group in sets) if sets else "\n".join(line(row) for row in rows),
     )
 
 
