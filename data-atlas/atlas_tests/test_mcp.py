@@ -20,6 +20,7 @@ def names() -> set[str]:
         "offer_sources",
         "write_graphs",
         "ask",
+        "find",
         "report",
         "questions",
         "settings",
