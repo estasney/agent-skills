@@ -2,7 +2,7 @@ from pydantic import BaseModel
 from rdflib import Literal, URIRef
 from rdflib.namespace import DCTERMS, RDFS
 
-from data_atlas.answer import Reader, Related, ordering, said_by, unique, without_copies
+from data_atlas.answer import Reader, Related, candidates, ordering, said_by, unique, unlinked, without_copies
 from data_atlas.questions import Group, kinds_of, plain_ask
 from data_atlas.settings import load
 from data_atlas.store import Node, Workspace
@@ -118,6 +118,12 @@ def phrased(name: str, kind: str, body: str | None, values: list[Related]) -> st
     return f"{head} {shown(values)}" if values else head
 
 
+def origin(reader: Reader, subject: Node, name: str, body: str | None) -> Ask:
+    values = candidates(reader, subject)
+    head = body if body is not None else plain_ask("origin", name)
+    return Ask(kind="origin", ask=f"{head} {unlinked([value.value for value in values], 3)}".strip(), values=values)
+
+
 def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
     workspace = reader.workspace
     annotation = URIRef(question)
@@ -126,9 +132,11 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
     targets: list[Node] = [
         o for _, _, o, _ in workspace.quads(annotation, oa().hasTarget, None, None) if isinstance(o, URIRef)
     ]
-    name = (reader.label(subject) if subject is not None else None) or ""
+    name = (reader.qualified(subject) if subject is not None else None) or ""
     return [
-        Ask(
+        origin(reader, subject, name, body)
+        if kind == "origin" and subject is not None
+        else Ask(
             kind=kind,
             ask=topical(name, values) if kind == "topic" and body is None else phrased(name, kind, body, values),
             values=values,
