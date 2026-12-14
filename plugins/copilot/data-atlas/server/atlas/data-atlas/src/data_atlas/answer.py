@@ -1219,7 +1219,8 @@ def unlinked(others: list[str], shown: int | None) -> str:
 
 def lineage(reader: Reader, subject: Node) -> list[str]:
     rows, _, _, _ = walk(reader, [subject], "derivation")
-    return unique(label for row in rows if isinstance(row, Step) for label in row.inputs)
+    path = unique(label for row in rows if isinstance(row, Step) for label in row.inputs if label != row.value)
+    return [label for label in path if not any(other.startswith(f"{label}.") for other in path)]
 
 
 def rules(reader: Reader, subjects: list[Node]) -> list[Row]:
