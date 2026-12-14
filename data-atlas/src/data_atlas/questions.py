@@ -1,12 +1,71 @@
 import json
 
 from pydantic import BaseModel
-from rdflib import BNode, URIRef
-from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
+from rdflib import BNode, Literal, URIRef
+from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 
 from data_atlas.settings import load
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest
 from data_atlas.terms import adms_status, atlas, oa, reason, skill, urn
+
+
+def notation(workspace: Workspace, kind: Term) -> str:
+    match kind:
+        case Literal():
+            return str(kind)
+        case URIRef():
+            found = sorted(str(o) for _, _, o, _ in workspace.quads(kind, SKOS.notation, None, None))
+            return found[0] if found else str(kind).rstrip("/").rsplit("/", 1)[-1]
+        case BNode():
+            found = sorted(str(o) for _, _, o, _ in workspace.quads(kind, SKOS.notation, None, None))
+            return found[0] if found else "open"
+
+
+def kinds_of(workspace: Workspace, annotation: Node) -> tuple[list[str], bool]:
+    found = [o for _, _, o, _ in workspace.quads(annotation, DCTERMS.type, None, None)]
+    parts = str(atlas()["profile-part/"])
+    missing = atlas()["question-reason/missing"] in found
+    named = sorted(
+        {
+            notation(workspace, kind)
+            for kind in found
+            if not (missing and kind == atlas()["question-reason/missing"])
+            and not (not missing and str(kind).startswith(parts))
+        }
+    )
+    return named or ["open"], missing
+
+
+def plain_ask(kind: str, name: str) -> str:
+    match kind:
+        case "meaning":
+            return f"What does {name} mean?"
+        case "system":
+            return f"Which system holds {name}?"
+        case "tables":
+            return f"Which tables hold {name}?"
+        case "owner":
+            return f"Who owns {name}?"
+        case "access":
+            return f"Who grants access to {name}?"
+        case "origin":
+            return f"Where does {name} come from?"
+        case "rules":
+            return f"Which rules apply to {name}?"
+        case "unknown-name":
+            return f"What is {name}?"
+        case "no-time":
+            return f"When was this said about {name}?"
+        case "lost-input":
+            return f"An input of {name} was withdrawn. Does {name} still hold?"
+        case "unresolved":
+            return f"A source leaves {name} open. What is it?"
+        case "conflict":
+            return f"Which value of {name} is right?"
+        case "topic":
+            return f"Which terms are {name} terms?"
+        case other:
+            return f"What is open about {name} ({other})?"
 
 
 def resolved_state() -> URIRef:
@@ -183,7 +242,13 @@ def groups(workspace: Workspace) -> list[Group]:
     return [
         Group(
             subject=subject,
-            labels=sorted({str(o) for _, _, o, _ in workspace.quads(URIRef(subject), RDFS.label, None, None)})
+            labels=sorted(
+                {
+                    str(o)
+                    for predicate in (RDFS.label, SKOS.prefLabel)
+                    for _, _, o, _ in workspace.quads(URIRef(subject), predicate, None, None)
+                }
+            )
             if subject
             else [],
             questions=[str(ask) for ask in members],
