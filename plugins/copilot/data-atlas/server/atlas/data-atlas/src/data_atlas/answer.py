@@ -6,7 +6,7 @@ from pathlib import Path
 import pyoxigraph as ox
 from pydantic import BaseModel, ConfigDict, Field
 from rdflib import BNode, URIRef
-from rdflib.namespace import DCTERMS, PROV, RDF, SKOS
+from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
@@ -410,7 +410,10 @@ class Reader:
                 if isinstance(agent, URIRef)
             ),
         ]
-        return unique(label for agent in agents if agent != skill() and (label := self.label(agent)) is not None)
+        return unique(label for agent in agents if agent != skill() and (label := self.agent_label(agent)) is not None)
+
+    def agent_label(self, agent: Node) -> str | None:
+        return self.label(agent) or self.first(agent, RDFS.label)
 
     def speakers(self, statement: Node) -> list[str]:
         quotes = set(self.evidence(statement))
@@ -421,7 +424,7 @@ class Reader:
             for other, _, _, _ in self.workspace.quads(None, PROV.wasDerivedFrom, resource, default())
             if other != statement and quotes & set(self.evidence(other)) and self.current(other)
             for agent in self.agents(other)
-            if agent != skill() and (label := self.label(agent)) is not None
+            if agent != skill() and (label := self.agent_label(agent)) is not None
         )
 
     def by_skill(self, statement: Node) -> bool:
