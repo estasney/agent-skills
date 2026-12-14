@@ -6,7 +6,7 @@ from pydantic import JsonValue, TypeAdapter
 from data_atlas import model
 from data_atlas.answer import Answer, Meaning
 from data_atlas.answer import answer as answered
-from data_atlas.sources import add_words
+from data_atlas.sources import add_source, add_words
 from data_atlas.store import Workspace
 from data_atlas.write import write
 
@@ -20,7 +20,17 @@ class Room:
     def say(self, who: str, words: str, graph: list[JsonValue]) -> None:
         self.count += 1
         when = datetime(2026, 12, 1, tzinfo=UTC) + timedelta(minutes=self.count)
-        version = add_words(self.workspace, words, who, when).source
+        self.cite(add_words(self.workspace, words, who, when).source, words, graph)
+
+    def read(self, name: str, text: str, kind: str, label: str, value: str) -> None:
+        path = self.workspace.root.parent / "files" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        self.count += 1
+        version = add_source(self.workspace, path, kind, name).source
+        self.cite(version, text, [{"@id": f"_:{key(label)}", "rdfs:label": label, "skos:definition": value}])
+
+    def cite(self, version: str, words: str, graph: list[JsonValue]) -> None:
         selector: JsonValue = {"@type": "oa:TextQuoteSelector", "oa:exact": words}
         target: JsonValue = {"@type": "oa:SpecificResource", "oa:hasSource": version, "oa:hasSelector": selector}
         statement: JsonValue = {"@id": f"_:said{self.count}", "prov:wasDerivedFrom": target, "@graph": graph}
