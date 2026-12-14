@@ -1,17 +1,18 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
 
 import pyoxigraph as ox
 from pydantic import BaseModel, ConfigDict, Field
-from rdflib import URIRef
+from rdflib import BNode, URIRef
 from rdflib.namespace import DCTERMS, PROV, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
 from data_atlas.questions import ask, is_open
-from data_atlas.settings import load
+from data_atlas.settings import Authority, load
+from data_atlas.sources import person_iri
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
 from data_atlas.terms import adms_status, atlas, oa, reason, skill
 from data_atlas.terms import part as profile_part
@@ -172,8 +173,9 @@ def unique[T](items: Iterable[T]) -> list[T]:
 
 
 class Reader:
-    def __init__(self, workspace: Workspace, as_of: datetime | None) -> None:
+    def __init__(self, workspace: Workspace, as_of: datetime | None, authority: Sequence[Authority] = ()) -> None:
         self.workspace = workspace
+        self.authority = list(authority)
         self.as_of = as_of if as_of is None or as_of.tzinfo else as_of.replace(tzinfo=UTC)
 
     def objects(self, subject: Node, predicate: URIRef) -> list[Term]:
@@ -252,6 +254,57 @@ class Reader:
 
     def agents(self, subject: Node) -> list[Node]:
         return [agent for agent in self.objects(subject, PROV.wasAttributedTo) if isinstance(agent, URIRef)]
+
+    def broader(self, concepts: list[Node]) -> list[Node]:
+        found = list(concepts)
+        for concept in found:
+            found.extend(
+                upper
+                for _, _, upper, statement in self.workspace.quads(concept, SKOS.broader, None, None)
+                if isinstance(upper, URIRef | BNode) and upper not in found and self.current(statement)
+            )
+        return found
+
+    def topics(self, subject: Node) -> set[str]:
+        concepts = self.broader(
+            [
+                concept
+                for _, _, concept, statement in self.workspace.quads(subject, DCTERMS.subject, None, None)
+                if isinstance(concept, URIRef | BNode) and self.current(statement)
+            ]
+        )
+        return {
+            *(str(concept) for concept in concepts if isinstance(concept, URIRef)),
+            *(
+                str(label)
+                for concept in concepts
+                for _, _, label, statement in self.workspace.quads(concept, SKOS.prefLabel, None, None)
+                if self.current(statement)
+            ),
+        }
+
+    def trusted(self, subject: Node) -> list[str]:
+        topics: set[str] = self.topics(subject) if self.authority else set()
+        return unique(person for rule in self.authority if rule.topic in topics for person in rule.people)
+
+    def standing(self, statement: Node, order: list[str]) -> int:
+        versions = [version for version, _ in self.evidence(statement)]
+        agents = [
+            agent
+            for found in [statement, *versions]
+            for _, _, agent, _ in self.workspace.quads(found, PROV.wasAttributedTo, None, None)
+            if isinstance(agent, URIRef) and agent != skill()
+        ]
+        names = [{str(agent), *(label.casefold() for label in self.labels.get(agent, []))} for agent in agents]
+        return max(
+            (
+                len(order) - index
+                for index, person in enumerate(order)
+                for keys in names
+                if {person, person.casefold(), str(person_iri(person))} & keys
+            ),
+            default=0,
+        )
 
     def people(self, statement: Node) -> list[str]:
         versions = [version for version, _ in self.evidence(statement)]
@@ -456,7 +509,14 @@ def settle[R: (Meaning, Code)](
     reader: Reader, rows: list[tuple[Node, R, bool, list[Node]]], policy: list[str], subject: str
 ) -> tuple[list[R], list[str]]:
     rank = ranker(reader.workspace, policy)
-    ranks = {id(row): rank(statements) for _, row, _, statements in rows}
+    trusted = {key: reader.trusted(key) for key, _, _, _ in rows}
+    ranks = {
+        id(row): (
+            max((reader.standing(statement, trusted[key]) for statement in statements), default=0),
+            *rank(statements),
+        )
+        for key, row, _, statements in rows
+    }
     ranked = sorted(rows, key=lambda item: ranks[id(item[1])], reverse=True)
     questions: list[str] = []
     for group in unique(key for key, _, _, _ in ranked):
@@ -899,8 +959,9 @@ def answer(
     as_of: datetime | None = None,
     policy: list[str] | None = None,
 ) -> Answer:
-    reader = Reader(workspace, as_of)
-    chosen = policy if policy is not None else load(workspace).policy
+    settings = load(workspace)
+    reader = Reader(workspace, as_of, settings.authority if policy is None else ())
+    chosen = policy if policy is not None else settings.policy
     subjects = reader.nodes(subject)
     questions: list[str] = []
     unknown: list[str] = []
@@ -943,3 +1004,31 @@ def answer(
         questions=unique([*questions, *reader.open_questions(subjects)]),
         text="\n".join(line(row) for row in rows),
     )
+
+
+def unmatched(workspace: Workspace, rules: Sequence[Authority]) -> tuple[list[str], list[str]]:
+    reader = Reader(workspace, None)
+    agents = {
+        agent
+        for _, _, agent, _ in workspace.quads(None, PROV.wasAttributedTo, None, None)
+        if isinstance(agent, URIRef) and agent != skill()
+    }
+    known = {
+        key for agent in agents for key in [str(agent), *(label.casefold() for label in reader.labels.get(agent, []))]
+    }
+    concepts = {concept for _, _, concept, _ in workspace.quads(None, DCTERMS.subject, None, None)}
+    topics = {
+        name
+        for concept in reader.broader([concept for concept in concepts if isinstance(concept, URIRef | BNode)])
+        for name in [
+            str(concept),
+            *(str(label) for _, _, label, _ in workspace.quads(concept, SKOS.prefLabel, None, None)),
+        ]
+    }
+    people = unique(
+        person
+        for rule in rules
+        for person in rule.people
+        if not {person, person.casefold(), str(person_iri(person))} & known
+    )
+    return people, unique(rule.topic for rule in rules if rule.topic not in topics)

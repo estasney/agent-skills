@@ -2,10 +2,10 @@ from datetime import datetime
 from pathlib import Path
 
 from fastmcp import FastMCP
-from pydantic import JsonValue
+from pydantic import Field, JsonValue
 
 from data_atlas import model
-from data_atlas.answer import Answer
+from data_atlas.answer import Answer, unmatched
 from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
 from data_atlas.questions import surface
@@ -58,13 +58,17 @@ def questions(workspace: str) -> list[Asked]:
     return described(found, surface(found, asked=True))
 
 
-def settings(workspace: str, key: str | None = None, value: JsonValue = None) -> Settings:
-    """Read the workspace settings, or change one setting when key is given."""
-    match key:
-        case None:
-            return load(opened(workspace))
-        case found:
-            return change(opened(workspace), found, value)
+class Shown(Settings):
+    unmatched_people: list[str] = Field(default_factory=list)
+    unmatched_topics: list[str] = Field(default_factory=list)
+
+
+def settings(workspace: str, key: str | None = None, value: JsonValue = None) -> Shown:
+    """Read the workspace settings, or change one setting when key is given. Authority people and topics that match nothing in the atlas are listed as unmatched."""
+    found = opened(workspace)
+    current = load(found) if key is None else change(found, key, value)
+    people, topics = unmatched(found, current.authority)
+    return Shown(**current.model_dump(), unmatched_people=people, unmatched_topics=topics)
 
 
 def export(workspace: str) -> model.Document:
