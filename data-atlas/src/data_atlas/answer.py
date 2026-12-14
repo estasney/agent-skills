@@ -13,7 +13,8 @@ from data_atlas.changes import kind_of, same_source, statements_from
 from data_atlas.questions import ask, is_open
 from data_atlas.settings import load
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
-from data_atlas.terms import adms_status, atlas, oa, skill
+from data_atlas.terms import adms_status, atlas, oa, reason, skill
+from data_atlas.terms import part as profile_part
 
 
 class Plain(BaseModel):
@@ -466,7 +467,12 @@ def settle[R: (Meaning, Code)](
         for row, doubt, _ in members:
             row.unsettled = doubt or (split and any(row is other for other, _ in tied))
         if split:
-            ask(reader.workspace, group, [statement for _, statements in tied for statement in statements])
+            ask(
+                reader.workspace,
+                group,
+                [statement for _, statements in tied for statement in statements],
+                (reason("conflict"),),
+            )
             questions.append(f"{subject}: " + " | ".join(unique(row.value for row, _ in tied)))
     return [row for _, row, _, _ in ranked], questions
 
@@ -813,7 +819,7 @@ def profile(reader: Reader, subjects: list[Node]) -> tuple[list[Row], list[str]]
     ]
     unknown = [part for part in parts if part not in {part for part, _ in keys}]
     for subject in subjects if unknown else []:
-        ask(reader.workspace, subject, reader.about(subject))
+        ask(reader.workspace, subject, reader.about(subject), (reason("missing"), *map(profile_part, unknown)))
     return rows, unknown
 
 

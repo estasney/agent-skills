@@ -73,6 +73,10 @@ def reason(name: str) -> URIRef:
     return atlas()[f"question-reason/{name}"]
 
 
+def part(name: str) -> URIRef:
+    return atlas()[f"profile-part/{name}"]
+
+
 @cache
 def vocabulary(name: str) -> Dataset:
     path = Path(__file__).resolve().parents[2] / "vocab" / f"{name}.jsonld"
@@ -86,6 +90,16 @@ def notations(name: str) -> set[str]:
 
 def kind_labels() -> dict[str, str]:
     dataset = vocabulary("change-kind")
+    named = {s: str(o) for s, p, o, _ in dataset.quads() if p == namespace.SKOS.notation}
+    return {
+        named[s]: str(o)
+        for s, p, o, _ in sorted(dataset.quads(), key=str)
+        if p == namespace.SKOS.prefLabel and s in named
+    }
+
+
+def reason_labels() -> dict[str, str]:
+    dataset = vocabulary("question-reason")
     named = {s: str(o) for s, p, o, _ in dataset.quads() if p == namespace.SKOS.notation}
     return {
         named[s]: str(o)

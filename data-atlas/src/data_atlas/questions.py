@@ -6,7 +6,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
 from data_atlas.settings import load
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest
-from data_atlas.terms import adms_status, atlas, oa, reason, skill, urn
+from data_atlas.terms import adms_status, atlas, oa, skill, urn
 
 
 def resolved_state() -> URIRef:
@@ -75,13 +75,13 @@ def resolutions(workspace: Workspace, content: list[Quad]) -> list[Quad]:
     ]
 
 
-def ask(workspace: Workspace, subject: Node, targets: list[Node]) -> None:
+def ask(workspace: Workspace, subject: Node, targets: list[Node], kinds: tuple[URIRef, ...]) -> None:
     match load(workspace).questions, open_for(workspace, subject):
         case "one per unknown", URIRef():
             return
         case _:
             pass
-    key = digest(" ".join(sorted({str(subject), *(str(target) for target in targets)})))
+    key = digest(" ".join(sorted({str(subject), *(str(kind) for kind in kinds), *(str(target) for target in targets)})))
     graph = urn()[f"question:{key}"]
     annotation = urn()[f"node:{key[:32]}"]
     workspace.add(
@@ -92,7 +92,7 @@ def ask(workspace: Workspace, subject: Node, targets: list[Node]) -> None:
             (annotation, RDF.type, oa().Annotation, graph),
             (annotation, oa().motivatedBy, oa().questioning, graph),
             (annotation, DCTERMS.subject, subject, graph),
-            (annotation, DCTERMS.type, reason("unresolved"), graph),
+            *((annotation, DCTERMS.type, kind, graph) for kind in kinds),
             *((annotation, oa().hasTarget, target, graph) for target in sorted(set(targets), key=str)),
         ]
     )

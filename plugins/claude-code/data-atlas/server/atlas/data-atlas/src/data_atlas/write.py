@@ -7,8 +7,9 @@ from rdflib import BNode, Dataset, Literal, URIRef
 from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
 from data_atlas import export, model
+from data_atlas.asking import Asked, described
 from data_atlas.changes import apply
-from data_atlas.questions import Group, grouped, surface
+from data_atlas.questions import grouped, surface
 from data_atlas.sources import person_iri, snapshot_key, version_iri
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest, fresh, now
 from data_atlas.terms import adopted, cause, kind_labels, oa, schema, skill, urn
@@ -34,7 +35,7 @@ class Outcome(BaseModel):
 class Written(BaseModel):
     graphs: list[Outcome]
     labels: dict[str, str]
-    questions: list[Group] = []
+    questions: list[Asked] = []
 
 
 def relabel(value: JsonValue, labels: dict[str, str]) -> JsonValue:
@@ -485,7 +486,7 @@ def write(
                     )
                 )
     return Written(
-        questions=[] if dry_run else surface(workspace),
+        questions=[] if dry_run else described(workspace, surface(workspace)),
         graphs=outcomes,
         labels={
             label_of(node): str(iri)

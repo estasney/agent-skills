@@ -56,7 +56,7 @@ When the text says where a fact came from, record it on the statement, next to `
 
 Raise a question when the text names a thing and does not say what it is, when a cited source was not read, or when you cannot tell which thing a name means. Do not guess.
 
-A question is a statement of its own. It has no quote. Attribute it to `{"@type": "prov:SoftwareAgent"}`. Its `prov:wasDerivedFrom` is the statement that shows the doubt. Its `adms:status` is atlas:statement-state/unresolved. Its inner `@graph` holds an `oa:Annotation` with `oa:motivatedBy` `"oa:questioning"`, `dct:subject` the unknown thing, and `oa:hasTarget` the quote that shows it.
+A question is a statement of its own. It has no quote. Attribute it to `{"@type": "prov:SoftwareAgent"}`. Its `prov:wasDerivedFrom` is the statement that shows the doubt. Its `adms:status` is atlas:statement-state/unresolved. Its inner `@graph` holds an `oa:Annotation` with `oa:motivatedBy` `"oa:questioning"`, `dct:subject` the unknown thing, `oa:hasTarget` the quote that shows it, `oa:bodyValue` the ask in plain words, and `dct:type` the kind of ask: a node with a `skos:notation` such as access, origin or any other word that fits.
 
 ```json
 {
@@ -66,7 +66,8 @@ A question is a statement of its own. It has no quote. Attribute it to `{"@type"
   "adms:status": "atlas:statement-state/unresolved",
   "@graph": [
     {"@id": "_:q1-ask", "@type": "oa:Annotation", "oa:motivatedBy": "oa:questioning",
-     "dct:subject": "_:zqx", "oa:hasTarget": "_:q1-at"},
+     "dct:subject": "_:zqx", "oa:hasTarget": "_:q1-at",
+     "oa:bodyValue": "What is ZQX?", "dct:type": {"skos:notation": "meaning"}},
     {"@id": "_:q1-at", "oa:hasSource": "<source id>",
      "oa:hasSelector": {"@type": "oa:TextQuoteSelector", "oa:exact": "ZQX"}}
   ]
