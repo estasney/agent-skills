@@ -508,6 +508,16 @@ def ranker(workspace: Workspace, policy: list[str]) -> Callable[[list[Node]], tu
     return rank
 
 
+def ordering(reader: Reader, policy: list[str]) -> Callable[[Node, list[Node]], tuple[int, ...]]:
+    rank = ranker(reader.workspace, policy)
+
+    def order(subject: Node, statements: list[Node]) -> tuple[int, ...]:
+        trusted = reader.trusted(subject)
+        return (max((reader.standing(statement, trusted) for statement in statements), default=0), *rank(statements))
+
+    return order
+
+
 def without_copies(sources: list[Source]) -> list[Source]:
     copied = {copy for source in sources for copy in source.copies}
     return [source for source in sources if source.source not in copied or not source.source]
@@ -516,15 +526,8 @@ def without_copies(sources: list[Source]) -> list[Source]:
 def settle[R: (Meaning, Code)](
     reader: Reader, rows: list[tuple[Node, R, bool, list[Node]]], policy: list[str], subject: str
 ) -> tuple[list[R], dict[Node, str]]:
-    rank = ranker(reader.workspace, policy)
-    trusted = {key: reader.trusted(key) for key, _, _, _ in rows}
-    ranks = {
-        id(row): (
-            max((reader.standing(statement, trusted[key]) for statement in statements), default=0),
-            *rank(statements),
-        )
-        for key, row, _, statements in rows
-    }
+    rank = ordering(reader, policy)
+    ranks = {id(row): rank(key, statements) for key, row, _, statements in rows}
     ranked = sorted(rows, key=lambda item: ranks[id(item[1])], reverse=True)
     questions: dict[Node, str] = {}
     for group in unique(key for key, _, _, _ in ranked):
@@ -534,15 +537,21 @@ def settle[R: (Meaning, Code)](
         split = len({row.value for row, _ in tied}) > 1
         for row, doubt, _ in members:
             row.unsettled = doubt or (split and any(row is other for other, _ in tied))
-        if split:
+        if len({row.value for row, _, _ in members}) > 1:
             ask(
                 reader.workspace,
                 group,
-                [statement for _, statements in tied for statement in statements],
+                [statement for _, _, statements in members for statement in statements],
                 (reason("conflict"),),
             )
-            questions[group] = f"{subject}: " + " | ".join(unique(row.value for row, _ in tied))
+            questions[group] = f"{subject}: " + " | ".join(
+                unique(f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members)
+            )
     return [row for _, row, _, _ in ranked], questions
+
+
+def said_by(sources: list[Source]) -> str:
+    return ", ".join(unique(name for source in sources if (name := source.who or source.source)))
 
 
 def facts_of(reader: Reader, view: str, subjects: list[Node]) -> list[tuple[Node, Node, str]]:

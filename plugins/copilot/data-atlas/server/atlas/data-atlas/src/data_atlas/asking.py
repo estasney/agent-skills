@@ -2,8 +2,9 @@ from pydantic import BaseModel
 from rdflib import BNode, Literal, URIRef
 from rdflib.namespace import DCTERMS, RDFS, SKOS
 
-from data_atlas.answer import Reader, Related, unique, without_copies
+from data_atlas.answer import Reader, Related, ordering, unique, without_copies
 from data_atlas.questions import Group
+from data_atlas.settings import load
 from data_atlas.store import Node, Term, Workspace
 from data_atlas.terms import atlas, oa, reason_labels
 
@@ -68,6 +69,13 @@ def competing(reader: Reader, subject: Node, targets: list[Node]) -> list[Relate
         for value in values
         if len(said) > 1 and all(value in other for other in said.values())
     }
+    order = ordering(reader, load(reader.workspace).policy)
+    values = sorted({value for found in said.values() for value in found if value not in shared})
+    ranked = sorted(
+        values,
+        key=lambda value: order(subject, [target for target, found in said.items() if value in found]),
+        reverse=True,
+    )
     return [
         Related(
             value=value,
@@ -80,7 +88,7 @@ def competing(reader: Reader, subject: Node, targets: list[Node]) -> list[Relate
                 ]
             ),
         )
-        for value in unique(value for values in said.values() for value in values if value not in shared)
+        for value in ranked
     ]
 
 
@@ -120,7 +128,7 @@ def asks_of(reader: Reader, subject: Node | None, question: str) -> list[Ask]:
 
 
 def described(workspace: Workspace, groups: list[Group]) -> list[Asked]:
-    reader = Reader(workspace, None)
+    reader = Reader(workspace, None, load(workspace).authority)
     return [
         Asked(
             **group.model_dump(),
