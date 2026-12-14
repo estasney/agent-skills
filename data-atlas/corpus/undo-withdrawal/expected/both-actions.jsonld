@@ -14,7 +14,7 @@
       "@graph": [
         {
           "@id": "_:p",
-          "skos:note": "se envían en 48 horas"
+          "skos:definition": "se envían en 48 horas"
         }
       ]
     },

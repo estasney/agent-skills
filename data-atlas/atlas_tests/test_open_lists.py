@@ -51,10 +51,10 @@ def test_unknown_comparison_is_refused(tmp_path: Path) -> None:
 def test_new_view_is_a_file(tmp_path: Path) -> None:
     workspace = opened("conflict-ties", tmp_path / "work")
     (workspace.root / "views").mkdir(exist_ok=True)
-    (workspace.root / "views" / "notes-only.rq").write_text(
-        "SELECT ?value WHERE {\n    VALUES ?node { NODES }\n    GRAPH ?statement { ?node skos:note ?value }\n}\n"
+    (workspace.root / "views" / "definitions-only.rq").write_text(
+        "SELECT ?value WHERE {\n    VALUES ?node { NODES }\n    GRAPH ?statement { ?node skos:definition ?value }\n}\n"
     )
-    rows = rows_of(asked(workspace, "order_date", "notes-only"))
+    rows = rows_of(asked(workspace, "order_date", "definitions-only"))
     assert all(any(fits({"value": value}, row) for row in rows) for value in ["order was paid", "order shipped"])
 
 

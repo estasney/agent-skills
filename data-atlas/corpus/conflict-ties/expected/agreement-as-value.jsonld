@@ -15,7 +15,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "date the order shipped"
+          "skos:definition": "date the order shipped"
         }
       ]
     },
@@ -61,7 +61,7 @@
       "@graph": [
         {
           "@id": "_:od",
-          "skos:note": "shipped date"
+          "skos:definition": "shipped date"
         }
       ]
     }

@@ -312,7 +312,9 @@ def components(triples: list[Triple]) -> list[list[Triple]]:
     return [members for _, members in groups]
 
 
-def chain(apart: dict[Var, frozenset[Var]], found: Index, parts: list[list[Triple]], bindings: Bindings) -> Iterable[Bindings]:
+def chain(
+    apart: dict[Var, frozenset[Var]], found: Index, parts: list[list[Triple]], bindings: Bindings
+) -> Iterable[Bindings]:
     if not parts:
         yield bindings
         return

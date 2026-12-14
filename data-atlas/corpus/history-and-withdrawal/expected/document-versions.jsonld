@@ -15,7 +15,7 @@
       "@graph": [
         {
           "@id": "_:ab",
-          "skos:note": "keine Bestellung seit 30 Tagen"
+          "skos:definition": "keine Bestellung seit 30 Tagen"
         }
       ]
     },
@@ -33,7 +33,7 @@
       "@graph": [
         {
           "@id": "_:ab",
-          "skos:note": "keine Bestellung seit 45 Tagen"
+          "skos:definition": "keine Bestellung seit 45 Tagen"
         }
       ]
     },
@@ -50,7 +50,7 @@
       "@graph": [
         {
           "@id": "_:ab",
-          "skos:note": "keine Bestellung seit 60 Tagen"
+          "skos:definition": "keine Bestellung seit 60 Tagen"
         }
       ]
     }

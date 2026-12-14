@@ -17,7 +17,7 @@
         {
           "@id": "_:lead",
           "rdfs:label": "Lead",
-          "skos:note": "Kontakt mit E-Mail"
+          "skos:definition": "Kontakt mit E-Mail"
         },
         {
           "@id": "_:paul",

@@ -15,7 +15,7 @@
       "@graph": [
         {
           "@id": "_:o",
-          "skos:note": "paid orders only"
+          "skos:definition": "paid orders only"
         }
       ]
     },
@@ -32,7 +32,7 @@
       "@graph": [
         {
           "@id": "_:o",
-          "skos:note": "every order, paid or not"
+          "skos:definition": "every order, paid or not"
         }
       ]
     },

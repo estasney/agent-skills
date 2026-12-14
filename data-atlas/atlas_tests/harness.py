@@ -38,7 +38,9 @@ def swap(value: JsonValue, versions: dict[str, str]) -> JsonValue:
 
 def run(loaded: Loaded, replay: Replay, work: Path) -> Run:
     files = work / "files"
-    shutil.copytree(loaded.root, files, ignore=shutil.ignore_patterns("expected", "replay", "case.json", "replay.json", "asks.json"))
+    shutil.copytree(
+        loaded.root, files, ignore=shutil.ignore_patterns("expected", "replay", "case.json", "replay.json", "asks.json")
+    )
     workspace = Workspace(work / "workspace")
     kinds = {source.path: source.kind for source in loaded.case.sources}
     served = {source.path: source.served_as for source in loaded.case.sources}

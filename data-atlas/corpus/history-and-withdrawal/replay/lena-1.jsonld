@@ -17,7 +17,7 @@
         {
           "@id": "_:ak",
           "rdfs:label": "aktiver Kunde",
-          "skos:note": "Bestellung in den letzten 30 Tagen"
+          "skos:definition": "Bestellung in den letzten 30 Tagen"
         },
         {
           "@id": "_:lena",

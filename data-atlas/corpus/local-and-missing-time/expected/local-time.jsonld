@@ -16,7 +16,7 @@
       "@graph": [
         {
           "@id": "_:lead",
-          "skos:note": "Kontakt mit E-Mail"
+          "skos:definition": "Kontakt mit E-Mail"
         }
       ]
     },
@@ -35,7 +35,7 @@
       "@graph": [
         {
           "@id": "_:lead",
-          "skos:note": "Kontakt mit E-Mail und Telefonnummer"
+          "skos:definition": "Kontakt mit E-Mail und Telefonnummer"
         }
       ]
     },

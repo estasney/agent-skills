@@ -171,9 +171,7 @@ def test_asks_are_well_formed() -> None:
         for ask in [*asks.answers, *asks.reports]
         if not set(ask.criteria) <= all_criteria() or (ask.same_values_as and ask.same_values_as == ask.name)
     ]
-    names = [
-        (name, ask.name) for name, (_, asks) in asked().items() for ask in [*asks.answers, *asks.reports]
-    ]
+    names = [(name, ask.name) for name, (_, asks) in asked().items() for ask in [*asks.answers, *asks.reports]]
     assert problems == []
     assert len(names) == len(set(names))
     assert all(load_replay(loaded) is not None for loaded, _ in asked().values())

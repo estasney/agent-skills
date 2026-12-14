@@ -16,7 +16,7 @@
         {
           "@id": "_:target-ops",
           "rdfs:label": "Response time target",
-          "skos:note": "4 hours"
+          "skos:definition": "4 hours"
         }
       ]
     },

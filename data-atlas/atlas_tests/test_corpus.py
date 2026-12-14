@@ -200,7 +200,9 @@ def test_every_expected_value_is_checked(loaded: Loaded) -> None:
     unchecked = [
         f"{predicate} {value}"
         for predicate, value in compare.checked_literals(baseline)
-        if passes(compare.replace_literal(baseline, predicate, value, "2000-01-01T00:00:00Z" if value.datatype else "changed"))
+        if passes(
+            compare.replace_literal(baseline, predicate, value, "2000-01-01T00:00:00Z" if value.datatype else "changed")
+        )
     ]
     assert unchecked == []
 
@@ -247,7 +249,9 @@ def test_compare_keeps_statements_apart() -> None:
             {"@id": "_:q", "@graph": [{"@id": "_:y", "skos:definition": "No order in 30 days."}]},
         ]
     )
-    joined = parse([{"@id": "_:p", "@graph": [{"@id": "_:y", "rdfs:label": "orders", "skos:definition": "in 30 days"}]}])
+    joined = parse(
+        [{"@id": "_:p", "@graph": [{"@id": "_:y", "rdfs:label": "orders", "skos:definition": "in 30 days"}]}]
+    )
     assert compare.entails(split, expected, [])
     assert not compare.entails(joined, expected, [])
 
@@ -268,7 +272,11 @@ def test_compare_distinct_nodes() -> None:
 
 def test_compare_label_is_exact_and_quote_is_contained() -> None:
     expected = parse([{"@id": "_:a", "@graph": [{"@id": "_:x", "rdfs:label": "orders", "skos:note": "30 days"}]}])
-    longer_label = parse([{"@id": "_:p", "@graph": [{"@id": "_:y", "rdfs:label": "orders_v2", "skos:definition": "in 30 days"}]}])
-    longer_note = parse([{"@id": "_:p", "@graph": [{"@id": "_:y", "dct:title": "orders", "skos:scopeNote": "within 30 days."}]}])
+    longer_label = parse(
+        [{"@id": "_:p", "@graph": [{"@id": "_:y", "rdfs:label": "orders_v2", "skos:definition": "in 30 days"}]}]
+    )
+    longer_note = parse(
+        [{"@id": "_:p", "@graph": [{"@id": "_:y", "dct:title": "orders", "skos:scopeNote": "within 30 days."}]}]
+    )
     assert not compare.entails(longer_label, expected, [])
     assert compare.entails(longer_note, expected, [])

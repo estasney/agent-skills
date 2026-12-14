@@ -65,7 +65,7 @@
       "@graph": [
         {
           "@id": "_:uptime",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -82,7 +82,7 @@
       "@graph": [
         {
           "@id": "_:uptime",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -99,7 +99,7 @@
       "@graph": [
         {
           "@id": "_:uptime",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -116,7 +116,7 @@
       "@graph": [
         {
           "@id": "_:uptime",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -133,7 +133,7 @@
       "@graph": [
         {
           "@id": "_:uptime",
-          "skos:note": "99,9 % mensual"
+          "skos:definition": "99,9 % mensual"
         }
       ]
     }

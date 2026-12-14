@@ -48,7 +48,7 @@
       "@graph": [
         {
           "@id": "_:u1",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -65,7 +65,7 @@
       "@graph": [
         {
           "@id": "_:u2",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -82,7 +82,7 @@
       "@graph": [
         {
           "@id": "_:u3",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -99,7 +99,7 @@
       "@graph": [
         {
           "@id": "_:u4",
-          "skos:note": "99.9% per month"
+          "skos:definition": "99.9% per month"
         }
       ]
     },
@@ -116,7 +116,7 @@
       "@graph": [
         {
           "@id": "_:u5",
-          "skos:note": "99,9 % mensual"
+          "skos:definition": "99,9 % mensual"
         }
       ]
     }

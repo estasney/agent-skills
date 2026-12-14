@@ -120,8 +120,12 @@ def sourced(row: dict[str, JsonValue]) -> bool:
 
 def side_problems(rows: list[dict[str, JsonValue]], side: Side) -> list[str]:
     found = part_rows(rows, side.part)
-    problems = [f"no {side.part or 'row'} from {token}" for token in side.by if not any(named_by(row, token) for row in found)]
-    problems += [f"{side.part or 'row'} merges {side.by}" for row in found if all(named_by(row, token) for token in side.by)]
+    problems = [
+        f"no {side.part or 'row'} from {token}" for token in side.by if not any(named_by(row, token) for row in found)
+    ]
+    problems += [
+        f"{side.part or 'row'} merges {side.by}" for row in found if all(named_by(row, token) for token in side.by)
+    ]
     return problems
 
 
@@ -137,8 +141,12 @@ def rule_problems(rules: Rules, dumped: dict[str, JsonValue], earlier: dict[str,
     problems += [f"no sourced {part}" for part in rules.parts if not any(sourced(row) for row in part_rows(rows, part))]
     problems += [f"{part} not named as missing" for part in rules.unknown if part not in missing]
     problems += [problem for side in rules.sides for problem in side_problems(rows, side)]
-    problems += [f"{credit.part} not credited to {credit.who}" for credit in rules.credited if not credit_found(rows, credit)]
-    problems += [f"{credit.part} still credited to {credit.who}" for credit in rules.uncredited if credit_found(rows, credit)]
+    problems += [
+        f"{credit.part} not credited to {credit.who}" for credit in rules.credited if not credit_found(rows, credit)
+    ]
+    problems += [
+        f"{credit.part} still credited to {credit.who}" for credit in rules.uncredited if credit_found(rows, credit)
+    ]
     problems += [f"no row fits {row}" for row in rules.rows if not any(fits(row, found) for found in rows)]
     problems += [f"a row fits absent {row}" for row in rules.absent if any(fits(row, found) for found in rows)]
     problems += ["rows not empty"] if rules.empty and rows else []
