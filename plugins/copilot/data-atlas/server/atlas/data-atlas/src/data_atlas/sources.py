@@ -96,6 +96,8 @@ def add_source(
     workspace: Workspace, path: Path, kind_name: str, identifier: str | None = None, when: datetime | None = None
 ) -> Added:
     name = identifier or str(path)
+    if not path.is_file() and any(char in str(path) for char in "*?["):
+        raise ValueError(f"{path} is a pattern, not a file. Read each file by its own path.")
     if not path.is_file():
         previous = latest(workspace, name) or urn()[f"path:{digest(name)}"]
         record(workspace, previous, name, schema().FailedActionStatus, [(None, DCTERMS.type, cause("not-found"))])
@@ -150,6 +152,18 @@ def add_words(
         ],
     )
     return Added(source=str(version), identifier=identifier, state=state, text=words)
+
+
+def offer_sources(workspace: Workspace, identifiers: list[str], reason: str | None = None) -> list[str]:
+    for name in identifiers:
+        record(
+            workspace,
+            latest(workspace, name) or urn()[f"path:{digest(name)}"],
+            name,
+            schema().PotentialActionStatus,
+            [(None, DCTERMS.description, Literal(reason))] if reason else [],
+        )
+    return identifiers
 
 
 def snapshot_key(version: str) -> str:

@@ -8,7 +8,7 @@ from data_atlas.answer import Binding, Reader, Source, node, plain, query, text,
 from data_atlas.changes import kind_of
 from data_atlas.questions import is_open
 from data_atlas.store import Node, Workspace
-from data_atlas.terms import notations, oa
+from data_atlas.terms import notations, oa, schema
 
 
 class Undone(BaseModel):
@@ -18,6 +18,7 @@ class Undone(BaseModel):
 
 
 class Finding(BaseModel):
+    state: str | None = None
     what: str | None = None
     why: str | None = None
     who: str | None = None
@@ -111,14 +112,18 @@ def missing(reader: Reader, rows: list[Binding]) -> list[Finding]:
     cited = [row for row in rows if "cited" in row]
     failed = [row for row in rows if "activity" in row]
     lost = unique(made for row in rows if (made := node(row, "made")) is not None and reader.current(made))
-    return unique_findings(
-        [
-            *untyped(reader, marked),
+    return [
+        finding
+        for finding in unique_findings(
+            [
+                *untyped(reader, marked),
             *unread(reader, cited),
             *failures(reader, failed),
-            *(Finding(what=about(reader, made), why="lost-input", sources=inputs(reader, made)) for made in lost),
-        ]
-    )
+                *(Finding(what=about(reader, made), why="lost-input", sources=inputs(reader, made)) for made in lost),
+            ]
+        )
+        if finding.what or finding.sources
+    ]
 
 
 def about(reader: Reader, statement: Node) -> str | None:
@@ -214,16 +219,45 @@ def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
 
 
 def read(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    done = str(schema().CompletedActionStatus)
     names = sorted(unique(name for row in rows if (name := text(row, "identifier")) is not None))
+    kept = [name for name in names if any(text(row, "status") == done for row in rows if text(row, "identifier") == name)]
     return [
-        Finding(
-            what=name,
-            when=max(
-                (time for row in rows if text(row, "identifier") == name and (time := text(row, "time"))), default=None
-            ),
-            sources=[Source(source=name)],
-        )
-        for name in names
+        *(
+            Finding(
+                state="read",
+                what=name,
+                when=max(
+                    (
+                        time
+                        for row in rows
+                        if text(row, "identifier") == name
+                        and text(row, "status") == done
+                        and (time := text(row, "time"))
+                    ),
+                    default=None,
+                ),
+                sources=[Source(source=name)],
+            )
+            for name in kept
+        ),
+        *(
+            Finding(
+                state="skipped",
+                what=name,
+                why=next(
+                    (
+                        why
+                        for row in rows
+                        if text(row, "identifier") == name
+                        and (why := text(row, "why") or tail(text(row, "cause")))
+                    ),
+                    None,
+                ),
+            )
+            for name in names
+            if name not in kept
+        ),
     ]
 
 
@@ -238,7 +272,7 @@ def columns(reader: Reader, rows: list[Binding]) -> list[Line]:
 def line(row: Line) -> str:
     match row:
         case Finding():
-            parts = [row.what, row.why, row.who, row.when]
+            parts = [row.state, row.what, row.why, row.who, row.when]
             cited = unique(source.source for source in row.sources if source.source)
             back = [row.undone.who, row.undone.when, row.undone.why] if row.undone else []
             undone = " ".join(part for part in back if part)
