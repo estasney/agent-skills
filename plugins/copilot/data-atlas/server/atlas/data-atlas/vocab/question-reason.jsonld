@@ -16,7 +16,8 @@
             "atlas:question-reason/unresolved",
             "atlas:question-reason/conflict",
             "atlas:question-reason/missing",
-            "atlas:question-reason/topic"
+            "atlas:question-reason/topic",
+            "atlas:question-reason/tie"
           ]
         },
         {
@@ -93,6 +94,17 @@
           "skos:notation": "topic",
           "skos:prefLabel": {
             "@value": "which topic a term belongs to",
+            "@language": "en"
+          }
+        },
+        {
+          "@id": "atlas:question-reason/tie",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:question-reason",
+          "skos:topConceptOf": "atlas:question-reason",
+          "skos:notation": "tie",
+          "skos:prefLabel": {
+            "@value": "which table or field holds a meaning",
             "@language": "en"
           }
         }

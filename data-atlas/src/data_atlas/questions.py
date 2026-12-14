@@ -64,6 +64,8 @@ def plain_ask(kind: str, name: str) -> str:
             return f"Which value of {name} is right?"
         case "topic":
             return f"Which terms are {name} terms?"
+        case "tie":
+            return "Which tables or fields hold these meanings?"
         case other:
             return f"What is open about {name} ({other})?"
 
