@@ -110,3 +110,13 @@ def reason_labels() -> dict[str, str]:
         for s, p, o, _ in sorted(dataset.quads(), key=str)
         if p == namespace.SKOS.prefLabel and s in named
     }
+
+
+def cause_reasons() -> dict[str, str]:
+    dataset = vocabulary("failure-cause")
+    named = {s: str(o) for s, p, o, _ in dataset.quads() if p == namespace.SKOS.notation}
+    return {
+        named[s]: str(o)
+        for s, p, o, _ in sorted(dataset.quads(), key=str)
+        if p == namespace.SKOS.definition and s in named
+    }

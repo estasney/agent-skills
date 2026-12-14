@@ -1,0 +1,4 @@
+SELECT ?statement ?out ?link ?in WHERE {
+    VALUES ?link { prov:wasDerivedFrom prov:used prov:wasGeneratedBy prov:generated }
+    GRAPH ?statement { ?out ?link ?in }
+}

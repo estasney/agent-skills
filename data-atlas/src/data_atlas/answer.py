@@ -10,6 +10,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS, SKOS
 
 from data_atlas import export
 from data_atlas.changes import kind_of, same_source, statements_from
+from data_atlas.links import names, one_line
 from data_atlas.questions import (
     ask,
     conflict_open,
@@ -99,6 +100,7 @@ class Step(Plain):
     lost_input: bool = False
     held: bool = False
     proposed: bool = False
+    unnamed: list[str] = []
 
 
 class Rule(Plain):
@@ -337,6 +339,14 @@ class Reader:
             if isinstance(selector, URIRef)
             for exact in self.objects(selector, oa().exact)
         ]
+
+    def unnamed(self, statement: Node, ends: list[Node]) -> list[str]:
+        quotes = [quote for _, quote in self.evidence(statement)]
+        return unique(
+            self.qualified(end) or label
+            for end in ends
+            if (label := self.label(end)) is not None and not names(quotes, label)
+        )
 
     def position(self, statement: Node, version: Node) -> str | None:
         found = sorted(
@@ -1040,6 +1050,7 @@ def step(reader: Reader, found: list[tuple[Node, Node, Node, str | None]], state
         held=reader.meaning(out),
         proposed=reader.meaning(out)
         and any(reader.tag(statement, out, given, PROV.wasDerivedFrom) == "proposed" for given, _ in mine),
+        unnamed=reader.unnamed(statement, [given for given, _ in mine]),
     )
 
 
@@ -1324,6 +1335,7 @@ def line(row: Row) -> str:
         case Step() if row.held:
             head = (
                 f"{row.value} is held in {', '.join(row.inputs)}{' (proposed, not confirmed)' if row.proposed else ''}"
+                + quote_marks(row)
             )
         case Step():
             head = " ".join(
@@ -1335,7 +1347,7 @@ def line(row: Row) -> str:
                     f"({row.description})" if row.description else "",
                 ]
                 if part
-            )
+            ) + quote_marks(row)
         case Era() | Link():
             head = row.value or ""
         case Code():
@@ -1352,6 +1364,17 @@ def line(row: Row) -> str:
             head = " | ".join(value for value in row.values() if value)
     named = [found for source in cited(row) for found in [source.source or source.who] if found]
     return head + (f" [{', '.join(unique(named))}]" if named else "")
+
+
+def quote_marks(row: Step) -> str:
+    quotes = unique(one_line(source.quote) for source in row.sources if source.quote)
+    match quotes, row.unnamed:
+        case [], _:
+            return " (no quote)"
+        case _, []:
+            return "".join(f' "{quote}"' for quote in quotes)
+        case _:
+            return "".join(f' "{quote}"' for quote in quotes) + f" (quote does not name {', '.join(row.unnamed)})"
 
 
 def plain(reader: Reader, term: Term) -> str | None:

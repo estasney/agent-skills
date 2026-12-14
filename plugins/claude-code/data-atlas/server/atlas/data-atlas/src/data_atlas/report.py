@@ -2,10 +2,11 @@ from datetime import datetime
 
 from pydantic import BaseModel
 from rdflib import URIRef
-from rdflib.namespace import RDFS
+from rdflib.namespace import PROV, RDFS
 
 from data_atlas.answer import Binding, Reader, Source, node, plain, query, text, unique
 from data_atlas.changes import kind_of
+from data_atlas.links import names, one_line
 from data_atlas.questions import is_open
 from data_atlas.store import Node, Workspace
 from data_atlas.terms import notations, oa, schema
@@ -262,6 +263,34 @@ def read(reader: Reader, rows: list[Binding]) -> list[Finding]:
     ]
 
 
+def links(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    ended = {o for _, _, o, _ in reader.workspace.quads(None, PROV.wasInvalidatedBy, None, None)}
+    found: list[Finding] = []
+    for row in rows:
+        statement, out, given, link = node(row, "statement"), node(row, "out"), node(row, "in"), text(row, "link")
+        if statement is None or out is None or given is None or kind_of(statement) != "statement":
+            continue
+        if kind_of(given) != "other" or given in ended or not reader.current(statement):
+            continue
+        sources = quotes(reader, statement)
+        label = reader.label(given)
+        shown = reader.qualified(given) or label or str(given)
+        unnamed = label is not None and bool(sources) and not names([source.quote or "" for source in sources], label)
+        found.append(
+            Finding(
+                state="quoted" if sources else "no quote",
+                what=f"{reader.qualified(out) or reader.name(out) or out} {link_word(link)} {shown}",
+                why=f"quote does not name {shown}" if unnamed else None,
+                sources=sources,
+            )
+        )
+    return sorted(unique_findings(found), key=lambda finding: (finding.state != "no quote", finding.what or ""))
+
+
+def link_word(link: str | None) -> str:
+    return (link or "").rsplit("#", 1)[-1]
+
+
 def unique_findings(found: list[Finding]) -> list[Finding]:
     return list({finding.model_dump_json(): finding for finding in found}.values())
 
@@ -303,6 +332,17 @@ def report(workspace: Workspace, view: str, as_of: datetime | None = None) -> Re
             lines = [*withdrawn(reader, rows)]
         case "read":
             lines = [*read(reader, rows)]
+        case "links":
+            lines = [*links(reader, rows)]
         case _:
             lines = columns(reader, rows)
-    return Report(view=view, rows=lines, text="\n".join(line(row) for row in lines))
+    shown = quoted_line if view == "links" else line
+    return Report(view=view, rows=lines, text="\n".join(shown(row) for row in lines))
+
+
+def quoted_line(row: Line) -> str:
+    match row:
+        case Finding():
+            return " | ".join([line(row), *(f'"{one_line(source.quote)}"' for source in row.sources if source.quote)])
+        case dict():
+            return line(row)
