@@ -112,6 +112,7 @@ class Answer(Plain):
     rows: list[Row]
     missing: list[str] = []
     questions: list[str] = []
+    notes: list[Related] = []
     text: str = ""
 
 
@@ -550,7 +551,9 @@ def settle[R: (Meaning, Code)](
             row.unsettled = open_conflict or (doubt and held) or any(statement in asked for statement in statements)
         if open_conflict:
             questions[group] = f"{subject}: " + " | ".join(
-                unique(f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members)
+                unique(
+                    f"{row.value} ({said})" if (said := said_by(row.sources)) else row.value for row, _, _ in members
+                )
             )
     return [row for _, row, _, _ in ranked], questions
 
@@ -592,13 +595,10 @@ def notes(reader: Reader, facts: list[tuple[Node, Node, str]], found: Node) -> l
 
 def meaning(
     reader: Reader, subjects: list[Node], policy: list[str], subject: str
-) -> tuple[list[Row], dict[Node, str]]:
+) -> tuple[list[Row], dict[Node, str], list[Related]]:
     facts = facts_of(reader, "meaning", subjects)
     context = facts_of(reader, "notes", subjects)
-    keys = [
-        *unique((found, value) for found, _, value in facts),
-        *unique((found, "") for found, _, _ in context if found not in {other for other, _, _ in facts}),
-    ]
+    keys = unique((found, value) for found, _, value in facts)
     rows = [
         (
             found,
@@ -622,9 +622,14 @@ def meaning(
         )
         for found, value in keys
     ]
-    settled, questions = settle(reader, [row for row in rows if row[1].value], policy, subject)
-    result: list[Row] = [*settled, *(row for _, row, _, _ in rows if not row.value)]
-    return result, questions
+    settled, questions = settle(reader, rows, policy, subject)
+    defined = {found for found, _, _ in facts}
+    loose = [
+        note
+        for found in unique(found for found, _, _ in context if found not in defined)
+        for note in notes(reader, context, found)
+    ]
+    return [*settled], questions, loose
 
 
 def groups(reader: Reader, subject: Node) -> list[str]:
@@ -989,11 +994,12 @@ def answer(
     subjects = reader.nodes(subject)
     questions: dict[Node, str] = {}
     unknown: list[str] = []
+    loose: list[Related] = []
     match view:
         case "profile":
             rows, unknown = profile(reader, subjects)
         case "meaning":
-            rows, questions = meaning(reader, subjects, chosen, subject)
+            rows, questions, loose = meaning(reader, subjects, chosen, subject)
         case "code":
             rows, questions = code(reader, subjects, chosen, subject)
         case "location":
@@ -1026,6 +1032,7 @@ def answer(
         rows=rows,
         missing=missing,
         questions=unique([*questions.values(), *reader.open_questions(subjects, list(questions))]),
+        notes=loose,
         text="\n".join(line(row) for row in rows),
     )
 
