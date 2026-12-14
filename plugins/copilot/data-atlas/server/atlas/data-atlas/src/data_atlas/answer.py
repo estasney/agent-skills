@@ -51,6 +51,7 @@ class Meaning(Plain):
     unsettled: bool = False
     groups: list[str] = []
     related: list[Related] = []
+    notes: list[Related] = []
     disputes: list[Dispute] = []
 
 
@@ -470,11 +471,11 @@ def settle[R: (Meaning, Code)](
     return [row for _, row, _, _ in ranked], questions
 
 
-def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
-    facts = sorted(
+def facts_of(reader: Reader, view: str, subjects: list[Node]) -> list[tuple[Node, Node, str]]:
+    return sorted(
         (
             (found, statement, value)
-            for row in query(reader.workspace, "meaning", subjects)
+            for row in query(reader.workspace, view, subjects)
             if (found := node(row, "node")) is not None
             and (statement := node(row, "statement")) is not None
             and (value := text(row, "value")) is not None
@@ -482,7 +483,32 @@ def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: st
         ),
         key=lambda fact: (str(fact[0]), fact[2], str(fact[1])),
     )
-    keys = unique((found, value) for found, _, value in facts)
+
+
+def notes(reader: Reader, facts: list[tuple[Node, Node, str]], found: Node) -> list[Related]:
+    return [
+        Related(
+            value=value,
+            sources=without_copies(
+                [
+                    entry
+                    for other, statement, said in facts
+                    if (other, said) == (found, value)
+                    for entry in reader.entries(statement, found)
+                ]
+            ),
+        )
+        for value in unique(said for other, _, said in facts if other == found)
+    ]
+
+
+def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
+    facts = facts_of(reader, "meaning", subjects)
+    context = facts_of(reader, "notes", subjects)
+    keys = [
+        *unique((found, value) for found, _, value in facts),
+        *unique((found, "") for found, _, _ in context if found not in {other for other, _, _ in facts}),
+    ]
     rows = [
         (
             found,
@@ -498,6 +524,7 @@ def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: st
                 ),
                 groups=groups(reader, found),
                 related=related(reader, found),
+                notes=notes(reader, context, found),
                 disputes=reader.disputes([s for other, s, said in facts if (other, said) == (found, value)]),
             ),
             any(reader.unresolved(statement) for other, statement, said in facts if (other, said) == (found, value)),
@@ -505,8 +532,8 @@ def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: st
         )
         for found, value in keys
     ]
-    settled, questions = settle(reader, rows, policy, subject)
-    result: list[Row] = [*settled]
+    settled, questions = settle(reader, [row for row in rows if row[1].value], policy, subject)
+    result: list[Row] = [*settled, *(row for _, row, _, _ in rows if not row.value)]
     return result, questions
 
 
@@ -802,7 +829,9 @@ def shown(reader: Reader, term: Term | None) -> str | None:
 
 def cited(row: Row) -> list[Source]:
     match row:
-        case Meaning() | Code() | Link() | Step() | Rule() | Era() | Part():
+        case Meaning():
+            return [*row.sources, *(source for note in row.notes for source in note.sources)]
+        case Code() | Link() | Step() | Rule() | Era() | Part():
             return row.sources
         case Place() | Dispute() | dict():
             return []
@@ -810,7 +839,9 @@ def cited(row: Row) -> list[Source]:
 
 def line(row: Row) -> str:
     match row:
-        case Meaning() | Era() | Link() | Step():
+        case Meaning():
+            head = " | ".join(value for value in [row.value, *(note.value for note in row.notes)] if value)
+        case Era() | Link() | Step():
             head = row.value or ""
         case Code():
             head = f"{row.code} = {row.value}"
