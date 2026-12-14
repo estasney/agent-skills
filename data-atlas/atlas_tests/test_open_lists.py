@@ -68,7 +68,7 @@ def test_new_comparison_is_a_file(tmp_path: Path) -> None:
     dumped = asked(workspace, "order_date", "meaning", policy=["from-faq"])
     rows = rows_of(dumped)
     assert dumped.get("policy") == ["from-faq"]
-    assert fits({"value": "date the order shipped", "unsettled": False}, rows[0])
+    assert fits({"value": "date the order shipped", "unsettled": True}, rows[0])
 
 
 def kind_labels() -> dict[str, str]:
