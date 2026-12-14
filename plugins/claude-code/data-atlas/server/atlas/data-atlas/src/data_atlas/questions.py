@@ -6,7 +6,7 @@ from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
 from data_atlas.settings import load
 from data_atlas.store import Node, Quad, Term, Workspace, default, digest
-from data_atlas.terms import adms_status, atlas, oa, skill, urn
+from data_atlas.terms import adms_status, atlas, oa, reason, skill, urn
 
 
 def resolved_state() -> URIRef:
@@ -41,6 +41,24 @@ def open_for(workspace: Workspace, subject: Term) -> URIRef | None:
         key=str,
     )
     return found[0] if found else None
+
+
+def conflict_open(workspace: Workspace, subject: Node) -> bool:
+    return any(
+        is_open(workspace, annotation)
+        for annotation, _, _, _ in workspace.quads(None, DCTERMS.subject, subject, None)
+        if is_question(workspace, annotation) and workspace.quads(annotation, DCTERMS.type, reason("conflict"), None)
+    )
+
+
+def open_targets(workspace: Workspace) -> set[Node]:
+    return {
+        target
+        for annotation, _, _, _ in workspace.quads(None, oa().motivatedBy, oa().questioning, None)
+        if is_open(workspace, annotation)
+        for _, _, target, _ in workspace.quads(annotation, oa().hasTarget, None, None)
+        if isinstance(target, URIRef | BNode)
+    }
 
 
 def grouped(workspace: Workspace, content: list[Quad]) -> dict[Node, URIRef]:
