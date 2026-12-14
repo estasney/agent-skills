@@ -942,10 +942,6 @@ def parts(reader: Reader, subject: Node) -> list[Node]:
     )
 
 
-def kin(reader: Reader, subject: Node) -> list[Node]:
-    return unique([subject, *(found for label in reader.labels.get(subject, []) for found in reader.nodes(label))])
-
-
 def from_code(reader: Reader, statement: Node) -> bool:
     return any(
         reader.workspace.quads(version, DCTERMS.type, kind("code"), None) for version, _ in reader.evidence(statement)
@@ -956,7 +952,7 @@ def walk(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], li
     found = reader.steps(view)
     downstream = view == "impact"
     seen: set[Node] = set()
-    frontier = [found for subject in subjects for found in kin(reader, subject)]
+    frontier = [*subjects]
     rows: list[Row] = []
     done: set[tuple[Node, Node]] = set()
     ends: list[Node] = []
@@ -974,35 +970,38 @@ def walk(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], li
             rows.append(step(reader, found, statement, out))
             match downstream:
                 case True:
-                    frontier += kin(reader, out)
+                    frontier.append(out)
                 case False:
                     inputs = [other for this, other, said, _ in found if (this, said) == (out, statement)]
                     read |= set(inputs) if from_code(reader, statement) else set()
-                    frontier += [near for other in inputs for near in kin(reader, other)]
+                    frontier += inputs
         stepped = [
             part
             for part in parts(reader, current)
             if any((given if downstream else out) == part for out, given, _, _ in found)
         ]
         frontier += stepped
-        if not mine and not stepped:
-            ends.append(current)
+        fed = [part for part in parts(reader, current) if any(given == part for _, given, _, _ in found)]
+        match mine, stepped, downstream, fed:
+            case [], [], False, [_, *_]:
+                ends += fed
+            case [], [], _, _:
+                ends.append(current)
+            case _:
+                pass
     return rows, ends, read
 
 
-def derivation(reader: Reader, subjects: list[Node], view: str) -> tuple[list[Row], list[str]]:
+def derivation(
+    reader: Reader, subjects: list[Node], view: str, skip: Sequence[Node] = ()
+) -> tuple[list[Row], list[str], list[Node]]:
     rows, ends, read = walk(reader, subjects, view)
     if view == "impact":
-        return rows, []
-    settled = {label for end in read for label in reader.labels.get(end, [])}
-    named: list[str] = []
-    for end in unique(ends):
-        labels = reader.labels.get(end, [])
-        if end in read or not labels or any(label in settled for label in labels):
-            continue
+        return rows, [], []
+    gaps = [end for end in unique(ends) if end not in read and end not in skip and reader.labels.get(end)]
+    for end in gaps:
         ask(reader.workspace, end, reader.about(end), (reason("missing"), profile_part("origin")))
-        named.append(f"the step that makes {labels[0]} is not in any source read")
-    return rows, unique(named)
+    return rows, unique(f"the step that makes {reader.labels[end][0]} is not in any source read" for end in gaps), gaps
 
 
 def lineage(reader: Reader, subject: Node) -> list[str]:
@@ -1185,12 +1184,14 @@ def answer(
     subjects = reader.nodes(subject)
     questions: dict[Node, str] = {}
     unknown: list[str] = []
+    ends: list[Node] = []
     loose: list[Related] = []
     match view:
         case "profile":
             rows, unknown = profile(reader, subjects)
         case "meaning":
             rows, questions, loose = meaning(reader, subjects, chosen, subject)
+            _, unknown, ends = derivation(reader, subjects, "derivation", subjects)
         case "code":
             rows, questions = code(reader, subjects, chosen, subject)
         case "location":
@@ -1198,7 +1199,7 @@ def answer(
         case "links":
             rows = links(reader, subjects)
         case "derivation" | "impact":
-            rows, unknown = derivation(reader, subjects, view)
+            rows, unknown, ends = derivation(reader, subjects, view)
         case "rules":
             rows = rules(reader, subjects)
         case "history":
@@ -1222,7 +1223,7 @@ def answer(
         policy=chosen,
         rows=rows,
         missing=missing,
-        questions=unique([*questions.values(), *reader.open_questions(subjects, list(questions))]),
+        questions=unique([*questions.values(), *reader.open_questions([*subjects, *ends], list(questions))]),
         notes=loose,
         text="\n".join(line(row) for row in rows),
     )
