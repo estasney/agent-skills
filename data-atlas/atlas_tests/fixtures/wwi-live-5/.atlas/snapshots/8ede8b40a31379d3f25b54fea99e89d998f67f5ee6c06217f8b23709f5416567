@@ -1,0 +1,65 @@
+CREATE TABLE [Fact].[Sale] (
+    [Sale Key]             BIGINT          IDENTITY (1, 1) NOT NULL,
+    [City Key]             INT             NOT NULL,
+    [Customer Key]         INT             NOT NULL,
+    [Bill To Customer Key] INT             NOT NULL,
+    [Stock Item Key]       INT             NOT NULL,
+    [Invoice Date Key]     DATE            NOT NULL,
+    [Delivery Date Key]    DATE            NULL,
+    [Salesperson Key]      INT             NOT NULL,
+    [WWI Invoice ID]       INT             NOT NULL,
+    [Description]          NVARCHAR (100)  NOT NULL,
+    [Package]              NVARCHAR (50)   NOT NULL,
+    [Quantity]             INT             NOT NULL,
+    [Unit Price]           DECIMAL (18, 2) NOT NULL,
+    [Tax Rate]             DECIMAL (18, 3) NOT NULL,
+    [Total Excluding Tax]  DECIMAL (18, 2) NOT NULL,
+    [Tax Amount]           DECIMAL (18, 2) NOT NULL,
+    [Profit]               DECIMAL (18, 2) NOT NULL,
+    [Total Including Tax]  DECIMAL (18, 2) NOT NULL,
+    [Total Dry Items]      INT             NOT NULL,
+    [Total Chiller Items]  INT             NOT NULL,
+    [Lineage Key]          INT             NOT NULL,
+    CONSTRAINT [PK_Fact_Sale] PRIMARY KEY NONCLUSTERED ([Sale Key] ASC, [Invoice Date Key] ASC) ON [PS_Date] ([Invoice Date Key]),
+)
+ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_Bill_To_Customer_Key]
+    ON [Fact].[Sale]([Bill To Customer Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_City_Key]
+    ON [Fact].[Sale]([City Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_Customer_Key]
+    ON [Fact].[Sale]([Customer Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_Delivery_Date_Key]
+    ON [Fact].[Sale]([Delivery Date Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_Invoice_Date_Key]
+    ON [Fact].[Sale]([Invoice Date Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_Salesperson_Key]
+    ON [Fact].[Sale]([Salesperson Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE NONCLUSTERED INDEX [FK_Fact_Sale_Stock_Item_Key]
+    ON [Fact].[Sale]([Stock Item Key] ASC)
+    ON [PS_Date] ([Invoice Date Key]);
+
+GO
+CREATE CLUSTERED COLUMNSTORE INDEX [CCX_Fact_Sale]
+    ON [Fact].[Sale]
+    ON [PS_Date] ([Invoice Date Key]);
