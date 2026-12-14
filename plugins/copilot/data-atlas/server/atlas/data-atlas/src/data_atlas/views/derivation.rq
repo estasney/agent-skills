@@ -1,12 +1,16 @@
 SELECT ?out ?in ?statement ?logic WHERE {
     GRAPH ?statement {
-        ?out prov:wasDerivedFrom ?in
-        OPTIONAL {
-            ?out prov:qualifiedDerivation ?derivation .
-            ?derivation prov:entity ?in ; prov:hadActivity ?activity .
-            ?activity prov:qualifiedAssociation ?association .
-            ?association prov:hadPlan ?plan .
-            ?plan prov:value|dct:description ?logic
+        {
+            ?out prov:wasDerivedFrom ?in
+            OPTIONAL {
+                ?out prov:qualifiedDerivation ?derivation .
+                ?derivation prov:entity ?in ; prov:hadActivity ?activity .
+                ?activity prov:qualifiedAssociation ?association .
+                ?association prov:hadPlan ?plan .
+                ?plan prov:value|dct:description ?logic
+            }
+        } UNION {
+            ?out prov:wasGeneratedBy/prov:used ?in
         }
     }
 }

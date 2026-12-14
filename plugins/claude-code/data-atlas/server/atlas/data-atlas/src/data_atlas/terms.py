@@ -32,6 +32,10 @@ def cause(name: str) -> URIRef:
     return atlas()[f"failure-cause/{name}"]
 
 
+def cr() -> Namespace:
+    return Namespace("http://mlcommons.org/croissant/")
+
+
 def kind(name: str) -> URIRef:
     return atlas()[f"source-kind/{name}"]
 
