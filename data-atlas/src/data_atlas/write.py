@@ -400,6 +400,106 @@ def restored(quads: list[Quad], names: list[Node]) -> dict[Node, BNode]:
     } | {name: BNode(f"atlasre{digest(str(name))[:24]}") for name in given.values()}
 
 
+def rows_of(meta: list[Quad], content: list[Quad], graph: Node) -> list[tuple[Node, URIRef, Term, str]]:
+    this = urn()["this"]
+    return [
+        (this if s == graph else s, p, this if o == graph else o, flag)
+        for flag, quads in (("m", meta), ("c", content))
+        for s, p, o, _ in quads
+    ]
+
+
+def shape_of(meta: list[Quad], content: list[Quad], graph: Node) -> tuple[dict[BNode, str], list[str]] | None:
+    rows = rows_of(meta, content, graph)
+    blanks = {term for s, _, o, _ in rows for term in (s, o) if isinstance(term, BNode)}
+    colors = refine(rows, dict.fromkeys(blanks, "b"))
+    if len(set(colors.values())) < len(colors):
+        return None
+    return colors, sorted(f"{show(s, colors)} {p.n3()} {show(o, colors)} {f}" for s, p, o, f in rows)
+
+
+def minted_node(term: Term, statement: URIRef) -> bool:
+    prefix = str(urn()["node:"])
+    key = str(statement).removeprefix(str(urn()["statement:"]))[:32]
+    return str(term).startswith(prefix) and str(term).removeprefix(prefix).split(":")[0] == key
+
+
+def stored_parts(
+    workspace: Workspace, statement: URIRef, predicates: set[URIRef]
+) -> tuple[list[Quad], list[Quad], dict[BNode, URIRef]]:
+    seen: set[Term] = {statement}
+    frontier: list[Node] = [statement]
+    meta: list[Quad] = []
+    while frontier:
+        current = frontier.pop()
+        for quad in workspace.quads(current, None, None, default()):
+            if current == statement and quad[1] not in predicates:
+                continue
+            meta.append(quad)
+            match quad[2]:
+                case URIRef() as nxt if minted_node(nxt, statement) and nxt not in seen:
+                    seen.add(nxt)
+                    frontier.append(nxt)
+                case _:
+                    pass
+    content = workspace.quads(None, None, None, statement)
+    nodes = {
+        term
+        for s, _, o, _ in [*meta, *content]
+        for term in (s, o)
+        if isinstance(term, URIRef) and minted_node(term, statement)
+    }
+    blanks = {BNode(f"atlasold{digest(str(node))[:24]}"): node for node in nodes}
+    back: dict[Node, Node] = {node: blank for blank, node in blanks.items()}
+    return substitute(meta, back), substitute(content, back), blanks
+
+
+def candidates(workspace: Workspace, meta: list[Quad], target: Node) -> list[URIRef]:
+    quoted = [
+        statement
+        for _, p, exact, _ in meta
+        if p == oa().exact
+        for selector, _, _, _ in workspace.quads(None, oa().exact, exact, default())
+        for resource, _, _, _ in workspace.quads(None, oa().hasSelector, selector, default())
+        for statement, _, _, _ in workspace.quads(None, PROV.wasDerivedFrom, resource, default())
+    ]
+    derived = [
+        statement
+        for s, p, given, _ in meta
+        if s == target and p == PROV.wasDerivedFrom and isinstance(given, URIRef)
+        for statement, _, _, _ in workspace.quads(None, PROV.wasDerivedFrom, given, default())
+    ]
+    return sorted(
+        {
+            found
+            for found in [*quoted, *derived]
+            if isinstance(found, URIRef) and str(found).startswith(str(urn()["statement:"]))
+        },
+        key=str,
+    )
+
+
+def matched(
+    workspace: Workspace, meta: list[Quad], content: list[Quad], target: Node, used: set[URIRef]
+) -> tuple[URIRef, dict[Node, URIRef]] | None:
+    meta = [quad for quad in meta if quad[0] == target or isinstance(quad[0], BNode)]
+    mine = shape_of(meta, content, target)
+    if mine is None:
+        return None
+    colors, shape = mine
+    predicates = {p for s, p, _, _ in meta if s == target}
+    for statement in candidates(workspace, meta, target):
+        if statement in used:
+            continue
+        old_meta, old_content, nodes = stored_parts(workspace, statement, predicates)
+        theirs = shape_of(old_meta, old_content, statement)
+        if theirs is None or theirs[1] != shape:
+            continue
+        by_color = {color: blank for blank, color in theirs[0].items()}
+        return statement, {blank: nodes[by_color[color]] for blank, color in colors.items()}
+    return None
+
+
 def write(
     workspace: Workspace, graphs: list[model.NamedGraph], *, dry_run: bool = False, labels: dict[str, str] | None = None
 ) -> Written:
@@ -426,6 +526,7 @@ def write(
     mapping: dict[Node, URIRef] = {}
     refused: set[Node] = set()
     taken: set[str] = set()
+    used: set[URIRef] = set()
     outcomes: list[Outcome] = []
     for name in order(names, parts):
         current = substitute(quads, mapping)
@@ -434,6 +535,21 @@ def write(
         content = [quad for quad in current if quad[3] == target]
         _, trial = canonical(meta, content, target, set(taken), shared)
         known = workspace.has_statement(trial[target])
+        same = None if known else matched(workspace, meta, content, target, used)
+        if same is not None:
+            statement, nodes = same
+            used.add(statement)
+            mapping |= {node: iri for node, iri in nodes.items() if node not in mapping}
+            mapping[name] = statement
+            outcomes.append(
+                Outcome(
+                    label=label_of(shown.get(name, name)),
+                    id=str(statement),
+                    outcome="checked" if dry_run else "unchanged",
+                    changes=describe(workspace, meta, content, target) if dry_run else [],
+                )
+            )
+            continue
         regroup = grouped(workspace, content) if not dry_run and not known else {}
         if regroup:
             mapping |= regroup
