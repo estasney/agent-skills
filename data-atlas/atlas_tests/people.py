@@ -23,17 +23,22 @@ class Room:
         self.cite(add_words(self.workspace, words, who, when).source, words, graph)
 
     def read(self, name: str, text: str, kind: str, label: str, value: str) -> None:
+        self.count += 1
+        version = self.file(name, text, kind)
+        self.cite(version, text, [{"@id": f"_:{key(label)}", "rdfs:label": label, "skos:definition": value}])
+
+    def file(self, name: str, text: str, kind: str) -> str:
         path = self.workspace.root.parent / "files" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-        self.count += 1
-        version = add_source(self.workspace, path, kind, name).source
-        self.cite(version, text, [{"@id": f"_:{key(label)}", "rdfs:label": label, "skos:definition": value}])
+        return add_source(self.workspace, path, kind, name).source
 
-    def cite(self, version: str, words: str, graph: list[JsonValue]) -> None:
+    def cite(self, version: str, words: str, graph: list[JsonValue], by: JsonValue = None) -> str:
         selector: JsonValue = {"@type": "oa:TextQuoteSelector", "oa:exact": words}
         target: JsonValue = {"@type": "oa:SpecificResource", "oa:hasSource": version, "oa:hasSelector": selector}
-        statement: JsonValue = {"@id": f"_:said{self.count}", "prov:wasDerivedFrom": target, "@graph": graph}
+        statement: dict[str, JsonValue] = {"@id": f"_:said{self.count}", "prov:wasDerivedFrom": target, "@graph": graph}
+        if by is not None:
+            statement["prov:wasAttributedTo"] = by
         written = write(
             self.workspace,
             model.Document.model_validate({"@context": "context.jsonld", "@graph": [statement]}).graph,
@@ -41,6 +46,7 @@ class Room:
         )
         assert [graph.causes for graph in written.graphs if graph.outcome == "refused"] == []
         self.labels |= written.labels
+        return self.labels.get(f"_:said{self.count}", "")
 
     def define(self, who: str, label: str, value: str, prop: str = "skos:definition") -> None:
         self.say(who, f"{label}: {value}", [{"@id": f"_:{key(label)}", "rdfs:label": label, prop: value}])
