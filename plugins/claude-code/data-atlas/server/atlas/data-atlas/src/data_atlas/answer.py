@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from functools import cached_property
 from pathlib import Path
@@ -1060,20 +1060,29 @@ def derivation(
     named: list[str] = []
     for end in gaps:
         ask(reader.workspace, end, reader.about(end), (reason("missing"), profile_part("origin")))
-        others = candidates(reader, end, seen)
+        others = [other.value for other in candidates(reader, end, seen)]
         reader.candidates[end] = f" {unlinked(others, 3)}".rstrip()
         named.append(" ".join([f"the step that makes {reader.qualified(end)} is not in any source read.", unlinked(others, None)]).strip())
     return rows, unique(named), gaps
 
 
-def candidates(reader: Reader, end: Node, seen: set[Node]) -> list[str]:
-    others = [
+def candidates(reader: Reader, end: Node, skip: Collection[Node] = ()) -> list[Related]:
+    _, _, _, below = walk(reader, [end], "impact")
+    others = unique(
         other
         for label in reader.labels.get(end, [])
         for other in reader.nodes(label)
-        if other not in seen and other != end and kind_of(other) != "version"
+        if other not in below and other not in skip and kind_of(other) != "version"
+    )
+    return [
+        Related(
+            value=f"{reader.qualified(other)}{chain(reader, other)}",
+            sources=without_copies(
+                [entry for statement in reader.about(other) for entry in reader.entries(statement, other)]
+            ),
+        )
+        for other in others
     ]
-    return unique(f"{reader.qualified(other)}{chain(reader, other)}" for other in others)
 
 
 def chain(reader: Reader, subject: Node) -> str:
@@ -1223,7 +1232,7 @@ def line(row: Row) -> str:
                 for part in [
                     row.value or "",
                     f"<- {', '.join(row.inputs)}" if row.inputs else "",
-                    f"via {row.via}" if row.via else "",
+                    f"via {row.via}" if row.via else "via step unknown",
                     f"({row.description})" if row.description else "",
                 ]
                 if part
