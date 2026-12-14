@@ -453,7 +453,13 @@ class Reader:
                     )
                 )
 
-    def open_questions(self, subjects: list[Node]) -> list[str]:
+    def covers(self, subject: Node | None, covered: Sequence[Node]) -> bool:
+        names = {label.casefold() for found in covered for label in self.labels.get(found, [])}
+        return subject is not None and (
+            subject in covered or any(label.casefold() in names for label in self.labels.get(subject, []))
+        )
+
+    def open_questions(self, subjects: list[Node], covered: Sequence[Node] = ()) -> list[str]:
         statements = {statement for subject in subjects for statement in self.about(subject)}
         names = {label.casefold() for subject in subjects for label in self.labels.get(subject, [])}
         found: dict[Node, list[str]] = {}
@@ -467,6 +473,8 @@ class Reader:
             if not (named or target in statements):
                 continue
             reason = text(row, "reason")
+            if reason == str(atlas()["question-reason/conflict"]) and self.covers(subject, covered):
+                continue
             parts = [
                 *([reason.rsplit("/", 1)[-1]] if reason else []),
                 *([label] if subject is not None and (label := self.name(subject)) else []),
@@ -507,7 +515,7 @@ def without_copies(sources: list[Source]) -> list[Source]:
 
 def settle[R: (Meaning, Code)](
     reader: Reader, rows: list[tuple[Node, R, bool, list[Node]]], policy: list[str], subject: str
-) -> tuple[list[R], list[str]]:
+) -> tuple[list[R], dict[Node, str]]:
     rank = ranker(reader.workspace, policy)
     trusted = {key: reader.trusted(key) for key, _, _, _ in rows}
     ranks = {
@@ -518,7 +526,7 @@ def settle[R: (Meaning, Code)](
         for key, row, _, statements in rows
     }
     ranked = sorted(rows, key=lambda item: ranks[id(item[1])], reverse=True)
-    questions: list[str] = []
+    questions: dict[Node, str] = {}
     for group in unique(key for key, _, _, _ in ranked):
         members = [(row, doubt, statements) for key, row, doubt, statements in ranked if key == group]
         top = ranks[id(members[0][0])]
@@ -533,7 +541,7 @@ def settle[R: (Meaning, Code)](
                 [statement for _, statements in tied for statement in statements],
                 (reason("conflict"),),
             )
-            questions.append(f"{subject}: " + " | ".join(unique(row.value for row, _ in tied)))
+            questions[group] = f"{subject}: " + " | ".join(unique(row.value for row, _ in tied))
     return [row for _, row, _, _ in ranked], questions
 
 
@@ -568,7 +576,9 @@ def notes(reader: Reader, facts: list[tuple[Node, Node, str]], found: Node) -> l
     ]
 
 
-def meaning(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
+def meaning(
+    reader: Reader, subjects: list[Node], policy: list[str], subject: str
+) -> tuple[list[Row], dict[Node, str]]:
     facts = facts_of(reader, "meaning", subjects)
     context = facts_of(reader, "notes", subjects)
     keys = [
@@ -636,7 +646,7 @@ def said(reader: Reader, subject: Node) -> list[str]:
     )
 
 
-def code(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], list[str]]:
+def code(reader: Reader, subjects: list[Node], policy: list[str], subject: str) -> tuple[list[Row], dict[Node, str]]:
     facts = sorted(
         {
             (found, statement, notation, value)
@@ -963,7 +973,7 @@ def answer(
     reader = Reader(workspace, as_of, settings.authority if policy is None else ())
     chosen = policy if policy is not None else settings.policy
     subjects = reader.nodes(subject)
-    questions: list[str] = []
+    questions: dict[Node, str] = {}
     unknown: list[str] = []
     match view:
         case "profile":
@@ -1001,7 +1011,7 @@ def answer(
         policy=chosen,
         rows=rows,
         missing=missing,
-        questions=unique([*questions, *reader.open_questions(subjects)]),
+        questions=unique([*questions.values(), *reader.open_questions(subjects, list(questions))]),
         text="\n".join(line(row) for row in rows),
     )
 
