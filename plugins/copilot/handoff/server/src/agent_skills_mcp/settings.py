@@ -1,4 +1,5 @@
 import os
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 
@@ -66,12 +67,21 @@ class ServerSettings(BaseSettings):
     """Environment variables override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
 
     model_config = SettingsConfigDict(
-        env_prefix="AGENT_SKILLS_", extra="ignore", pyproject_toml_table_header=("tool", "agent-skills-mcp")
+        env_prefix="AGENT_SKILLS_",
+        env_nested_delimiter="__",
+        env_ignore_empty=True,
+        extra="ignore",
+        pyproject_toml_table_header=("tool", "agent-skills-mcp"),
     )
 
     data_dir: Path = Field(default_factory=default_data_dir)
     vexicon_requirement: str | None = None
     tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
+    user_settings: UserSettings | None = Field(
+        default=None,
+        description="Settings that the harness stores and passes in, one `AGENT_SKILLS_USER_SETTINGS__<KEY>` variable "
+        "each, such as Claude Code's plugin userConfig. When set, the server neither reads nor writes `settings.yaml`.",
+    )
     result_limits: tuple[ResultLimit, ...] = Field(
         default=(),
         description="The harness's limits on one text tool result, from the harness's MCP config. Paged tools "
@@ -93,9 +103,26 @@ class ServerSettings(BaseSettings):
     def settings_file(self) -> Path:
         return self.data_dir / "settings.yaml"
 
+    def current_user_settings(self) -> UserSettings:
+        """The harness's settings if it passed them, else `settings.yaml`."""
+        return self.user_settings or load_user_settings(self.settings_file)
+
 
 def load_user_settings(path: Path) -> UserSettings:
     """Missing or empty files give the defaults."""
     if not path.is_file():
         return UserSettings()
     return UserSettings.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+
+
+def save_user_settings(path: Path, changes: Mapping[str, object]) -> UserSettings:
+    """
+    Writes `changes` over the keys the file already sets and returns the result. Keys the file does not set keep
+    their defaults and stay out of the file. Nothing is written when the result is not valid.
+    """
+    current: dict[str, object] = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
+    merged = {**current, **changes}
+    settings = UserSettings.model_validate(merged)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(merged, sort_keys=False), encoding="utf-8")
+    return settings

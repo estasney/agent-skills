@@ -14,9 +14,11 @@ Draft one entry per lesson, with three fields. A new session reads each entry wi
 **Reason**: What happened in this session that showed it.
 **Context**: The situation where it applies, in the words a later search would use.
 
-Show one draft at a time. On approval, store it with the `vexicon_add_entries` tool, in the space that the `get_settings` tool names as `lessons_space`, unless the user specifies another, then show the next draft. The user may edit sections by name or number, or skip a draft.
+Show one draft at a time. On approval, store it with the `vexicon_add_entries` tool, in the `${user_config.lessons_space}` space unless the user specifies another, then show the next draft. The user may edit sections by name or number, or skip a draft.
 
-If the space does not exist, download the model that `get_settings` names as `embedding_repo_id` with the `vexicon_download_embedding_model` tool. Then create the space with the `vexicon_create_space` tool, that model as embedding_repo_id, and a readme that describes the lesson format.
+If the space does not exist, download the `${user_config.embedding_repo_id}` model with the `vexicon_download_embedding_model` tool. Then create the space with the `vexicon_create_space` tool, that model as embedding_repo_id, and a readme that describes the lesson format.
+
+The user sets the default space and model in `/config` or with `/plugin configure`.
 
 Any text below narrows what to learn or names a different space.
 

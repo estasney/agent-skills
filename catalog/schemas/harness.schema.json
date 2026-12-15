@@ -140,6 +140,28 @@
       "title": "ServerHooks",
       "type": "object"
     },
+    "UserConfig": {
+      "additionalProperties": false,
+      "description": "How a harness asks the user for a plugin's settings and passes them to its MCP server.",
+      "properties": {
+        "manifest_field": {
+          "description": "Manifest key that declares the settings",
+          "title": "Manifest Field",
+          "type": "string"
+        },
+        "reference": {
+          "description": "How MCP config refers to a saved value. `{key}` becomes the setting's key",
+          "title": "Reference",
+          "type": "string"
+        }
+      },
+      "required": [
+        "manifest_field",
+        "reference"
+      ],
+      "title": "UserConfig",
+      "type": "object"
+    },
     "Variables": {
       "additionalProperties": false,
       "description": "Template variables. Every harness must set every one.",
@@ -273,6 +295,18 @@
     "agents": {
       "$ref": "#/$defs/AgentLayout",
       "description": "Where subagent files go and which model each tier runs on"
+    },
+    "user_config": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/UserConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The harness's plugin user configuration. None: the server reads its settings file instead"
     },
     "result_limits": {
       "description": "The harness's documented limits on one text tool result, each with the environment variable that changes it, if any. The server reads that variable at run time and pages long results to fit every limit.",

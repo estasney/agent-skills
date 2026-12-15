@@ -8,3 +8,8 @@ skills:
 server:
   tool_groups:
     - vexicon
+user_settings:
+  - lessons_space
+  - embedding_repo_id
+  - device
+  - vexicon

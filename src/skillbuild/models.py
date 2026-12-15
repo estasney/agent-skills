@@ -1,10 +1,12 @@
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
+from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ResultLimit, ToolGroup
 
 
@@ -43,6 +45,19 @@ class Plugin(Strict):
         default=None,
         description="Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin",
     )
+    user_settings: list[str] = Field(
+        default_factory=list,
+        description="Keys of the server's user settings that a harness with plugin user configuration asks for "
+        "and passes to the server. Needs `server`. A harness without it uses the server's settings file",
+    )
+
+    @model_validator(mode="after")
+    def check_user_settings(self) -> "Plugin":
+        if unknown := set(self.user_settings) - set(UserSettings.model_fields):
+            raise ValueError(f"unknown user settings: {', '.join(sorted(unknown))}")
+        if self.user_settings and self.server is None:
+            raise ValueError("user_settings needs server")
+        return self
 
 
 class ServerHooks(Strict):
@@ -92,6 +107,13 @@ class ModelTiers(Strict):
     )
 
 
+class UserConfig(Strict):
+    """How a harness asks the user for a plugin's settings and passes them to its MCP server."""
+
+    manifest_field: str = Field(description="Manifest key that declares the settings")
+    reference: str = Field(description="How MCP config refers to a saved value. `{key}` becomes the setting's key")
+
+
 class AgentLayout(Strict):
     directory: Path = Field(description="Directory for subagent files, relative to a plugin's directory")
     suffix: str = Field(description="File name suffix of a subagent file, after the subagent name")
@@ -115,6 +137,10 @@ class Harness(Strict):
         description="Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it.",
     )
     agents: AgentLayout = Field(description="Where subagent files go and which model each tier runs on")
+    user_config: UserConfig | None = Field(
+        default=None,
+        description="The harness's plugin user configuration. None: the server reads its settings file instead",
+    )
     result_limits: list[ResultLimit] = Field(
         min_length=1,
         description="The harness's documented limits on one text tool result, each with the environment variable "
@@ -136,7 +162,11 @@ class McpServer(Strict):
     env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
 
     def build_manifest_entry(
-        self, plugin_root: str, tool_groups: list[ToolGroup], result_limits: list[ResultLimit]
+        self,
+        plugin_root: str,
+        tool_groups: list[ToolGroup],
+        result_limits: list[ResultLimit],
+        extra_env: Mapping[str, str],
     ) -> dict[str, object]:
         limits = json.dumps([limit.model_dump(mode="json", exclude_none=True) for limit in result_limits])
 
@@ -151,7 +181,11 @@ class McpServer(Strict):
             "type": self.type,
             "command": self.command,
             "args": [expand(arg) for arg in self.args],
-            **({"env": {key: expand(value) for key, value in self.env.items()}} if self.env else {}),
+            **(
+                {"env": env}
+                if (env := {**{key: expand(value) for key, value in self.env.items()}, **extra_env})
+                else {}
+            ),
         }
 
 
