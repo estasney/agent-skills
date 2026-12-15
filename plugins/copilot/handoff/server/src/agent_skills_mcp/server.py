@@ -7,6 +7,7 @@ from fastmcp.tools import Tool
 
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
+from agent_skills_mcp.instructions import build_instructions
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_FILE_TOOLS, SETTINGS_TOOLS
@@ -16,10 +17,16 @@ from agent_skills_mcp.vexicon import build_vexicon_command, build_vexicon_proxy,
 def build_server(settings: ServerSettings) -> FastMCP:
     store = HandoffStore(settings.data_dir / "handoffs")
     user_settings = settings.current_user_settings()
+    vexicon_mounted = (
+        ToolGroup.vexicon in settings.tool_groups and user_settings.vexicon and settings.vexicon_requirement is not None
+    )
     mcp = FastMCP(
         "agent-skills",
-        # TODO: write server instructions.
-        instructions="",
+        instructions=build_instructions(
+            settings.tool_groups,
+            vexicon_mounted=vexicon_mounted,
+            settings_from_harness=settings.user_settings is not None,
+        ),
         lifespan=build_server_lifespan(settings, store),
     )
 
@@ -36,7 +43,7 @@ def build_server(settings: ServerSettings) -> FastMCP:
                 # A harness that passes the settings also lets the user change them there.
                 if settings.user_settings is None:
                     add_tools(SETTINGS_FILE_TOOLS)
-                if user_settings.vexicon and settings.vexicon_requirement:
+                if vexicon_mounted and settings.vexicon_requirement:
                     command = build_vexicon_command(
                         settings.vexicon_requirement, vexicon_paths(settings), user_settings
                     )

@@ -8,6 +8,7 @@ from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 from pydantic import ValidationError
 
+from agent_skills_mcp.instructions import build_instructions
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings, save_user_settings
@@ -258,3 +259,57 @@ def test_vexicon_command_makes_the_hugging_face_cache_folder(
 
     made = sorted(path.relative_to(tmp_path).parts for path in tmp_path.rglob("hub*") if path.is_dir())
     assert made == [expected]
+
+
+def server_instructions(settings: ServerSettings) -> str:
+    return build_server(settings).instructions or ""
+
+
+def test_instructions_cover_only_served_groups(data_dir: Path) -> None:
+    """
+    Arrange: a server with only the handoffs group.
+    Act: read the server instructions.
+    Assert: they describe handoffs and say nothing of settings changes or vexicon.
+    """
+    instructions = server_instructions(ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.handoffs})))
+
+    assert "`list_handoffs`" in instructions
+    assert "update_settings" not in instructions
+    assert "vexicon_" not in instructions
+
+
+def test_instructions_name_update_settings_without_harness_settings(data_dir: Path) -> None:
+    """
+    Arrange: a vexicon server whose settings come from settings.yaml.
+    Act: read the server instructions.
+    Assert: they name update_settings.
+    """
+    instructions = server_instructions(ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.vexicon})))
+
+    assert "`update_settings`" in instructions
+
+
+def test_instructions_point_to_harness_settings(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: a vexicon server whose harness passes the settings.
+    Act: read the server instructions.
+    Assert: they point to the harness's plugin configuration, not update_settings.
+    """
+    monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__VEXICON", "false")
+
+    instructions = server_instructions(ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.vexicon})))
+
+    assert "plugin configuration" in instructions
+    assert "update_settings" not in instructions
+
+
+def test_instructions_describe_lessons_when_vexicon_is_mounted() -> None:
+    """
+    Arrange: the vexicon group on and vexicon mounted.
+    Act: build the instructions.
+    Assert: they name the lessons space, and the whole text fits Claude Code's 2,048-character limit.
+    """
+    instructions = build_instructions(frozenset(ToolGroup), vexicon_mounted=True, settings_from_harness=False)
+
+    assert "`lessons_space`" in instructions
+    assert len(instructions) <= 2048
