@@ -142,15 +142,12 @@
     },
     "UserConfig": {
       "additionalProperties": false,
-      "description": "A harness's plugin user configuration.",
       "properties": {
         "manifest_field": {
-          "description": "Manifest key that declares the settings",
           "title": "Manifest Field",
           "type": "string"
         },
         "reference": {
-          "description": "How MCP config refers to a saved value. `{key}` becomes the setting's key",
           "title": "Reference",
           "type": "string"
         }
@@ -305,8 +302,7 @@
           "type": "null"
         }
       ],
-      "default": null,
-      "description": "None: the server reads `settings.yaml`"
+      "default": null
     },
     "result_limits": {
       "description": "The harness's documented limits on one text tool result, each with the environment variable that changes it, if any. The server reads that variable at run time and pages long results to fit every limit.",

@@ -77,11 +77,7 @@ class ServerSettings(BaseSettings):
     data_dir: Path = Field(default_factory=default_data_dir)
     vexicon_requirement: str | None = None
     tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
-    user_settings: UserSettings | None = Field(
-        default=None,
-        description="Settings the harness passes as `AGENT_SKILLS_USER_SETTINGS__<KEY>`. When set, `settings.yaml` "
-        "is unused.",
-    )
+    user_settings: UserSettings | None = None
     result_limits: tuple[ResultLimit, ...] = Field(
         default=(),
         description="The harness's limits on one text tool result, from the harness's MCP config. Paged tools "
@@ -115,7 +111,6 @@ def load_user_settings(path: Path) -> UserSettings:
 
 
 def save_user_settings(path: Path, changes: Mapping[str, object]) -> UserSettings:
-    """Merge `changes` into the file. Write nothing if the result is invalid."""
     current: dict[str, object] = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
     merged = {**current, **changes}
     settings = UserSettings.model_validate(merged)

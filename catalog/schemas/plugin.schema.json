@@ -76,7 +76,6 @@
       "description": "Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin"
     },
     "user_settings": {
-      "description": "Server user settings that a harness with `user_config` asks for. Needs `server`",
       "items": {
         "type": "string"
       },
