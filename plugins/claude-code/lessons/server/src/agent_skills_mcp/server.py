@@ -10,7 +10,13 @@ from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_FILE_TOOLS, SETTINGS_TOOLS
-from agent_skills_mcp.vexicon import build_vexicon_command, build_vexicon_proxy, vexicon_paths
+from agent_skills_mcp.vexicon import (
+    build_vexicon_command,
+    build_vexicon_proxy,
+    start_vexicon_install,
+    vexicon_installed,
+    vexicon_paths,
+)
 
 
 def build_server(settings: ServerSettings) -> FastMCP:
@@ -39,7 +45,10 @@ def build_server(settings: ServerSettings) -> FastMCP:
                     command = build_vexicon_command(
                         settings.vexicon_requirement, vexicon_paths(settings), user_settings
                     )
-                    mcp.mount(build_vexicon_proxy(command), namespace="vexicon")
+                    if vexicon_installed(command):
+                        mcp.mount(build_vexicon_proxy(command), namespace="vexicon")
+                    else:
+                        start_vexicon_install(command)
             case _:
                 assert_never(group)
     return mcp
