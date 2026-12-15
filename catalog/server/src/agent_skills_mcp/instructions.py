@@ -27,7 +27,6 @@ def instruction_parts(
 
 
 def build_instructions(tool_groups: frozenset[ToolGroup], *, vexicon_mounted: bool, settings_from_harness: bool) -> str:
-    """The server instructions for the tools that this copy of the server serves."""
     return "\n\n".join(
         instruction_parts(tool_groups, vexicon_mounted=vexicon_mounted, settings_from_harness=settings_from_harness)
     )
