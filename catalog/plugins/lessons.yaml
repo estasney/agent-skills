@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../schemas/plugin.schema.json
 name: lessons
-version: 0.3.0
+version: 0.3.1
 description: Store lessons learned in a session and bulk-load entries in the vexicon knowledge store.
 skills:
   - import
