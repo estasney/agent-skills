@@ -266,11 +266,6 @@ def server_instructions(settings: ServerSettings) -> str:
 
 
 def test_instructions_cover_only_served_groups(data_dir: Path) -> None:
-    """
-    Arrange: a server with only the handoffs group.
-    Act: read the server instructions.
-    Assert: they describe handoffs and say nothing of settings changes or vexicon.
-    """
     instructions = server_instructions(ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.handoffs})))
 
     assert "`list_handoffs`" in instructions
@@ -279,22 +274,12 @@ def test_instructions_cover_only_served_groups(data_dir: Path) -> None:
 
 
 def test_instructions_name_update_settings_without_harness_settings(data_dir: Path) -> None:
-    """
-    Arrange: a vexicon server whose settings come from settings.yaml.
-    Act: read the server instructions.
-    Assert: they name update_settings.
-    """
     instructions = server_instructions(ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.vexicon})))
 
     assert "`update_settings`" in instructions
 
 
 def test_instructions_point_to_harness_settings(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """
-    Arrange: a vexicon server whose harness passes the settings.
-    Act: read the server instructions.
-    Assert: they point to the harness's plugin configuration, not update_settings.
-    """
     monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__VEXICON", "false")
 
     instructions = server_instructions(ServerSettings(data_dir=data_dir, tool_groups=frozenset({ToolGroup.vexicon})))
@@ -304,11 +289,6 @@ def test_instructions_point_to_harness_settings(data_dir: Path, monkeypatch: pyt
 
 
 def test_instructions_describe_lessons_when_vexicon_is_mounted() -> None:
-    """
-    Arrange: the vexicon group on and vexicon mounted.
-    Act: build the instructions.
-    Assert: they name the lessons space, and the whole text fits Claude Code's 2,048-character limit.
-    """
     instructions = build_instructions(frozenset(ToolGroup), vexicon_mounted=True, settings_from_harness=False)
 
     assert "`lessons_space`" in instructions
