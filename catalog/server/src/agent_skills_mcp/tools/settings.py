@@ -47,7 +47,7 @@ async def update_settings(
     ] = None,
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
-    """Change the user's agent-skills settings in `settings.yaml`. Only the settings you pass change. Use it only when the user asks."""
+    """Change the user's agent-skills settings. Only the settings you pass change. Use only when the user asks."""
     changes = {
         key: value
         for key, value in {

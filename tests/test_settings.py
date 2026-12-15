@@ -134,9 +134,9 @@ def test_save_keeps_an_invalid_file(tmp_path: Path) -> None:
 
 def test_harness_settings_replace_the_file(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    Arrange: a settings file with one lessons space, and the harness passing another in the environment.
+    Arrange: a settings file with one lessons space, and the harness env with another.
     Act: list the tools and call get_settings.
-    Assert: the report shows the harness's space and no settings file, and update_settings is not served.
+    Assert: the harness's space wins, no settings file is shown, and update_settings is absent.
     """
     (data_dir / "settings.yaml").write_text("vexicon: false\nlessons_space: from-file\n")
     monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE", "from-harness")

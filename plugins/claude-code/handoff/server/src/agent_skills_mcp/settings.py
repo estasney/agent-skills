@@ -79,8 +79,8 @@ class ServerSettings(BaseSettings):
     tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
     user_settings: UserSettings | None = Field(
         default=None,
-        description="Settings that the harness stores and passes in, one `AGENT_SKILLS_USER_SETTINGS__<KEY>` variable "
-        "each, such as Claude Code's plugin userConfig. When set, the server neither reads nor writes `settings.yaml`.",
+        description="Settings the harness passes as `AGENT_SKILLS_USER_SETTINGS__<KEY>`. When set, `settings.yaml` "
+        "is unused.",
     )
     result_limits: tuple[ResultLimit, ...] = Field(
         default=(),
@@ -104,7 +104,6 @@ class ServerSettings(BaseSettings):
         return self.data_dir / "settings.yaml"
 
     def current_user_settings(self) -> UserSettings:
-        """The harness's settings if it passed them, else `settings.yaml`."""
         return self.user_settings or load_user_settings(self.settings_file)
 
 
@@ -116,10 +115,7 @@ def load_user_settings(path: Path) -> UserSettings:
 
 
 def save_user_settings(path: Path, changes: Mapping[str, object]) -> UserSettings:
-    """
-    Writes `changes` over the keys the file already sets and returns the result. Keys the file does not set keep
-    their defaults and stay out of the file. Nothing is written when the result is not valid.
-    """
+    """Merge `changes` into the file. Write nothing if the result is invalid."""
     current: dict[str, object] = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
     merged = {**current, **changes}
     settings = UserSettings.model_validate(merged)
