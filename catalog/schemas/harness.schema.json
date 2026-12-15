@@ -142,7 +142,7 @@
     },
     "UserConfig": {
       "additionalProperties": false,
-      "description": "How a harness asks the user for a plugin's settings and passes them to its MCP server.",
+      "description": "A harness's plugin user configuration.",
       "properties": {
         "manifest_field": {
           "description": "Manifest key that declares the settings",
@@ -306,7 +306,7 @@
         }
       ],
       "default": null,
-      "description": "The harness's plugin user configuration. None: the server reads its settings file instead"
+      "description": "None: the server reads `settings.yaml`"
     },
     "result_limits": {
       "description": "The harness's documented limits on one text tool result, each with the environment variable that changes it, if any. The server reads that variable at run time and pages long results to fit every limit.",

@@ -47,8 +47,7 @@ class Plugin(Strict):
     )
     user_settings: list[str] = Field(
         default_factory=list,
-        description="Keys of the server's user settings that a harness with plugin user configuration asks for "
-        "and passes to the server. Needs `server`. A harness without it uses the server's settings file",
+        description="Server user settings that a harness with `user_config` asks for. Needs `server`",
     )
 
     @model_validator(mode="after")
@@ -108,7 +107,7 @@ class ModelTiers(Strict):
 
 
 class UserConfig(Strict):
-    """How a harness asks the user for a plugin's settings and passes them to its MCP server."""
+    """A harness's plugin user configuration."""
 
     manifest_field: str = Field(description="Manifest key that declares the settings")
     reference: str = Field(description="How MCP config refers to a saved value. `{key}` becomes the setting's key")
@@ -139,7 +138,7 @@ class Harness(Strict):
     agents: AgentLayout = Field(description="Where subagent files go and which model each tier runs on")
     user_config: UserConfig | None = Field(
         default=None,
-        description="The harness's plugin user configuration. None: the server reads its settings file instead",
+        description="None: the server reads `settings.yaml`",
     )
     result_limits: list[ResultLimit] = Field(
         min_length=1,

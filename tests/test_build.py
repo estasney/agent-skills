@@ -284,8 +284,7 @@ def test_claude_code_lessons_asks_for_settings_and_passes_them_to_the_server(bui
     """
     Arrange: a fresh build.
     Act: read the Claude Code lessons manifest.
-    Assert: it declares each user setting as a userConfig option with the server's default, and the server's
-        environment refers to each saved value.
+    Assert: userConfig holds each setting with the server's default, and the server env refers to each value.
     """
     manifest = json.loads((built / "plugins/claude-code/lessons/.claude-plugin/plugin.json").read_text())
     env = manifest["mcpServers"]["agent-skills-lessons"]["env"]

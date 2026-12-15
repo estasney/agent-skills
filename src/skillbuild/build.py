@@ -72,7 +72,6 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
 
 
 def user_config_option(key: str) -> dict[str, object]:
-    """One plugin user configuration option, from the server's user setting of the same key."""
     field = UserSettings.model_fields[key]
     match field.annotation, get_origin(field.annotation):
         case (annotation, _) if annotation is bool:

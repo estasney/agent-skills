@@ -40,7 +40,6 @@ def build_server(settings: ServerSettings) -> FastMCP:
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
-                # A harness that passes the settings also lets the user change them there.
                 if settings.user_settings is None:
                     add_tools(SETTINGS_FILE_TOOLS)
                 if vexicon_mounted and settings.vexicon_requirement:

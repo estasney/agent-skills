@@ -37,8 +37,8 @@ class VexiconPaths(Model):
 
 class SettingsReport(Model):
     settings_file: str | None = Field(
-        description="YAML file that holds the settings. Missing keys use the defaults. None when the harness stores "
-        "the settings in its own plugin configuration."
+        description="Edit this YAML file to change a setting. Missing keys use the defaults. None when the harness "
+        "stores the settings."
     )
     data_dir: str
     settings: UserSettings
