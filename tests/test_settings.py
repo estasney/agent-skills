@@ -8,10 +8,11 @@ from fastmcp.exceptions import ToolError
 from mcp.types import TextContent
 from pydantic import ValidationError
 
+from agent_skills_mcp import server
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings, save_user_settings
-from agent_skills_mcp.vexicon import build_vexicon_command, vexicon_paths
+from agent_skills_mcp.vexicon import VexiconCommand, build_vexicon_command, vexicon_paths
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -203,6 +204,31 @@ def test_vexicon_that_cannot_start_leaves_other_tools(tmp_path: Path) -> None:
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff", "update_settings"]
     assert (tmp_path / "vexicon").is_dir()
+
+
+def test_vexicon_not_installed_starts_the_install_and_mounts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Arrange: vexicon not in the uv cache, and the install recorded instead of run.
+    Act: list the server's tools.
+    Assert: the install starts once for the pinned release, and only the server's own tools are listed.
+    """
+    started: list[str] = []
+
+    def not_installed(command: VexiconCommand) -> bool:
+        return False
+
+    def record(command: VexiconCommand) -> None:
+        started.append(command.requirement)
+
+    monkeypatch.setattr(server, "vexicon_installed", not_installed)
+    monkeypatch.setattr(server, "start_vexicon_install", record)
+
+    names = tool_names(tmp_path, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.vexicon}))
+
+    assert started == ["vexicon[mcp]==0.0.0"]
+    assert names == ["get_settings", "update_settings"]
 
 
 def test_tool_groups_select_the_tools(tmp_path: Path) -> None:
