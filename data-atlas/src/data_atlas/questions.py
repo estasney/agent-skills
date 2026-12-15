@@ -120,8 +120,16 @@ def moot(workspace: Workspace, annotation: Node) -> bool:
     )
 
 
+def retraction(workspace: Workspace, annotation: Node) -> bool:
+    return reason("lost-input") in [o for _, _, o, _ in workspace.quads(annotation, DCTERMS.type, None, None)] and any(
+        workspace.quads(None, PROV.wasInvalidatedBy, None, target)
+        for _, _, target, _ in workspace.quads(annotation, oa().hasTarget, None, None)
+        if isinstance(target, URIRef)
+    )
+
+
 def is_open(workspace: Workspace, annotation: Node) -> bool:
-    return state_of(workspace, annotation) is None and not moot(workspace, annotation)
+    return state_of(workspace, annotation) is None and not moot(workspace, annotation) and not retraction(workspace, annotation)
 
 
 def open_for(workspace: Workspace, subject: Term) -> URIRef | None:

@@ -75,6 +75,7 @@ def questions(workspace: Workspace, lost: set[Node]) -> list[Quad]:
         if (statement, PROV.wasAttributedTo, skill(), default())
         in workspace.quads(statement, PROV.wasAttributedTo, None, default())
         and not ended(workspace, statement)
+        and not workspace.quads(None, PROV.wasInvalidatedBy, None, statement)
         and not workspace.quads(None, oa().motivatedBy, oa().questioning, statement)
     }
     found: list[Quad] = []
