@@ -27,7 +27,7 @@ from data_atlas.questions import (
     state_of,
 )
 from data_atlas.settings import Authority, load
-from data_atlas.sources import person_iri
+from data_atlas.sources import person_iri, snapshot_key
 from data_atlas.store import Node, Term, Workspace, default, from_ox, node_to_ox
 from data_atlas.terms import adms_status, atlas, cr, kind, oa, reason, skill
 from data_atlas.terms import part as profile_part
@@ -340,6 +340,9 @@ class Reader:
             if isinstance(selector, URIRef)
             for exact in self.objects(selector, oa().exact)
         ]
+
+    def text_of(self, version: Node) -> str | None:
+        return self.workspace.snapshot(snapshot_key(str(version))) if isinstance(version, URIRef) else None
 
     def unnamed(self, statement: Node, ends: list[Node]) -> list[str]:
         quotes = [quote for _, quote in self.evidence(statement)]
@@ -1073,6 +1076,7 @@ def steps(reader: Reader, view: str) -> list[tuple[Node, Node, Node, str | None]
         and (given := node(row, "in")) is not None
         and (statement := node(row, "statement")) is not None
         and reader.current(statement)
+        and out != given
         and kind_of(out) != "version"
         and reader.tag(statement, out, given, PROV.wasDerivedFrom) != "rejected"
     ]

@@ -276,11 +276,24 @@ def links(reader: Reader, rows: list[Binding]) -> list[Finding]:
         label = reader.label(given)
         shown = reader.qualified(given) or label or str(given)
         unnamed = label is not None and bool(sources) and not names([source.quote or "" for source in sources], label)
+        step = reader.label(out) if link_word(link) == "used" else None
+        elsewhere = (
+            step is not None
+            and bool(sources)
+            and not names(
+                [text_ for version, _ in reader.evidence(statement) if (text_ := reader.text_of(version)) is not None],
+                step,
+            )
+        )
         found.append(
             Finding(
                 state="quoted" if sources else "no quote",
                 what=f"{reader.qualified(out) or reader.name(out) or out} {link_word(link)} {shown}",
-                why=f"quote does not name {shown}" if unnamed else None,
+                why=f"quote does not name {shown}"
+                if unnamed
+                else f"source does not name {step}"
+                if elsewhere
+                else None,
                 sources=sources,
             )
         )
