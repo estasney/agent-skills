@@ -1,0 +1,36 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:m",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-team.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "I withdraw Lena's statement about 12 columns, it was for the old table"
+        }
+      },
+      "prov:wasAttributedTo": "_:mia",
+      "prov:generatedAtTime": "2026-12-03T11:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:l2",
+          "prov:wasInvalidatedBy": "_:w"
+        },
+        {
+          "@id": "_:w",
+          "@type": "prov:Activity",
+          "prov:wasAssociatedWith": "_:mia",
+          "prov:endedAtTime": "2026-12-03T11:00:00Z",
+          "dct:description": "it was for the old table"
+        },
+        {
+          "@id": "_:mia",
+          "@type": "prov:Person",
+          "rdfs:label": "Mia Rossi"
+        }
+      ]
+    }
+  ]
+}

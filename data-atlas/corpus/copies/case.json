@@ -1,0 +1,55 @@
+{
+  "criteria": [
+    "AC6"
+  ],
+  "sources": [
+    {
+      "path": "sources/status-page.html",
+      "kind": "document",
+      "language": "en",
+      "sha256": "192a2ed7913094f92900154a2af718f778b432ebe951d3616abe6611cff64db1"
+    },
+    {
+      "path": "sources/mirror-eu.html",
+      "kind": "document",
+      "language": "en",
+      "sha256": "246bc5f37507e6bbb9e78cdc5ed9fee4eec460f9c2b4d4ecff2aa84daf10250a"
+    },
+    {
+      "path": "sources/weekly-digest.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "74a2214fd84ba7185acb892351a989afc8d6b07b7467795ba7322ce6d166b65e"
+    },
+    {
+      "path": "sources/sre-handbook.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "9074a69fea55d934a1ed04ce1ff1bac6cead53fd9dcd165de80a58f85529952a"
+    },
+    {
+      "path": "sources/contrato-anexo.txt",
+      "kind": "document",
+      "language": "es",
+      "sha256": "a3025f0b92e6279438a4b140d46e4091f1546fe540547a77b5c0e5ac4d65e763"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/copies-and-values.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/no-copy-handbook.jsonld"
+      },
+      {
+        "file": "expected/no-copy-contract.jsonld"
+      },
+      {
+        "file": "expected/no-copy-page.jsonld"
+      }
+    ]
+  }
+}

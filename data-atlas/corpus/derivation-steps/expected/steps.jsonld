@@ -1,0 +1,157 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/staging_order_net.sql",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "o.amount - COALESCE(r.amount, 0) AS net_amount"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:na",
+          "prov:wasDerivedFrom": [
+            "_:oa",
+            "_:ra"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:oa",
+              "prov:hadActivity": "_:step1"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:ra",
+              "prov:hadActivity": "_:step1"
+            }
+          ]
+        },
+        {
+          "@id": "_:step1",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "o.amount - COALESCE(r.amount, 0)"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/revenue.py",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "merged[\"net_amount\"] * merged[\"rate_to_eur\"]"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:nre",
+          "prov:wasDerivedFrom": [
+            "_:na",
+            "_:rate"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:na",
+              "prov:hadActivity": "_:step2"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:rate",
+              "prov:hadActivity": "_:step2"
+            }
+          ]
+        },
+        {
+          "@id": "_:step2",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "merged[\"net_amount\"] * merged[\"rate_to_eur\"]"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:s3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kpi-notes.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "net_revenue_eur を月ごとに合計"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:mnr",
+          "prov:wasDerivedFrom": [
+            "_:nre"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:nre",
+              "prov:hadActivity": "_:step3"
+            }
+          ]
+        },
+        {
+          "@id": "_:step3",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "net_revenue_eur を月ごとに合計"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:na",
+          "rdfs:label": "net_amount"
+        },
+        {
+          "@id": "_:oa",
+          "rdfs:label": "amount"
+        },
+        {
+          "@id": "_:ra",
+          "rdfs:label": "amount"
+        },
+        {
+          "@id": "_:nre",
+          "rdfs:label": "net_revenue_eur"
+        },
+        {
+          "@id": "_:rate",
+          "rdfs:label": "rate_to_eur"
+        },
+        {
+          "@id": "_:mnr",
+          "rdfs:label": "月次純売上"
+        }
+      ]
+    }
+  ]
+}

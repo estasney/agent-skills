@@ -1,0 +1,37 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:k",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-kai.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "I dispute the 14 days in faq.md. Finance pays in 10 days."
+        }
+      },
+      "prov:wasAttributedTo": "_:kai",
+      "prov:generatedAtTime": "2026-12-02T09:20:00Z",
+      "@graph": [
+        {
+          "@id": "_:c",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:f",
+          "dct:creator": "_:kai",
+          "dct:created": {
+            "@value": "2026-12-02T09:20:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "oa:bodyValue": "Finance pays in 10 days"
+        },
+        {
+          "@id": "_:kai",
+          "@type": "prov:Person",
+          "rdfs:label": "Kai Berg"
+        }
+      ]
+    }
+  ]
+}

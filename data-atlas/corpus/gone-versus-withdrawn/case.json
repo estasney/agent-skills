@@ -1,0 +1,33 @@
+{
+  "criteria": [
+    "AC36",
+    "AC21",
+    "AC26"
+  ],
+  "sources": [
+    {
+      "path": "sources/runbook.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2e7b87c493dbeabada1806696866883bd9440c978354d64a8a1637d8ae1c157c"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/kept.jsonld"
+      },
+      {
+        "file": "expected/missing.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/withdrawn.jsonld"
+      },
+      {
+        "file": "expected/statement-ended.jsonld"
+      }
+    ]
+  }
+}

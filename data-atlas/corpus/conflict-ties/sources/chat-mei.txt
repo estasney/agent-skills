@@ -1,0 +1,1 @@
+[2026-11-20T10:02:00Z] Mei Chen: order_date is the date the order was paid.

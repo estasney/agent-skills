@@ -1,0 +1,47 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/billing.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "region_code"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:rc",
+          "rdfs:label": "region_code"
+        }
+      ]
+    },
+    {
+      "@id": "_:g1",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:s1",
+      "@graph": [
+        {
+          "@id": "_:ask1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:rc",
+          "oa:hasTarget": "_:t1"
+        },
+        {
+          "@id": "_:t1",
+          "oa:hasSource": "source:sources/billing.md",
+          "oa:hasSelector": {
+            "@type": "oa:TextQuoteSelector",
+            "oa:exact": "region_code"
+          }
+        }
+      ]
+    }
+  ]
+}

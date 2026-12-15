@@ -1,0 +1,58 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:g1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/lake-inventory.toml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "kind = \"hypercube\""
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:cr",
+          "rdfs:label": "clickstream_raw"
+        }
+      ]
+    },
+    {
+      "@id": "_:g2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/lake-inventory.toml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "name = \"partner_ledger\""
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:pl",
+          "rdfs:label": "partner_ledger"
+        }
+      ]
+    },
+    {
+      "@id": "_:g3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/ticket-4471.json",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "holds page view events"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cr",
+          "dct:description": "holds page view events from the web shop"
+        }
+      ]
+    }
+  ]
+}

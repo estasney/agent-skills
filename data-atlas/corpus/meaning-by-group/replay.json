@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "read": "sources/glosario-ventas.md"
+    },
+    {
+      "read": "sources/finance-glossary.md"
+    },
+    {
+      "read": "sources/support-handbook.md"
+    },
+    {
+      "write": "replay/meanings.jsonld"
+    },
+    {
+      "write": "replay/support-shares-concept.jsonld"
+    }
+  ]
+}

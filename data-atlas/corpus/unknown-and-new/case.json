@@ -1,0 +1,39 @@
+{
+  "criteria": [
+    "AC3",
+    "AC28",
+    "AC20",
+    "AC1"
+  ],
+  "sources": [
+    {
+      "path": "sources/lake-inventory.toml",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "430155a687a1636e376a087df2a8769c5cc8af8ef05dd7ef8c9805476bcccfb1"
+    },
+    {
+      "path": "sources/ticket-4471.json",
+      "kind": "ticket",
+      "language": "en",
+      "sha256": "ef341dd293467b388ba88b58d54ebe7fd6b883434074f6b3a540b485d973c11a"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/kept.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/new-kind-in-graph.jsonld"
+        },
+        {
+          "file": "expected/new-kind-on-source.jsonld"
+        }
+      ]
+    ]
+  }
+}

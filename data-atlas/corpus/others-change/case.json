@@ -1,0 +1,41 @@
+{
+  "criteria": [
+    "AC26",
+    "AC25",
+    "AC27",
+    "AC8"
+  ],
+  "sources": [
+    {
+      "path": "sources/chat-team.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "1907924598eba4dbcda69e15df2e26ad9f758200c90ac19254a1c7b01dd4f685"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/statements-kept.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/correction-revises.jsonld"
+        },
+        {
+          "file": "expected/correction-disputes.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/withdrawal-applies.jsonld"
+        },
+        {
+          "file": "expected/withdrawal-disputes.jsonld"
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "steps": [
+    {
+      "read": "sources/inventory-north.csv"
+    },
+    {
+      "read": "sources/catalog-south.xml"
+    },
+    {
+      "read": "sources/mapping-note.md"
+    },
+    {
+      "read": "sources/chat-omar.txt"
+    },
+    {
+      "write": "replay/places.jsonld"
+    },
+    {
+      "write": "replay/containers-as-catalogs.jsonld"
+    },
+    {
+      "write": "replay/orders-one-node.jsonld"
+    },
+    {
+      "write": "replay/stated-link-forward.jsonld"
+    },
+    {
+      "write": "replay/skill-link-forward.jsonld"
+    }
+  ]
+}

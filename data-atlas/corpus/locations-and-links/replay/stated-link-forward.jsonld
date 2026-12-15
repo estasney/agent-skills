@@ -1,0 +1,56 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:stated-link-forward-m",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mapping-note.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "hold the same address"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:email",
+          "prov:alternateOf": "_:mail"
+        }
+      ]
+    },
+    {
+      "@id": "_:stated-link-forward-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "email"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:email",
+          "rdfs:label": "email"
+        }
+      ]
+    },
+    {
+      "@id": "_:stated-link-forward-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "mail"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:mail",
+          "rdfs:label": "mail"
+        }
+      ]
+    }
+  ]
+}

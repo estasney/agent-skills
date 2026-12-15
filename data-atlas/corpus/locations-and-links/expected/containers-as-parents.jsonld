@@ -1,0 +1,24 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:db",
+          "rdfs:label": "sales"
+        },
+        {
+          "@id": "_:pub",
+          "rdfs:label": "public",
+          "dct:isPartOf": "_:db"
+        },
+        {
+          "@id": "_:nc",
+          "rdfs:label": "customers",
+          "dct:isPartOf": "_:pub"
+        }
+      ]
+    }
+  ]
+}

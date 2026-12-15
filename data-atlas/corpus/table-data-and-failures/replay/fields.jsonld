@@ -1,0 +1,68 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:fields-any1-0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sales-sample.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "invoice_no"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:fields-f1",
+          "rdfs:label": "invoice_no"
+        }
+      ]
+    },
+    {
+      "@id": "_:fields-any1-1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sales-sample.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "customer"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:fields-f2",
+          "rdfs:label": "customer"
+        }
+      ]
+    },
+    {
+      "@id": "_:fields-any1-2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sales-sample.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "total_eur"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:fields-f3",
+          "rdfs:label": "total_eur"
+        }
+      ]
+    },
+    {
+      "@id": "_:fields-h",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/sales-sample.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "invoice_no,customer,total_eur"
+        }
+      },
+      "@graph": []
+    }
+  ]
+}

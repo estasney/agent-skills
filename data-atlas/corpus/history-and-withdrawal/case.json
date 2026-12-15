@@ -1,0 +1,76 @@
+{
+  "criteria": [
+    "AC26",
+    "AC36",
+    "AC23",
+    "AC25"
+  ],
+  "sources": [
+    {
+      "path": "sources/chat-lena.txt",
+      "kind": "user",
+      "language": "de",
+      "sha256": "a4d66c14ccbdb726a2101de04718d2f32c7695ffb6d11065746b975a6d43bca8"
+    },
+    {
+      "path": "sources/wiki-export-alt.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "0ba47d7482da59a98575ed4479003469f4eead72db26a24e2296747494a7387b"
+    },
+    {
+      "path": "sources/richtlinie-v1.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "49458502092b2821399ea7646eb8df0653e9e91b887f58dbdfa885155f9fb353"
+    },
+    {
+      "path": "sources/richtlinie-v2.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "e1101f478322dde5553201d2df678861b1b66013d276b7e23f7ee906c00e6e8a"
+    },
+    {
+      "path": "sources/richtlinie-v3.md",
+      "kind": "document",
+      "language": "de",
+      "sha256": "3ddf089448fae174a86df4027e638f896854ae9bcab39fb0056cd53965e28778"
+    }
+  ],
+  "reads": [
+    [
+      "sources/wiki-export-alt.md",
+      "sources/richtlinie-v1.md"
+    ],
+    [
+      "sources/richtlinie-v2.md"
+    ],
+    [
+      "sources/richtlinie-v3.md",
+      "sources/chat-lena.txt"
+    ]
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/person-history.jsonld"
+      },
+      {
+        "file": "expected/source-withdrawal.jsonld"
+      },
+      {
+        "file": "expected/document-versions.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/statement-revisions.jsonld"
+        },
+        {
+          "file": "expected/source-revisions.jsonld"
+        }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:x",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/no-reason",
+          "prov:used": "_:e1"
+        },
+        {
+          "@id": "_:e1",
+          "oa:hasSource": "source:sources/chat-kai.txt",
+          "oa:hasSelector": "_:s1"
+        },
+        {
+          "@id": "_:s1",
+          "oa:exact": "Withdraw faq.md"
+        },
+        {
+          "@id": "_:y",
+          "@type": "prov:Activity",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "dct:type": "atlas:failure-cause/no-person",
+          "prov:used": "_:e2"
+        },
+        {
+          "@id": "_:e2",
+          "oa:hasSource": "source:sources/note-unsigned.txt",
+          "oa:hasSelector": "_:s2"
+        },
+        {
+          "@id": "_:s2",
+          "oa:exact": "this refund line is out of date"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "criteria": [
+    "AC16",
+    "AC22",
+    "AC3"
+  ],
+  "sources": [
+    {
+      "path": "sources/loader.go",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "8a196b7764af6fec9a20780879145d1b6557c0cd7fa140fc572b1d4c728fe1b7"
+    },
+    {
+      "path": "sources/archive.sh",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "1956b7bdec815f085c7dc2cd50b9a4f8fed429ebdd97869ceec460253ad16627"
+    },
+    {
+      "path": "sources/export.ts",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "72b6e0960ce41d17aafe65f0a4d40a412a52d88560d432860d7032dac46ec8c6"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/templates.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/known-name-not-unresolved.jsonld"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "source:sources/status-page.html",
+          "prov:wasDerivedFrom": "source:sources/mirror-eu.html"
+        }
+      ]
+    }
+  ]
+}

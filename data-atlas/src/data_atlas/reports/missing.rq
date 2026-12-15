@@ -1,0 +1,21 @@
+SELECT ?statement ?node ?cited ?activity ?graph ?used ?identifier ?cause ?time ?made ?input WHERE {
+    {
+        ?statement adms:status ?state
+        FILTER (?state = IRI(CONCAT(STR(atlas:), "statement-state/unresolved")))
+        OPTIONAL { GRAPH ?statement { ?node ?property ?object } }
+    } UNION {
+        ?statement prov:wasQuotedFrom|prov:hadPrimarySource ?cited
+    } UNION {
+        GRAPH ?graph {
+            ?activity schema:actionStatus schema:FailedActionStatus
+            OPTIONAL { ?activity prov:used ?used }
+            OPTIONAL { ?activity dct:identifier ?identifier }
+            OPTIONAL { ?activity dct:type ?cause }
+            OPTIONAL { ?activity prov:endedAtTime ?time }
+        }
+    } UNION {
+        ?made prov:wasAttributedTo ?agent ; prov:wasDerivedFrom ?input .
+        ?agent a prov:SoftwareAgent .
+        ?input prov:wasInvalidatedBy ?ending
+    }
+}

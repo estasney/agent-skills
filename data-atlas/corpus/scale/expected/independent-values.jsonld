@@ -1,0 +1,430 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:t1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-01.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 13:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v1",
+          "skos:note": "Friday 13:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-02.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 14:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v2",
+          "skos:note": "Friday 14:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-03.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 15:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v3",
+          "skos:note": "Friday 15:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t4",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-04.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 16:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v4",
+          "skos:note": "Friday 16:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t5",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-05.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 17:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v5",
+          "skos:note": "Friday 17:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t6",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-06.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 12:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v6",
+          "skos:note": "Friday 12:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t7",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-07.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 13:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v7",
+          "skos:note": "Friday 13:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t8",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-08.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 14:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v8",
+          "skos:note": "Friday 14:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t9",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-09.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 15:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v9",
+          "skos:note": "Friday 15:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t10",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-10.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 16:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v10",
+          "skos:note": "Friday 16:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t11",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-11.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 17:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v11",
+          "skos:note": "Friday 17:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t12",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-12.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 12:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v12",
+          "skos:note": "Friday 12:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t13",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-13.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 13:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v13",
+          "skos:note": "Friday 13:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t14",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-14.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 14:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v14",
+          "skos:note": "Friday 14:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t15",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-15.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 15:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v15",
+          "skos:note": "Friday 15:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t16",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-16.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 16:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v16",
+          "skos:note": "Friday 16:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t17",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-17.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 17:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v17",
+          "skos:note": "Friday 17:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t18",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-18.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 12:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v18",
+          "skos:note": "Friday 12:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t19",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-19.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 13:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v19",
+          "skos:note": "Friday 13:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t20",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-20.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 14:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v20",
+          "skos:note": "Friday 14:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t21",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-21.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 15:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v21",
+          "skos:note": "Friday 15:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t22",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-22.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 16:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v22",
+          "skos:note": "Friday 16:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t23",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-23.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 17:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v23",
+          "skos:note": "Friday 17:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t24",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-24.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 12:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v24",
+          "skos:note": "Friday 12:00"
+        }
+      ]
+    },
+    {
+      "@id": "_:t25",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/team-25.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "starts Friday 13:00"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v25",
+          "skos:note": "Friday 13:00"
+        }
+      ]
+    }
+  ]
+}

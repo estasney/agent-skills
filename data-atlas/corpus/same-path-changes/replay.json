@@ -1,0 +1,31 @@
+{
+  "steps": [
+    {
+      "move": "sources/v1/glossar.md",
+      "to": "sources/glossar.md"
+    },
+    {
+      "read": "sources/glossar.md",
+      "kind": "document",
+      "state": "new"
+    },
+    {
+      "write": "replay/v1.jsonld"
+    },
+    {
+      "remove": "sources/glossar.md"
+    },
+    {
+      "move": "sources/v2/glossar.md",
+      "to": "sources/glossar.md"
+    },
+    {
+      "read": "sources/glossar.md",
+      "kind": "document",
+      "state": "changed"
+    },
+    {
+      "write": "replay/v2.jsonld"
+    }
+  ]
+}

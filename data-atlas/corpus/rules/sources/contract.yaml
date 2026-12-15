@@ -1,0 +1,4 @@
+dataset: pedidos
+rules:
+  - field: valor
+    check: "valor >= 0"

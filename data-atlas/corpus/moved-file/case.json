@@ -1,0 +1,30 @@
+{
+  "criteria": [
+    "AC26"
+  ],
+  "sources": [
+    {
+      "path": "sources/glossary.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "b254aa2977ef86a3d8b7b57646a9e16a8bb9d4580432bfc435df23120d740667"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/kept.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/revised.jsonld"
+      }
+    ],
+    "once": [
+      {
+        "file": "expected/one-statement.jsonld"
+      }
+    ]
+  }
+}

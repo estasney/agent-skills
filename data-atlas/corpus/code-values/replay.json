@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "read": "sources/dictionnaire.yaml"
+    },
+    {
+      "read": "sources/wiki-statuts.txt"
+    },
+    {
+      "write": "replay/dictionary.jsonld"
+    },
+    {
+      "write": "replay/wiki-3-label.jsonld"
+    },
+    {
+      "write": "replay/wiki-2-label.jsonld"
+    }
+  ]
+}

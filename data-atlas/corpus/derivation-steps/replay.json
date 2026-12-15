@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "read": "sources/staging_order_net.sql"
+    },
+    {
+      "read": "sources/revenue.py"
+    },
+    {
+      "read": "sources/kpi-notes.md"
+    },
+    {
+      "write": "replay/steps.jsonld"
+    },
+    {
+      "write": "replay/deck-derived.jsonld"
+    }
+  ]
+}

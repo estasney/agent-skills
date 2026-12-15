@@ -1,0 +1,22 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/glossar.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "innerhalb von 14 Tagen"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:r",
+          "skos:note": "Rücksendung innerhalb von 14 Tagen"
+        }
+      ]
+    }
+  ]
+}

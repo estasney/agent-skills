@@ -1,0 +1,34 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/incident-summary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "lasted 47 minutes"
+        }
+      },
+      "prov:wasQuotedFrom": "_:m",
+      "@graph": []
+    },
+    {
+      "@id": "_:q",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:s",
+      "@graph": [
+        {
+          "@id": "_:ask",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": "_:s"
+        }
+      ]
+    }
+  ]
+}

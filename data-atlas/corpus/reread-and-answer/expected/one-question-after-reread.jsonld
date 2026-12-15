@@ -1,0 +1,23 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:q1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/job.rs",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "format!(\"metrics_{}\""
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

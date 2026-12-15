@@ -1,0 +1,175 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:k",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/Margin.kt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "price - cost"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:m1",
+          "prov:wasDerivedFrom": [
+            "_:p1",
+            "_:c1"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:p1",
+              "prov:hadActivity": "_:a1"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:c1",
+              "prov:hadActivity": "_:a1"
+            }
+          ]
+        },
+        {
+          "@id": "_:a1",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "price - cost"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:x",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/pricing-formulas.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "=[@unit_price]-[@unit_cost]"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:m2",
+          "prov:wasDerivedFrom": [
+            "_:p2",
+            "_:c2"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:p2",
+              "prov:hadActivity": "_:a2"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:c2",
+              "prov:hadActivity": "_:a2"
+            }
+          ]
+        },
+        {
+          "@id": "_:a2",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "=[@unit_price]-[@unit_cost]"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:d",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/kalkulation.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Verkaufspreis minus die Selbstkosten"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:m3",
+          "prov:wasDerivedFrom": [
+            "_:p3",
+            "_:c3"
+          ],
+          "prov:qualifiedDerivation": [
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:p3",
+              "prov:hadActivity": "_:a3"
+            },
+            {
+              "@type": "prov:Derivation",
+              "prov:entity": "_:c3",
+              "prov:hadActivity": "_:a3"
+            }
+          ]
+        },
+        {
+          "@id": "_:a3",
+          "@type": "prov:Activity",
+          "prov:qualifiedAssociation": {
+            "@type": "prov:Association",
+            "prov:hadPlan": {
+              "@type": "prov:Plan",
+              "prov:value": "Verkaufspreis minus die Selbstkosten"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:m1",
+          "rdfs:label": "margin"
+        },
+        {
+          "@id": "_:p1",
+          "rdfs:label": "price"
+        },
+        {
+          "@id": "_:c1",
+          "rdfs:label": "cost"
+        },
+        {
+          "@id": "_:m2",
+          "rdfs:label": "gross_margin"
+        },
+        {
+          "@id": "_:p2",
+          "rdfs:label": "unit_price"
+        },
+        {
+          "@id": "_:c2",
+          "rdfs:label": "unit_cost"
+        },
+        {
+          "@id": "_:m3",
+          "rdfs:label": "Marge"
+        },
+        {
+          "@id": "_:p3",
+          "rdfs:label": "Verkaufspreis"
+        },
+        {
+          "@id": "_:c3",
+          "rdfs:label": "Selbstkosten"
+        }
+      ]
+    }
+  ]
+}

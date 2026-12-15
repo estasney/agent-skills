@@ -1,0 +1,42 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:w",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/wiki-statuts.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Le code 2 du champ statut signifie expédiée"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:v2",
+          "skos:note": "expédiée"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:f",
+          "rdfs:label": "statut",
+          "dct:subject": "_:sch"
+        },
+        {
+          "@id": "_:v2",
+          "skos:notation": "2",
+          "skos:inScheme": "_:sch"
+        },
+        {
+          "@id": "_:v3",
+          "skos:notation": "3",
+          "skos:inScheme": "_:sch"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "criteria": [
+    "AC36",
+    "AC26"
+  ],
+  "sources": [
+    {
+      "path": "sources/faq-antigua.md",
+      "kind": "document",
+      "language": "es",
+      "sha256": "b7298799f3f611cdfc0ef65bd774666e62429e581c1842c4830a58a007d42c0d"
+    },
+    {
+      "path": "sources/chat-ana.txt",
+      "kind": "user",
+      "language": "es",
+      "sha256": "5cd2432056d5b935a949b9bbe84f48a8027619f454c1ba007477b45bd00fccce"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/both-actions.jsonld",
+        "distinct": [
+          [
+            "w",
+            "back"
+          ]
+        ]
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/restated-by-revision.jsonld"
+        },
+        {
+          "file": "expected/restored-statement.jsonld"
+        }
+      ]
+    ]
+  }
+}

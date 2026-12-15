@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "read": "sources/review-thread.json"
+    },
+    {
+      "write": "replay/disputes.jsonld"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "innerhalb von 14 Tagen"
+        }
+      },
+      "prov:invalidatedAtTime": "2026-11-01T00:00:00Z",
+      "@graph": []
+    }
+  ]
+}

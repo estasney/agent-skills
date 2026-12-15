@@ -1,0 +1,20 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:q",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": "_:s"
+        }
+      ]
+    },
+    {
+      "@id": "_:s",
+      "prov:wasQuotedFrom": "_:x",
+      "@graph": []
+    }
+  ]
+}

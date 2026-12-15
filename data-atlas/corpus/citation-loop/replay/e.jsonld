@@ -1,0 +1,46 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:se",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/nirdesh-e.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "प्रतिक्रिया समय लक्ष्य 2 घंटे है"
+        }
+      },
+      "prov:wasQuotedFrom": "source:sources/nirdesh-d.md",
+      "@graph": [
+        {
+          "@id": "_:target-nirdesh",
+          "rdfs:label": "प्रतिक्रिया समय लक्ष्य",
+          "skos:definition": "2 घंटे"
+        }
+      ]
+    },
+    {
+      "@id": "_:qg-loop-e",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill-loop-e",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:se",
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "_:ask-loop-e",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:loop-nirdesh",
+          "oa:hasTarget": "_:se"
+        },
+        {
+          "@id": "_:loop-nirdesh",
+          "rdfs:label": "प्रतिक्रिया समय लक्ष्य"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "read": "sources/sales-sample.csv"
+    },
+    {
+      "read": "sources/legacy-dump.sql"
+    },
+    {
+      "read": "sources/partial-export.json"
+    },
+    {
+      "write": "replay/fields.jsonld"
+    },
+    {
+      "write": "replay/failures.jsonld"
+    }
+  ]
+}

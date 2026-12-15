@@ -5,6 +5,12 @@
   },
   "plugins": [
     {
+      "name": "data-atlas",
+      "source": "./plugins/copilot/data-atlas",
+      "description": "Record what sources and people say about data, each fact with a quote, and answer questions from it.",
+      "version": "0.1.0"
+    },
+    {
       "name": "handoff",
       "source": "./plugins/copilot/handoff",
       "description": "Save a handoff note at the end of a session and resume from it in the next.",

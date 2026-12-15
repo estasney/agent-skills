@@ -1,0 +1,53 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:l2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-team.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "has 12 columns"
+        }
+      },
+      "prov:wasAttributedTo": "_:lena",
+      "@graph": [
+        {
+          "@id": "_:k",
+          "skos:note": "12 columns"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:lena",
+          "rdfs:label": "Lena Vogt"
+        },
+        {
+          "@id": "_:jonas",
+          "rdfs:label": "Jonas Weber"
+        },
+        {
+          "@id": "_:mia",
+          "rdfs:label": "Mia Rossi"
+        }
+      ]
+    },
+    {
+      "@id": "_:any2",
+      "@graph": [
+        {
+          "@id": "_:d",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:assessing",
+          "oa:hasTarget": "_:l2",
+          "dct:creator": "_:mia",
+          "oa:bodyValue": "it was for the old table"
+        }
+      ]
+    }
+  ]
+}

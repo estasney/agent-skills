@@ -26,6 +26,7 @@ def default_data_dir() -> Path:
 class ToolGroup(StrEnum):
     """Tools that a plugin can turn on. `get_settings` is always on."""
 
+    atlas = "atlas"
     handoffs = "handoffs"
     vexicon = "vexicon"
 
@@ -71,6 +72,7 @@ class ServerSettings(BaseSettings):
 
     data_dir: Path = Field(default_factory=default_data_dir)
     vexicon_requirement: str | None = None
+    atlas_dir: Path | None = None
     tool_groups: frozenset[ToolGroup] = frozenset(ToolGroup)
     result_limits: tuple[ResultLimit, ...] = Field(
         default=(),

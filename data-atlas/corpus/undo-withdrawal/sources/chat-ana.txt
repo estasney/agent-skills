@@ -1,0 +1,2 @@
+[2026-12-04T09:00:00Z] Ana Ruiz: Retiren la fuente faq-antigua.md, está desactualizada.
+[2026-12-05T16:00:00Z] Ana Ruiz: Me equivoqué, restablezcan la fuente faq-antigua.md.

@@ -1,0 +1,40 @@
+{
+  "criteria": [
+    "AC26",
+    "AC10"
+  ],
+  "sources": [
+    {
+      "path": "sources/chat-local.txt",
+      "kind": "user",
+      "language": "de",
+      "sha256": "981eaffac3f3a9be76a51244a8454555d31b0463ef3d051cce3229422031f5b9"
+    },
+    {
+      "path": "sources/note-undated.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "a5c412a00ee83c6682386c4d94f8192d7a546269e75d7339cb773337a90c6ae3"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/local-time.jsonld"
+      },
+      {
+        "file": "expected/undated.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/undated-unresolved.jsonld"
+        },
+        {
+          "file": "expected/undated-question.jsonld"
+        }
+      ]
+    ]
+  }
+}

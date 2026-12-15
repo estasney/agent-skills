@@ -1,0 +1,29 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/incident-summary.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "The outage lasted 47 minutes, per audit-2025.pdf"
+        }
+      },
+      "prov:wasQuotedFrom": "_:m",
+      "@graph": [
+        {
+          "@id": "_:o",
+          "rdfs:label": "outage",
+          "skos:definition": "lasted 47 minutes"
+        },
+        {
+          "@id": "_:m",
+          "rdfs:label": "audit-2025.pdf",
+          "dct:identifier": "audit-2025.pdf"
+        }
+      ]
+    }
+  ]
+}

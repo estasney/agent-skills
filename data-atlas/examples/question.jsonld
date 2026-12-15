@@ -1,0 +1,46 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "https://example.org/statement/30",
+      "prov:wasAttributedTo": "https://example.org/agent/skill",
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": [
+        {
+          "@id": "https://example.org/name/partition-table",
+          "rdfs:label": "events_"
+        },
+        {
+          "@id": "https://example.org/question/1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:bodyValue": "Which tables match this name at run time?",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "https://example.org/file/loader",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "events_{day}",
+              "oa:prefix": "load(",
+              "oa:suffix": ")"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "https://example.org/statement/31",
+      "prov:wasAttributedTo": "https://example.org/agent/skill",
+      "@graph": [
+        {
+          "@id": "https://example.org/read/7",
+          "@type": "prov:Activity",
+          "prov:used": "https://example.org/file/broken-export",
+          "prov:startedAtTime": "2026-12-11T10:00:00Z",
+          "schema:actionStatus": "schema:FailedActionStatus",
+          "schema:error": "file is not valid UTF-8"
+        }
+      ]
+    }
+  ]
+}

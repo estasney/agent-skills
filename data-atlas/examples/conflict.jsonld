@@ -1,0 +1,34 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "https://example.org/statement/40",
+      "prov:wasAttributedTo": "https://example.org/source/catalog",
+      "@graph": [{"@id": "https://example.org/concept/churn", "skos:definition": "No order in 30 days."}]
+    },
+    {
+      "@id": "https://example.org/statement/41",
+      "prov:wasAttributedTo": "https://example.org/source/meeting-transcript",
+      "prov:wasQuotedFrom": "https://example.org/document/minutes",
+      "@graph": [{"@id": "https://example.org/concept/churn", "skos:definition": "No order in 60 days."}]
+    },
+    {
+      "@id": "https://example.org/statement/42",
+      "prov:wasAttributedTo": "https://example.org/person/c",
+      "prov:wasRevisionOf": "https://example.org/statement/40",
+      "@graph": [{"@id": "https://example.org/concept/churn", "skos:definition": "No order in 45 days."}]
+    },
+    {
+      "@id": "https://example.org/statement/43",
+      "prov:wasAttributedTo": "https://example.org/person/c",
+      "@graph": [
+        {
+          "@id": "https://example.org/dataset/customers-a",
+          "owl:differentFrom": "https://example.org/dataset/customers-b",
+          "https://example.org/property/note": "kept",
+          "@type": ["dcat:Dataset", "schema:Dataset", "https://example.org/type/UnknownKind"]
+        }
+      ]
+    }
+  ]
+}

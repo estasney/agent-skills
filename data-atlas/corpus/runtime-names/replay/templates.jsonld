@@ -1,0 +1,130 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:templates-n0",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/loader.go",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "events_%s_%s"
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": []
+    },
+    {
+      "@id": "_:templates-n1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/archive.sh",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "${TENANT}_audit_log"
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": []
+    },
+    {
+      "@id": "_:templates-n2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/export.ts",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "${schema}.orders_archive_${year}"
+        }
+      },
+      "adms:status": "atlas:statement-state/unresolved",
+      "@graph": []
+    },
+    {
+      "@id": "_:templates-known",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/archive.sh",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "FROM staging_audit"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:templates-sa",
+          "rdfs:label": "staging_audit"
+        }
+      ]
+    },
+    {
+      "@id": "_:templates-qn0",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:templates-n0",
+      "@graph": [
+        {
+          "@id": "_:templates-askn0",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/loader.go",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "events_%s_%s"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:templates-qn1",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:templates-n1",
+      "@graph": [
+        {
+          "@id": "_:templates-askn1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/archive.sh",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "${TENANT}_audit_log"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@id": "_:templates-qn2",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:templates-n2",
+      "@graph": [
+        {
+          "@id": "_:templates-askn2",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/export.ts",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "${schema}.orders_archive_${year}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

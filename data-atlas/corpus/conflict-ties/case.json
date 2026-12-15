@@ -1,0 +1,62 @@
+{
+  "criteria": [
+    "AC8",
+    "AC25",
+    "AC34"
+  ],
+  "sources": [
+    {
+      "path": "sources/catalog-orders.json",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "31fc58ac5450723f577d5159abacb370e842b7d01e434ac42363bd261f31b208"
+    },
+    {
+      "path": "sources/data-guide.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "c75e07d3858b34fd8a4ef3d13376d3f87de02e9b326607350e5047fdc9a98892"
+    },
+    {
+      "path": "sources/fulfilment-faq.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "39e3c2290e97be8feb593d511d12b38cd9c495168ffce53765bbf784453108bc"
+    },
+    {
+      "path": "sources/timezone-note.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "653650baa538f4037608650f3c22dac7ed328a6168d1ca6fb5da579965f62edb"
+    },
+    {
+      "path": "sources/chat-mei.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "07537f7182f96159e49a80d56ed1518d2dc874a1773f681dd211a1a89cb72ab7"
+    },
+    {
+      "path": "sources/sync-2026-11-18.txt",
+      "kind": "transcript",
+      "language": "en",
+      "sha256": "067b6f68334003eb28488a1f1d4c01eeb5e1532670e904729748f5475ce6c65a"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/values.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/agreement-as-value.jsonld"
+        },
+        {
+          "file": "expected/agreement-as-assessment.jsonld"
+        }
+      ]
+    ]
+  }
+}

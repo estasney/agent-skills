@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "read": "sources/Margin.kt"
+    },
+    {
+      "read": "sources/pricing-formulas.txt"
+    },
+    {
+      "read": "sources/kalkulation.md"
+    },
+    {
+      "write": "replay/three-forms.jsonld"
+    }
+  ]
+}

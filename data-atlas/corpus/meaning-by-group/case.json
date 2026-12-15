@@ -1,0 +1,71 @@
+{
+  "criteria": [
+    "AC11",
+    "AC1",
+    "AC34"
+  ],
+  "sources": [
+    {
+      "path": "sources/glosario-ventas.md",
+      "kind": "document",
+      "language": "es",
+      "sha256": "e5aecf10df251274f70c47818eb38af19a72e74778965f6110cda00cc6458b22"
+    },
+    {
+      "path": "sources/finance-glossary.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2a305acb6f5bfcb53fe1fab0c705c2ddb5e16c1d5d729646f7367afe9072c304"
+    },
+    {
+      "path": "sources/support-handbook.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "6d19e8e19e6b734aa54e95ba6eca7cfceb012164c27ce78bc3e0c8a8429f836d"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/meanings.jsonld",
+        "distinct": [
+          [
+            "cv",
+            "fb",
+            "fr"
+          ],
+          [
+            "ventas",
+            "fin"
+          ]
+        ]
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/support-shares-concept.jsonld",
+          "distinct": [
+            [
+              "ventas",
+              "sup"
+            ]
+          ]
+        },
+        {
+          "file": "expected/support-own-concept.jsonld",
+          "distinct": [
+            [
+              "ventas",
+              "sup"
+            ],
+            [
+              "cv",
+              "cs"
+            ]
+          ]
+        }
+      ]
+    ]
+  }
+}

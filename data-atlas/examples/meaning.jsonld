@@ -1,0 +1,32 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "https://example.org/statement/1",
+      "prov:wasAttributedTo": "https://example.org/person/a",
+      "prov:hadPrimarySource": "https://example.org/document/glossary",
+      "prov:generatedAtTime": "2026-12-01T09:00:00Z",
+      "adms:status": "atlas:statement-state/resolved",
+      "@graph": [
+        {
+          "@id": "https://example.org/concept/active-customer",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {"@value": "active customer", "@language": "en"},
+          "skos:definition": "A customer with an order in the last 90 days."
+        }
+      ]
+    },
+    {
+      "@id": "https://example.org/statement/2",
+      "prov:wasAttributedTo": "https://example.org/person/b",
+      "prov:generatedAtTime": "2026-12-02T09:00:00Z",
+      "@graph": [
+        {
+          "@id": "https://example.org/person/a",
+          "@type": ["prov:Person", "prov:Agent"],
+          "rdfs:label": "Person A"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:q",
+          "oa:motivatedBy": "oa:questioning",
+          "oa:hasTarget": [
+            "_:t1",
+            "_:t2",
+            "_:t3"
+          ]
+        },
+        {
+          "@id": "_:t1",
+          "oa:hasSource": "source:sources/billing.md",
+          "oa:hasSelector": "_:sel1"
+        },
+        {
+          "@id": "_:sel1",
+          "oa:exact": "region_code"
+        },
+        {
+          "@id": "_:t2",
+          "oa:hasSource": "source:sources/sales.md",
+          "oa:hasSelector": "_:sel2"
+        },
+        {
+          "@id": "_:sel2",
+          "oa:exact": "region_code"
+        },
+        {
+          "@id": "_:t3",
+          "oa:hasSource": "source:sources/support.yaml",
+          "oa:hasSelector": "_:sel3"
+        },
+        {
+          "@id": "_:sel3",
+          "oa:exact": "region_code"
+        }
+      ]
+    }
+  ]
+}

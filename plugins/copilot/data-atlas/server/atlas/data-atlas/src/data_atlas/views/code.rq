@@ -1,0 +1,11 @@
+SELECT ?node ?code ?statement ?value WHERE {
+    {
+        VALUES ?field { NODES }
+        GRAPH ?scheme_statement { ?field dct:subject ?scheme }
+    } UNION {
+        VALUES ?scheme { NODES }
+    }
+    GRAPH ?member_statement { ?node skos:inScheme ?scheme }
+    GRAPH ?code_statement { ?node skos:notation ?code }
+    GRAPH ?statement { ?node rdfs:label|skos:prefLabel ?value }
+}

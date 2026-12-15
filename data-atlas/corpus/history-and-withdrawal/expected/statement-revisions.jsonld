@@ -1,0 +1,43 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:r1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/richtlinie-v1.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "keine Bestellung seit"
+        }
+      },
+      "@graph": []
+    },
+    {
+      "@id": "_:r2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/richtlinie-v2.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "keine Bestellung seit"
+        }
+      },
+      "@graph": [],
+      "prov:wasRevisionOf": "_:r1"
+    },
+    {
+      "@id": "_:r3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/richtlinie-v3.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "keine Bestellung seit"
+        }
+      },
+      "@graph": [],
+      "prov:wasRevisionOf": "_:r2"
+    }
+  ]
+}

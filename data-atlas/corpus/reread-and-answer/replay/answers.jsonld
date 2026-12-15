@@ -1,0 +1,117 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:a1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/answer-sam.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "REGION is emea or apac, so the tables are metrics_emea and metrics_apac"
+        }
+      },
+      "prov:wasAttributedTo": "_:sam",
+      "prov:generatedAtTime": "2026-11-25T09:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:ma",
+          "rdfs:label": "metrics_apac"
+        },
+        {
+          "@id": "_:me",
+          "rdfs:label": "metrics_emea"
+        },
+        {
+          "@id": "_:sam",
+          "@type": "prov:Person",
+          "rdfs:label": "Sam Lee"
+        },
+        {
+          "@id": "_:re1",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q1",
+          "dct:creator": "_:sam",
+          "dct:created": {
+            "@value": "2026-11-25T09:00:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "adms:status": "atlas:statement-state/resolved"
+        }
+      ]
+    },
+    {
+      "@id": "_:a2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/answer-kim.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Only metrics_emea exists"
+        }
+      },
+      "prov:wasAttributedTo": "_:kim",
+      "prov:generatedAtTime": "2026-11-25T09:30:00Z",
+      "@graph": [
+        {
+          "@id": "_:me",
+          "rdfs:label": "metrics_emea"
+        },
+        {
+          "@id": "_:kim",
+          "@type": "prov:Person",
+          "rdfs:label": "Kim Park"
+        },
+        {
+          "@id": "_:re2",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q1",
+          "dct:creator": "_:kim",
+          "dct:created": {
+            "@value": "2026-11-25T09:30:00Z",
+            "@type": "xsd:dateTime"
+          },
+          "adms:status": "atlas:statement-state/resolved"
+        }
+      ]
+    },
+    {
+      "@id": "_:a3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/answer-kim.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "For TENANT, acme is used in production"
+        }
+      },
+      "prov:wasAttributedTo": "_:kim",
+      "prov:generatedAtTime": "2026-11-25T09:30:00Z",
+      "@graph": [
+        {
+          "@id": "_:t",
+          "rdfs:label": "TENANT",
+          "skos:note": "acme is used in production"
+        },
+        {
+          "@id": "_:kim",
+          "@type": "prov:Person",
+          "rdfs:label": "Kim Park"
+        },
+        {
+          "@id": "_:re3",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:replying",
+          "oa:hasTarget": "_:q2",
+          "dct:creator": "_:kim",
+          "dct:created": {
+            "@value": "2026-11-25T09:30:00Z",
+            "@type": "xsd:dateTime"
+          }
+        }
+      ]
+    }
+  ]
+}

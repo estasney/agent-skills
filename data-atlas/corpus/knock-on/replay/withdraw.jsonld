@@ -1,0 +1,36 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:w",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-ines.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Please withdraw etl-wiki.md, it describes the old loader"
+        }
+      },
+      "prov:wasAttributedTo": "_:ines",
+      "prov:generatedAtTime": "2026-12-03T15:00:00Z",
+      "@graph": [
+        {
+          "@id": "source:sources/etl-wiki.md",
+          "prov:wasInvalidatedBy": "_:wd"
+        },
+        {
+          "@id": "_:wd",
+          "@type": "prov:Activity",
+          "prov:wasAssociatedWith": "_:ines",
+          "prov:endedAtTime": "2026-12-03T15:00:00Z",
+          "dct:description": "it describes the old loader"
+        },
+        {
+          "@id": "_:ines",
+          "@type": "prov:Person",
+          "rdfs:label": "Ines Costa"
+        }
+      ]
+    }
+  ]
+}

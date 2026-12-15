@@ -1,0 +1,23 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:w1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/wiki-export-alt.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "kunden_eu wird stündlich geladen"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:ke",
+          "rdfs:label": "kunden_eu",
+          "skos:definition": "stündlich geladen"
+        }
+      ]
+    }
+  ]
+}

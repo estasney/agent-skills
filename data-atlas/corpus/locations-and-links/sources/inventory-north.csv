@@ -1,0 +1,5 @@
+system,database,schema,table,column,type,references
+north-pg,sales,public,customers,cust_ref,text,crm.customer.id
+north-pg,sales,public,customers,email,text,
+north-pg,sales,public,customers,address.city,text,
+north-pg,sales,public,orders,order_id,bigint,

@@ -1,0 +1,38 @@
+{
+  "sources": [
+    {
+      "path": "sources/wiki-heron.md",
+      "kind": "document"
+    }
+  ],
+  "steps": [
+    {
+      "read": "sources/wiki-heron.md"
+    },
+    {
+      "write": "ideal/read.jsonld"
+    },
+    {
+      "check": "profile",
+      "features": [
+        1
+      ],
+      "ask": {
+        "subject": "QZR_DB",
+        "view": "profile"
+      },
+      "rules": {
+        "empty": true,
+        "unknown": [
+          "meaning",
+          "system",
+          "tables",
+          "owner",
+          "access",
+          "origin"
+        ],
+        "shape": "ask-a-name"
+      }
+    }
+  ]
+}

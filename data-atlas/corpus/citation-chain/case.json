@@ -1,0 +1,51 @@
+{
+  "criteria": [
+    "AC4",
+    "AC34",
+    "AC1"
+  ],
+  "sources": [
+    {
+      "path": "sources/standup-2026-11-04.vtt",
+      "kind": "transcript",
+      "language": "en",
+      "sha256": "7ac34a7587bd4d9b29acdf8b896294e24ef3ffec14255d2eb808616703f44263"
+    },
+    {
+      "path": "sources/finance-wiki-churn.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "5a0c06615a0e93c4dffb774a863bb8a5ea8465a74c375de62c398549cf2eb648"
+    },
+    {
+      "path": "sources/customer-policy-v3.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "2f78d427f21886fd92ef395aa5f01c8f2b7a88ae880616e1622455021e38da9d"
+    },
+    {
+      "path": "sources/memo-retencao.md",
+      "kind": "document",
+      "language": "pt",
+      "sha256": "8408f07f0c2d770af8dc454f302501d6fc3c4e99ce2e8f6277cba9825491c2c6"
+    },
+    {
+      "path": "sources/crm-export-notes.txt",
+      "kind": "document",
+      "language": "en",
+      "sha256": "8e737be740487af4dc18cb86959396b38436385fa8e6e95842662a9f390e9a65"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/chains.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/no-primary-for-policy.jsonld"
+      }
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:r1",
+          "@type": "prov:Activity",
+          "prov:used": "source:sources/legacy-dump.sql",
+          "schema:actionStatus": "schema:FailedActionStatus"
+        },
+        {
+          "@id": "_:r2",
+          "@type": "prov:Activity",
+          "prov:used": "source:sources/partial-export.json",
+          "schema:actionStatus": "schema:FailedActionStatus"
+        }
+      ]
+    },
+    {
+      "@id": "_:any2",
+      "@graph": [
+        {
+          "@id": "_:sh",
+          "rdfs:label": "shipments",
+          "cr:recordSet": "_:rs"
+        },
+        {
+          "@id": "_:rs",
+          "cr:field": [
+            "_:a",
+            "_:b"
+          ]
+        },
+        {
+          "@id": "_:a",
+          "rdfs:label": "shipment_id"
+        },
+        {
+          "@id": "_:b",
+          "rdfs:label": "carrier"
+        }
+      ]
+    }
+  ]
+}

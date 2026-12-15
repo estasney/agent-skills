@@ -1,0 +1,36 @@
+{
+  "@context": "../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "https://example.org/statement/20",
+      "prov:wasAttributedTo": "https://example.org/source/code-repository",
+      "prov:wasQuotedFrom": "https://example.org/file/build-step",
+      "@graph": [
+        {
+          "@id": "https://example.org/dataset/daily-revenue",
+          "@type": ["dcat:Dataset", "schema:Dataset", "prov:Entity"],
+          "prov:wasDerivedFrom": "https://example.org/dataset/orders",
+          "prov:qualifiedDerivation": {
+            "@type": "prov:Derivation",
+            "prov:entity": "https://example.org/dataset/orders",
+            "prov:hadActivity": {
+              "@id": "https://example.org/step/aggregate-revenue",
+              "@type": "prov:Activity",
+              "dct:type": "atlas:transformation-kind/AGGREGATION",
+              "prov:qualifiedAssociation": {
+                "@type": "prov:Association",
+                "prov:agent": "https://example.org/agent/scheduler",
+                "prov:hadPlan": {
+                  "@id": "https://example.org/plan/aggregate-revenue",
+                  "@type": "prov:Plan",
+                  "prov:value": "total of amount per order day",
+                  "prov:atLocation": "https://example.org/file/build-step"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

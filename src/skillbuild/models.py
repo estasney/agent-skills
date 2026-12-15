@@ -25,6 +25,13 @@ class Marketplace(Strict):
     author: Author
 
 
+class Bundle(Strict):
+    """A folder that the build copies into a plugin that turns its tool group on."""
+
+    source: str = Field(description="Folder to copy, relative to `catalog/server`")
+    include: list[str] = Field(min_length=1, description="Files and folders of `source` to copy")
+
+
 class ServerUse(Strict):
     tool_groups: list[ToolGroup] = Field(min_length=1, description="Server tool groups this plugin turns on")
 

@@ -1,0 +1,10 @@
+<catalog system="south-dw">
+  <dataset name="customers">
+    <field name="customer_ref" type="string" references="crm.customer.id"/>
+    <field name="mail" type="string"/>
+    <field name="town" type="string"/>
+  </dataset>
+  <dataset name="orders" same-as="north-pg/sales/public/orders">
+    <field name="order_id" type="long"/>
+  </dataset>
+</catalog>

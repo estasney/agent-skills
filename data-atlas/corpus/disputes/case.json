@@ -1,0 +1,33 @@
+{
+  "criteria": [
+    "AC27"
+  ],
+  "sources": [
+    {
+      "path": "sources/review-thread.json",
+      "kind": "document",
+      "language": "en",
+      "sha256": "1e0577816d11c0cb9001db24b700e7da27fc8e8fc61f3ca319bacd511bd6b20f"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/disputes.jsonld",
+        "distinct": [
+          [
+            "c1",
+            "c2",
+            "c3",
+            "c4"
+          ],
+          [
+            "priya",
+            "tomas",
+            "wei"
+          ]
+        ]
+      }
+    ]
+  }
+}

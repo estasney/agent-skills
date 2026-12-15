@@ -1,0 +1,18 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "source:sources/ticket-4471.json",
+          "dct:type": "_:k"
+        },
+        {
+          "@id": "_:k",
+          "skos:notation": "ticket"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "answers": [
+    {
+      "name": "order-rules",
+      "criteria": [
+        "AC19"
+      ],
+      "view": "rules",
+      "subject": "pedidos",
+      "rows": [
+        {
+          "field": "valor",
+          "value": "valor >= 0",
+          "sources": [
+            {
+              "source": "sources/schema.sql"
+            },
+            {
+              "source": "sources/contract.yaml"
+            }
+          ]
+        },
+        {
+          "field": "valor",
+          "value": "maior ou igual a zero",
+          "sources": [
+            {
+              "source": "sources/regras.md"
+            }
+          ]
+        },
+        {
+          "field": "id_pedido",
+          "value": "é único",
+          "sources": [
+            {
+              "source": "sources/regras.md"
+            }
+          ]
+        },
+        {
+          "field": "id_pedido",
+          "sources": [
+            {
+              "source": "sources/schema.sql",
+              "quote": "PRIMARY KEY"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

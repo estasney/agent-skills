@@ -1,0 +1,190 @@
+{
+  "answers": [
+    {
+      "name": "policy-now",
+      "criteria": [
+        "AC26"
+      ],
+      "view": "meaning",
+      "subject": "Abwanderung",
+      "rows": [
+        {
+          "value": "seit 60 Tagen",
+          "sources": [
+            {
+              "source": "sources/richtlinie-v3.md"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "value": "seit 45 Tagen"
+        },
+        {
+          "value": "seit 30 Tagen"
+        }
+      ]
+    },
+    {
+      "name": "policy-mid-october",
+      "criteria": [
+        "AC26"
+      ],
+      "view": "meaning",
+      "subject": "Abwanderung",
+      "as_of": "2026-10-15T00:00:00Z",
+      "rows": [
+        {
+          "value": "seit 45 Tagen",
+          "sources": [
+            {
+              "source": "sources/richtlinie-v2.md"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "value": "seit 60 Tagen"
+        },
+        {
+          "value": "seit 30 Tagen"
+        }
+      ]
+    },
+    {
+      "name": "policy-history",
+      "criteria": [
+        "AC26"
+      ],
+      "view": "history",
+      "subject": "Abwanderung",
+      "rows": [
+        {
+          "value": "seit 30 Tagen",
+          "from": "2026-09-01",
+          "until": "2026-10-01"
+        },
+        {
+          "value": "seit 45 Tagen",
+          "from": "2026-10-01",
+          "until": "2026-11-01"
+        },
+        {
+          "value": "seit 60 Tagen",
+          "from": "2026-11-01",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "person-now",
+      "criteria": [
+        "AC26",
+        "AC25"
+      ],
+      "view": "meaning",
+      "subject": "aktiver Kunde",
+      "rows": [
+        {
+          "value": "letzten 90 Tagen",
+          "sources": [
+            {
+              "who": "Lena Vogt"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "value": "letzten 30 Tagen"
+        },
+        {
+          "value": "letzten 60 Tagen"
+        }
+      ]
+    },
+    {
+      "name": "person-early-october",
+      "criteria": [
+        "AC26",
+        "AC25"
+      ],
+      "view": "meaning",
+      "subject": "aktiver Kunde",
+      "as_of": "2026-10-05T00:00:00Z",
+      "rows": [
+        {
+          "value": "letzten 30 Tagen",
+          "sources": [
+            {
+              "who": "Lena Vogt"
+            }
+          ]
+        }
+      ],
+      "absent": [
+        {
+          "value": "letzten 60 Tagen"
+        },
+        {
+          "value": "letzten 90 Tagen"
+        }
+      ]
+    },
+    {
+      "name": "person-history",
+      "criteria": [
+        "AC26",
+        "AC25"
+      ],
+      "view": "history",
+      "subject": "aktiver Kunde",
+      "rows": [
+        {
+          "value": "letzten 30 Tagen",
+          "from": "2026-10-01",
+          "until": "2026-10-08"
+        },
+        {
+          "value": "letzten 60 Tagen",
+          "from": "2026-10-08",
+          "until": "2026-10-20"
+        },
+        {
+          "value": "letzten 90 Tagen",
+          "from": "2026-10-20",
+          "until": null
+        }
+      ]
+    },
+    {
+      "name": "withdrawn-leaves-current",
+      "criteria": [
+        "AC26",
+        "AC36"
+      ],
+      "view": "meaning",
+      "subject": "kunden_eu",
+      "empty": true
+    }
+  ],
+  "reports": [
+    {
+      "name": "withdrawn-source",
+      "criteria": [
+        "AC36"
+      ],
+      "view": "withdrawn",
+      "rows": [
+        {
+          "what": "wiki-export-alt.md",
+          "who": "Lena Vogt",
+          "when": "2026-11-05",
+          "why": "sie ist veraltet"
+        }
+      ]
+    }
+  ]
+}

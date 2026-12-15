@@ -1,0 +1,28 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "innerhalb von 14 Tagen"
+        }
+      },
+      "@graph": []
+    },
+    {
+      "@id": "_:s2",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "innerhalb von 30 Tagen"
+        }
+      },
+      "prov:wasRevisionOf": "_:s1",
+      "@graph": []
+    }
+  ]
+}

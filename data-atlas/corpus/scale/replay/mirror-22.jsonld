@@ -1,0 +1,46 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:c22",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/mirror-22.md",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "Copied from origin.md"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "source:sources/mirror-22.md",
+          "prov:wasDerivedFrom": "source:sources/origin.md"
+        }
+      ]
+    },
+    {
+      "@id": "_:qg-mirror-22",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill-mirror-22",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:c22",
+      "@graph": [
+        {
+          "@id": "_:ask-mirror-22",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:region",
+          "oa:hasTarget": {
+            "@type": "oa:SpecificResource",
+            "oa:hasSource": "source:sources/mirror-22.md",
+            "oa:hasSelector": {
+              "@type": "oa:TextQuoteSelector",
+              "oa:exact": "REGION_CODE"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

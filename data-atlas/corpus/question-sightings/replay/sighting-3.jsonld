@@ -1,0 +1,47 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:s3",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/support.yaml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "region_code"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:rc",
+          "rdfs:label": "region_code"
+        }
+      ]
+    },
+    {
+      "@id": "_:g3",
+      "prov:wasAttributedTo": {
+        "@id": "_:skill",
+        "@type": "prov:SoftwareAgent"
+      },
+      "prov:wasDerivedFrom": "_:s3",
+      "@graph": [
+        {
+          "@id": "_:ask3",
+          "@type": "oa:Annotation",
+          "oa:motivatedBy": "oa:questioning",
+          "dct:subject": "_:rc",
+          "oa:hasTarget": "_:t3"
+        },
+        {
+          "@id": "_:t3",
+          "oa:hasSource": "source:sources/support.yaml",
+          "oa:hasSelector": {
+            "@type": "oa:TextQuoteSelector",
+            "oa:exact": "region_code"
+          }
+        }
+      ]
+    }
+  ]
+}

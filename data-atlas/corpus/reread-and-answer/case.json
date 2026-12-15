@@ -1,0 +1,90 @@
+{
+  "criteria": [
+    "AC22",
+    "AC23",
+    "AC26",
+    "AC8"
+  ],
+  "sources": [
+    {
+      "path": "sources/job.rs",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "e46d71876493cfb06456e997616518f6971d794b1e53289fcd29dab9bcb12ef3"
+    },
+    {
+      "path": "sources/answer-sam.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "1e95caad305845b1cd17b2b9eb99b9b0dd1d051b6dcc88746ea2f4b8be47c805"
+    },
+    {
+      "path": "sources/answer-kim.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "2ffb315dcb1544b15198e971d3306166bb529860d75431f71cd197b22678e690"
+    }
+  ],
+  "reads": [
+    [
+      "sources/job.rs"
+    ],
+    [
+      "sources/job.rs"
+    ],
+    [
+      "sources/answer-sam.txt",
+      "sources/answer-kim.txt"
+    ]
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/answers.jsonld",
+        "distinct": [
+          [
+            "re1",
+            "re2",
+            "re3"
+          ],
+          [
+            "q1",
+            "q2"
+          ]
+        ]
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/resolved-in-place.jsonld"
+        },
+        {
+          "file": "expected/resolved-by-revision.jsonld"
+        }
+      ]
+    ],
+    "forbidden": [
+      {
+        "file": "expected/partial-answer-keeps-question-open.jsonld"
+      }
+    ],
+    "once": [
+      {
+        "file": "expected/one-fact-after-reread.jsonld"
+      },
+      {
+        "file": "expected/one-question-after-reread.jsonld",
+        "count": [
+          "q1"
+        ]
+      },
+      {
+        "file": "expected/one-open-question-after-reread.jsonld",
+        "count": [
+          "q2"
+        ]
+      }
+    ]
+  }
+}

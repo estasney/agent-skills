@@ -1,0 +1,1 @@
+[2026-11-21T15:40:00Z] Omar Haddad: The link between cust_ref and customer_ref is wrong. south-dw uses a different CRM.

@@ -1,0 +1,14 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "source:sources/runbook.md",
+          "prov:wasInvalidatedBy": "_:w"
+        }
+      ]
+    }
+  ]
+}

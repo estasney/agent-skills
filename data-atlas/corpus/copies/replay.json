@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "read": "sources/status-page.html"
+    },
+    {
+      "read": "sources/mirror-eu.html"
+    },
+    {
+      "read": "sources/weekly-digest.md"
+    },
+    {
+      "read": "sources/sre-handbook.md"
+    },
+    {
+      "read": "sources/contrato-anexo.txt"
+    },
+    {
+      "write": "replay/copies-and-values.jsonld"
+    }
+  ]
+}

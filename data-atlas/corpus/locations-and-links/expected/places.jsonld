@@ -1,0 +1,113 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:ga",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/inventory-north.csv",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "cust_ref,text,crm.customer.id"
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cref",
+          "cr:references": "_:crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:gb",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/catalog-south.xml",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "references=\"crm.customer.id\""
+        }
+      },
+      "@graph": [
+        {
+          "@id": "_:cust2",
+          "cr:references": "_:crmid"
+        }
+      ]
+    },
+    {
+      "@id": "_:any1",
+      "@graph": [
+        {
+          "@id": "_:np",
+          "rdfs:label": "north-pg",
+          "dcat:servesDataset": "_:nc"
+        },
+        {
+          "@id": "_:nc",
+          "rdfs:label": "customers",
+          "cr:recordSet": "_:rs"
+        },
+        {
+          "@id": "_:rs",
+          "cr:field": [
+            "_:addr",
+            "_:cref",
+            "_:email"
+          ]
+        },
+        {
+          "@id": "_:addr",
+          "rdfs:label": "address",
+          "cr:subField": "_:city"
+        },
+        {
+          "@id": "_:city",
+          "rdfs:label": "city"
+        },
+        {
+          "@id": "_:cref",
+          "rdfs:label": "cust_ref"
+        },
+        {
+          "@id": "_:email",
+          "rdfs:label": "email"
+        },
+        {
+          "@id": "_:sd",
+          "rdfs:label": "south-dw",
+          "dcat:servesDataset": "_:sc"
+        },
+        {
+          "@id": "_:sc",
+          "rdfs:label": "customers",
+          "cr:recordSet": "_:rs2"
+        },
+        {
+          "@id": "_:rs2",
+          "cr:field": [
+            "_:cust2",
+            "_:mail",
+            "_:town"
+          ]
+        },
+        {
+          "@id": "_:cust2",
+          "rdfs:label": "customer_ref"
+        },
+        {
+          "@id": "_:mail",
+          "rdfs:label": "mail"
+        },
+        {
+          "@id": "_:town",
+          "rdfs:label": "town"
+        },
+        {
+          "@id": "_:crmid",
+          "rdfs:label": "crm.customer.id"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1469 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "ActionStatuses": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Many_Union_SchemaActionStatus__str__"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Context": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "object"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "$ref": "#/$defs/JsonValue"
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "CroissantClass": {
+      "enum": [
+        "cr:RecordSet",
+        "cr:Field"
+      ],
+      "title": "CroissantClass",
+      "type": "string"
+    },
+    "DcatClass": {
+      "enum": [
+        "dcat:Resource",
+        "dcat:Catalog",
+        "dcat:Dataset",
+        "dcat:DataService"
+      ],
+      "title": "DcatClass",
+      "type": "string"
+    },
+    "JsonValue": {},
+    "KnownClass": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ProvClass"
+        },
+        {
+          "$ref": "#/$defs/DcatClass"
+        },
+        {
+          "$ref": "#/$defs/SkosClass"
+        },
+        {
+          "$ref": "#/$defs/OaClass"
+        },
+        {
+          "$ref": "#/$defs/CroissantClass"
+        },
+        {
+          "$ref": "#/$defs/SchemaClass"
+        }
+      ]
+    },
+    "LangString": {
+      "additionalProperties": false,
+      "properties": {
+        "@value": {
+          "title": "@Value",
+          "type": "string"
+        },
+        "@language": {
+          "title": "@Language",
+          "type": "string"
+        },
+        "@direction": {
+          "anyOf": [
+            {
+              "enum": [
+                "ltr",
+                "rtl"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "@Direction"
+        }
+      },
+      "required": [
+        "@value",
+        "@language"
+      ],
+      "title": "LangString",
+      "type": "object"
+    },
+    "Many_Ref_": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Ref"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/Ref"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Many_Text_": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Text"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Many_Union_KnownClass__str__": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/KnownClass"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/KnownClass"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Many_Union_OaMotivation__str__": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OaMotivation"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OaMotivation"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Many_Union_SchemaActionStatus__str__": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SchemaActionStatus"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SchemaActionStatus"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Many_datetime_": {
+      "anyOf": [
+        {
+          "format": "date-time",
+          "type": "string"
+        },
+        {
+          "items": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ]
+    },
+    "Motivations": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Many_Union_OaMotivation__str__"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "NamedGraph": {
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "@type": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "dcat:Dataset",
+                      "http://www.w3.org/ns/dcat#Dataset"
+                    ]
+                  },
+                  {
+                    "contains": {
+                      "enum": [
+                        "dcat:Dataset",
+                        "http://www.w3.org/ns/dcat#Dataset"
+                      ]
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "@type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "@type": {
+                "contains": {
+                  "enum": [
+                    "schema:Dataset",
+                    "https://schema.org/Dataset"
+                  ]
+                },
+                "type": "array"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "@type": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "schema:Dataset",
+                      "https://schema.org/Dataset"
+                    ]
+                  },
+                  {
+                    "contains": {
+                      "enum": [
+                        "schema:Dataset",
+                        "https://schema.org/Dataset"
+                      ]
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "@type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "@type": {
+                "contains": {
+                  "enum": [
+                    "dcat:Dataset",
+                    "http://www.w3.org/ns/dcat#Dataset"
+                  ]
+                },
+                "type": "array"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "@type": {
+          "$ref": "#/$defs/Types",
+          "default": null
+        },
+        "rdfs:label": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "rdfs:comment": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "rdfs:seeAlso": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "rdf:value": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "prov:wasAttributedTo": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasDerivedFrom": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasQuotedFrom": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadPrimarySource": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasRevisionOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:alternateOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:specializationOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasGeneratedBy": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasInvalidatedBy": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:used": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasAssociatedWith": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:actedOnBehalfOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:qualifiedDerivation": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:qualifiedAssociation": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:entity": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadActivity": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:agent": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadPlan": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadRole": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:atLocation": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:value": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "prov:generatedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "prov:invalidatedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "prov:startedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "prov:endedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "dcat:catalog": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:dataset": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:service": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:resource": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:servesDataset": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:endpointURL": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:endpointDescription": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:landingPage": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:theme": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:keyword": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dcat:version": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:prefLabel": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:altLabel": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:hiddenLabel": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:notation": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:definition": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:note": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:scopeNote": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:editorialNote": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:example": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:inScheme": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:hasTopConcept": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:topConceptOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:broader": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:narrower": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:related": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:exactMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:closeMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:broadMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:narrowMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:relatedMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:member": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:memberList": {
+          "$ref": "#/$defs/RefList",
+          "default": null
+        },
+        "oa:motivatedBy": {
+          "$ref": "#/$defs/Motivations",
+          "default": null
+        },
+        "oa:hasTarget": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:hasBody": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:bodyValue": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:hasSource": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:hasSelector": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:exact": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:prefix": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:suffix": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:start": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:end": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "adms:status": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:title": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:description": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:identifier": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:created": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:modified": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:creator": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:source": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:subject": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:references": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:conformsTo": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:language": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:format": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:type": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:hasPart": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:isPartOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "schema:actionStatus": {
+          "$ref": "#/$defs/ActionStatuses",
+          "default": null
+        },
+        "schema:error": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "cr:recordSet": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:field": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:subField": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:parentField": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:dataType": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:key": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:references": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:source": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:repeated": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "cr:equivalentProperty": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "owl:differentFrom": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "@id": {
+          "title": "@Id",
+          "type": "string"
+        },
+        "@graph": {
+          "items": {
+            "$ref": "#/$defs/Node"
+          },
+          "title": "@Graph",
+          "type": "array"
+        }
+      },
+      "required": [
+        "@id",
+        "@graph"
+      ],
+      "title": "NamedGraph",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "@type": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "dcat:Dataset",
+                      "http://www.w3.org/ns/dcat#Dataset"
+                    ]
+                  },
+                  {
+                    "contains": {
+                      "enum": [
+                        "dcat:Dataset",
+                        "http://www.w3.org/ns/dcat#Dataset"
+                      ]
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "@type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "@type": {
+                "contains": {
+                  "enum": [
+                    "schema:Dataset",
+                    "https://schema.org/Dataset"
+                  ]
+                },
+                "type": "array"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "@type": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "schema:Dataset",
+                      "https://schema.org/Dataset"
+                    ]
+                  },
+                  {
+                    "contains": {
+                      "enum": [
+                        "schema:Dataset",
+                        "https://schema.org/Dataset"
+                      ]
+                    },
+                    "type": "array"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "@type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "@type": {
+                "contains": {
+                  "enum": [
+                    "dcat:Dataset",
+                    "http://www.w3.org/ns/dcat#Dataset"
+                  ]
+                },
+                "type": "array"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "@type": {
+          "$ref": "#/$defs/Types",
+          "default": null
+        },
+        "rdfs:label": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "rdfs:comment": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "rdfs:seeAlso": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "rdf:value": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "prov:wasAttributedTo": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasDerivedFrom": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasQuotedFrom": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadPrimarySource": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasRevisionOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:alternateOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:specializationOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasGeneratedBy": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasInvalidatedBy": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:used": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:wasAssociatedWith": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:actedOnBehalfOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:qualifiedDerivation": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:qualifiedAssociation": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:entity": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadActivity": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:agent": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadPlan": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:hadRole": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:atLocation": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "prov:value": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "prov:generatedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "prov:invalidatedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "prov:startedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "prov:endedAtTime": {
+          "$ref": "#/$defs/Times",
+          "default": null
+        },
+        "dcat:catalog": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:dataset": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:service": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:resource": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:servesDataset": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:endpointURL": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:endpointDescription": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:landingPage": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:theme": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dcat:keyword": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dcat:version": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:prefLabel": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:altLabel": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:hiddenLabel": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:notation": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:definition": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:note": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:scopeNote": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:editorialNote": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:example": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "skos:inScheme": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:hasTopConcept": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:topConceptOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:broader": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:narrower": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:related": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:exactMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:closeMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:broadMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:narrowMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:relatedMatch": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:member": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "skos:memberList": {
+          "$ref": "#/$defs/RefList",
+          "default": null
+        },
+        "oa:motivatedBy": {
+          "$ref": "#/$defs/Motivations",
+          "default": null
+        },
+        "oa:hasTarget": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:hasBody": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:bodyValue": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:hasSource": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:hasSelector": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "oa:exact": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:prefix": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:suffix": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:start": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "oa:end": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "adms:status": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:title": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:description": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:identifier": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:created": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:modified": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "dct:creator": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:source": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:subject": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:references": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:conformsTo": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:language": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:format": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:type": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:hasPart": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "dct:isPartOf": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "schema:actionStatus": {
+          "$ref": "#/$defs/ActionStatuses",
+          "default": null
+        },
+        "schema:error": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "cr:recordSet": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:field": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:subField": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:parentField": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:dataType": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:key": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:references": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:source": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "cr:repeated": {
+          "$ref": "#/$defs/Texts",
+          "default": null
+        },
+        "cr:equivalentProperty": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "owl:differentFrom": {
+          "$ref": "#/$defs/Refs",
+          "default": null
+        },
+        "@id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "@Id"
+        }
+      },
+      "title": "Node",
+      "type": "object"
+    },
+    "OaClass": {
+      "enum": [
+        "oa:Annotation",
+        "oa:SpecificResource",
+        "oa:TextualBody",
+        "oa:TextQuoteSelector",
+        "oa:TextPositionSelector",
+        "oa:FragmentSelector"
+      ],
+      "title": "OaClass",
+      "type": "string"
+    },
+    "OaMotivation": {
+      "enum": [
+        "oa:assessing",
+        "oa:bookmarking",
+        "oa:classifying",
+        "oa:commenting",
+        "oa:describing",
+        "oa:editing",
+        "oa:highlighting",
+        "oa:identifying",
+        "oa:linking",
+        "oa:moderating",
+        "oa:questioning",
+        "oa:replying",
+        "oa:tagging"
+      ],
+      "title": "OaMotivation",
+      "type": "string"
+    },
+    "ProvClass": {
+      "enum": [
+        "prov:Entity",
+        "prov:Activity",
+        "prov:Agent",
+        "prov:Person",
+        "prov:Organization",
+        "prov:SoftwareAgent",
+        "prov:Plan",
+        "prov:Derivation",
+        "prov:Association"
+      ],
+      "title": "ProvClass",
+      "type": "string"
+    },
+    "Ref": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/Node"
+        }
+      ]
+    },
+    "RefList": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/Ref"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Refs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Many_Ref_"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "SchemaActionStatus": {
+      "enum": [
+        "schema:ActiveActionStatus",
+        "schema:CompletedActionStatus",
+        "schema:FailedActionStatus",
+        "schema:PotentialActionStatus"
+      ],
+      "title": "SchemaActionStatus",
+      "type": "string"
+    },
+    "SchemaClass": {
+      "enum": [
+        "schema:Dataset"
+      ],
+      "title": "SchemaClass",
+      "type": "string"
+    },
+    "SkosClass": {
+      "enum": [
+        "skos:Concept",
+        "skos:ConceptScheme",
+        "skos:Collection",
+        "skos:OrderedCollection"
+      ],
+      "title": "SkosClass",
+      "type": "string"
+    },
+    "Text": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/LangString"
+        },
+        {
+          "$ref": "#/$defs/TypedLiteral"
+        }
+      ]
+    },
+    "Texts": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Many_Text_"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "Times": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Many_datetime_"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "TypedLiteral": {
+      "additionalProperties": false,
+      "properties": {
+        "@value": {
+          "title": "@Value",
+          "type": "string"
+        },
+        "@type": {
+          "title": "@Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "@value",
+        "@type"
+      ],
+      "title": "TypedLiteral",
+      "type": "object"
+    },
+    "Types": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Many_Union_KnownClass__str__"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "@context": {
+      "$ref": "#/$defs/Context"
+    },
+    "@graph": {
+      "items": {
+        "$ref": "#/$defs/NamedGraph"
+      },
+      "title": "@Graph",
+      "type": "array"
+    }
+  },
+  "required": [
+    "@context",
+    "@graph"
+  ],
+  "title": "Document",
+  "type": "object"
+}

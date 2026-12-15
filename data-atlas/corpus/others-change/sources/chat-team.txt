@@ -1,0 +1,4 @@
+[2026-12-01T09:00:00Z] Lena Vogt: The dataset kunden_eu is refreshed daily.
+[2026-12-01T09:10:00Z] Lena Vogt: kunden_eu has 12 columns.
+[2026-12-02T10:00:00Z] Jonas Weber: Correcting Lena: kunden_eu is refreshed hourly.
+[2026-12-03T11:00:00Z] Mia Rossi: I withdraw Lena's statement about 12 columns, it was for the old table.

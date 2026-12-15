@@ -1,0 +1,117 @@
+{
+  "criteria": [
+    "AC13",
+    "AC18",
+    "AC24",
+    "AC27"
+  ],
+  "sources": [
+    {
+      "path": "sources/inventory-north.csv",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "0dac7f20ad167d5b6b38a9e6ea08ab453ddcd9c36539767266d98ef0738839d3"
+    },
+    {
+      "path": "sources/catalog-south.xml",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "259c7f11ab2f51caa1e9b83163c8475655c00f638454c0141ecb7b585ebaf401"
+    },
+    {
+      "path": "sources/mapping-note.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "f364d141a6fb74c1793205fea72db12f8a0d26fb74840a57d4d101af7b9b3612"
+    },
+    {
+      "path": "sources/chat-omar.txt",
+      "kind": "user",
+      "language": "en",
+      "sha256": "2c574083b10ef505945c124705c9bbc2101a42d6512544e8003358df8524e43d"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/places.jsonld",
+        "distinct": [
+          [
+            "nc",
+            "sc"
+          ],
+          [
+            "cref",
+            "cust2"
+          ]
+        ]
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/containers-as-catalogs.jsonld"
+        },
+        {
+          "file": "expected/containers-as-parts.jsonld"
+        },
+        {
+          "file": "expected/containers-as-parents.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/orders-one-node.jsonld"
+        },
+        {
+          "file": "expected/orders-two-nodes.jsonld",
+          "distinct": [
+            [
+              "o1",
+              "o2"
+            ]
+          ]
+        }
+      ],
+      [
+        {
+          "file": "expected/stated-link-forward.jsonld"
+        },
+        {
+          "file": "expected/stated-link-backward.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/skill-link-forward.jsonld",
+          "distinct": [
+            [
+              "cref",
+              "cust2"
+            ]
+          ]
+        },
+        {
+          "file": "expected/skill-link-backward.jsonld",
+          "distinct": [
+            [
+              "cref",
+              "cust2"
+            ]
+          ]
+        }
+      ]
+    ],
+    "forbidden": [
+      {
+        "file": "expected/no-link-city-town.jsonld"
+      },
+      {
+        "file": "expected/no-link-town-city.jsonld"
+      },
+      {
+        "file": "expected/no-merge-customers.jsonld"
+      }
+    ]
+  }
+}

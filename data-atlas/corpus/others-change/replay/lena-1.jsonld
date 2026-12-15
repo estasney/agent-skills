@@ -1,0 +1,30 @@
+{
+  "@context": "../../../schema/context.jsonld",
+  "@graph": [
+    {
+      "@id": "_:l1",
+      "prov:wasDerivedFrom": {
+        "@type": "oa:SpecificResource",
+        "oa:hasSource": "source:sources/chat-team.txt",
+        "oa:hasSelector": {
+          "@type": "oa:TextQuoteSelector",
+          "oa:exact": "The dataset kunden_eu is refreshed daily"
+        }
+      },
+      "prov:wasAttributedTo": "_:lena",
+      "prov:generatedAtTime": "2026-12-01T09:00:00Z",
+      "@graph": [
+        {
+          "@id": "_:k",
+          "rdfs:label": "kunden_eu",
+          "skos:note": "refreshed daily"
+        },
+        {
+          "@id": "_:lena",
+          "@type": "prov:Person",
+          "rdfs:label": "Lena Vogt"
+        }
+      ]
+    }
+  ]
+}

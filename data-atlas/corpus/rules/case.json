@@ -1,0 +1,70 @@
+{
+  "criteria": [
+    "AC19",
+    "AC30"
+  ],
+  "sources": [
+    {
+      "path": "sources/schema.sql",
+      "kind": "code",
+      "language": "zxx",
+      "sha256": "357f1fc846bfc08bda8ae88d4fcf4d376a86b959c7e9ac2cce1e1d8d463ce744"
+    },
+    {
+      "path": "sources/regras.md",
+      "kind": "document",
+      "language": "pt",
+      "sha256": "1542f7c74c23f374c688d6237406e1b9c663deaa3e009eb161682c255f19c386"
+    },
+    {
+      "path": "sources/contract.yaml",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "8c598dfe0c7ae2de9f4095beec302993cb727000b08a5df647642a36a660b08c"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/key.jsonld"
+      }
+    ],
+    "alternatives": [
+      [
+        {
+          "file": "expected/check-conforms.jsonld"
+        },
+        {
+          "file": "expected/check-described.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/unique-conforms.jsonld"
+        },
+        {
+          "file": "expected/unique-described.jsonld"
+        },
+        {
+          "file": "expected/unique-key.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/non-negative-conforms.jsonld"
+        },
+        {
+          "file": "expected/non-negative-described.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/contract-conforms.jsonld"
+        },
+        {
+          "file": "expected/contract-described.jsonld"
+        }
+      ]
+    ]
+  }
+}

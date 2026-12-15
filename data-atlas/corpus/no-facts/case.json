@@ -1,0 +1,26 @@
+{
+  "criteria": [
+    "AC20",
+    "AC21"
+  ],
+  "sources": [
+    {
+      "path": "sources/catalog-empty.json",
+      "kind": "catalog",
+      "language": "en",
+      "sha256": "bcb2e210afb77eb6d3080829dd275963da21a008290d0cc3ae28048f0f5fe526"
+    }
+  ],
+  "expect": {
+    "required": [
+      {
+        "file": "expected/read-with-nothing.jsonld"
+      }
+    ],
+    "forbidden": [
+      {
+        "file": "expected/no-fact-from-empty.jsonld"
+      }
+    ]
+  }
+}

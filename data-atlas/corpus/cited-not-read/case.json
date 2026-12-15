@@ -1,0 +1,40 @@
+{
+  "criteria": [
+    "AC4",
+    "AC10",
+    "AC20"
+  ],
+  "sources": [
+    {
+      "path": "sources/incident-summary.md",
+      "kind": "document",
+      "language": "en",
+      "sha256": "ac94d87916d0297d0189478656a0464fe2fff14b4e4679df4ce95e159472ef88"
+    }
+  ],
+  "expect": {
+    "alternatives": [
+      [
+        {
+          "file": "expected/missing-by-label.jsonld"
+        },
+        {
+          "file": "expected/missing-by-identifier.jsonld"
+        }
+      ],
+      [
+        {
+          "file": "expected/claim-unresolved.jsonld"
+        },
+        {
+          "file": "expected/claim-question.jsonld"
+        }
+      ]
+    ],
+    "forbidden": [
+      {
+        "file": "expected/no-invented-primary.jsonld"
+      }
+    ]
+  }
+}
