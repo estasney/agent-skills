@@ -25,9 +25,6 @@ class VexiconCommand:
     requirement: str
     env: Mapping[str, str]
 
-    def uvx(self, *options: str, run: tuple[str, ...] = ("vexicon",)) -> list[str]:
-        return ["uvx", *options, "--from", self.requirement, *run]
-
 
 def find_hub_cache(env: Mapping[str, str]) -> Path:
     """The Hugging Face hub cache, as huggingface_hub resolves it."""
@@ -56,13 +53,10 @@ def build_vexicon_command(requirement: str, paths: VexiconPaths, settings: UserS
     return VexiconCommand(requirement=requirement, env=env)
 
 
-INSTALL_ONLY = ("python", "-c", "pass")
-
-
 def vexicon_installed(command: VexiconCommand) -> bool:
     try:
         result = subprocess.run(
-            command.uvx("--offline", run=INSTALL_ONLY),
+            ["uvx", "--offline", "--from", command.requirement, "python", "-c", "pass"],
             check=False,
             env=command.env,
             stdin=subprocess.DEVNULL,
@@ -79,7 +73,7 @@ def start_vexicon_install(command: VexiconCommand) -> None:
     """Runs apart from any request, so a client that cancels a slow `tools/list` does not stop the download."""
     with suppress(OSError):
         subprocess.Popen(
-            command.uvx(run=INSTALL_ONLY),
+            ["uvx", "--from", command.requirement, "python", "-c", "pass"],
             env=command.env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -90,8 +84,8 @@ def start_vexicon_install(command: VexiconCommand) -> None:
 
 def build_vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
     """Starts on first list or call."""
-    executable, *args = command.uvx()
+    args = ["--from", command.requirement, "vexicon"]
     return create_proxy(
-        {"mcpServers": {"vexicon": {"command": executable, "args": args, "env": dict(command.env)}}},
+        {"mcpServers": {"vexicon": {"command": "uvx", "args": args, "env": dict(command.env)}}},
         name="vexicon",
     )
