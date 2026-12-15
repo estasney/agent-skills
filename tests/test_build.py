@@ -278,3 +278,58 @@ def test_copilot_skills_write_no_paths(built: Path) -> None:
 
     assert code
     assert [snippet for snippet in code if path_pattern.search("".join(snippet))] == []
+
+
+def test_claude_code_lessons_asks_for_settings_and_passes_them_to_the_server(built: Path) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the Claude Code lessons manifest.
+    Assert: userConfig holds each setting with the server's default, and the server env refers to each value.
+    """
+    manifest = json.loads((built / "plugins/claude-code/lessons/.claude-plugin/plugin.json").read_text())
+    env = manifest["mcpServers"]["agent-skills-lessons"]["env"]
+
+    assert {key: option["default"] for key, option in manifest["userConfig"].items()} == {
+        "lessons_space": "lessons",
+        "embedding_repo_id": "sentence-transformers/multi-qa-MiniLM-L6-cos-v1",
+        "device": "auto",
+        "vexicon": True,
+    }
+    assert manifest["userConfig"]["device"]["options"] == ["auto", "cpu", "cuda"]
+    assert env["AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE"] == "${user_config.lessons_space}"
+
+
+def test_copilot_lessons_has_no_user_config(built: Path) -> None:
+    """
+    Arrange: a fresh build.
+    Act: read the Copilot lessons manifest.
+    Assert: it declares no userConfig, and the server gets no user settings from the environment.
+    """
+    manifest = json.loads((built / "plugins/copilot/lessons/.github/plugin/plugin.json").read_text())
+    env = manifest["mcpServers"]["agent-skills-lessons"]["env"]
+
+    assert "userConfig" not in manifest
+    assert not any(key.startswith("AGENT_SKILLS_USER_SETTINGS__") for key in env)
+
+
+@pytest.mark.parametrize(
+    ("addition", "message"),
+    [
+        ("user_settings:\n  - no_such_key\n", "unknown user settings: no_such_key"),
+        ("user_settings:\n  - device\n", "user_settings needs server"),
+    ],
+)
+def test_plugin_user_settings_must_be_server_settings(
+    repo_root: Path, tmp_path: Path, addition: str, message: str
+) -> None:
+    """
+    Arrange: a copy of the catalog whose repo-tree plugin, which has no server, names a user setting.
+    Act: build it.
+    Assert: the build fails and names the problem.
+    """
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
+    plugin = tmp_path / "catalog/plugins/repo-tree.yaml"
+    plugin.write_text(plugin.read_text() + addition)
+
+    with pytest.raises(ValidationError, match=message):
+        build(tmp_path, tmp_path / "out")

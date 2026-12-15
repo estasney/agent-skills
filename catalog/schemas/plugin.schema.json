@@ -74,6 +74,13 @@
       ],
       "default": null,
       "description": "Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin"
+    },
+    "user_settings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "User Settings",
+      "type": "array"
     }
   },
   "required": [
