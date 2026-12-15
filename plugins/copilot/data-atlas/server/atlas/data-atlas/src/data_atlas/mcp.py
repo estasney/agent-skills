@@ -1,4 +1,7 @@
 import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -184,12 +187,60 @@ class Lean(Middleware):
         return leaned(context.message.name, await call_next(context))
 
 
-def server() -> FastMCP:
-    mcp = FastMCP("data-atlas", middleware=[Lean()])
+@dataclass
+class Budget:
+    limit: int
+    path: Path | None = None
+    spent: int = 0
+
+    def take(self) -> bool:
+        match self.path:
+            case Path() as path if path.is_file():
+                spent = int(path.read_text().strip() or 0)
+            case _:
+                spent = self.spent
+        self.spent = spent + 1
+        match self.path:
+            case Path() as path:
+                path.write_text(str(self.spent))
+            case None:
+                pass
+        return self.spent <= self.limit
+
+
+def budget(env: Mapping[str, str]) -> Budget | None:
+    match int(env.get("DATA_ATLAS_CALL_LIMIT", "").strip() or 5), env.get("DATA_ATLAS_CALL_COUNT", "").strip():
+        case limit, _ if limit <= 0:
+            return None
+        case limit, "":
+            return Budget(limit)
+        case limit, path:
+            return Budget(limit, Path(path).expanduser())
+
+
+class Capped(Middleware):
+    def __init__(self, limit: Budget) -> None:
+        self.limit = limit
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        match self.limit.take():
+            case True:
+                return await call_next(context)
+            case False:
+                return ToolResult(content="Budget spent. Stop and answer with what you have.", is_error=True)
+
+
+def server(limit: Budget | None = None) -> FastMCP:
+    capped: list[Middleware] = [Capped(limit)] if limit is not None else []
+    mcp = FastMCP("data-atlas", middleware=[*capped, Lean()])
     for tool in (read_source, read_words, offer_sources, write_graphs, ask, find, report, questions, settings, export):
         mcp.tool(tool, output_schema=None)
     return mcp
 
 
 def main() -> None:
-    server().run(transport="stdio", show_banner=False)
+    server(budget(os.environ)).run(transport="stdio", show_banner=False)

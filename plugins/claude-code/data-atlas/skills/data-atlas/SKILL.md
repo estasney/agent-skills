@@ -6,6 +6,8 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_read_source
 
 The atlas keeps facts. Each fact has evidence: a quote from a source. Sources and people are equal. The tools do the bookkeeping. Your job is to take text and put it into the schema.
 
+If a tool answers "Budget spent", make no more tool calls. Answer with what you have and say what is left open.
+
 Every tool takes `workspace`, a folder. Use the folder the user names. Else use `.atlas` in the project root.
 
 ## Read
