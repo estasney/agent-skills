@@ -45,10 +45,7 @@ class Plugin(Strict):
         default=None,
         description="Bundle the shared MCP server, its MCP config and the harness's server hooks into this plugin",
     )
-    user_settings: list[str] = Field(
-        default_factory=list,
-        description="Server user settings that a harness with `user_config` asks for. Needs `server`",
-    )
+    user_settings: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_user_settings(self) -> "Plugin":
@@ -107,10 +104,8 @@ class ModelTiers(Strict):
 
 
 class UserConfig(Strict):
-    """A harness's plugin user configuration."""
-
-    manifest_field: str = Field(description="Manifest key that declares the settings")
-    reference: str = Field(description="How MCP config refers to a saved value. `{key}` becomes the setting's key")
+    manifest_field: str
+    reference: str
 
 
 class AgentLayout(Strict):
@@ -136,10 +131,7 @@ class Harness(Strict):
         description="Hooks for a plugin that bundles the server. The build writes them to `hooks/hooks.json` in it.",
     )
     agents: AgentLayout = Field(description="Where subagent files go and which model each tier runs on")
-    user_config: UserConfig | None = Field(
-        default=None,
-        description="None: the server reads `settings.yaml`",
-    )
+    user_config: UserConfig | None = None
     result_limits: list[ResultLimit] = Field(
         min_length=1,
         description="The harness's documented limits on one text tool result, each with the environment variable "

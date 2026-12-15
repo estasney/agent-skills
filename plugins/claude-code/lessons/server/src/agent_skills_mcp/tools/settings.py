@@ -32,19 +32,11 @@ async def get_settings(
 @plain_tool
 async def update_settings(
     ctx: Context,
-    lessons_space: Annotated[
-        str | None, Field(description="Vexicon space where the learn skill stores lessons.")
-    ] = None,
-    embedding_repo_id: Annotated[
-        str | None,
-        Field(description="Model a skill uses when it creates a space. A space keeps the model it was created with."),
-    ] = None,
-    device: Annotated[
-        Literal["auto", "cpu", "cuda"] | None, Field(description="Device that runs the embedding model.")
-    ] = None,
-    vexicon: Annotated[
-        bool | None, Field(description="Mount the vexicon knowledge store. Takes effect on restart.")
-    ] = None,
+    *,
+    lessons_space: str | None = None,
+    embedding_repo_id: Annotated[str | None, Field(description="A space keeps the model it was created with.")] = None,
+    device: Literal["auto", "cpu", "cuda"] | None = None,
+    vexicon: bool | None = None,
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """Change the user's agent-skills settings. Only the settings you pass change. Use only when the user asks."""
