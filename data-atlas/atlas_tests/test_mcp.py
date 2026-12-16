@@ -81,12 +81,11 @@ def test_case_runs_through_the_tools(tmp_path: Path) -> None:
                                 "forms": [
                                     {
                                         "source": "sources/standup-2026-11-04.vtt",
-                                        "quote": "churn means no order in 60 days",
+                                        "quote": "<v Ana Ruiz>The finance wiki page on churn says churn means no order in 60 days.",
                                         "said_by": "Ana",
                                         "cites": ["sources/finance-wiki-churn.md"],
                                         "primary": "sources/customer-policy-v3.txt",
                                         "term": "churn",
-                                        "says": "definition",
                                     }
                                 ],
                             },

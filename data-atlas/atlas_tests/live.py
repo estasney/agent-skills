@@ -59,6 +59,12 @@ STAGING = "corpus/dw/Integration/Tables/Sale_Staging.sql"
 MIGRATE = "corpus/dw/Integration/Stored Procedures/MigrateStagedSaleData.sql"
 UPDATES = "corpus/oltp/Integration/Stored Procedures/GetSaleUpdates.sql"
 DEFINED = "Revenue excluding tax is the extended price of the invoice line minus the tax amount of that line"
+DEFINED_LINE = (
+    "[00:01:48] Tomas Reyes: That is bookings, not revenue. Revenue is what we invoiced. "
+    "Revenue excluding tax is the extended price of the invoice line minus the tax amount of that line. "
+    "It counts on the invoice date, not on the order date. We read it from the sale fact."
+)
+DEVON_LINE = "[00:03:52] Devon Pike: I built the profit chart. I took profit as revenue minus tax."
 TOMAS: JsonValue = {"@type": "prov:Person", "rdfs:label": "Tomas Reyes"}
 SOFTWARE: JsonValue = {"@type": "prov:SoftwareAgent"}
 

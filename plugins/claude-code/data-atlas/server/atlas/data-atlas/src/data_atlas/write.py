@@ -158,7 +158,6 @@ def change_causes(meta: list[Quad], content: list[Quad], graph: Node) -> set[str
         found |= {"no-person"} if not (values(both, annotation, DCTERMS.creator) or people) else set()
         reasons = [*values(both, annotation, oa().bodyValue), *values(both, annotation, DCTERMS.description)]
         found |= {"no-reason"} if not reasons else set()
-        found |= {"no-time"} if not (values(both, annotation, DCTERMS.created) or stamped) else set()
     return found
 
 

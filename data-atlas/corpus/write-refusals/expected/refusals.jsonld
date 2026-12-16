@@ -52,10 +52,7 @@
           "@id": "_:a5",
           "@type": "prov:Activity",
           "schema:actionStatus": "schema:FailedActionStatus",
-          "dct:type": [
-            "atlas:failure-cause/no-time",
-            "atlas:failure-cause/no-reason"
-          ],
+          "dct:type": "atlas:failure-cause/no-reason",
           "prov:used": "_:u5"
         },
         {

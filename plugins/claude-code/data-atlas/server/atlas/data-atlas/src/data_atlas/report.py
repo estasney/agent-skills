@@ -221,13 +221,8 @@ def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
     return unique_findings(found)
 
 
-def sentences(text: str) -> list[str]:
-    return [
-        found
-        for line in text.splitlines()
-        for part in re.split(r"(?<=[.!?])\s+", line)
-        if re.search(r"[.!?][\"')\]]*$", found := part.strip()) and len(re.findall(r"[^\W\d_]{2,}", found)) >= 3
-    ]
+def claim_lines(text: str) -> list[str]:
+    return [found for line in text.splitlines() if len(re.findall(r"[^\W\d_]{2,}", found := line.strip())) >= 3]
 
 
 def unquoted(reader: Reader, rows: list[Binding]) -> list[Finding]:
@@ -242,16 +237,16 @@ def unquoted(reader: Reader, rows: list[Binding]) -> list[Finding]:
                 pass
     found: list[Finding] = []
     for name, (_, version) in sorted(latest.items()):
-        held = [
+        held = {
             words(quote)
             for statement in reader.from_source(version)
             if reader.current(statement)
             for _, quote in reader.evidence(statement)
-        ]
+        }
         found.extend(
-            Finding(state="unquoted", what=name, why=sentence)
-            for sentence in sentences(reader.text_of(version) or "")
-            if not any(words(sentence) in quote or (quote and quote in words(sentence)) for quote in held)
+            Finding(state="unquoted", what=name, why=line)
+            for line in claim_lines(reader.text_of(version) or "")
+            if words(line) not in held
         )
     return found
 

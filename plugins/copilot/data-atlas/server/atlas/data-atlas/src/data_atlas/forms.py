@@ -1,11 +1,14 @@
 import json
+import re
 from datetime import datetime, time
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, JsonValue, model_validator
+from rdflib import Literal as Text
+from rdflib.namespace import SKOS
 
 from data_atlas import model
-from data_atlas.sources import latest
+from data_atlas.sources import latest, snapshot_key
 from data_atlas.store import Workspace
 from data_atlas.write import Written, write
 
@@ -56,15 +59,12 @@ class Evidence(Ground):
 
 class Meaning(Quoted):
     term: str
-    says: Literal["definition", "note"] | None = None
     aliases: list[str] = []
     code: str | None = None
     code_list: str | None = None
 
     @model_validator(mode="after")
     def _from_the_quote(self) -> Self:
-        if self.says is None and self.code is None:
-            raise ValueError("set says to definition or note, or give a code")
         named = {"term": [self.term], "alias": self.aliases, "code": [self.code] if self.code else []}
         match missing_words(self.quote, named):
             case []:
@@ -165,7 +165,9 @@ class Comment(Evidence):
         match self.kind, self.about, self.ask_kind, self.settles:
             case "question", _, _, None:
                 return self
-            case "dispute" | "withdraw", None, None, None if signed and self.text:
+            case "dispute", None, None, None if self.said_by is not None and self.text:
+                return self
+            case "withdraw", None, None, None if signed and self.text:
                 return self
             case "reply", None, None, _ if signed:
                 return self
@@ -175,7 +177,7 @@ class Comment(Evidence):
                 raise ValueError("a reply needs said_by and said_at, and takes no about or ask_kind")
             case _:
                 raise ValueError(
-                    f"a {self.kind} needs text, said_by and said_at, and takes no about, ask_kind or settles"
+                    f"a {self.kind} needs text and said_by, a withdraw also said_at, and takes no about, ask_kind or settles"
                 )
 
 
@@ -250,18 +252,21 @@ def grounds(workspace: Workspace, form: Quoted | Evidence) -> dict[str, JsonValu
     return {**found, **{name: value for name, value in optional.items() if value is not None}}
 
 
-def meaning_nodes(form: Meaning) -> list[JsonValue]:
+def meaning_nodes(form: Meaning, also: list[str]) -> list[JsonValue]:
     node: dict[str, JsonValue] = {
         "@id": key(form.term),
         "@type": "skos:Concept",
         "skos:prefLabel": form.term,
-        "skos:definition": form.quote if form.says == "definition" else None,
-        "skos:note": form.quote if form.says == "note" else None,
+        "skos:definition": form.quote,
         "skos:altLabel": list[JsonValue](form.aliases) or None,
         "skos:notation": form.code,
         "skos:inScheme": key(form.code_list) if form.code_list else None,
     }
-    return [{name: value for name, value in node.items() if value is not None}]
+    named: list[JsonValue] = [
+        {"@id": key(other), "@type": "skos:Concept", "skos:prefLabel": other, "skos:definition": form.quote}
+        for other in also
+    ]
+    return [{name: value for name, value in node.items() if value is not None}, *named]
 
 
 def thing_nodes(form: Thing) -> list[JsonValue]:
@@ -381,10 +386,10 @@ def comment_nodes(form: Comment) -> list[JsonValue]:
     return [{name: value for name, value in node.items() if value is not None}]
 
 
-def graph_of(workspace: Workspace, form: Meaning | Thing | Link | Comment) -> JsonValue:
+def graph_of(workspace: Workspace, form: Meaning | Thing | Link | Comment, known: list[str] | None = None) -> JsonValue:
     match form:
         case Meaning():
-            nodes = meaning_nodes(form)
+            nodes = meaning_nodes(form, others(form, known or []))
         case Thing():
             nodes = thing_nodes(form)
         case Link():
@@ -394,13 +399,100 @@ def graph_of(workspace: Workspace, form: Meaning | Thing | Link | Comment) -> Js
     return {"@id": "_:statement", **grounds(workspace, form), "@graph": nodes}
 
 
+def tokens(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def holds(quote: str, term: str) -> bool:
+    found, wanted = tokens(quote), tokens(term)
+    return bool(wanted) and any(found[at : at + len(wanted)] == wanted for at in range(len(found)))
+
+
+def others(form: Meaning, known: list[str]) -> list[str]:
+    taken = {key(form.term), *(key(alias) for alias in form.aliases)}
+    found: dict[str, str] = {}
+    for term in sorted(known, key=str.casefold):
+        if key(term) not in taken and key(term) not in found and holds(form.quote, term):
+            found[key(term)] = term
+    return list(found.values())
+
+
+def term_of(form: Meaning | Thing | Link | Comment) -> list[str]:
+    match form:
+        case Meaning(term=term):
+            return [term]
+        case _:
+            return []
+
+
+def label_of(value: object) -> list[str]:
+    match value:
+        case Text():
+            return [str(value)]
+        case _:
+            return []
+
+
+def terms_in(workspace: Workspace, forms: list[Meaning | Thing | Link | Comment]) -> list[str]:
+    stored = {found for _, _, o, _ in workspace.quads(None, SKOS.prefLabel, None, None) for found in label_of(o)}
+    return sorted(stored | {term for form in forms for term in term_of(form)})
+
+
+def whole_line(workspace: Workspace, source: str, quote: str) -> str:
+    text = workspace.snapshot(snapshot_key(version(workspace, source))) or ""
+    wanted = words(quote)
+    match [line.strip() for line in text.splitlines() if wanted and words(line) == wanted]:
+        case [first, *_]:
+            return first
+        case _:
+            raise ValueError(
+                f"quote is not one whole line of {source}: {quote!r}. Copy the whole line or utterance, no more, no less"
+            )
+
+
+def fixed(workspace: Workspace, form: Meaning | Thing | Link | Comment) -> Meaning | Thing | Link | Comment:
+    match form:
+        case Quoted(source=source, quote=quote) | Evidence(source=str() as source, quote=str() as quote):
+            return type(form).model_validate(
+                {**form.model_dump(exclude_unset=True), "quote": whole_line(workspace, source, quote)}
+            )
+        case _:
+            return form
+
+
+def undated(form: Meaning | Thing | Link | Comment, index: int) -> list[JsonValue]:
+    match form:
+        case Comment(kind="dispute", said_at=None, said_by=str() as who):
+            return [
+                {
+                    "@id": f"_:statement-{index}-time",
+                    "prov:wasDerivedFrom": [f"_:statement-{index}"],
+                    "prov:wasAttributedTo": {"@type": "prov:SoftwareAgent"},
+                    "@graph": [
+                        {
+                            "@type": "oa:Annotation",
+                            "oa:motivatedBy": "oa:questioning",
+                            "oa:hasTarget": f"_:statement-{index}",
+                            "oa:bodyValue": f"The source gives no date for the dispute by {who}. When was it said?",
+                            "dct:type": {"@type": "skos:Concept", "skos:notation": "no-time"},
+                        }
+                    ],
+                }
+            ]
+        case _:
+            return []
+
+
 def recorded(workspace: Workspace, forms: list[Meaning | Thing | Link | Comment]) -> Written:
     path = workspace.root / "labels.json"
     labels: dict[str, str] = json.loads(path.read_text()) if path.exists() else {}
+    forms = [fixed(workspace, form) for form in forms]
+    known = terms_in(workspace, forms)
     graphs = [
-        {**graph, "@id": f"_:statement-{index}"}
+        found
         for index, form in enumerate(forms)
-        if isinstance(graph := graph_of(workspace, form), dict)
+        if isinstance(graph := graph_of(workspace, form, known), dict)
+        for found in [{**graph, "@id": f"_:statement-{index}"}, *undated(form, index)]
     ]
     written = write(workspace, model.Document.model_validate({"@context": {}, "@graph": graphs}).graph, labels=labels)
     kept = {name: iri for name, iri in written.labels.items() if not name.startswith("_:statement-")}
