@@ -228,8 +228,8 @@ def inventory_list(workspace: str, location: str) -> list[Row]:
     return survey(Path(workspace).expanduser(), Path(location))
 
 
-def inventory_tag(workspace: str, tags: list[Tag]) -> Checked:
-    return tag(Path(workspace).expanduser(), tags)
+def inventory_tag(workspace: str, location: str, tags: list[Tag]) -> Checked:
+    return tag(Path(workspace).expanduser(), Path(location), tags)
 
 
 def server() -> FastMCP:

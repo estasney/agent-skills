@@ -75,9 +75,9 @@ def test_location_must_be_folder(tmp_path: Path) -> None:
 def test_whole_reply_stores_every_reason(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a", "b.md": "b"})
     survey(workspace, repo)
-    checked = tag(workspace, [Tag(entry="a.py", reason=Reason.SOURCE), Tag(entry="b.md", reason=Reason.DOC)])
+    checked = tag(workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE), Tag(entry="b.md", reason=Reason.DOC)])
     assert checked == Checked(done=True, missing=[], extra=[], repeated=[])
-    stored = load(workspace)
+    stored = load(workspace, repo)
     assert stored.location == str(repo.resolve())
     assert stored.rows == [Row(entry="a.py", reason=Reason.SOURCE), Row(entry="b.md", reason=Reason.DOC)]
 
@@ -85,28 +85,30 @@ def test_whole_reply_stores_every_reason(tmp_path: Path) -> None:
 def test_missing_named_then_asked_again(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a", "b.md": "b", "c.csv": "c"})
     survey(workspace, repo)
-    first = tag(workspace, [Tag(entry="a.py", reason=Reason.SOURCE)])
+    first = tag(workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE)])
     assert first == Checked(done=False, missing=["b.md", "c.csv"], extra=[], repeated=[])
-    second = tag(workspace, [Tag(entry="b.md", reason=Reason.DOC), Tag(entry="c.csv", reason=Reason.DATA)])
+    second = tag(workspace, repo, [Tag(entry="b.md", reason=Reason.DOC), Tag(entry="c.csv", reason=Reason.DATA)])
     assert second == Checked(done=True, missing=[], extra=[], repeated=[])
-    assert [row.reason for row in load(workspace).rows] == [Reason.SOURCE, Reason.DOC, Reason.DATA]
+    assert [row.reason for row in load(workspace, repo).rows] == [Reason.SOURCE, Reason.DOC, Reason.DATA]
 
 
 def test_extra_named_and_not_stored(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a"})
     survey(workspace, repo)
-    checked = tag(workspace, [Tag(entry="a.py", reason=Reason.SOURCE), Tag(entry="ghost.py", reason=Reason.SOURCE)])
+    checked = tag(
+        workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE), Tag(entry="ghost.py", reason=Reason.SOURCE)]
+    )
     assert checked == Checked(done=True, missing=[], extra=["ghost.py"], repeated=[])
-    assert [row.entry for row in load(workspace).rows] == ["a.py"]
+    assert [row.entry for row in load(workspace, repo).rows] == ["a.py"]
 
 
 def test_already_filled_row_is_extra(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
     survey(workspace, repo)
-    tag(workspace, [Tag(entry="a.py", reason=Reason.SOURCE)])
-    checked = tag(workspace, [Tag(entry="a.py", reason=Reason.DOC), Tag(entry="b.py", reason=Reason.SOURCE)])
+    tag(workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE)])
+    checked = tag(workspace, repo, [Tag(entry="a.py", reason=Reason.DOC), Tag(entry="b.py", reason=Reason.SOURCE)])
     assert checked == Checked(done=True, missing=[], extra=["a.py"], repeated=[])
-    assert load(workspace).rows[0].reason == Reason.SOURCE
+    assert load(workspace, repo).rows[0].reason == Reason.SOURCE
 
 
 def test_repeated_entry_not_stored_and_asked_again(tmp_path: Path) -> None:
@@ -114,6 +116,7 @@ def test_repeated_entry_not_stored_and_asked_again(tmp_path: Path) -> None:
     survey(workspace, repo)
     checked = tag(
         workspace,
+        repo,
         [
             Tag(entry="a.py", reason=Reason.SOURCE),
             Tag(entry="a.py", reason=Reason.TEST_DATA),
@@ -121,16 +124,28 @@ def test_repeated_entry_not_stored_and_asked_again(tmp_path: Path) -> None:
         ],
     )
     assert checked == Checked(done=False, missing=["a.py"], extra=[], repeated=["a.py"])
-    assert load(workspace).rows[0].reason is None
+    assert load(workspace, repo).rows[0].reason is None
 
 
-def test_new_listing_replaces_store(tmp_path: Path) -> None:
+def test_locations_sit_side_by_side(tmp_path: Path) -> None:
+    workspace, first = located(tmp_path, {"a.py": "a"})
+    second = tree(tmp_path / "other", {"b.md": "b"})
+    survey(workspace, first)
+    tag(workspace, first, [Tag(entry="a.py", reason=Reason.SOURCE)])
+    survey(workspace, second)
+    tag(workspace, second, [Tag(entry="b.md", reason=Reason.DOC)])
+    assert load(workspace, first).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
+    assert load(workspace, second).rows == [Row(entry="b.md", reason=Reason.DOC)]
+
+
+def test_resurvey_refused_and_keeps_tags(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a"})
     survey(workspace, repo)
-    tag(workspace, [Tag(entry="a.py", reason=Reason.SOURCE)])
+    tag(workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE)])
     tree(repo, {"b.py": "b"})
-    survey(workspace, repo)
-    assert load(workspace).rows == [Row(entry="a.py"), Row(entry="b.py")]
+    with pytest.raises(FileExistsError):
+        survey(workspace, repo / ".")
+    assert load(workspace, repo).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
 
 
 def shapes() -> list[dict[str, JsonValue]]:
@@ -179,11 +194,12 @@ async def round_trip(workspace: Path, repo: Path) -> tuple[JsonValue, bool, Json
         form = await client.call_tool("inventory_list", {"workspace": str(workspace), "location": str(repo)})
         refused = await client.call_tool(
             "inventory_tag",
-            {"workspace": str(workspace), "tags": [{"entry": "a.py", "reason": "maybe"}]},
+            {"workspace": str(workspace), "location": str(repo), "tags": [{"entry": "a.py", "reason": "maybe"}]},
             raise_on_error=False,
         )
         checked = await client.call_tool(
-            "inventory_tag", {"workspace": str(workspace), "tags": [{"entry": "a.py", "reason": "source"}]}
+            "inventory_tag",
+            {"workspace": str(workspace), "location": str(repo), "tags": [{"entry": "a.py", "reason": "source"}]},
         )
         return form.structured_content, refused.is_error, checked.structured_content
 
@@ -194,4 +210,4 @@ def test_tools_round_trip(tmp_path: Path) -> None:
     assert form == {"result": [{"entry": "a.py"}]}
     assert refused
     assert checked == {"done": True}
-    assert load(workspace).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
+    assert load(workspace, repo).rows == [Row(entry="a.py", reason=Reason.SOURCE)]

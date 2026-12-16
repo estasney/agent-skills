@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections import Counter
 from enum import StrEnum
@@ -81,30 +82,38 @@ def listing(location: Path) -> list[str]:
     return sorted(found)
 
 
-def store_path(workspace: Path) -> Path:
-    return workspace / "inventory.json"
+def resolved(location: Path) -> Path:
+    return location.expanduser().resolve()
 
 
-def load(workspace: Path) -> Stored:
-    return Stored.model_validate_json(store_path(workspace).read_text())
+def store_path(workspace: Path, location: Path) -> Path:
+    key = hashlib.sha256(str(resolved(location)).encode()).hexdigest()[:16]
+    return workspace / "inventories" / f"{key}.json"
+
+
+def load(workspace: Path, location: Path) -> Stored:
+    return Stored.model_validate_json(store_path(workspace, location).read_text())
 
 
 def save(workspace: Path, stored: Stored) -> None:
-    workspace.mkdir(parents=True, exist_ok=True)
-    store_path(workspace).write_text(stored.model_dump_json(indent=1))
+    path = store_path(workspace, Path(stored.location))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(stored.model_dump_json(indent=1))
 
 
 def survey(workspace: Path, location: Path) -> list[Row]:
-    root = location.expanduser().resolve()
+    root = resolved(location)
     if not root.is_dir():
         raise NotADirectoryError(str(root))
+    if store_path(workspace, root).exists():
+        raise FileExistsError(f"already surveyed: {root}")
     rows = [Row(entry=entry) for entry in listing(root)]
     save(workspace, Stored(location=str(root), rows=rows))
     return rows
 
 
-def tag(workspace: Path, tags: list[Tag]) -> Checked:
-    stored = load(workspace)
+def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
+    stored = load(workspace, location)
     blank = {row.entry for row in stored.rows if row.reason is None}
     times = Counter(each.entry for each in tags)
     repeated = sorted(entry for entry, count in times.items() if count > 1)
