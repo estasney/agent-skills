@@ -28,13 +28,22 @@ def opened(workspace: str) -> Workspace:
     return Workspace(Path(workspace).expanduser())
 
 
+def resolved(workspace: Workspace, file: Path) -> Path:
+    match file.is_absolute(), workspace.root.resolve().parent / file:
+        case False, Path() as near if near.is_file() or not file.is_file():
+            return near
+        case _:
+            return file
+
+
 def read_source(
     workspace: str, path: str, kind: str, identifier: str | None = None, when: datetime | None = None
 ) -> Added:
-    """Read a file into the workspace. Set identifier to the path as the person names it. Set when to the file's own date, if it gives one. Returns its version id (`source`), state and text."""
+    """Read a file into the workspace. A relative path is read from the folder that holds the workspace. Set identifier to the path as the person names it. Set when to the file's own date, if it gives one. Returns its version id (`source`), state and text."""
     file = Path(path).expanduser()
     refuse_pattern(file)
-    return add_source(opened(workspace), file, kind, identifier, when)
+    found = opened(workspace)
+    return add_source(found, resolved(found, file), kind, identifier or path, when)
 
 
 def read_words(

@@ -86,7 +86,7 @@ def test_case_runs_through_the_tools(tmp_path: Path) -> None:
                                         "cites": ["sources/finance-wiki-churn.md"],
                                         "primary": "sources/customer-policy-v3.txt",
                                         "term": "churn",
-                                        "definition": "no order in 60 days",
+                                        "says": "definition",
                                     }
                                 ],
                             },
