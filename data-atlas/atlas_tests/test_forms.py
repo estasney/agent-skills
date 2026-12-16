@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime, time
+from datetime import time
 from pathlib import Path
 
 import pytest
@@ -7,12 +7,11 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from data_atlas import forms, model
 from data_atlas.mcp import server
+from data_atlas.sources import cut
 from data_atlas.write import write
 
 from .live import (
-    DEFINED,
     DEFINED_LINE,
-    DEVON_LINE,
     FACT_SALE,
     MIGRATE,
     STAGING,
@@ -23,40 +22,31 @@ from .live import (
     unlinked,
 )
 
-WHEN = datetime(2026, 11, 4, 10, tzinfo=UTC)
+T = TRANSCRIPT
 
 
 def wwi() -> list[forms.Meaning | forms.Thing | forms.Link]:
     return [
-        forms.Meaning(
-            source=TRANSCRIPT,
-            quote=DEFINED_LINE,
-            at=time(0, 1, 48),
-            said_by="Tomas Reyes",
-            term="revenue excluding tax",
-        ),
+        forms.Meaning(piece=f"{T}#6", term="revenue excluding tax"),
+        forms.Thing(piece=f"{FACT_SALE}#1", kind="table", name="Fact.Sale"),
+        forms.Thing(piece=f"{FACT_SALE}#16", kind="field", name="Total Excluding Tax", part_of="Fact.Sale"),
+        forms.Thing(piece=f"{STAGING}#1", kind="table", name="Integration.Sale_Staging"),
         forms.Thing(
-            source=FACT_SALE,
-            quote="[Total Excluding Tax]  DECIMAL (18, 2) NOT NULL",
-            kind="field",
-            name="Total Excluding Tax",
-            part_of="Fact.Sale",
-        ),
-        forms.Thing(
-            source=STAGING,
-            quote="[Total Excluding Tax]     DECIMAL (18, 2) NULL",
-            kind="field",
-            name="Total Excluding Tax",
-            part_of="Integration.Sale_Staging",
+            piece=f"{STAGING}#16", kind="field", name="Total Excluding Tax", part_of="Integration.Sale_Staging"
         ),
         forms.Link(
-            source=MIGRATE,
-            quote="INSERT Fact.Sale",
+            piece=f"{MIGRATE}#1",
+            kind="read_by",
+            step="Integration.MigrateStagedSaleData",
+            sources=["Integration.Sale_Staging.Total Excluding Tax"],
+        ),
+        forms.Link(
+            piece=f"{MIGRATE}#51",
             kind="derived",
             to="Fact.Sale.Total Excluding Tax",
             sources=["Integration.Sale_Staging.Total Excluding Tax"],
             step="Integration.MigrateStagedSaleData",
-            step_does="Deletes Fact.Sale rows for staged invoices and inserts the staged rows from Integration.Sale_Staging",
+            code=True,
         ),
     ]
 
@@ -64,47 +54,76 @@ def wwi() -> list[forms.Meaning | forms.Thing | forms.Link]:
 def test_wwi_forms_in_two_fresh_workspaces_make_the_same_statements(tmp_path: Path) -> None:
     first = forms.recorded(live(tmp_path / "one"), list(wwi()))
     second = forms.recorded(live(tmp_path / "two"), list(wwi()))
-    assert [outcome.outcome for outcome in first.graphs] == ["stored"] * 4, first
+    assert [outcome.outcome for outcome in first.graphs] == ["stored"] * 7, first
     assert [outcome.id for outcome in first.graphs] == [outcome.id for outcome in second.graphs]
 
 
-def test_the_stored_quote_is_the_source_line_whatever_the_spacing(tmp_path: Path) -> None:
-    exact = forms.Thing(
-        source=FACT_SALE,
-        quote="    [Total Excluding Tax]  DECIMAL (18, 2) NOT NULL,",
-        kind="field",
-        name="Total Excluding Tax",
-        part_of="Fact.Sale",
-    )
-    loose = exact.model_copy(update={"quote": "[Total Excluding Tax] DECIMAL(18,2) NOT NULL"})
-    [one] = forms.recorded(live(tmp_path / "one"), [exact]).graphs
-    [two] = forms.recorded(live(tmp_path / "two"), [loose]).graphs
-    assert one.id == two.id and one.id is not None
+def test_the_same_forms_twice_in_one_workspace_are_stored_once(tmp_path: Path) -> None:
+    workspace = live(tmp_path)
+    first = forms.recorded(workspace, list(wwi()))
+    size = len(workspace.quads())
+    second = forms.recorded(workspace, list(wwi()))
+    assert [outcome.outcome for outcome in second.graphs] == ["unchanged"] * 7, second
+    assert {outcome.id for outcome in first.graphs} == {outcome.id for outcome in second.graphs}
+    assert len(workspace.quads()) == size
+
+
+def test_one_form_twice_in_one_call_is_stored_once(tmp_path: Path) -> None:
+    form = forms.Meaning(piece=f"{T}#6", term="revenue excluding tax")
+    written = forms.recorded(live(tmp_path), [form, form])
+    assert [outcome.outcome for outcome in written.graphs] == ["stored"], written
+
+
+def test_speaker_time_and_quote_come_from_the_piece(tmp_path: Path) -> None:
+    graph = forms.graph_of(live(tmp_path), forms.Meaning(piece=f"{T}#6", term="revenue excluding tax"))
+    match graph:
+        case {
+            "prov:wasAttributedTo": {"rdfs:label": "Tomas Reyes"},
+            "prov:wasDerivedFrom": {"oa:hasSelector": [{"oa:exact": str() as quote}, {"rdf:value": "t=00:01:48"}]},
+            "@graph": [{"skos:definition": str() as stored, **rest}, *_],
+        }:
+            assert quote == stored == DEFINED_LINE and "skos:note" not in rest
+        case other:
+            raise AssertionError(other)
 
 
 @pytest.mark.parametrize(
-    "quote",
-    [DEFINED, DEFINED_LINE + " Tax is not in it.", DEFINED_LINE + "\n" + DEVON_LINE],
+    "form, why",
+    [
+        (forms.Meaning(piece=f"{T}#999", term="profit"), "pieces, not 999"),
+        (forms.Meaning(piece="corpus/none.md#1", term="profit"), "was not read"),
+        (forms.Meaning(piece=f"{T}#10", term="stock movement"), "term 'stock movement' is not in piece"),
+        (forms.Meaning(piece=f"{T}#10", term="profit", aliases=["margin"]), "alias 'margin'"),
+        (forms.Meaning(piece=f"{T}#10", term="profit", code_list="ledger"), "code_list 'ledger'"),
+        (forms.Thing(piece=f"{FACT_SALE}#1", kind="table", name="Fact.Order"), "name 'Fact.Order'"),
+        (forms.Thing(piece=f"{FACT_SALE}#16", kind="field", name="Total Excluding Tax", part_of="Sales"), "part_of"),
+        (forms.Thing(piece=f"{FACT_SALE}#1", kind="table", name="Fact.Sale", owner="Finance"), "owner 'Finance'"),
+        (forms.Thing(piece=f"{FACT_SALE}#1", kind="table", name="Fact.Sale", rules=["no nulls"]), "rule 'no nulls'"),
+        (forms.Link(piece=f"{T}#10", kind="same", to="profit", sources=["margin"]), "source 'margin'"),
+        (
+            forms.Link(piece=f"{MIGRATE}#51", kind="made_by", to="Fact.Sale", step="Nightly load"),
+            "step 'Nightly load'",
+        ),
+        (forms.Comment(piece=f"{T}#10", kind="question", target="profit", about="margin"), "about 'margin'"),
+        (forms.Comment(piece=f"{T}#11", kind="dispute", target="urn:atlas:statement:none"), "target"),
+        (forms.Meaning(piece=f"{T}#10", term="profit", cites=["the ledger"]), "cites 'the ledger'"),
+        (forms.Meaning(piece=f"{T}#10", term="profit", revises="urn:atlas:statement:none"), "revises"),
+        (forms.Link(based_on=["urn:atlas:statement:none"], kind="same", to="profit", sources=["revenue"]), "based_on"),
+    ],
 )
-def test_a_quote_that_is_not_one_whole_line_is_refused(tmp_path: Path, quote: str) -> None:
+def test_a_value_that_points_at_nothing_is_refused(tmp_path: Path, form: forms.Filled, why: str) -> None:
     workspace = live(tmp_path)
-    form = forms.Meaning(source=TRANSCRIPT, quote=quote, term="revenue excluding tax")
-    with pytest.raises(ValueError, match="not one whole line"):
-        forms.recorded(workspace, [form])
+    size = len(workspace.quads())
+    with pytest.raises(ValueError, match="nothing written") as raised:
+        forms.recorded(workspace, [forms.Meaning(piece=f"{T}#10", term="profit"), form])
+    assert why in str(raised.value), raised.value
+    assert len(workspace.quads()) == size
 
 
 def test_wwi_chain_reads_through_a_stated_link_form(tmp_path: Path) -> None:
     workspace = live(tmp_path)
     forms.recorded(workspace, list(wwi()))
-    tie = forms.Link(
-        source=TRANSCRIPT,
-        quote=DEFINED_LINE,
-        at=time(0, 1, 48),
-        said_by="Tomas Reyes",
-        kind="derived",
-        to="revenue excluding tax",
-        sources=["Fact.Sale"],
-    )
+    tie = forms.Link(piece=f"{T}#6", kind="derived", to="revenue excluding tax", sources=["Fact.Sale"])
     assert [outcome.outcome for outcome in forms.recorded(workspace, [tie]).graphs] == ["stored"]
     found = ask(workspace, "revenue excluding tax", "meaning")
     match [lines[1:] for lines in blocks(found) if lines[0].startswith("From revenue excluding tax")]:
@@ -119,12 +138,14 @@ def test_wwi_chain_reads_through_a_stated_link_form(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "raw",
     [
-        {"kind": "reply", "target": "x", "said_by": "A", "said_at": "2026-11-04T10:00:00Z", "adms:status": "resolved"},
-        {"kind": "question", "target": "x", "settles": "resolved", "source": "s", "quote": "q"},
-        {"kind": "reply", "target": "x", "said_by": "A", "said_at": "2026-11-04T10:00:00Z", "settles": "done"},
-        {"kind": "dispute", "target": "x", "text": "no", "source": "s", "quote": "q"},
-        {"kind": "note", "target": "x", "source": "s", "quote": "q"},
-        {"kind": "question", "target": "x", "about": "y", "said_by": "A", "source": "s", "quote": "q", "x": 1},
+        {"kind": "reply", "target": "x", "piece": "s#1", "adms:status": "resolved"},
+        {"kind": "question", "target": "x", "settles": "resolved", "piece": "s#1"},
+        {"kind": "reply", "target": "x", "piece": "s#1", "settles": "done"},
+        {"kind": "dispute", "target": "x", "piece": "s#1", "text": "no"},
+        {"kind": "dispute", "target": "x", "based_on": ["urn:atlas:x"]},
+        {"kind": "note", "target": "x", "piece": "s#1"},
+        {"kind": "question", "target": "x", "about": "y", "said_by": "A", "piece": "s#1"},
+        {"kind": "question", "target": "x", "piece": "s#1", "text": "What is it?"},
     ],
 )
 def test_comment_off_form_cannot_be_built(raw: dict[str, str]) -> None:
@@ -135,22 +156,25 @@ def test_comment_off_form_cannot_be_built(raw: dict[str, str]) -> None:
 @pytest.mark.parametrize(
     "form, raw",
     [
-        (forms.Meaning, {"term": "t", "source": "s", "quote": "t q", "status": "resolved"}),
-        (forms.Meaning, {"term": "t", "says": "definition", "source": "s", "quote": "t q"}),
+        (forms.Meaning, {"term": "t", "piece": "s#1", "status": "resolved"}),
         (forms.Meaning, {"term": "t"}),
         (forms.Meaning, {"term": "t", "based_on": ["urn:atlas:x"]}),
-        (forms.Meaning, {"term": "t", "source": "s", "quote": "t q", "based_on": ["urn:atlas:x"]}),
-        (forms.Comment, {"kind": "dispute", "target": "x", "text": "no", "source": "s", "quote": "q"}),
-        (forms.Comment, {"kind": "withdraw", "target": "x", "text": "no", "said_by": "A", "source": "s", "quote": "q"}),
-        (forms.Meaning, {"term": "t", "definition": "d", "source": "s", "quote": "t q"}),
-        (forms.Meaning, {"term": "t", "note": "d", "source": "s", "quote": "t q"}),
-        (forms.Thing, {"name": "n", "kind": "column", "source": "s", "quote": "q"}),
-        (forms.Thing, {"name": "n", "kind": "field", "source": "s", "quote": "q"}),
-        (forms.Link, {"kind": "same", "to": "a", "sources": ["b"], "step": "s", "source": "s", "quote": "q"}),
-        (forms.Link, {"kind": "derived", "to": "a", "sources": [], "source": "s", "quote": "q"}),
-        (forms.Comment, {"kind": "withdraw", "target": "a", "text": "r", "source": "s", "quote": "q"}),
-        (forms.Meaning, {"term": "t", "source": "s", "quote": "t q", "at": "twelve minutes"}),
-        (forms.Comment, {"kind": "question", "target": "x", "ask_kind": "whatever", "source": "s", "quote": "q"}),
+        (forms.Meaning, {"term": "t", "piece": "s#1", "based_on": ["urn:atlas:x"]}),
+        (forms.Meaning, {"term": "t", "piece": "s"}),
+        (forms.Meaning, {"term": "t", "piece": "s#0"}),
+        (forms.Meaning, {"term": "t", "source": "s", "quote": "t q"}),
+        (forms.Meaning, {"term": "t", "piece": "s#1", "definition": "d"}),
+        (forms.Meaning, {"term": "t", "piece": "s#1", "said_by": "A"}),
+        (forms.Meaning, {"term": "t", "piece": "s#1", "at": "00:01:00"}),
+        (forms.Thing, {"name": "n", "kind": "column", "piece": "s#1"}),
+        (forms.Thing, {"name": "n", "kind": "field", "piece": "s#1"}),
+        (forms.Thing, {"name": "n", "kind": "table", "piece": "s#1", "description": "d"}),
+        (forms.Link, {"kind": "same", "to": "a", "sources": ["b"], "step": "s", "piece": "s#1"}),
+        (forms.Link, {"kind": "derived", "to": "a", "sources": [], "piece": "s#1"}),
+        (forms.Link, {"kind": "derived", "to": "a", "sources": ["b"], "step_does": "d", "piece": "s#1"}),
+        (forms.Link, {"kind": "derived", "to": "a", "sources": ["b"], "code": "SELECT 1", "piece": "s#1"}),
+        (forms.Comment, {"kind": "withdraw", "target": "a", "text": "r", "piece": "s#1"}),
+        (forms.Comment, {"kind": "question", "target": "x", "ask_kind": "whatever", "piece": "s#1"}),
     ],
 )
 def test_off_form_cannot_be_built(form: type[forms.Form], raw: dict[str, object]) -> None:
@@ -180,90 +204,27 @@ def test_write_tools_take_closed_forms_only() -> None:
         assert all(item.get("additionalProperties") is False for item in found), name
 
 
+TYPED = {"text", "quote", "said_by", "said_at", "at", "description", "step_does", "definition", "note", "says"}
+
+
+def test_no_write_tool_takes_a_typed_field() -> None:
+    tools = {tool.name: tool for tool in asyncio.run(server().list_tools())}
+    for name in ("record_meaning", "record_thing", "record_link", "comment"):
+        found = objects(TypeAdapter(JsonValue).validate_python(tools[name].parameters))[1:]
+        fields = {field for item in found if isinstance(item["properties"], dict) for field in item["properties"]}
+        assert not TYPED & fields, (name, TYPED & fields)
+
+
 def test_reply_mark_on_its_statement_is_refused(tmp_path: Path) -> None:
     workspace = live(tmp_path)
     graph = forms.graph_of(
-        workspace,
-        forms.Comment(
-            kind="reply",
-            source=TRANSCRIPT,
-            quote=DEFINED,
-            target="urn:atlas:statement:x",
-            said_by="Tomas Reyes",
-            said_at=WHEN,
-            settles="resolved",
-        ),
+        workspace, forms.Comment(kind="reply", piece=f"{T}#11", target="urn:atlas:statement:x", settles="resolved")
     )
     assert isinstance(graph, dict)
     moved = {**graph, "adms:status": "atlas:statement-state/resolved"}
     written = write(workspace, model.Document.model_validate({"@context": {}, "@graph": [moved]}).graph)
     [outcome] = written.graphs
     assert outcome.outcome == "refused" and "off-form" in outcome.causes, outcome
-
-
-@pytest.mark.parametrize(
-    "form, raw",
-    [
-        (
-            forms.Meaning,
-            {"term": "units moved", "quote": "We count units that left the building."},
-        ),
-        (
-            forms.Meaning,
-            {"term": "profit", "aliases": ["margin"], "quote": "Profit is line profit."},
-        ),
-        (forms.Meaning, {"term": "status", "code": "9", "quote": "Status 3 means shipped."}),
-        (forms.Thing, {"name": "Fact.Order", "kind": "table", "quote": "CREATE TABLE [Fact].[Sale]"}),
-        (
-            forms.Thing,
-            {
-                "name": "Fact.Sale",
-                "kind": "table",
-                "description": "one row per line",
-                "quote": "CREATE TABLE [Fact].[Sale]",
-            },
-        ),
-    ],
-)
-def test_words_not_in_the_quote_cannot_be_built(form: type[forms.Form], raw: dict[str, object]) -> None:
-    with pytest.raises(ValidationError, match="not in the quote"):
-        form.model_validate({**raw, "source": "s"})
-
-
-@pytest.mark.parametrize(
-    "form, raw",
-    [
-        (
-            forms.Meaning,
-            {"term": "line profit", "aliases": ["profit"], "quote": "il.LineProfit AS Profit"},
-        ),
-        (forms.Meaning, {"term": "fiscal year", "quote": "I think the fiscal year starts on 1 July."}),
-        (forms.Thing, {"name": "Fact.Sale", "kind": "table", "quote": "CREATE TABLE [Fact].[Sale]"}),
-    ],
-)
-def test_words_in_the_quote_are_built(form: type[forms.Form], raw: dict[str, object]) -> None:
-    form.model_validate({**raw, "source": "s"})
-
-
-def test_the_stored_text_is_the_quote(tmp_path: Path) -> None:
-    workspace = live(tmp_path)
-    graph = forms.graph_of(
-        workspace, forms.Meaning(source=TRANSCRIPT, quote=DEFINED_LINE, term="revenue excluding tax")
-    )
-    match graph:
-        case {"@graph": [{"skos:definition": str() as stored, **rest}]}:
-            assert stored == DEFINED_LINE and "skos:note" not in rest
-        case other:
-            raise AssertionError(other)
-
-
-def test_meaning_tool_offers_no_free_text_and_no_kind_of_text() -> None:
-    tools = {tool.name: tool for tool in asyncio.run(server().list_tools())}
-    found = objects(TypeAdapter(JsonValue).validate_python(tools["record_meaning"].parameters))
-    [properties] = [
-        properties for item in found if isinstance(properties := item["properties"], dict) and "term" in properties
-    ]
-    assert not {"definition", "note", "says", "based_on"} & properties.keys()
 
 
 def concepts(graph: JsonValue) -> list[str]:
@@ -274,38 +235,64 @@ def concepts(graph: JsonValue) -> list[str]:
             return []
 
 
-def test_a_line_is_about_every_known_term_in_it(tmp_path: Path) -> None:
+def test_a_piece_is_about_every_known_term_in_it(tmp_path: Path) -> None:
     workspace = live(tmp_path)
-    form = forms.Meaning(source=TRANSCRIPT, quote=DEVON_LINE, term="profit")
+    form = forms.Meaning(piece=f"{T}#10", term="profit")
     graph = forms.graph_of(workspace, form, ["revenue", "Profit", "tax rate", "rev", "profit chart"])
     assert concepts(graph) == ["profit", "profit chart", "revenue"]
 
 
-def test_one_batch_makes_each_line_about_the_terms_of_the_others(tmp_path: Path) -> None:
-    workspace = live(tmp_path)
-    one = forms.Meaning(source=TRANSCRIPT, quote=DEVON_LINE, term="profit")
-    two = forms.Meaning(source=TRANSCRIPT, quote=DEFINED_LINE, term="revenue")
-    graph = forms.graph_of(workspace, one, forms.terms_in(workspace, [one, two]))
-    assert "revenue" in concepts(graph)
-
-
 def test_an_undated_dispute_is_kept_with_a_question_for_its_date(tmp_path: Path) -> None:
     workspace = live(tmp_path)
-    [claim] = forms.recorded(
-        workspace,
-        [forms.Meaning(source=TRANSCRIPT, quote=DEVON_LINE, at=time(0, 3, 52), said_by="Devon Pike", term="profit")],
-    ).graphs
+    [claim] = forms.recorded(workspace, [forms.Meaning(piece=f"{T}#10", term="profit")]).graphs
     assert claim.id is not None
-    dispute = forms.Comment(
-        kind="dispute",
-        target=claim.id,
-        text="Profit is line profit, not revenue minus tax.",
-        said_by="Tomas Reyes",
-        source=TRANSCRIPT,
-        quote="[00:04:03] Tomas Reyes: No. Profit is line profit. It is on the invoice line already. It is the price of the line less the cost price of the units. Tax has no part in it.",
-        at=time(0, 4, 3),
-    )
+    dispute = forms.Comment(kind="dispute", target=claim.id, piece=f"{T}#11")
     written = forms.recorded(workspace, [dispute])
     assert [outcome.outcome for outcome in written.graphs] == ["stored", "stored"], written
     kinds = [question.model_dump_json() for question in written.questions]
     assert any("no-time" in found or "When was" in found for found in kinds), kinds
+    assert any("Tomas Reyes" in found for found in kinds), kinds
+
+
+def test_a_withdrawal_needs_a_dated_piece(tmp_path: Path) -> None:
+    workspace = live(tmp_path)
+    [claim] = forms.recorded(workspace, [forms.Meaning(piece=f"{T}#10", term="profit")]).graphs
+    assert claim.id is not None
+    with pytest.raises(ValueError, match="no speaker or no time"):
+        forms.recorded(workspace, [forms.Comment(kind="withdraw", target=claim.id, piece=f"{T}#11")])
+
+
+@pytest.mark.parametrize(
+    "kind, text, speaker, at",
+    [
+        ("transcript", "[00:01:10] Ana Ruiz: Churn means no order\nin 60 days.\n", "Ana Ruiz", time(0, 1, 10)),
+        (
+            "transcript",
+            "WEBVTT\n\n00:01:10.000 --> 00:01:18.000\n<v Ana Ruiz>Churn is 60 days.\n",
+            "Ana Ruiz",
+            time(0, 1, 10),
+        ),
+        ("chat", "[2026-12-02T09:00:00Z] Kai Berg: Withdraw faq.md.\n", "Kai Berg", None),
+        ("notes", "Raj Patel: For us order_date is the ship date.\n", "Raj Patel", None),
+    ],
+)
+def test_a_turn_is_one_piece_with_its_speaker(kind: str, text: str, speaker: str, at: time | None) -> None:
+    *_, last = cut(text, kind)
+    assert (last.speaker, last.at) == (speaker, at), last
+
+
+def test_code_is_cut_by_line_and_documents_by_paragraph() -> None:
+    assert [piece.text for piece in cut("CREATE TABLE t (\n  a INT,\n\n  b INT\n)", "code")] == [
+        "CREATE TABLE t (",
+        "a INT,",
+        "b INT",
+        ")",
+    ]
+    assert [
+        piece.text for piece in cut("# Guide\nOne line\nsame paragraph.\n\n- item one\n- item two", "document")
+    ] == [
+        "# Guide",
+        "One line\nsame paragraph.",
+        "- item one",
+        "- item two",
+    ]

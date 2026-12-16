@@ -1,4 +1,3 @@
-from datetime import time
 from pathlib import Path
 
 from data_atlas import forms
@@ -29,15 +28,7 @@ def test_unquoted_lists_each_claim_until_a_form_quotes_it(tmp_path: Path) -> Non
     assert CLAIM in before
     forms.recorded(
         workspace,
-        [
-            forms.Meaning(
-                source=TRANSCRIPT,
-                quote=CLAIM,
-                at=time(0, 3, 52),
-                said_by="Devon Pike",
-                term="profit",
-            )
-        ],
+        [forms.Meaning(piece=f"{TRANSCRIPT}#10", term="profit")],
     )
     after = [row.why for row in report(workspace, "unquoted").rows if not isinstance(row, dict)]
     assert CLAIM not in after

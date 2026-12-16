@@ -80,16 +80,14 @@ def test_case_runs_through_the_tools(tmp_path: Path) -> None:
                                 "workspace": workspace,
                                 "forms": [
                                     {
-                                        "source": "sources/standup-2026-11-04.vtt",
-                                        "quote": "<v Ana Ruiz>The finance wiki page on churn says churn means no order in 60 days.",
-                                        "said_by": "Ana",
-                                        "cites": ["sources/finance-wiki-churn.md"],
-                                        "primary": "sources/customer-policy-v3.txt",
+                                        "piece": "sources/standup-2026-11-04.vtt#2",
+                                        "cites": ["finance wiki page"],
                                         "term": "churn",
                                     }
                                 ],
                             },
                         )
+                        written_log.append(content(written))
                         outcomes += [
                             str(graph.get("outcome"))
                             for graph in listed_of(content(written).get("graphs"))
@@ -100,8 +98,9 @@ def test_case_runs_through_the_tools(tmp_path: Path) -> None:
             found = await client.call_tool("ask", {"workspace": workspace, "subject": "churn", "view": "meaning"})
             return outcomes, content(found)
 
+    written_log: list[object] = []
     outcomes, found = asyncio.run(ran())
-    assert outcomes and set(outcomes) == {"stored"}
+    assert outcomes and set(outcomes) == {"stored"}, written_log
     rows = listed_of(found.get("rows"))
     assert any("no order in 60 days" in json.dumps(row, ensure_ascii=False) for row in rows)
     assert not any(str(loaded.root) in json.dumps(row) for row in rows)

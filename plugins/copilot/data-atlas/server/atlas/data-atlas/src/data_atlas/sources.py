@@ -1,4 +1,5 @@
-from datetime import datetime
+import re
+from datetime import datetime, time
 from pathlib import Path
 from typing import Literal as Choice
 
@@ -20,6 +21,79 @@ class Added(BaseModel):
     state: State
     text: str | None
     revises: str | None = None
+    pieces: dict[int, str] | None = None
+
+
+class Piece(BaseModel):
+    text: str
+    speaker: str | None = None
+    at: time | None = None
+    when: datetime | None = None
+
+
+NAME = r"([^:\]>\[]{1,80}?)"
+STAMPED = rf"^\[(\d{{4}}-\d{{2}}-\d{{2}}T[^\]]+)\]\s*{NAME}:\s*\S"
+OFFSET = rf"^\[(\d{{1,2}}):(\d{{2}}):(\d{{2}})\]\s*{NAME}:\s*\S"
+CUE = r"^(\d{1,2}):(\d{2}):(\d{2})\.\d+\s*-->[^<]*<v\s+([^>]+)>"
+BARE = r"^([A-Z][\w'.-]*(?:\s+[A-Z][\w'.-]*){1,3}):\s+\S"
+ITEM = r"^(#{1,6}\s|[-*+]\s|\d+[.)]\s|\||\[)"
+
+
+def turn(text: str) -> Piece:
+    match re.match(STAMPED, text), re.match(OFFSET, text) or re.match(CUE, text), re.match(BARE, text):
+        case re.Match() as found, _, _:
+            stamp, who = found.groups()
+            return Piece(text=text, speaker=who.strip(), when=datetime.fromisoformat(stamp))
+        case None, re.Match() as found, _:
+            hours, minutes, seconds, who = found.groups()
+            return Piece(text=text, speaker=who.strip(), at=time(int(hours), int(minutes), int(seconds)))
+        case None, None, re.Match() as found:
+            return Piece(text=text, speaker=found.group(1))
+        case _:
+            return Piece(text=text)
+
+
+def opens(line: str) -> bool:
+    return bool(re.match(ITEM, line)) or turn(line).speaker is not None
+
+
+def cut(text: str, kind_name: str | None) -> list[Piece]:
+    lines = text.split("\n")
+    match kind_name:
+        case "code":
+            return [Piece(text=line.strip()) for line in lines if line.strip()]
+        case _:
+            blocks: list[list[str]] = []
+            for line in lines:
+                match line.strip(), blocks:
+                    case "", _:
+                        blocks.append([])
+                    case found, [*_, [head, *_] as open_block] if not opens(found) and not head.lstrip().startswith(
+                        "#"
+                    ):
+                        open_block.append(line)
+                    case _:
+                        blocks.append([line])
+            return [turn("\n".join(block).strip()) for block in blocks if block]
+
+
+def numbered(found: list[Piece]) -> dict[int, str]:
+    return {index: piece.text for index, piece in enumerate(found, start=1)}
+
+
+def kind_of(workspace: Workspace, version: URIRef) -> str | None:
+    return next(
+        (
+            str(o).rsplit("/", 1)[-1]
+            for _, _, o, _ in workspace.quads(version, DCTERMS.type, None, None)
+            if "/source-kind/" in str(o)
+        ),
+        None,
+    )
+
+
+def pieces_of(workspace: Workspace, version: URIRef) -> list[Piece]:
+    return cut(workspace.snapshot(snapshot_key(str(version))) or "", kind_of(workspace, version))
 
 
 def version_iri(key: str) -> URIRef:
@@ -128,7 +202,12 @@ def add_source(
         return Added(source=str(version), identifier=name, state="unreadable", text=None)
     record(workspace, version, name, schema().CompletedActionStatus, [*kind_triples(version, kind_name), *revision])
     return Added(
-        source=str(version), identifier=name, state=state, text=text, revises=str(previous) if previous else None
+        source=str(version),
+        identifier=name,
+        state=state,
+        text=None,
+        revises=str(previous) if previous else None,
+        pieces=numbered(cut(text, kind_name)),
     )
 
 
@@ -155,7 +234,9 @@ def add_words(
             (person, RDFS.label, Literal(who)),
         ],
     )
-    return Added(source=str(version), identifier=identifier, state=state, text=words)
+    return Added(
+        source=str(version), identifier=identifier, state=state, text=None, pieces=numbered(cut(words, kind_name))
+    )
 
 
 def offer_sources(workspace: Workspace, identifiers: list[str], reason: str | None = None) -> list[str]:

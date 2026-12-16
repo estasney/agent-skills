@@ -10,6 +10,7 @@ from data_atlas.changes import kind_of
 from data_atlas.forms import words
 from data_atlas.links import names, one_line
 from data_atlas.questions import is_open
+from data_atlas.sources import pieces_of
 from data_atlas.store import Node, Workspace
 from data_atlas.terms import notations, oa, schema
 
@@ -221,13 +222,13 @@ def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
     return unique_findings(found)
 
 
-def claim_lines(text: str) -> list[str]:
-    return [found for line in text.splitlines() if len(re.findall(r"[^\W\d_]{2,}", found := line.strip())) >= 3]
+def claim(text: str) -> bool:
+    return len(re.findall(r"[^\W\d_]{2,}", text)) >= 3
 
 
 def unquoted(reader: Reader, rows: list[Binding]) -> list[Finding]:
     done = str(schema().CompletedActionStatus)
-    latest: dict[str, tuple[str, Node]] = {}
+    latest: dict[str, tuple[str, URIRef]] = {}
     for row in rows:
         match text(row, "identifier"), text(row, "time"), node(row, "version"):
             case str() as name, str() as time, URIRef() as version if text(row, "status") == done:
@@ -244,9 +245,9 @@ def unquoted(reader: Reader, rows: list[Binding]) -> list[Finding]:
             for _, quote in reader.evidence(statement)
         }
         found.extend(
-            Finding(state="unquoted", what=name, why=line)
-            for line in claim_lines(reader.text_of(version) or "")
-            if words(line) not in held
+            Finding(state="unquoted", what=f"{name}#{number}", why=piece.text)
+            for number, piece in enumerate(pieces_of(reader.workspace, version), start=1)
+            if claim(piece.text) and words(piece.text) not in held
         )
     return found
 
