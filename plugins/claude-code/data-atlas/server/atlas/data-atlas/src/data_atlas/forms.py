@@ -14,15 +14,34 @@ class Form(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class Grounded(Form):
-    source: str | None = None
-    quote: str | None = None
+def words(text: str) -> str:
+    return "".join(char for char in text.casefold() if char.isalnum())
+
+
+def missing_words(quote: str, named: dict[str, list[str]]) -> list[str]:
+    held = words(quote)
+    return [f"{field} {value!r}" for field, values in named.items() for value in values if words(value) not in held]
+
+
+class Ground(Form):
     at: time | None = None
     cites: list[str] = []
     primary: str | None = None
     revises: str | None = None
-    based_on: list[str] = []
     unsure: bool = False
+    said_by: str | None = None
+    said_at: datetime | None = None
+
+
+class Quoted(Ground):
+    source: str
+    quote: str
+
+
+class Evidence(Ground):
+    source: str | None = None
+    quote: str | None = None
+    based_on: list[str] = []
 
     @model_validator(mode="after")
     def _one_ground(self) -> Self:
@@ -35,28 +54,23 @@ class Grounded(Form):
                 raise ValueError("give source and quote, or based_on statement ids, not both")
 
 
-class Evidence(Grounded):
-    said_by: str | None = None
-    said_at: datetime | None = None
-
-
-class Meaning(Evidence):
+class Meaning(Quoted):
     term: str
-    definition: str | None = None
-    note: str | None = None
+    says: Literal["definition", "note"] | None = None
     aliases: list[str] = []
     code: str | None = None
     code_list: str | None = None
 
     @model_validator(mode="after")
-    def _one_text(self) -> Self:
-        match self.definition, self.note, self.code:
-            case None, None, None:
-                raise ValueError("give a definition, a note or a code")
-            case str(), str(), _:
-                raise ValueError("give a definition or a note, not both")
-            case _:
+    def _from_the_quote(self) -> Self:
+        if self.says is None and self.code is None:
+            raise ValueError("set says to definition or note, or give a code")
+        named = {"term": [self.term], "alias": self.aliases, "code": [self.code] if self.code else []}
+        match missing_words(self.quote, named):
+            case []:
                 return self
+            case lost:
+                raise ValueError(f"not in the quote: {', '.join(lost)}. Quote the words that hold them")
 
 
 class Thing(Evidence):
@@ -74,7 +88,15 @@ class Thing(Evidence):
             case "field", None:
                 raise ValueError("a field needs part_of, the table that holds it")
             case _:
+                pass
+        named = {"name": [self.name], "description": [self.description] if self.description else []}
+        match self.quote, missing_words(self.quote or "", named):
+            case None, _:
                 return self
+            case _, []:
+                return self
+            case _, lost:
+                raise ValueError(f"not in the quote: {', '.join(lost)}. Quote the words that hold them")
 
 
 class Link(Evidence):
@@ -189,9 +211,9 @@ def cited(workspace: Workspace, name: str) -> str:
             return str(found)
 
 
-def grounds(workspace: Workspace, form: Evidence) -> dict[str, JsonValue]:
-    match form.source, form.quote:
-        case str() as source, str() as quote:
+def grounds(workspace: Workspace, form: Quoted | Evidence) -> dict[str, JsonValue]:
+    match form:
+        case Quoted(source=source, quote=quote) | Evidence(source=str() as source, quote=str() as quote):
             selector: JsonValue = {"@type": "oa:TextQuoteSelector", "oa:exact": quote}
             selectors: JsonValue = (
                 selector
@@ -212,9 +234,9 @@ def grounds(workspace: Workspace, form: Evidence) -> dict[str, JsonValue]:
                     "oa:hasSelector": selectors,
                 }
             }
-        case _:
+        case Evidence(based_on=based_on):
             found = {
-                "prov:wasDerivedFrom": list[JsonValue](form.based_on),
+                "prov:wasDerivedFrom": list[JsonValue](based_on),
                 "prov:wasAttributedTo": {"@type": "prov:SoftwareAgent"},
             }
     optional: dict[str, JsonValue] = {
@@ -233,8 +255,8 @@ def meaning_nodes(form: Meaning) -> list[JsonValue]:
         "@id": key(form.term),
         "@type": "skos:Concept",
         "skos:prefLabel": form.term,
-        "skos:definition": form.definition,
-        "skos:note": form.note,
+        "skos:definition": form.quote if form.says == "definition" else None,
+        "skos:note": form.quote if form.says == "note" else None,
         "skos:altLabel": list[JsonValue](form.aliases) or None,
         "skos:notation": form.code,
         "skos:inScheme": key(form.code_list) if form.code_list else None,

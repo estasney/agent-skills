@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from pydantic import BaseModel
@@ -6,6 +7,7 @@ from rdflib.namespace import PROV, RDFS
 
 from data_atlas.answer import Binding, Reader, Source, node, plain, query, text, unique
 from data_atlas.changes import kind_of
+from data_atlas.forms import words
 from data_atlas.links import names, one_line
 from data_atlas.questions import is_open
 from data_atlas.store import Node, Workspace
@@ -219,6 +221,41 @@ def withdrawn(reader: Reader, rows: list[Binding]) -> list[Finding]:
     return unique_findings(found)
 
 
+def sentences(text: str) -> list[str]:
+    return [
+        found
+        for line in text.splitlines()
+        for part in re.split(r"(?<=[.!?])\s+", line)
+        if re.search(r"[.!?][\"')\]]*$", found := part.strip()) and len(re.findall(r"[^\W\d_]{2,}", found)) >= 3
+    ]
+
+
+def unquoted(reader: Reader, rows: list[Binding]) -> list[Finding]:
+    done = str(schema().CompletedActionStatus)
+    latest: dict[str, tuple[str, Node]] = {}
+    for row in rows:
+        match text(row, "identifier"), text(row, "time"), node(row, "version"):
+            case str() as name, str() as time, URIRef() as version if text(row, "status") == done:
+                if name not in latest or latest[name][0] < time:
+                    latest[name] = (time, version)
+            case _:
+                pass
+    found: list[Finding] = []
+    for name, (_, version) in sorted(latest.items()):
+        held = [
+            words(quote)
+            for statement in reader.from_source(version)
+            if reader.current(statement)
+            for _, quote in reader.evidence(statement)
+        ]
+        found.extend(
+            Finding(state="unquoted", what=name, why=sentence)
+            for sentence in sentences(reader.text_of(version) or "")
+            if not any(words(sentence) in quote or (quote and quote in words(sentence)) for quote in held)
+        )
+    return found
+
+
 def read(reader: Reader, rows: list[Binding]) -> list[Finding]:
     done = str(schema().CompletedActionStatus)
     names = sorted(unique(name for row in rows if (name := text(row, "identifier")) is not None))
@@ -347,6 +384,8 @@ def report(workspace: Workspace, view: str, as_of: datetime | None = None) -> Re
             lines = [*read(reader, rows)]
         case "links":
             lines = [*links(reader, rows)]
+        case "unquoted":
+            lines = [*unquoted(reader, rows)]
         case _:
             lines = columns(reader, rows)
     shown = quoted_line if view == "links" else line
