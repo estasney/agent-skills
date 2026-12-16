@@ -21,7 +21,6 @@ def names() -> set[str]:
         "record_thing",
         "record_link",
         "comment",
-        "withdraw",
         "ask",
         "find",
         "report",

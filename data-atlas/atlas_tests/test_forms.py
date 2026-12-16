@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from pathlib import Path
 
 import pytest
@@ -29,7 +29,7 @@ def wwi() -> list[forms.Meaning | forms.Thing | forms.Link]:
         forms.Meaning(
             source=TRANSCRIPT,
             quote=DEFINED,
-            at="00:01:48",
+            at=time(0, 1, 48),
             said_by="Tomas Reyes",
             term="revenue excluding tax",
             definition=DEFINED,
@@ -72,7 +72,7 @@ def test_wwi_chain_reads_through_a_stated_link_form(tmp_path: Path) -> None:
     tie = forms.Link(
         source=TRANSCRIPT,
         quote="We read it from the sale fact",
-        at="00:01:48",
+        at=time(0, 1, 48),
         said_by="Tomas Reyes",
         kind="derived",
         to="revenue excluding tax",
@@ -97,6 +97,7 @@ def test_wwi_chain_reads_through_a_stated_link_form(tmp_path: Path) -> None:
         {"kind": "reply", "target": "x", "said_by": "A", "said_at": "2026-11-04T10:00:00Z", "settles": "done"},
         {"kind": "dispute", "target": "x", "text": "no", "source": "s", "quote": "q"},
         {"kind": "note", "target": "x", "source": "s", "quote": "q"},
+        {"kind": "question", "target": "x", "about": "y", "said_by": "A", "source": "s", "quote": "q", "x": 1},
     ],
 )
 def test_comment_off_form_cannot_be_built(raw: dict[str, str]) -> None:
@@ -115,7 +116,9 @@ def test_comment_off_form_cannot_be_built(raw: dict[str, str]) -> None:
         (forms.Thing, {"name": "n", "kind": "field", "source": "s", "quote": "q"}),
         (forms.Link, {"kind": "same", "to": "a", "sources": ["b"], "step": "s", "source": "s", "quote": "q"}),
         (forms.Link, {"kind": "derived", "to": "a", "sources": [], "source": "s", "quote": "q"}),
-        (forms.Withdrawal, {"targets": ["a"], "reason": "r", "source": "s", "quote": "q"}),
+        (forms.Comment, {"kind": "withdraw", "target": "a", "text": "r", "source": "s", "quote": "q"}),
+        (forms.Meaning, {"term": "t", "definition": "d", "source": "s", "quote": "q", "at": "twelve minutes"}),
+        (forms.Comment, {"kind": "question", "target": "x", "ask_kind": "whatever", "source": "s", "quote": "q"}),
     ],
 )
 def test_off_form_cannot_be_built(form: type[forms.Form], raw: dict[str, object]) -> None:
@@ -138,7 +141,8 @@ def objects(schema: JsonValue) -> list[dict[str, JsonValue]]:
 def test_write_tools_take_closed_forms_only() -> None:
     tools = {tool.name: tool for tool in asyncio.run(server().list_tools())}
     assert "write_graphs" not in tools
-    for name in ("record_meaning", "record_thing", "record_link", "comment", "withdraw"):
+    assert "withdraw" not in tools
+    for name in ("record_meaning", "record_thing", "record_link", "comment"):
         found = objects(TypeAdapter(JsonValue).validate_python(tools[name].parameters))[1:]
         assert found, name
         assert all(item.get("additionalProperties") is False for item in found), name
@@ -148,7 +152,7 @@ def test_reply_mark_on_its_statement_is_refused(tmp_path: Path) -> None:
     workspace = live(tmp_path)
     graph = forms.graph_of(
         workspace,
-        forms.Reply(
+        forms.Comment(
             kind="reply",
             source=TRANSCRIPT,
             quote=DEFINED,

@@ -5,7 +5,7 @@ from pathlib import Path
 import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import ToolResult
+from fastmcp.tools import Tool, ToolResult
 from pydantic import Field, JsonValue, TypeAdapter
 
 from data_atlas import forms as forms_
@@ -50,27 +50,22 @@ def offer_sources(workspace: str, identifiers: list[str], reason: str | None = N
 
 
 def record_meaning(workspace: str, forms: list[forms_.Meaning]) -> Written:
-    """Record what a term means, from a quoted line: a definition, a note, or a code in a code list."""
+    """A term's definition, note, or code in a code list."""
     return forms_.recorded(opened(workspace), list(forms))
 
 
 def record_thing(workspace: str, forms: list[forms_.Thing]) -> Written:
-    """Record a catalog, dataset, service, table or field that a quoted line shows, and what holds it."""
+    """A catalog, dataset, service, table or field, and what holds it."""
     return forms_.recorded(opened(workspace), list(forms))
 
 
 def record_link(workspace: str, forms: list[forms_.Link]) -> Written:
-    """Record that a thing comes from others (derived, with its step and code), is the same as, close to, or about another."""
+    """How things connect: derived, read_by, made_by, same, close, about."""
     return forms_.recorded(opened(workspace), list(forms))
 
 
 def comment(workspace: str, forms: list[forms_.Comment]) -> Written:
-    """Raise a question, record a person's dispute, or record a reply that may settle a question."""
-    return forms_.recorded(opened(workspace), list(forms))
-
-
-def withdraw(workspace: str, forms: list[forms_.Withdrawal]) -> Written:
-    """Record that a person withdraws statements, with the reason and when."""
+    """A question, a person's dispute, reply, or withdrawal of a statement."""
     return forms_.recorded(opened(workspace), list(forms))
 
 
@@ -202,6 +197,23 @@ class Lean(Middleware):
         return leaned(context.message.name, await call_next(context))
 
 
+def compact(schema: JsonValue) -> JsonValue:
+    match schema:
+        case {"anyOf": [dict() as one, {"type": "null"}]}:
+            rest = {key: value for key, value in schema.items() if key not in ("anyOf", "default", "title")}
+            return compact({**one, **rest})
+        case dict():
+            return {
+                key: compact(value)
+                for key, value in schema.items()
+                if key != "title" and not (key == "default" and value in (None, [], False))
+            }
+        case list():
+            return [compact(value) for value in schema]
+        case _:
+            return schema
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     for tool in (
@@ -212,7 +224,6 @@ def server() -> FastMCP:
         record_thing,
         record_link,
         comment,
-        withdraw,
         ask,
         find,
         report,
@@ -220,7 +231,11 @@ def server() -> FastMCP:
         settings,
         export,
     ):
-        mcp.tool(tool, output_schema=None)
+        made = Tool.from_function(tool, output_schema=None)
+        made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
+            compact(TypeAdapter(JsonValue).validate_python(made.parameters))
+        )
+        mcp.add_tool(made)
     return mcp
 
 

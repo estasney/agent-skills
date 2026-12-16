@@ -8,12 +8,10 @@ from pydantic import (
     Field,
     Tag,
     ValidationError,
-    field_validator,
     model_validator,
 )
 from pydantic_core import ErrorDetails
 
-from data_atlas import export
 from data_atlas.model import (
     NamedGraph,
     OaMotivation,
@@ -149,8 +147,24 @@ class Agent(Labelled):
     prov_acted_on_behalf_of: Refs = Field(default=None, alias="prov:actedOnBehalfOf")
 
 
+type ThingType = Literal[
+    "skos:Concept",
+    "skos:ConceptScheme",
+    "skos:Collection",
+    "skos:OrderedCollection",
+    "dcat:Resource",
+    "dcat:Catalog",
+    "dcat:Dataset",
+    "dcat:DataService",
+    "schema:Dataset",
+    "cr:RecordSet",
+    "cr:Field",
+    "prov:Entity",
+]
+
+
 class Thing(Labelled):
-    types: Many[str] | None = Field(default=None, alias="@type")
+    types: Many[ThingType] | None = Field(default=None, alias="@type")
     rdfs_see_also: Refs = Field(default=None, alias="rdfs:seeAlso")
 
     prov_was_attributed_to: Refs = Field(default=None, alias="prov:wasAttributedTo")
@@ -230,21 +244,6 @@ class Thing(Labelled):
 
     owl_different_from: Refs = Field(default=None, alias="owl:differentFrom")
 
-    @field_validator("types")
-    @classmethod
-    def _no_kind_types(cls, value: Many[str] | None) -> Many[str] | None:
-        match value:
-            case None:
-                names: list[str] = []
-            case str():
-                names = [value]
-            case list():
-                names = value
-        taken = sorted(name for name in names if expanded(name) in {expanded(kind) for kind in kinds()})
-        if taken:
-            raise ValueError(f"{', '.join(taken)} must be written as the compact type on its own node kind")
-        return value
-
     @model_validator(mode="after")
     def _dataset_types_paired(self) -> Self:
         Terms.model_validate({"@type": self.types})
@@ -268,11 +267,6 @@ def kinds() -> dict[str, str]:
         "prov:Organization": "agent",
         "prov:SoftwareAgent": "agent",
     }
-
-
-def expanded(name: str) -> str:
-    prefix, _, rest = name.partition(":")
-    return export.prefixes().get(prefix, f"{prefix}:") + rest if rest else name
 
 
 def type_names(value: object) -> list[str]:

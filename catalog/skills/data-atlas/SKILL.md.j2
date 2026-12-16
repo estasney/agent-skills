@@ -2,7 +2,7 @@
 name: data-atlas
 description: Record what sources and people say about data (meanings, codes, locations, links, derivations, rules) in a Data Atlas workspace, with a quote for each fact, and answer questions from it. Use when the user asks to read data documentation, catalogs, code or chats into the atlas, to record or change what a person says, or to ask what something means, where it is, how it is made, what it affects, or what is missing.
 {% if harness == "claude-code" %}
-allowed-tools: {{ tool_prefix }}atlas_read_source, {{ tool_prefix }}atlas_read_words, {{ tool_prefix }}atlas_record_meaning, {{ tool_prefix }}atlas_record_thing, {{ tool_prefix }}atlas_record_link, {{ tool_prefix }}atlas_comment, {{ tool_prefix }}atlas_withdraw, {{ tool_prefix }}atlas_ask, {{ tool_prefix }}atlas_find, {{ tool_prefix }}atlas_report, {{ tool_prefix }}atlas_questions, {{ tool_prefix }}atlas_settings, {{ tool_prefix }}atlas_export
+allowed-tools: {{ tool_prefix }}atlas_read_source, {{ tool_prefix }}atlas_read_words, {{ tool_prefix }}atlas_record_meaning, {{ tool_prefix }}atlas_record_thing, {{ tool_prefix }}atlas_record_link, {{ tool_prefix }}atlas_comment, {{ tool_prefix }}atlas_ask, {{ tool_prefix }}atlas_find, {{ tool_prefix }}atlas_report, {{ tool_prefix }}atlas_questions, {{ tool_prefix }}atlas_settings, {{ tool_prefix }}atlas_export
 {% endif %}
 ---
 
@@ -23,8 +23,7 @@ In a workspace that already holds facts, run `atlas_report` with view `links` fi
    - `atlas_record_meaning`: what a term means. `term` with a `definition`, or a `note` around a meaning, or a `code` in a `code_list`. `aliases` for other names.
    - `atlas_record_thing`: a catalog, dataset, service, table or field the text shows. `part_of` is what holds it; a field needs its table. Optional `identifier`, `description`, `owner`, `rules`.
    - `atlas_record_link`: how things connect. `derived`: `to` comes from `sources`, with optional `step`, `step_does` and `code`. `read_by`: a `step` reads `sources`. `made_by`: a `step` makes `to`. `same`, `close`: `to` is the same as, or close to, `sources`. `about`: `to` is about the topic in `sources`. Name a field as table.field. No line, no link: a false link is worse than a gap. Quote the line that names the input. Never guess an input; raise a question instead. Where a meaning is held is a `derived` link from the meaning to the table or field.
-   - `atlas_comment`: `question` (target, about, text, ask_kind such as access, origin or meaning), `dispute` (a person disagrees: target, text, said_by, said_at), `reply` (a person answers: target is the question, text, said_by, said_at, and `settles` resolved or rejected).
-   - `atlas_withdraw`: a person withdraws statements: `targets` (statement ids), `reason`, `said_by`, `said_at`.
+   - `atlas_comment`: `question` (target, about, text, ask_kind), `dispute` (a person disagrees: target, text, said_by, said_at), `reply` (a person answers: target is the question, text, said_by, said_at, and `settles` resolved or rejected), `withdraw` (a person withdraws a statement: target is its id, text is the reason, said_by, said_at).
    - Refer to a thing by its name, or by its id from `atlas_find`. The same name is the same thing in every call. To revise a statement, give `revises` with its statement id.
    - One quote, one form. Do not join values. Do not pick a winner between sources. Do not record table rows or cell values.
 4. Look at each result's `outcome`. A refused one gives `causes` and `reasons`. Fix it and write again, or tell the user. Show the user the `text` of each change and each new question.

@@ -1,8 +1,8 @@
 import json
-from datetime import datetime
-from typing import Annotated, Literal, Self
+from datetime import datetime, time
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, JsonValue, model_validator
 
 from data_atlas import model
 from data_atlas.sources import latest
@@ -17,7 +17,7 @@ class Form(BaseModel):
 class Grounded(Form):
     source: str | None = None
     quote: str | None = None
-    at: str | None = None
+    at: time | None = None
     cites: list[str] = []
     primary: str | None = None
     revises: str | None = None
@@ -38,11 +38,6 @@ class Grounded(Form):
 class Evidence(Grounded):
     said_by: str | None = None
     said_at: datetime | None = None
-
-
-class Signed(Grounded):
-    said_by: str
-    said_at: datetime
 
 
 class Meaning(Evidence):
@@ -118,33 +113,48 @@ class Link(Evidence):
                 raise ValueError("step, step_does and code belong only on derived, read_by and made_by links")
 
 
-class Question(Evidence):
-    kind: Literal["question"]
+class Comment(Evidence):
+    kind: Literal["question", "dispute", "reply", "withdraw"]
     target: str
+    text: str | None = None
     about: str | None = None
-    text: str | None = None
-    ask_kind: str | None = None
-
-
-class Dispute(Signed):
-    kind: Literal["dispute"]
-    target: str
-    text: str
-
-
-class Reply(Signed):
-    kind: Literal["reply"]
-    target: str
-    text: str | None = None
+    ask_kind: (
+        Literal[
+            "meaning",
+            "system",
+            "tables",
+            "owner",
+            "access",
+            "origin",
+            "rules",
+            "unknown-name",
+            "no-time",
+            "lost-input",
+            "unresolved",
+            "conflict",
+        ]
+        | None
+    ) = None
     settles: Literal["resolved", "rejected"] | None = None
 
-
-type Comment = Annotated[Question | Dispute | Reply, Field(discriminator="kind")]
-
-
-class Withdrawal(Signed):
-    targets: list[str] = Field(min_length=1)
-    reason: str
+    @model_validator(mode="after")
+    def _fits_kind(self) -> Self:
+        signed = self.said_by is not None and self.said_at is not None
+        match self.kind, self.about, self.ask_kind, self.settles:
+            case "question", _, _, None:
+                return self
+            case "dispute" | "withdraw", None, None, None if signed and self.text:
+                return self
+            case "reply", None, None, _ if signed:
+                return self
+            case "question", _, _, _:
+                raise ValueError("a question takes no settles")
+            case "reply", _, _, _:
+                raise ValueError("a reply needs said_by and said_at, and takes no about or ask_kind")
+            case _:
+                raise ValueError(
+                    f"a {self.kind} needs text, said_by and said_at, and takes no about, ask_kind or settles"
+                )
 
 
 def key(name: str) -> str:
@@ -179,7 +189,7 @@ def cited(workspace: Workspace, name: str) -> str:
             return str(found)
 
 
-def grounds(workspace: Workspace, form: Evidence | Signed) -> dict[str, JsonValue]:
+def grounds(workspace: Workspace, form: Evidence) -> dict[str, JsonValue]:
     match form.source, form.quote:
         case str() as source, str() as quote:
             selector: JsonValue = {"@type": "oa:TextQuoteSelector", "oa:exact": quote}
@@ -190,7 +200,7 @@ def grounds(workspace: Workspace, form: Evidence | Signed) -> dict[str, JsonValu
                     selector,
                     {
                         "@type": "oa:FragmentSelector",
-                        "rdf:value": f"t={form.at}",
+                        "rdf:value": f"t={form.at.isoformat()}",
                         "dct:conformsTo": "http://www.w3.org/TR/media-frags/",
                     },
                 ]
@@ -322,42 +332,34 @@ def link_nodes(form: Link) -> list[JsonValue]:
             ]
 
 
-def comment_nodes(form: Question | Dispute | Reply) -> list[JsonValue]:
+def comment_nodes(form: Comment) -> list[JsonValue]:
+    match form.kind, form.said_by, form.said_at:
+        case "withdraw", str() as who, datetime() as when:
+            activity: JsonValue = {
+                "@type": "prov:Activity",
+                "dct:description": form.text,
+                "prov:endedAtTime": when.isoformat(),
+                "prov:wasAssociatedWith": person(who),
+            }
+            return [{"@id": ref(form.target), "prov:wasInvalidatedBy": activity}]
+        case _:
+            pass
     motive = {"question": "oa:questioning", "dispute": "oa:assessing", "reply": "oa:replying"}[form.kind]
     node: dict[str, JsonValue] = {
         "@type": "oa:Annotation",
         "oa:motivatedBy": motive,
         "oa:hasTarget": ref(form.target),
         "oa:bodyValue": form.text,
+        "dct:subject": ref(form.about) if form.about else None,
+        "dct:type": {"@type": "skos:Concept", "skos:notation": form.ask_kind} if form.ask_kind else None,
+        "dct:creator": person(form.said_by) if form.said_by and form.kind != "question" else None,
+        "dct:created": stamp(form.said_at) if form.said_at and form.kind != "question" else None,
+        "adms:status": f"atlas:statement-state/{form.settles}" if form.settles else None,
     }
-    match form:
-        case Question():
-            node |= {
-                "dct:subject": ref(form.about) if form.about else None,
-                "dct:type": {"skos:notation": form.ask_kind} if form.ask_kind else None,
-            }
-        case Dispute():
-            node |= {"dct:creator": person(form.said_by), "dct:created": stamp(form.said_at)}
-        case Reply():
-            node |= {
-                "dct:creator": person(form.said_by),
-                "dct:created": stamp(form.said_at),
-                "adms:status": f"atlas:statement-state/{form.settles}" if form.settles else None,
-            }
     return [{name: value for name, value in node.items() if value is not None}]
 
 
-def withdrawal_nodes(form: Withdrawal) -> list[JsonValue]:
-    activity: JsonValue = {
-        "@type": "prov:Activity",
-        "dct:description": form.reason,
-        "prov:endedAtTime": form.said_at.isoformat(),
-        "prov:wasAssociatedWith": person(form.said_by),
-    }
-    return [{"@id": ref(target), "prov:wasInvalidatedBy": activity} for target in form.targets]
-
-
-def graph_of(workspace: Workspace, form: Meaning | Thing | Link | Question | Dispute | Reply | Withdrawal) -> JsonValue:
+def graph_of(workspace: Workspace, form: Meaning | Thing | Link | Comment) -> JsonValue:
     match form:
         case Meaning():
             nodes = meaning_nodes(form)
@@ -365,16 +367,12 @@ def graph_of(workspace: Workspace, form: Meaning | Thing | Link | Question | Dis
             nodes = thing_nodes(form)
         case Link():
             nodes = link_nodes(form)
-        case Question() | Dispute() | Reply():
+        case Comment():
             nodes = comment_nodes(form)
-        case Withdrawal():
-            nodes = withdrawal_nodes(form)
     return {"@id": "_:statement", **grounds(workspace, form), "@graph": nodes}
 
 
-def recorded(
-    workspace: Workspace, forms: list[Meaning | Thing | Link | Question | Dispute | Reply | Withdrawal]
-) -> Written:
+def recorded(workspace: Workspace, forms: list[Meaning | Thing | Link | Comment]) -> Written:
     path = workspace.root / "labels.json"
     labels: dict[str, str] = json.loads(path.read_text()) if path.exists() else {}
     graphs = [
