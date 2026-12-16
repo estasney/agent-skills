@@ -6,7 +6,7 @@ from pydantic import BaseModel, JsonValue
 from rdflib import BNode, Dataset, Literal, URIRef
 from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
-from data_atlas import export, model
+from data_atlas import export, model, shape
 from data_atlas.asking import Asked, described
 from data_atlas.changes import apply
 from data_atlas.links import link_quads
@@ -517,6 +517,11 @@ def write(
     quads = substitute(quads, back)
     names = sorted((back.get(name, name) for name in given), key=lambda name: name not in back.values())
     shown: dict[Node, Node] = {synthetic: original for original, synthetic in back.items()}
+    unfit = {
+        node_for(str(relabel(graph.node_id, labels or {}))): found
+        for graph in graphs
+        if (found := shape.problems(graph))
+    }
     stop = set(names)
     follow = {
         node
@@ -563,6 +568,7 @@ def write(
             meta = reach(current, target, {mapping.get(other, other) for other in stop} - {target}, follow)
             content = [quad for quad in current if quad[3] == target]
         causes = check(workspace, meta, content, target)
+        causes |= {"off-form"} if shown.get(name, name) in unfit else set()
         causes |= (
             {"not-valid"} if any(other in (s, o) for s, _, o, _ in [*meta, *content] for other in refused) else set()
         )
@@ -576,7 +582,8 @@ def write(
                     id=None,
                     outcome="refused",
                     causes=sorted(causes),
-                    reasons=[f"{code}: {why}" for code, why in sorted(cause_reasons().items()) if code in causes],
+                    reasons=[f"{code}: {why}" for code, why in sorted(cause_reasons().items()) if code in causes]
+                    + unfit.get(shown.get(name, name), []),
                 )
             )
             continue

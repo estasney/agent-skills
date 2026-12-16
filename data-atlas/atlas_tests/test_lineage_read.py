@@ -12,7 +12,12 @@ from .test_lineage_nodes import asked_questions, field, same_names, shown, steps
 
 def procedure(room: Room) -> None:
     uses: list[JsonValue] = [
-        {"@id": f"_:{name}-use", "prov:entity": f"_:{name}", "prov:hadActivity": "_:get-sale-updates"}
+        {
+            "@id": f"_:{name}-use",
+            "@type": "prov:Derivation",
+            "prov:entity": f"_:{name}",
+            "prov:hadActivity": "_:get-sale-updates",
+        }
         for name in ["extended-price", "tax-amount"]
     ]
     code(
@@ -29,7 +34,12 @@ def procedure(room: Room) -> None:
                 "prov:used": refs("extended-price", "tax-amount", "invoices"),
                 "prov:qualifiedAssociation": {
                     "@id": "_:get-sale-updates-plan-use",
-                    "prov:hadPlan": {"@id": "_:get-sale-updates-plan", "prov:value": "il.ExtendedPrice - il.TaxAmount"},
+                    "@type": "prov:Association",
+                    "prov:hadPlan": {
+                        "@id": "_:get-sale-updates-plan",
+                        "@type": "prov:Plan",
+                        "prov:value": "il.ExtendedPrice - il.TaxAmount",
+                    },
                 },
             },
             {"@id": "_:invoices", "rdfs:label": "Sales.Invoices", "@type": "cr:RecordSet"},

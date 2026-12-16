@@ -41,7 +41,9 @@ def orders(room: Room) -> None:
         "dw/GetOrderUpdates.sql",
         "CREATE PROCEDURE Integration.GetOrderUpdates AS SELECT FROM Sales.Orders JOIN Sales.OrderLines",
         [
-            node("GetOrderUpdates", **{"prov:used": refs("Sales.Orders", "Sales.OrderLines")}),
+            node(
+                "GetOrderUpdates", **{"@type": "prov:Activity", "prov:used": refs("Sales.Orders", "Sales.OrderLines")}
+            ),
             node("Integration.Order_Staging", **{"prov:wasGeneratedBy": ref("GetOrderUpdates")}),
             node("Sales.Orders"),
             node("Sales.OrderLines"),
@@ -151,7 +153,7 @@ def test_new_source_for_a_leaf_extends_the_chain(tmp_path: Path) -> None:
         "dw/GetSaleUpdates.sql",
         "CREATE PROCEDURE Integration.GetSaleUpdates AS SELECT FROM Sales.Invoices",
         [
-            node("GetSaleUpdates", **{"prov:used": ref("Sales.Invoices")}),
+            node("GetSaleUpdates", **{"@type": "prov:Activity", "prov:used": ref("Sales.Invoices")}),
             node("Integration.Sale_Staging", **{"prov:wasGeneratedBy": ref("GetSaleUpdates")}),
             node("Sales.Invoices"),
         ],

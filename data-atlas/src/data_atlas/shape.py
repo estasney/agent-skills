@@ -1,5 +1,5 @@
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, cast
 
 from pydantic import (
     BaseModel,
@@ -11,6 +11,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic_core import ErrorDetails
 
 from data_atlas import export
 from data_atlas.model import (
@@ -38,9 +39,11 @@ type Refs = Many[Ref] | None
 type RefList = list[Ref] | None
 
 
-class Closed(BaseModel):
+class Sealed(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True, serialize_by_alias=True)
 
+
+class Closed(Sealed):
     node_id: str | None = Field(default=None, alias="@id")
 
 
@@ -58,6 +61,7 @@ class Annotation(Closed):
     dct_creator: Refs = Field(default=None, alias="dct:creator")
     dct_created: Texts = Field(default=None, alias="dct:created")
     dct_subject: Refs = Field(default=None, alias="dct:subject")
+    dct_type: Refs = Field(default=None, alias="dct:type")
     dct_description: Texts = Field(default=None, alias="dct:description")
     adms_status: Many[Closing] | None = Field(default=None, alias="adms:status")
 
@@ -140,9 +144,8 @@ class Plan(Labelled):
 
 
 class Agent(Labelled):
-    types: Many[Literal["prov:Agent", "prov:Person", "prov:Organization", "prov:SoftwareAgent"]] = Field(
-        alias="@type"
-    )
+    types: Many[Literal["prov:Agent", "prov:Person", "prov:Organization", "prov:SoftwareAgent"]] = Field(alias="@type")
+    skos_alt_label: Texts = Field(default=None, alias="skos:altLabel")
     prov_acted_on_behalf_of: Refs = Field(default=None, alias="prov:actedOnBehalfOf")
 
 
@@ -272,19 +275,22 @@ def expanded(name: str) -> str:
     return export.prefixes().get(prefix, f"{prefix}:") + rest if rest else name
 
 
+def type_names(value: object) -> list[str]:
+    match value:
+        case str():
+            return [value]
+        case list():
+            return [str(name) for name in cast(list[object], value)]
+        case _:
+            return []
+
+
 def kind_of(value: object) -> str:
     match value:
         case dict():
-            types = value.get("@type")
+            names = type_names(cast(dict[str, object], value).get("@type"))
         case BaseModel():
-            types = getattr(value, "types", None)
-        case _:
-            types = None
-    match types:
-        case str():
-            names = [types]
-        case list():
-            names = [name for name in types if isinstance(name, str)]
+            names = type_names(cast(object, getattr(value, "types", None)))
         case _:
             names = []
     return next((kinds()[name] for name in names if name in kinds()), "thing")
@@ -307,7 +313,7 @@ type Item = Annotated[
 ]
 
 
-class Statement(Closed):
+class Statement(Sealed):
     node_id: str = Field(alias="@id")
     graph: list[Item] = Field(alias="@graph")
     prov_was_attributed_to: Refs = Field(default=None, alias="prov:wasAttributedTo")
@@ -316,6 +322,7 @@ class Statement(Closed):
     prov_had_primary_source: Refs = Field(default=None, alias="prov:hadPrimarySource")
     prov_was_revision_of: Refs = Field(default=None, alias="prov:wasRevisionOf")
     prov_generated_at_time: Times = Field(default=None, alias="prov:generatedAtTime")
+    dct_description: Texts = Field(default=None, alias="dct:description")
     adms_status: Open | None = Field(default=None, alias="adms:status")
 
 
@@ -327,16 +334,12 @@ def problems(graph: NamedGraph) -> list[str]:
     return []
 
 
-def said(detail: dict[str, object]) -> str:
-    match detail.get("loc"):
-        case tuple() as loc:
-            path = [str(part) for part in loc]
-        case _:
-            path = []
+def said(detail: ErrorDetails) -> str:
+    path = [str(part) for part in detail["loc"]]
     kind = next((part for part in reversed(path[:-1]) if part in set(kinds().values()) | {"thing"}), "statement")
     where = ".".join(part for part in path if part not in set(kinds().values()) | {"thing"} and not part.isidentifier())
-    match detail.get("type"):
+    match detail["type"]:
         case "extra_forbidden":
             return f"{path[-1]} does not belong on a {kind} (at {where or 'the statement'})"
         case _:
-            return f"{where or 'the statement'}: {detail.get('msg')}"
+            return f"{where or 'the statement'}: {detail['msg']}"

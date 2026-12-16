@@ -6,7 +6,7 @@ from pydantic import BaseModel, JsonValue
 from rdflib import BNode, Dataset, Literal, URIRef
 from rdflib.namespace import DCTERMS, PROV, RDF, RDFS
 
-from data_atlas import export, form, model
+from data_atlas import export, model, shape
 from data_atlas.asking import Asked, described
 from data_atlas.changes import apply
 from data_atlas.links import link_quads
@@ -520,7 +520,7 @@ def write(
     unfit = {
         node_for(str(relabel(graph.node_id, labels or {}))): found
         for graph in graphs
-        if (found := form.problems(graph))
+        if (found := shape.problems(graph))
     }
     stop = set(names)
     follow = {

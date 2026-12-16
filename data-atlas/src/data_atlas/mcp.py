@@ -8,7 +8,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import ToolResult
 from pydantic import Field, JsonValue, TypeAdapter
 
-from data_atlas import model
+from data_atlas import forms as forms_
 from data_atlas.answer import Answer, topic_questions, unmatched
 from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
@@ -21,7 +21,7 @@ from data_atlas.settings import Settings, change, load
 from data_atlas.sources import Added, add_source, add_words, refuse_pattern
 from data_atlas.sources import offer_sources as offered
 from data_atlas.store import Workspace, export_document
-from data_atlas.write import Written, write
+from data_atlas.write import Written
 
 
 def opened(workspace: str) -> Workspace:
@@ -49,11 +49,29 @@ def offer_sources(workspace: str, identifiers: list[str], reason: str | None = N
     return offered(opened(workspace), identifiers, reason)
 
 
-def write_graphs(
-    workspace: str, document: dict[str, JsonValue], *, dry_run: bool = False, labels: dict[str, str] | None = None
-) -> Written:
-    """Store JSON-LD statements. Each graph is stored, unchanged, refused with causes, or checked on a dry run."""
-    return write(opened(workspace), model.Document.model_validate(document).graph, dry_run=dry_run, labels=labels)
+def record_meaning(workspace: str, forms: list[forms_.Meaning]) -> Written:
+    """Record what a term means, from a quoted line: a definition, a note, or a code in a code list."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def record_thing(workspace: str, forms: list[forms_.Thing]) -> Written:
+    """Record a catalog, dataset, service, table or field that a quoted line shows, and what holds it."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def record_link(workspace: str, forms: list[forms_.Link]) -> Written:
+    """Record that a thing comes from others (derived, with its step and code), is the same as, close to, or about another."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def comment(workspace: str, forms: list[forms_.Comment]) -> Written:
+    """Raise a question, record a person's dispute, or record a reply that may settle a question."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def withdraw(workspace: str, forms: list[forms_.Withdrawal]) -> Written:
+    """Record that a person withdraws statements, with the reason and when."""
+    return forms_.recorded(opened(workspace), list(forms))
 
 
 def ask(
@@ -186,7 +204,22 @@ class Lean(Middleware):
 
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (read_source, read_words, offer_sources, write_graphs, ask, find, report, questions, settings, export):
+    for tool in (
+        read_source,
+        read_words,
+        offer_sources,
+        record_meaning,
+        record_thing,
+        record_link,
+        comment,
+        withdraw,
+        ask,
+        find,
+        report,
+        questions,
+        settings,
+        export,
+    ):
         mcp.tool(tool, output_schema=None)
     return mcp
 

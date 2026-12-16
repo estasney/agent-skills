@@ -9,7 +9,6 @@ from pydantic import JsonValue
 from data_atlas.mcp import server
 
 from .corpus import load_cases
-from .harness import swap
 from .replay import Read, Write, load_replay
 
 
@@ -18,7 +17,11 @@ def names() -> set[str]:
         "read_source",
         "read_words",
         "offer_sources",
-        "write_graphs",
+        "record_meaning",
+        "record_thing",
+        "record_link",
+        "comment",
+        "withdraw",
         "ask",
         "find",
         "report",
@@ -71,9 +74,24 @@ def test_case_runs_through_the_tools(tmp_path: Path) -> None:
                             {"workspace": workspace, "path": str(loaded.root / path), "kind": kind, "identifier": path},
                         )
                         versions[path] = str(content(added).get("source"))
-                    case Write(write=path):
-                        document = swap(json.loads((loaded.root / path).read_text()), versions)
-                        written = await client.call_tool("write_graphs", {"workspace": workspace, "document": document})
+                    case Write():
+                        written = await client.call_tool(
+                            "record_meaning",
+                            {
+                                "workspace": workspace,
+                                "forms": [
+                                    {
+                                        "source": "sources/standup-2026-11-04.vtt",
+                                        "quote": "churn means no order in 60 days",
+                                        "said_by": "Ana",
+                                        "cites": ["sources/finance-wiki-churn.md"],
+                                        "primary": "sources/customer-policy-v3.txt",
+                                        "term": "churn",
+                                        "definition": "no order in 60 days",
+                                    }
+                                ],
+                            },
+                        )
                         outcomes += [
                             str(graph.get("outcome"))
                             for graph in listed_of(content(written).get("graphs"))
