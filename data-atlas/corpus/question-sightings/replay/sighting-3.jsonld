@@ -39,7 +39,8 @@
           "oa:hasSelector": {
             "@type": "oa:TextQuoteSelector",
             "oa:exact": "region_code"
-          }
+          },
+          "@type": "oa:SpecificResource"
         }
       ]
     }

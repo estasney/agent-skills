@@ -44,7 +44,8 @@
           "oa:hasSelector": {
             "@type": "oa:TextQuoteSelector",
             "oa:exact": "ZQX"
-          }
+          },
+          "@type": "oa:SpecificResource"
         }
       ]
     },
@@ -70,7 +71,8 @@
           "oa:hasSelector": {
             "@type": "oa:TextQuoteSelector",
             "oa:exact": "Heron"
-          }
+          },
+          "@type": "oa:SpecificResource"
         }
       ]
     }

@@ -129,7 +129,11 @@ def retraction(workspace: Workspace, annotation: Node) -> bool:
 
 
 def is_open(workspace: Workspace, annotation: Node) -> bool:
-    return state_of(workspace, annotation) is None and not moot(workspace, annotation) and not retraction(workspace, annotation)
+    return (
+        state_of(workspace, annotation) is None
+        and not moot(workspace, annotation)
+        and not retraction(workspace, annotation)
+    )
 
 
 def open_for(workspace: Workspace, subject: Term) -> URIRef | None:

@@ -5,10 +5,10 @@ from pathlib import Path
 import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools import ToolResult
+from fastmcp.tools import Tool, ToolResult
 from pydantic import Field, JsonValue, TypeAdapter
 
-from data_atlas import model
+from data_atlas import forms as forms_
 from data_atlas.answer import Answer, topic_questions, unmatched
 from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
@@ -21,7 +21,7 @@ from data_atlas.settings import Settings, change, load
 from data_atlas.sources import Added, add_source, add_words, refuse_pattern
 from data_atlas.sources import offer_sources as offered
 from data_atlas.store import Workspace, export_document
-from data_atlas.write import Written, write
+from data_atlas.write import Written
 
 
 def opened(workspace: str) -> Workspace:
@@ -49,11 +49,24 @@ def offer_sources(workspace: str, identifiers: list[str], reason: str | None = N
     return offered(opened(workspace), identifiers, reason)
 
 
-def write_graphs(
-    workspace: str, document: dict[str, JsonValue], *, dry_run: bool = False, labels: dict[str, str] | None = None
-) -> Written:
-    """Store JSON-LD statements. Each graph is stored, unchanged, refused with causes, or checked on a dry run."""
-    return write(opened(workspace), model.Document.model_validate(document).graph, dry_run=dry_run, labels=labels)
+def record_meaning(workspace: str, forms: list[forms_.Meaning]) -> Written:
+    """A term's definition, note, or code in a code list."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def record_thing(workspace: str, forms: list[forms_.Thing]) -> Written:
+    """A catalog, dataset, service, table or field, and what holds it."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def record_link(workspace: str, forms: list[forms_.Link]) -> Written:
+    """How things connect: derived, read_by, made_by, same, close, about."""
+    return forms_.recorded(opened(workspace), list(forms))
+
+
+def comment(workspace: str, forms: list[forms_.Comment]) -> Written:
+    """A question, a person's dispute, reply, or withdrawal of a statement."""
+    return forms_.recorded(opened(workspace), list(forms))
 
 
 def ask(
@@ -184,10 +197,45 @@ class Lean(Middleware):
         return leaned(context.message.name, await call_next(context))
 
 
+def compact(schema: JsonValue) -> JsonValue:
+    match schema:
+        case {"anyOf": [dict() as one, {"type": "null"}]}:
+            rest = {key: value for key, value in schema.items() if key not in ("anyOf", "default", "title")}
+            return compact({**one, **rest})
+        case dict():
+            return {
+                key: compact(value)
+                for key, value in schema.items()
+                if key != "title" and not (key == "default" and value in (None, [], False))
+            }
+        case list():
+            return [compact(value) for value in schema]
+        case _:
+            return schema
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (read_source, read_words, offer_sources, write_graphs, ask, find, report, questions, settings, export):
-        mcp.tool(tool, output_schema=None)
+    for tool in (
+        read_source,
+        read_words,
+        offer_sources,
+        record_meaning,
+        record_thing,
+        record_link,
+        comment,
+        ask,
+        find,
+        report,
+        questions,
+        settings,
+        export,
+    ):
+        made = Tool.from_function(tool, output_schema=None)
+        made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
+            compact(TypeAdapter(JsonValue).validate_python(made.parameters))
+        )
+        mcp.add_tool(made)
     return mcp
 
 
