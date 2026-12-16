@@ -14,6 +14,7 @@ from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
 from data_atlas.find import Found
 from data_atlas.find import find as found_things
+from data_atlas.inventory import Checked, Row, Tag, survey, tag
 from data_atlas.questions import surface
 from data_atlas.report import Report
 from data_atlas.report import report as reported
@@ -223,6 +224,14 @@ def compact(schema: JsonValue) -> JsonValue:
             return schema
 
 
+def inventory_list(workspace: str, location: str) -> list[Row]:
+    return survey(Path(workspace).expanduser(), Path(location))
+
+
+def inventory_tag(workspace: str, tags: list[Tag]) -> Checked:
+    return tag(Path(workspace).expanduser(), tags)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     for tool in (
@@ -239,6 +248,8 @@ def server() -> FastMCP:
         questions,
         settings,
         export,
+        inventory_list,
+        inventory_tag,
     ):
         made = Tool.from_function(tool, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
