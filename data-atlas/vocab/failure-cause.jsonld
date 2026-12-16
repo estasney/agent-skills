@@ -18,7 +18,8 @@
             "atlas:failure-cause/no-time",
             "atlas:failure-cause/no-reason",
             "atlas:failure-cause/not-valid",
-            "atlas:failure-cause/partial"
+            "atlas:failure-cause/partial",
+            "atlas:failure-cause/off-form"
           ]
         },
         {
@@ -85,6 +86,14 @@
           "skos:inScheme": "atlas:failure-cause",
           "skos:topConceptOf": "atlas:failure-cause",
           "skos:notation": "partial"
+        },
+        {
+          "@id": "atlas:failure-cause/off-form",
+          "@type": "skos:Concept",
+          "skos:inScheme": "atlas:failure-cause",
+          "skos:topConceptOf": "atlas:failure-cause",
+          "skos:notation": "off-form",
+          "skos:definition": "A field is not on the form for its node kind, or its value is not one the form allows. Each node kind takes only its own fields."
         }
       ]
     }
