@@ -6,7 +6,7 @@ from urllib.parse import unquote_to_bytes
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from data_atlas.inventory import resolved, source_of
+from data_atlas.inventory import content, is_text, resolved, source_of, text_table
 from data_atlas.store import EntityId, Start, Store, StringValue, store_path
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -40,6 +40,24 @@ class Text(Closed):
     version: Version
 
 
+class State(StrEnum):
+    READY = "ready"
+    CHANGED = "changed"
+    MISSING = "missing"
+    NOT_REGULAR = "not regular"
+    NOT_JUDGED = "not judged"
+
+
+class Pending(Closed):
+    path: str
+    size: int | None
+    status: State
+
+
+class Done(Closed):
+    done: bool
+
+
 class Marked(Closed):
     stored: int
     already: int
@@ -70,6 +88,14 @@ class FileChanged(ValueError):
     pass
 
 
+class FileMissing(LookupError):
+    pass
+
+
+class NotJudged(ValueError):
+    pass
+
+
 class BadFragment(ValueError):
     pass
 
@@ -84,13 +110,20 @@ class Refused(ValueError):
         super().__init__("; ".join(f"{fragment!r}: {why}" for fragment, why in failures.items()))
 
 
-def staging() -> str:
-    return (
+def tables() -> list[str]:
+    return [
         "CREATE TABLE IF NOT EXISTS staged ("
         "file TEXT NOT NULL, version TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, "
         "quote TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending', 'linked', 'dropped')), "
-        "PRIMARY KEY (file, version, start, stop)) STRICT"
-    )
+        "PRIMARY KEY (file, version, start, stop)) STRICT",
+        "CREATE TABLE IF NOT EXISTS annotated (file TEXT NOT NULL, version TEXT NOT NULL, "
+        "PRIMARY KEY (file, version)) STRICT",
+    ]
+
+
+def prepared(store: Store) -> None:
+    for table in [*tables(), text_table()]:
+        store.connection.execute(table)
 
 
 def must_encode() -> frozenset[str]:
@@ -199,50 +232,108 @@ def listed(store: Store, location: Path) -> tuple[Path, list[tuple[EntityId, str
     return root, [(entity, entry) for entity, entry, _ in store.files(source)]
 
 
+def entity_at(root: Path, found: list[tuple[EntityId, str]], path: str) -> EntityId:
+    match [entity for entity, entry in found if entry == path]:
+        case [entity]:
+            return entity
+        case _:
+            raise NotListed(f"{path} is not a file in the listing of {root}")
+
+
 def regular(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
-def utf8(data: bytes) -> bool:
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return True
+def pending(entry: str, on_disk: Path, version: str) -> Pending:
+    if not on_disk.exists() and not on_disk.is_symlink():
+        return Pending(path=entry, size=None, status=State.MISSING)
+    if not regular(on_disk):
+        return Pending(path=entry, size=None, status=State.NOT_REGULAR)
+    data = on_disk.read_bytes()
+    match hashlib.sha256(data).hexdigest() == version:
+        case True:
+            return Pending(path=entry, size=len(data), status=State.READY)
+        case False:
+            return Pending(path=entry, size=len(data), status=State.CHANGED)
 
 
-def files(workspace: Path, location: Path) -> list[str]:
+def recorded(store: Store) -> set[tuple[EntityId, str]]:
+    return {(file, version) for file, version in store.connection.execute("SELECT file, version FROM annotated")}
+
+
+def judged(store: Store, entity: EntityId, version: str, on_disk: Path) -> bool | None:
+    match store.connection.execute(
+        "SELECT text FROM listed_text WHERE file = ? AND version = ?", (entity, version)
+    ).fetchall():
+        case [(found,)]:
+            return bool(found)
+        case _:
+            pass
+    if not on_disk.is_symlink() and not on_disk.is_file():
+        return None
+    data = content(on_disk)
+    if hashlib.sha256(data).hexdigest() != version:
+        return None
+    text = is_text(on_disk, data)
+    store.connection.execute("INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)", (entity, version, int(text)))
+    return text
+
+
+def size_of(on_disk: Path) -> int | None:
+    return on_disk.stat().st_size if regular(on_disk) else None
+
+
+def files(workspace: Path, location: Path) -> list[Pending]:
     store = existing(workspace)
     try:
-        root, found = listed(store, location)
+        with store.transaction():
+            prepared(store)
+            root, found = listed(store, location)
+            finished = recorded(store)
+            left = [
+                (entry, version, judged(store, entity, version, root / entry))
+                for entity, entry in found
+                for version in [hash_of(store, entity)]
+                if (entity, version) not in finished
+            ]
     finally:
         store.close()
-    return [entry for _, entry in found if regular(root / entry) and utf8((root / entry).read_bytes())]
+    return [
+        Pending(path=entry, size=size_of(root / entry), status=State.NOT_JUDGED)
+        if text is None
+        else pending(entry, root / entry, version)
+        for entry, version, text in left
+        if text is not False
+    ]
 
 
 def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str, str]:
     root, found = listed(store, location)
-    match [entity for entity, entry in found if entry == path]:
-        case [entity]:
-            pass
-        case _:
-            raise NotListed(f"{path} is not a file in the listing of {root}")
+    entity = entity_at(root, found, path)
     on_disk = root / path
+    if not on_disk.exists() and not on_disk.is_symlink():
+        raise FileMissing(f"no file at {path}; it was removed since listing")
     if not regular(on_disk):
         raise NotText(f"{path} is not a regular file")
-    data = on_disk.read_bytes()
     version = hash_of(store, entity)
+    match judged(store, entity, version, on_disk):
+        case None:
+            raise NotJudged(f"{path} was listed before text files were recorded and has changed since; not judged")
+        case False:
+            raise NotText(f"{path} was not a UTF-8 text file when it was listed")
+        case True:
+            pass
+    data = on_disk.read_bytes()
     if hashlib.sha256(data).hexdigest() != version:
         raise FileChanged(f"{path} changed since listing")
-    try:
-        return entity, version, data.decode("utf-8")
-    except UnicodeDecodeError as wrong:
-        raise NotText(f"{path} is not UTF-8 text") from wrong
+    return entity, version, data.decode("utf-8")
 
 
 def read(workspace: Path, location: Path, path: str) -> Text:
     store = existing(workspace)
     try:
+        with store.transaction():
+            prepared(store)
         _, version, text = opened_file(store, location, path)
     finally:
         store.close()
@@ -253,7 +344,7 @@ def mark(workspace: Path, location: Path, path: str, version: str, fragments: li
     store = existing(workspace)
     try:
         with store.transaction():
-            store.connection.execute(staging())
+            prepared(store)
             file, recorded, text = opened_file(store, location, path)
             if recorded != version:
                 raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
@@ -278,11 +369,27 @@ def mark(workspace: Path, location: Path, path: str, version: str, fragments: li
     return Marked(stored=stored, already=len(found) - stored)
 
 
+def done(workspace: Path, location: Path, path: str, version: str) -> Done:
+    store = existing(workspace)
+    try:
+        with store.transaction():
+            prepared(store)
+            root, found = listed(store, location)
+            file = entity_at(root, found, path)
+            recorded = hash_of(store, file)
+            if recorded != version:
+                raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
+            store.connection.execute("INSERT OR IGNORE INTO annotated VALUES (?, ?)", (file, version))
+    finally:
+        store.close()
+    return Done(done=True)
+
+
 def staged(workspace: Path) -> list[Mention]:
     store = existing(workspace)
     try:
         with store.transaction():
-            store.connection.execute(staging())
+            prepared(store)
         found = store.connection.execute(
             "SELECT file, version, start, stop, quote, status FROM staged ORDER BY file, version, start, stop"
         ).fetchall()

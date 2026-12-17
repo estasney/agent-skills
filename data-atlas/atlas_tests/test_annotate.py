@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
@@ -11,16 +12,22 @@ from hypothesis import strategies as st
 
 from data_atlas.annotate import (
     BadFragment,
+    Done,
     FileChanged,
+    FileMissing,
     Marked,
     Mention,
+    NotJudged,
     NotListed,
     NotText,
+    Pending,
     Refused,
     StaleVersion,
+    State,
     Status,
     Text,
     Unmatched,
+    done,
     files,
     mark,
     read,
@@ -61,6 +68,19 @@ def surveyed(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
     location: Path = placed(tmp_path / "repo", contents)
     survey(workspace, location)
     return workspace, location
+
+
+def paths(workspace: Path, location: Path) -> list[str]:
+    return [each.path for each in files(workspace, location)]
+
+
+def listed_before_text_records(workspace: Path) -> None:
+    connection = sqlite3.connect(store_path(workspace))
+    try:
+        connection.execute("DROP TABLE listed_text")
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def changes(workspace: Path) -> list[Change]:
@@ -106,7 +126,7 @@ def test_files_returns_each_text_file_in_the_listing(
     """
     workspace, location = surveyed(tmp_path, contents)
 
-    result: list[str] = files(workspace, location)
+    result: list[str] = paths(workspace, location)
 
     assert result == expected, f"text files {result}, expected {expected}"
 
@@ -122,7 +142,7 @@ def test_files_does_not_skip_by_tag(tmp_path: Path, name: str, data: bytes, reas
     workspace, location = surveyed(tmp_path, {name: data})
     tag(workspace, location, [Tag(entry=name, reason=reason)])
 
-    result: list[str] = files(workspace, location)
+    result: list[str] = paths(workspace, location)
 
     assert result == [name], f"a file tagged {reason} was skipped: {result}"
 
@@ -141,7 +161,7 @@ def test_symbolic_links_are_not_text_files(tmp_path: Path, target: str, link: st
     (location / link).symlink_to(location / target)
     survey(tmp_path / "ws", location)
 
-    result: list[str] = files(tmp_path / "ws", location)
+    result: list[str] = paths(tmp_path / "ws", location)
 
     assert result == [target], f"text files {result} should hold only the target"
 
@@ -278,7 +298,7 @@ def test_a_single_file_location_is_offered_and_read(tmp_path: Path, name: str, t
     target: Path = placed(tmp_path, {name: text.encode()}) / name
     survey(tmp_path / "ws", target)
 
-    found: list[str] = files(tmp_path / "ws", target)
+    found: list[str] = paths(tmp_path / "ws", target)
 
     assert [read(tmp_path / "ws", target, each).text for each in found] == [text], f"single-file gave {found}"
 
@@ -513,14 +533,16 @@ def test_mark_stores_each_position_once(
 def test_annotate_does_not_write_the_store(tmp_path: Path, name: str, text: str, fragments: list[str]) -> None:
     """
     Arrange: a surveyed file.
-    Act: list text files, read each one and mark fragments in it.
+    Act: list text files, read each one, mark fragments in it and mark it done.
     Assert: the store's change log is the same as before.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
     before: list[Change] = changes(workspace)
 
-    for path in files(workspace, location):
-        mark(workspace, location, path, read(workspace, location, path).version, fragments)
+    for path in paths(workspace, location):
+        version: str = read(workspace, location, path).version
+        mark(workspace, location, path, version, fragments)
+        done(workspace, location, path, version)
 
     assert changes(workspace) == before, "annotate wrote the change log"
 
@@ -606,3 +628,316 @@ def test_generated_fragments_resolve_by_rule_m(
     assert [(each.start, each.end, each.quote) for each in staged(workspace)] == [
         (at, stop, text[at:stop]) for at, stop in expected
     ], f"{fragment} in {text!r} staged {staged(workspace)}, expected {expected}"
+
+
+@pytest.mark.parametrize(
+    ("contents", "changed", "removed", "expected"),
+    [
+        pytest.param(
+            {"a.py": b"a", "b.py": b"b", "c.py": b"c"},
+            {"b.py": b"BB"},
+            ["c.py"],
+            [
+                Pending(path="a.py", size=1, status=State.READY),
+                Pending(path="b.py", size=2, status=State.CHANGED),
+                Pending(path="c.py", size=None, status=State.MISSING),
+            ],
+            id="one-of-each",
+        ),
+        pytest.param(
+            {"x/y.md": b"y", "w.txt": b"w"},
+            {"w.txt": "\u2603".encode()},
+            ["x/y.md"],
+            [
+                Pending(path="w.txt", size=3, status=State.CHANGED),
+                Pending(path="x/y.md", size=None, status=State.MISSING),
+            ],
+            id="changed-and-missing-nested",
+        ),
+    ],
+)
+def test_files_reports_ready_changed_and_missing(
+    tmp_path: Path,
+    contents: dict[str, bytes],
+    changed: dict[str, bytes],
+    removed: list[str],
+    expected: list[Pending],
+) -> None:
+    """
+    Arrange: a surveyed location, then some files changed on disk and some removed.
+    Act: ask for the text files.
+    Assert: each file not done comes with its size on disk and ready, changed or missing, judged against its
+    version in the store; a missing file has no size.
+    """
+    workspace, location = surveyed(tmp_path, contents)
+    placed(location, changed)
+    for name in removed:
+        (location / name).unlink()
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == expected, f"files gave {result}"
+
+
+@pytest.mark.parametrize(
+    ("contents", "finished", "expected"),
+    [
+        ({"a.py": b"a", "b.py": b"b"}, ["a.py"], ["b.py"]),
+        ({"a.py": b"a", "b.py": b"b"}, ["a.py", "b.py"], []),
+        ({"d/e.md": b"e", "f.txt": b"f", "g.txt": b"g"}, ["f.txt"], ["d/e.md", "g.txt"]),
+    ],
+)
+def test_files_leaves_out_files_done(
+    tmp_path: Path, contents: dict[str, bytes], finished: list[str], expected: list[str]
+) -> None:
+    """
+    Arrange: a surveyed location where some files were read and marked done, without any mentions.
+    Act: ask for the text files.
+    Assert: only the files not done are returned.
+    """
+    workspace, location = surveyed(tmp_path, contents)
+    for name in finished:
+        done(workspace, location, name, read(workspace, location, name).version)
+
+    result: list[str] = paths(workspace, location)
+
+    assert result == expected, f"files gave {result}, expected {expected}"
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "fragments", "repeat"),
+    [("a.py", b"x = 1", ["text=x"], 1), ("b.md", b"# T\n", ["text=T"], 2), ("c.txt", b"none", [], 3)],
+)
+def test_done_with_or_without_mentions_ends_the_file(
+    tmp_path: Path, name: str, data: bytes, fragments: list[str], repeat: int
+) -> None:
+    """
+    Arrange: a surveyed file, read, with or without fragments marked in it.
+    Act: mark the file done, the same call one or more times.
+    Assert: each call answers done, the file is no longer offered, and the staged mentions are kept.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    version: str = read(workspace, location, name).version
+    if fragments:
+        mark(workspace, location, name, version, fragments)
+
+    results: list[Done] = [done(workspace, location, name, version) for _ in range(repeat)]
+
+    assert results == [Done(done=True)] * repeat, f"done gave {results}"
+    assert paths(workspace, location) == [], "a done file is still offered"
+    assert len(staged(workspace)) == len(fragments), f"staged {staged(workspace)}"
+
+
+@pytest.mark.parametrize(("name", "version"), [("a.py", "0" * 64), ("b/c.md", "f" * 64)])
+def test_done_refuses_a_version_not_in_the_store(tmp_path: Path, name: str, version: str) -> None:
+    """
+    Arrange: a surveyed file and a version that is not its stored content hash.
+    Act: mark that version done.
+    Assert: the call fails as a stale version and the file is still offered.
+    """
+    workspace, location = surveyed(tmp_path, {name: name.encode()})
+
+    with pytest.raises(StaleVersion):
+        done(workspace, location, name, version)
+
+    assert paths(workspace, location) == [name], "a refused done removed the file from the work left"
+
+
+@pytest.mark.parametrize(("listed", "asked"), [("a.py", "b.py"), ("d/e.md", "e.md")])
+def test_done_refuses_a_path_not_in_the_listing(tmp_path: Path, listed: str, asked: str) -> None:
+    """
+    Arrange: a surveyed file.
+    Act: mark done a path that is not in the listing.
+    Assert: the call fails as not listed.
+    """
+    workspace, location = surveyed(tmp_path, {listed: listed.encode()})
+
+    with pytest.raises(NotListed):
+        done(workspace, location, asked, read(workspace, location, listed).version)
+
+
+@pytest.mark.parametrize(("name", "data"), [("gone.py", b"x"), ("d/gone.md", b"# g")])
+def test_read_refuses_a_missing_file_with_its_own_reason(tmp_path: Path, name: str, data: bytes) -> None:
+    """
+    Arrange: a surveyed file that was then removed from disk.
+    Act: read the file.
+    Assert: the read fails as missing, not as not text.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    (location / name).unlink()
+
+    with pytest.raises(FileMissing):
+        read(workspace, location, name)
+
+
+@pytest.mark.parametrize(("target", "link"), [("real.txt", "alias.txt"), ("docs/a.md", "b.md")])
+def test_a_broken_symbolic_link_is_not_missing(tmp_path: Path, target: str, link: str) -> None:
+    """
+    Arrange: a surveyed symbolic link whose target was then removed.
+    Act: ask for the text files, and read the link.
+    Assert: the link is not offered, and reading it fails as not text.
+    """
+    location: Path = placed(tmp_path / "repo", {target: target.encode()})
+    (location / link).symlink_to(location / target)
+    survey(tmp_path / "ws", location)
+    (location / target).unlink()
+
+    offered: list[str] = paths(tmp_path / "ws", location)
+
+    assert link not in offered, f"broken link offered: {offered}"
+    with pytest.raises(NotText):
+        read(tmp_path / "ws", location, link)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [{"a.py": b"", "b.md": "\u2603".encode()}, {"big.txt": b"x" * 70000, "d/u.txt": "\u00e9t\u00e9".encode()}],
+)
+def test_files_gives_each_size_in_bytes(tmp_path: Path, contents: dict[str, bytes]) -> None:
+    """
+    Arrange: a surveyed location of unchanged text files of different sizes and encodings.
+    Act: ask for the text files.
+    Assert: each comes with the byte length of the file, not its length in code points.
+    """
+    workspace, location = surveyed(tmp_path, contents)
+
+    result: dict[str, int | None] = {each.path: each.size for each in files(workspace, location)}
+
+    assert result == {name: len(data) for name, data in contents.items()}, f"sizes {result}"
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "after"),
+    [
+        ("img.png", b"\x89PNG\xff", b"now text"),
+        ("blob.bin", b"\xff\xfe", b"\x00\xff"),
+        ("x.dat", b"\x80", None),
+    ],
+)
+def test_a_file_not_text_at_listing_is_never_offered(
+    tmp_path: Path, name: str, data: bytes, after: bytes | None
+) -> None:
+    """
+    Arrange: a surveyed file that did not decode as UTF-8 when listed, then changed or removed on disk.
+    Act: ask for the text files.
+    Assert: the file is not offered with any status.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    match after:
+        case None:
+            (location / name).unlink()
+        case bytes():
+            (location / name).write_bytes(after)
+
+    result: list[str] = paths(workspace, location)
+
+    assert result == [], f"a file that was not text at listing was offered: {result}"
+
+
+@pytest.mark.parametrize(("name", "data"), [("a.py", b"x = 1"), ("d/b.md", b"# B")])
+@pytest.mark.parametrize("replacement", ["directory", "symbolic link"])
+def test_files_reports_not_regular_when_the_path_is_no_longer_a_file(
+    tmp_path: Path, name: str, data: bytes, replacement: str
+) -> None:
+    """
+    Arrange: a surveyed text file whose path then holds a directory or a symbolic link instead.
+    Act: ask for the text files, and read the path.
+    Assert: the file stays on the list with status not regular and no size, and reading it fails as not text.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    (location / name).unlink()
+    match replacement:
+        case "directory":
+            (location / name).mkdir()
+        case _:
+            (location / name).symlink_to(tmp_path)
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=None, status=State.NOT_REGULAR)], f"files gave {result}"
+    with pytest.raises(NotText):
+        read(workspace, location, name)
+
+
+@pytest.mark.parametrize(
+    ("contents", "link", "expected"),
+    [
+        ({"a.py": b"x = 1", "img.png": b"\x89PNG\xff"}, "", [("a.py", 5)]),
+        ({"d/b.md": "\u2603".encode(), "c.txt": b""}, "e.txt", [("c.txt", 0), ("d/b.md", 3)]),
+    ],
+)
+def test_a_store_listed_before_text_records_is_judged_from_unchanged_disk(
+    tmp_path: Path, contents: dict[str, bytes], link: str, expected: list[tuple[str, int]]
+) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, with text files, binary files and possibly a
+    symbolic link, all unchanged on disk.
+    Act: ask for the text files.
+    Assert: each text file is offered as ready with its size, and binary files and symbolic links are not offered.
+    """
+    location: Path = placed(tmp_path / "repo", contents)
+    if link:
+        (location / link).symlink_to(location / next(iter(contents)))
+    survey(tmp_path / "ws", location)
+    listed_before_text_records(tmp_path / "ws")
+
+    result: list[Pending] = files(tmp_path / "ws", location)
+
+    assert result == [Pending(path=name, size=size, status=State.READY) for name, size in expected], f"gave {result}"
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [("a.py", b"x = 1", b"x = 2!"), ("b.bin", b"\xff\xfe", b"text now"), ("d/c.md", b"# c", b"\xff")],
+)
+def test_a_changed_file_never_judged_is_reported_not_judged(
+    tmp_path: Path, name: str, before: bytes, after: bytes
+) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, then one file changed on disk.
+    Act: ask for the text files, and read the file.
+    Assert: the file is offered as not judged with its size on disk, and reading it fails as not judged.
+    """
+    workspace, location = surveyed(tmp_path, {name: before})
+    listed_before_text_records(workspace)
+    (location / name).write_bytes(after)
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=len(after), status=State.NOT_JUDGED)], f"files gave {result}"
+    with pytest.raises(NotJudged):
+        read(workspace, location, name)
+
+
+@pytest.mark.parametrize(("name", "data"), [("a.py", b"x"), ("d/b.bin", b"\xff")])
+def test_a_missing_file_never_judged_is_reported_not_judged(tmp_path: Path, name: str, data: bytes) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, then one file removed from disk.
+    Act: ask for the text files.
+    Assert: the file is offered as not judged with no size.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    listed_before_text_records(workspace)
+    (location / name).unlink()
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=None, status=State.NOT_JUDGED)], f"files gave {result}"
+
+
+@pytest.mark.parametrize(("name", "text"), [("a.py", "x = 1"), ("d/b.md", "\u00e9t\u00e9")])
+def test_a_judgement_from_disk_holds_after_the_file_changes(tmp_path: Path, name: str, text: str) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, judged from unchanged disk by a files call,
+    then the file changed on disk.
+    Act: ask for the text files again.
+    Assert: the file is offered as changed, judged by the recorded result, not as not judged.
+    """
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    listed_before_text_records(workspace)
+    files(workspace, location)
+    (location / name).write_bytes(text.encode() * 2)
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=len(text.encode()) * 2, status=State.CHANGED)], f"files gave {result}"
