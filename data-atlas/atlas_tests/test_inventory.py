@@ -1,12 +1,13 @@
 import asyncio
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
-from data_atlas.inventory import Checked, Reason, Row, Tag, load, survey, tag
+from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, load, survey, tag
 from data_atlas.mcp import server
 
 
@@ -61,9 +62,142 @@ def test_anchored_pattern_relative_to_its_gitignore(tmp_path: Path) -> None:
     assert [row.entry for row in survey(workspace, repo)] == ["sub/.gitignore", "sub/deep/x.py", "x.py"]
 
 
-def test_git_folder_not_listed(tmp_path: Path) -> None:
-    workspace, repo = located(tmp_path, {".git/HEAD": "ref", "a.py": "a"})
-    assert [row.entry for row in survey(workspace, repo)] == ["a.py"]
+def git_in(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *args], check=True, capture_output=True
+    )
+
+
+def committed(repo: Path, add: list[str]) -> Path:
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-f", *add)
+    return repo
+
+
+def entries(workspace: Path, location: Path) -> list[str]:
+    return [row.entry for row in survey(workspace, location)]
+
+
+def test_git_repository_lists_tracked_and_unignored_untracked(tmp_path: Path) -> None:
+    workspace, repo = located(
+        tmp_path,
+        {
+            ".gitignore": "*.log\nbuild/\n",
+            "kept.log": "tracked although ignored",
+            "run.log": "l",
+            "build/out.o": "o",
+            "sub/.gitignore": "!*.log\n/x.py\n",
+            "sub/deep/x.py": "x",
+            "sub/x.py": "x",
+            "sub/deep/a.log": "a",
+            "new.py": "n",
+        },
+    )
+    committed(repo, [".gitignore", "kept.log"])
+    assert entries(workspace, repo) == [
+        ".gitignore",
+        "kept.log",
+        "new.py",
+        "sub/.gitignore",
+        "sub/deep/a.log",
+        "sub/deep/x.py",
+    ]
+
+
+def test_folder_inside_git_repository_lists_relative_to_it(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "*.tmp\n", "sub/a.py": "a", "sub/b.tmp": "b", "top.py": "t"})
+    committed(repo, [".gitignore"])
+    assert entries(workspace, repo / "sub") == ["a.py"]
+
+
+def test_deleted_tracked_file_not_listed(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {"gone.py": "g", "here.py": "h"})
+    committed(repo, ["gone.py", "here.py"])
+    (repo / "gone.py").unlink()
+    assert entries(workspace, repo) == ["here.py"]
+
+
+def test_nested_repository_and_submodule_list_nothing_inside(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a", "nested/n.py": "n", "mod/m.py": "m"})
+    committed(repo / "mod", ["m.py"])
+    git_in(repo / "mod", "commit", "-qm", "m")
+    committed(repo / "nested", ["n.py"])
+    committed(repo, ["a.py"])
+    git_in(repo, "add", "mod")
+    assert entries(workspace, repo) == ["a.py"]
+
+
+def test_symlink_listed_as_entry(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {"real/f.py": "f"})
+    (repo / "link").symlink_to("real")
+    committed(repo, ["real/f.py", "link"])
+    assert entries(workspace, repo) == ["link", "real/f.py"]
+
+
+def test_outside_git_nested_negations_follow_git(tmp_path: Path) -> None:
+    workspace, repo = located(
+        tmp_path,
+        {
+            ".gitignore": "*.log\nlogs/*\n!logs/keep/\nbuild/\n",
+            "a/.gitignore": "!*.log\n",
+            "a/b/.gitignore": "x.log\n",
+            "a/b/x.log": "x",
+            "a/b/y.log": "y",
+            "a/z.log": "z",
+            "top.log": "t",
+            "logs/drop.txt": "d",
+            "logs/keep/k.txt": "k",
+            "build/.gitignore": "!out.o\n",
+            "build/out.o": "o",
+            "nested/n.py": "n",
+        },
+    )
+    git_in(repo / "nested", "init", "-q")
+    assert entries(workspace, repo) == [
+        ".gitignore",
+        "a/.gitignore",
+        "a/b/.gitignore",
+        "a/b/y.log",
+        "a/z.log",
+        "logs/keep/k.txt",
+    ]
+
+
+@pytest.mark.parametrize("marker", [None, "gitdir: /missing\n", "junk\n", "gitdir: \n"])
+def test_stale_git_marker_listed_as_plain_folder(tmp_path: Path, marker: str | None) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "*.log\n", "a.py": "a", "b.log": "b"})
+    match marker:
+        case None:
+            (repo / ".git").mkdir()
+        case text:
+            (repo / ".git").write_text(text)
+    assert entries(workspace, repo) == [".gitignore", "a.py"]
+
+
+def test_inherited_git_variables_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a"})
+    other = committed(tree(tmp_path / "other", {"o.py": "o"}), ["o.py"])
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    assert entries(workspace, repo) == ["a.py"]
+
+
+def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a"})
+    committed(repo, ["a.py"])
+    git_in(repo, "config", "core.repositoryformatversion", "99")
+    with pytest.raises(GitRefused, match="git refused"):
+        survey(workspace, repo)
+    assert not (workspace / "inventories").exists()
+
+
+def test_missing_git_fails_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a"})
+    committed(repo, ["a.py"])
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(GitRefused, match="not installed"):
+        survey(workspace, repo)
 
 
 def test_location_must_be_folder(tmp_path: Path) -> None:
