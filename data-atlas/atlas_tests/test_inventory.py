@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -231,7 +232,7 @@ def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
     git_in(repo, "config", "core.repositoryformatversion", "99")
     with pytest.raises(GitRefused, match="git refused"):
         survey(workspace, repo)
-    assert not (workspace / "inventories").exists()
+    assert not list(workspace.glob("inventories/*.json"))
 
 
 def test_missing_git_fails_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -387,3 +388,33 @@ def test_tools_round_trip(tmp_path: Path) -> None:
     assert refused
     assert checked == {"done": True}
     assert load(workspace, repo).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
+
+
+def tag_one(workspace: Path, repo: Path, entry: str) -> Checked:
+    return tag(workspace, repo, [Tag(entry=entry, reason=Reason.SOURCE)])
+
+
+@pytest.mark.parametrize("pool", [ThreadPoolExecutor, ProcessPoolExecutor])
+def test_parallel_tags_all_land(tmp_path: Path, pool: type[ThreadPoolExecutor | ProcessPoolExecutor]) -> None:
+    names = [f"f{number:02}.py" for number in range(24)]
+    workspace, repo = located(tmp_path, dict.fromkeys(names, "x"))
+    survey(workspace, repo)
+    with pool(max_workers=8) as workers:
+        list(workers.map(tag_one, [workspace] * len(names), [repo] * len(names), names))
+    assert [row.reason for row in load(workspace, repo).rows] == [Reason.SOURCE] * len(names)
+
+
+def test_interrupted_write_keeps_previous_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
+    survey(workspace, repo)
+    tag_one(workspace, repo, "a.py")
+    before = load(workspace, repo)
+
+    def cut(_: int) -> None:
+        raise OSError("power cut")
+
+    monkeypatch.setattr("data_atlas.inventory.os.fsync", cut)
+    with pytest.raises(OSError, match="power cut"):
+        tag_one(workspace, repo, "b.py")
+    assert load(workspace, repo) == before
+    assert not list((workspace / "inventories").glob("*.tmp"))
