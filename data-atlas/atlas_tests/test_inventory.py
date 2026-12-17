@@ -10,8 +10,9 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
-from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, load, survey, tag
+from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, inventory, source_of, survey, tag
 from data_atlas.mcp import server
+from data_atlas.store import Change, Start, Store, StringValue, opened
 
 
 def tree(root: Path, files: dict[str, str]) -> Path:
@@ -232,7 +233,7 @@ def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
     git_in(repo, "config", "core.repositoryformatversion", "99")
     with pytest.raises(GitRefused, match="git refused"):
         survey(workspace, repo)
-    assert not list(workspace.glob("inventories/*.json"))
+    assert not (workspace / "store.sqlite3").exists()
 
 
 def test_missing_git_fails_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,10 +244,17 @@ def test_missing_git_fails_in_repository(tmp_path: Path, monkeypatch: pytest.Mon
         survey(workspace, repo)
 
 
-def test_location_must_be_folder(tmp_path: Path) -> None:
+def test_location_may_be_a_file(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "a.py\n", "a.py": "a"})
+    assert survey(workspace, repo / "a.py") == [Row(entry=".")]
+    assert tag(workspace, repo / "a.py", [Tag(entry=".", reason=Reason.SOURCE)]).done
+    assert inventory(workspace, repo / "a.py") == [Row(entry=".", reason=Reason.SOURCE)]
+
+
+def test_missing_location_refused(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a"})
-    with pytest.raises(NotADirectoryError):
-        survey(workspace, repo / "a.py")
+    with pytest.raises(FileNotFoundError):
+        survey(workspace, repo / "gone")
 
 
 def test_whole_reply_stores_every_reason(tmp_path: Path) -> None:
@@ -254,9 +262,14 @@ def test_whole_reply_stores_every_reason(tmp_path: Path) -> None:
     survey(workspace, repo)
     checked = tag(workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE), Tag(entry="b.md", reason=Reason.DOC)])
     assert checked == Checked(done=True, missing=[], extra=[], repeated=[])
-    stored = load(workspace, repo)
-    assert stored.location == str(repo.resolve())
-    assert stored.rows == [Row(entry="a.py", reason=Reason.SOURCE), Row(entry="b.md", reason=Reason.DOC)]
+    store = opened(workspace)
+    source = source_of(store, repo.resolve())
+    assert source is not None
+    assert StringValue(value=repo.resolve().as_uri()) in [
+        each.value for each in store.statements(source) if each.property == Start.LOCATION
+    ]
+    store.close()
+    assert inventory(workspace, repo) == [Row(entry="a.py", reason=Reason.SOURCE), Row(entry="b.md", reason=Reason.DOC)]
 
 
 def test_missing_named_then_asked_again(tmp_path: Path) -> None:
@@ -266,7 +279,7 @@ def test_missing_named_then_asked_again(tmp_path: Path) -> None:
     assert first == Checked(done=False, missing=["b.md", "c.csv"], extra=[], repeated=[])
     second = tag(workspace, repo, [Tag(entry="b.md", reason=Reason.DOC), Tag(entry="c.csv", reason=Reason.DATA)])
     assert second == Checked(done=True, missing=[], extra=[], repeated=[])
-    assert [row.reason for row in load(workspace, repo).rows] == [Reason.SOURCE, Reason.DOC, Reason.DATA]
+    assert [row.reason for row in inventory(workspace, repo)] == [Reason.SOURCE, Reason.DOC, Reason.DATA]
 
 
 def test_extra_named_and_not_stored(tmp_path: Path) -> None:
@@ -276,7 +289,7 @@ def test_extra_named_and_not_stored(tmp_path: Path) -> None:
         workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE), Tag(entry="ghost.py", reason=Reason.SOURCE)]
     )
     assert checked == Checked(done=True, missing=[], extra=["ghost.py"], repeated=[])
-    assert [row.entry for row in load(workspace, repo).rows] == ["a.py"]
+    assert [row.entry for row in inventory(workspace, repo)] == ["a.py"]
 
 
 def test_already_filled_row_is_extra(tmp_path: Path) -> None:
@@ -285,7 +298,7 @@ def test_already_filled_row_is_extra(tmp_path: Path) -> None:
     tag(workspace, repo, [Tag(entry="a.py", reason=Reason.SOURCE)])
     checked = tag(workspace, repo, [Tag(entry="a.py", reason=Reason.DOC), Tag(entry="b.py", reason=Reason.SOURCE)])
     assert checked == Checked(done=True, missing=[], extra=["a.py"], repeated=[])
-    assert load(workspace, repo).rows[0].reason == Reason.SOURCE
+    assert inventory(workspace, repo)[0].reason == Reason.SOURCE
 
 
 def test_repeated_entry_not_stored_and_asked_again(tmp_path: Path) -> None:
@@ -301,7 +314,7 @@ def test_repeated_entry_not_stored_and_asked_again(tmp_path: Path) -> None:
         ],
     )
     assert checked == Checked(done=False, missing=["a.py"], extra=[], repeated=["a.py"])
-    assert load(workspace, repo).rows[0].reason is None
+    assert inventory(workspace, repo)[0].reason is None
 
 
 def test_locations_sit_side_by_side(tmp_path: Path) -> None:
@@ -311,8 +324,8 @@ def test_locations_sit_side_by_side(tmp_path: Path) -> None:
     tag(workspace, first, [Tag(entry="a.py", reason=Reason.SOURCE)])
     survey(workspace, second)
     tag(workspace, second, [Tag(entry="b.md", reason=Reason.DOC)])
-    assert load(workspace, first).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
-    assert load(workspace, second).rows == [Row(entry="b.md", reason=Reason.DOC)]
+    assert inventory(workspace, first) == [Row(entry="a.py", reason=Reason.SOURCE)]
+    assert inventory(workspace, second) == [Row(entry="b.md", reason=Reason.DOC)]
 
 
 def test_resurvey_refused_and_keeps_tags(tmp_path: Path) -> None:
@@ -322,7 +335,7 @@ def test_resurvey_refused_and_keeps_tags(tmp_path: Path) -> None:
     tree(repo, {"b.py": "b"})
     with pytest.raises(FileExistsError):
         survey(workspace, repo / ".")
-    assert load(workspace, repo).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
+    assert inventory(workspace, repo) == [Row(entry="a.py", reason=Reason.SOURCE)]
 
 
 def shapes() -> list[dict[str, JsonValue]]:
@@ -387,7 +400,7 @@ def test_tools_round_trip(tmp_path: Path) -> None:
     assert form == {"result": [{"entry": "a.py"}]}
     assert refused
     assert checked == {"done": True}
-    assert load(workspace, repo).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
+    assert inventory(workspace, repo) == [Row(entry="a.py", reason=Reason.SOURCE)]
 
 
 def tag_one(workspace: Path, repo: Path, entry: str) -> Checked:
@@ -401,28 +414,33 @@ def test_parallel_tags_all_land(tmp_path: Path, pool: type[ThreadPoolExecutor | 
     survey(workspace, repo)
     with pool(max_workers=8) as workers:
         list(workers.map(tag_one, [workspace] * len(names), [repo] * len(names), names))
-    assert [row.reason for row in load(workspace, repo).rows] == [Reason.SOURCE] * len(names)
+    assert [row.reason for row in inventory(workspace, repo)] == [Reason.SOURCE] * len(names)
 
 
 def test_interrupted_write_keeps_previous_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
+    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b", "c.py": "c"})
     survey(workspace, repo)
     tag_one(workspace, repo, "a.py")
-    before = load(workspace, repo)
+    before = inventory(workspace, repo)
+    calls: list[int] = []
+    original = Store.project
 
-    def cut(_: int) -> None:
-        raise OSError("power cut")
+    def cut(store: Store, change: Change) -> None:
+        calls.append(1)
+        if len(calls) == 2:
+            raise OSError("power cut")
+        original(store, change)
 
-    monkeypatch.setattr("data_atlas.inventory.os.fsync", cut)
+    monkeypatch.setattr(Store, "project", cut)
     with pytest.raises(OSError, match="power cut"):
-        tag_one(workspace, repo, "b.py")
-    assert load(workspace, repo) == before
-    assert not list((workspace / "inventories").glob("*.tmp"))
+        tag(workspace, repo, [Tag(entry="b.py", reason=Reason.SOURCE), Tag(entry="c.py", reason=Reason.SOURCE)])
+    monkeypatch.undo()
+    assert inventory(workspace, repo) == before
 
 
 def test_workspace_inside_location_not_listed(tmp_path: Path) -> None:
-    repo = tree(tmp_path / "repo", {"a.py": "a", ".atlas/inventories/old.json": "{}", ".atlas/notes.md": "n"})
-    assert entries(repo / ".atlas", repo) == ["a.py"]
+    repo = tree(tmp_path / "repo", {"a.py": "a", ".atlas/store.sqlite3": "x", ".atlas/notes.md": "n"})
+    assert [row.entry for row in survey(repo / ".atlas", repo)] == ["a.py"]
 
 
 @pytest.mark.parametrize("workspace", [".", ".."])
@@ -430,20 +448,4 @@ def test_location_at_or_inside_workspace_refused(tmp_path: Path, workspace: str)
     repo = tree(tmp_path / "repo", {"a.py": "a"})
     with pytest.raises(ValueError, match="workspace"):
         survey(repo / workspace, repo)
-    assert not list((repo / workspace).glob("inventories/*.json"))
-
-
-def test_killed_write_leftovers_cleared_on_next_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
-    survey(workspace, repo)
-
-    def killed(_: str, __: str) -> None:
-        raise KeyboardInterrupt
-
-    with monkeypatch.context() as patched:
-        patched.setattr("data_atlas.inventory.os.replace", killed)
-        with pytest.raises(KeyboardInterrupt):
-            tag_one(workspace, repo, "a.py")
-    assert list(workspace.glob("inventories/*.tmp"))
-    tag_one(workspace, repo, "b.py")
-    assert not list(workspace.glob("inventories/*.tmp"))
+    assert not (repo / workspace / "store.sqlite3").exists()
