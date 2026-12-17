@@ -183,6 +183,29 @@ def test_inherited_git_variables_ignored(tmp_path: Path, monkeypatch: pytest.Mon
     assert entries(workspace, repo) == ["a.py"]
 
 
+@pytest.mark.parametrize("place", ["repository", "folder"])
+@pytest.mark.parametrize(
+    "machine",
+    [
+        {".gitconfig": "[core]\n\texcludesFile = ~/global-ignore\n", "global-ignore": "*.py\n"},
+        {".config/git/ignore": "*.py\n"},
+    ],
+)
+def test_machine_git_config_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: str, machine: dict[str, str]
+) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a", "b.md": "b"})
+    match place:
+        case "repository":
+            git_in(repo, "init", "-q")
+        case _:
+            pass
+    home = tree(tmp_path / "home", machine)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    assert entries(workspace, repo) == ["a.py", "b.md"]
+
+
 def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a"})
     committed(repo, ["a.py"])
