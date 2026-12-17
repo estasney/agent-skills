@@ -55,6 +55,12 @@ def said(store: Store, prop: str, value: EntityValue | StringValue | DecimalValu
 
 
 def test_starting_properties_and_classes(tmp_path: Path) -> None:
+    """
+    Arrange: a new store.
+    Act: read its entities.
+    Assert: it holds the seven starting properties and the two starting classes, with their labels, and none is
+    removed.
+    """
     store = fresh(tmp_path)
     assert [(entity, store.label(entity)) for entity in store.entities()] == [
         ("P1", "instance of"),
@@ -72,6 +78,11 @@ def test_starting_properties_and_classes(tmp_path: Path) -> None:
 
 
 def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path) -> None:
+    """
+    Arrange: a store created with a default base IRI.
+    Act: open it again and pass a different base IRI.
+    Assert: the base IRI is unchanged, and no new changes are written.
+    """
     store = Store(tmp_path / "store.sqlite3")
     base = store.base
     store.close()
@@ -81,6 +92,11 @@ def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path) -> None:
 
 
 def test_default_base_differs_per_store(tmp_path: Path) -> None:
+    """
+    Arrange: two new stores with the default base IRI.
+    Act: read each base IRI.
+    Assert: they differ, and each has the form urn:data-atlas:<id>:.
+    """
     first = Store(tmp_path / "a" / "store.sqlite3").base
     second = Store(tmp_path / "b" / "store.sqlite3").base
     assert first != second
@@ -89,6 +105,11 @@ def test_default_base_differs_per_store(tmp_path: Path) -> None:
 
 
 def test_change_log_is_append_only(tmp_path: Path) -> None:
+    """
+    Arrange: a new store.
+    Act: update and then delete rows of the change log with SQL.
+    Assert: each statement is refused as append-only.
+    """
     store = fresh(tmp_path)
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         store.connection.execute("UPDATE change SET at = 'x'")
@@ -97,6 +118,11 @@ def test_change_log_is_append_only(tmp_path: Path) -> None:
 
 
 def test_one_reference_per_agent_and_material(tmp_path: Path) -> None:
+    """
+    Arrange: a new store.
+    Act: ask for references for the same agent and material twice, and for another material.
+    Assert: the same agent and material give one reference id, and the other material gives another.
+    """
     store = fresh(tmp_path)
     with store.transaction():
         first = store.reference(person(), "file:///a")
@@ -106,6 +132,11 @@ def test_one_reference_per_agent_and_material(tmp_path: Path) -> None:
 
 
 def test_removal_not_blocked_and_marked_on_read(tmp_path: Path) -> None:
+    """
+    Arrange: an entity with a part of statement that points at a second entity.
+    Act: remove the second entity.
+    Assert: the removal succeeds, the statement stays, and a read marks its value as removed.
+    """
     store = fresh(tmp_path)
     with store.transaction():
         [target, holder] = store.apply(person(), [Create(label="target"), Create(label="holder")])
@@ -118,6 +149,11 @@ def test_removal_not_blocked_and_marked_on_read(tmp_path: Path) -> None:
 
 
 def test_removed_property_marked_on_read(tmp_path: Path) -> None:
+    """
+    Arrange: an entity with a statement that uses a property, which is then removed.
+    Act: read the entity.
+    Assert: the statement stays, and its property is marked as removed.
+    """
     store = fresh(tmp_path)
     with store.transaction():
         [prop, thing] = store.apply(person(), [Create(prefix="P", label="colour"), Create(label="thing")])
@@ -127,11 +163,21 @@ def test_removed_property_marked_on_read(tmp_path: Path) -> None:
 
 
 def test_empty_entity_refused(tmp_path: Path) -> None:
+    """
+    Arrange: a new store.
+    Act: create an entity with no label and no statements.
+    Assert: the write raises EmptyEntity.
+    """
     with pytest.raises(EmptyEntity):
         fresh(tmp_path).write(person(), [Create()])
 
 
 def test_unknown_entity_and_statement_refused_and_nothing_written(tmp_path: Path) -> None:
+    """
+    Arrange: writes that create an entity and also update an unknown entity or remove an unknown statement.
+    Act: apply each write.
+    Assert: each write raises, and nothing from it is stored, not even the created entity.
+    """
     store = fresh(tmp_path)
     before = len(store.log())
     with pytest.raises(UnknownEntity):
@@ -143,6 +189,11 @@ def test_unknown_entity_and_statement_refused_and_nothing_written(tmp_path: Path
 
 
 def test_same_claim_from_new_reference_merges(tmp_path: Path) -> None:
+    """
+    Arrange: an entity with a statement.
+    Act: add the same property and value with the same reference, then with a new reference.
+    Assert: the entity keeps one statement with both references, and the repeat makes no change.
+    """
     store = fresh(tmp_path)
     with store.transaction():
         first = store.reference(person(), "file:///a")
@@ -198,6 +249,12 @@ def operations() -> st.SearchStrategy[list[tuple[str, int, int, str]]]:
 def test_projections_equal_replay_of_log(
     tmp_path_factory: pytest.TempPathFactory, ops: list[tuple[str, int, int, str]]
 ) -> None:
+    """
+    Arrange: generated sequences of creates, statement adds, statement removals and entity removals.
+    Act: apply them, then rebuild the projections from the change log.
+    Assert: the current state and each history step equal a replay of the log, the rebuild equals what was stored,
+    ids are unique and in order, and sequence numbers per entity count up from 1.
+    """
     store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
     made: list[str] = []
     minted: list[str] = []
@@ -273,6 +330,11 @@ def test_projections_equal_replay_of_log(
 
 
 def test_ids_never_reused_after_removal(tmp_path: Path) -> None:
+    """
+    Arrange: an entity that is created and removed.
+    Act: create another entity.
+    Assert: the new id is different and higher.
+    """
     store = fresh(tmp_path)
     [first] = store.write(person(), [Create(label="a")])
     store.write(person(), [Remove(entity=first)])
@@ -286,6 +348,12 @@ def test_ids_never_reused_after_removal(tmp_path: Path) -> None:
 def test_scope_gives_ancestor_facts_until_a_removed_entity(
     tmp_path_factory: pytest.TempPathFactory, parents: list[int], gone: set[int]
 ) -> None:
+    """
+    Arrange: a generated part of tree in which some entities are removed.
+    Act: read the scoped facts of each entity.
+    Assert: each entity gets the facts of its ancestors up to the first removed one, and each fact is stored once,
+    on its own entity.
+    """
     store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
     nodes: list[str] = []
     parent_of: dict[int, int] = {}
@@ -343,6 +411,11 @@ def scalars() -> st.SearchStrategy[StringValue | DecimalValue | DateTimeValue]:
 def test_scalars_survive_store_read_and_export(
     tmp_path_factory: pytest.TempPathFactory, value: StringValue | DecimalValue | DateTimeValue
 ) -> None:
+    """
+    Arrange: a generated string, decimal, or dateTime with an offset.
+    Act: store it as a value, read it, and export the store to RDF.
+    Assert: the read gives the same type and value, and the export holds a typed literal with that value.
+    """
     store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
     with store.transaction():
         [thing] = store.apply(person(), [Create(label="thing", claims=[said(store, Start.PATH, value)])])
@@ -372,6 +445,12 @@ def test_scalars_survive_store_read_and_export(
 
 
 def test_export_shape(tmp_path: Path) -> None:
+    """
+    Arrange: a surveyed directory with one tagged file.
+    Act: export the store to RDF.
+    Assert: the export has properties with labels, direct claims, statement nodes, and references with their agent
+    and material, and no ranks.
+    """
     workspace = tmp_path / "ws"
     repo = tmp_path / "repo"
     (repo / "d").mkdir(parents=True)
@@ -405,6 +484,11 @@ def test_export_shape(tmp_path: Path) -> None:
 
 
 def test_removed_entity_not_exported(tmp_path: Path) -> None:
+    """
+    Arrange: an entity that is created and removed.
+    Act: export the store to RDF.
+    Assert: the export has no triples about that entity.
+    """
     store = fresh(tmp_path)
     [thing] = store.write(person(), [Create(label="thing")])
     store.write(person(), [Remove(entity=thing)])
@@ -418,6 +502,12 @@ def entries() -> st.SearchStrategy[str]:
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.dictionaries(entries(), st.binary(max_size=64), min_size=1, max_size=12))
 def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dict[str, bytes]) -> None:
+    """
+    Arrange: a generated tree of files with random bytes.
+    Act: survey the tree.
+    Assert: each file and each directory on the way has one entity with its relative path and its part of parent,
+    each file has its SHA-256, and all statements share one listing reference.
+    """
     root = tmp_path_factory.mktemp("t")
     repo = root / "repo"
     written: dict[str, bytes] = {}
@@ -469,6 +559,11 @@ def make(path: Path, count: int) -> list[str]:
 
 
 def test_parallel_writers_lose_nothing(tmp_path: Path) -> None:
+    """
+    Arrange: six processes that each create 15 entities in one store.
+    Act: run them at the same time.
+    Assert: all 90 entities are stored with unique ids.
+    """
     path = tmp_path / "store.sqlite3"
     with ProcessPoolExecutor(max_workers=6, mp_context=multiprocessing.get_context("spawn")) as workers:
         made = [entity for batch in workers.map(make, [path] * 6, [15] * 6) for entity in batch]
@@ -484,6 +579,12 @@ def keep_writing(path: Path) -> None:
 
 
 def test_killed_writer_leaves_store_consistent(tmp_path: Path) -> None:
+    """
+    Arrange: a process that writes batches of 50 entities in a loop.
+    Act: kill it with SIGKILL, three times.
+    Assert: the store passes its integrity check, the projections equal a rebuild, and only whole batches are
+    stored.
+    """
     path = tmp_path / "store.sqlite3"
     Store(path).close()
     for _ in range(3):
@@ -503,6 +604,11 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path) -> None:
 
 
 def test_parallel_surveys_of_one_location_make_one_source(tmp_path: Path) -> None:
+    """
+    Arrange: four processes that survey the same location at the same time.
+    Act: run them.
+    Assert: one survey lists the location, the others are refused, and the store has one source for it.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "a.py").write_text("a")
@@ -522,6 +628,11 @@ def survey_or_refused(workspace: Path, repo: Path) -> str:
 
 
 def test_export_command_writes_turtle(tmp_path: Path) -> None:
+    """
+    Arrange: a surveyed directory.
+    Act: run the export command on the workspace.
+    Assert: it writes Turtle that holds the same triples as the export.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "a.py").write_text("a")
@@ -542,6 +653,11 @@ def names() -> st.SearchStrategy[str]:
 def test_any_agent_name_and_label_survive_export(
     tmp_path_factory: pytest.TempPathFactory, name: str, label: str, agent_kind: str
 ) -> None:
+    """
+    Arrange: a generated agent name and a generated entity label, control characters included.
+    Act: export the store to Turtle and to N-Triples, and parse each one again.
+    Assert: each parse gives all triples back, with the agent name and the label unchanged.
+    """
     store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
     agent = Agent.model_validate({"kind": agent_kind, "name": name})
     with store.transaction():
@@ -567,6 +683,12 @@ def test_any_agent_name_and_label_survive_export(
 
 
 def test_tag_reference_names_the_model(tmp_path: Path) -> None:
+    """
+    Arrange: a surveyed directory with one file.
+    Act: tag the file.
+    Assert: the listing reference names the server and the location, and the tag reference names the model and the
+    file.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "a.py").write_text("a")
