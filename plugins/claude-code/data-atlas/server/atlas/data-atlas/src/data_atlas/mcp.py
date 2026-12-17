@@ -7,6 +7,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
 from pydantic import JsonValue, TypeAdapter
 
+from data_atlas.annotate import Fragments, Marked, Text, Version, files, mark, read
 from data_atlas.inventory import Checked, Row, Tag, survey, tag
 
 
@@ -72,9 +73,21 @@ def inventory_tag(workspace: str, location: str, tags: list[Tag]) -> Checked:
     return tag(Path(workspace).expanduser(), Path(location), tags)
 
 
+def annotate_files(workspace: str, location: str) -> list[str]:
+    return files(Path(workspace).expanduser(), Path(location))
+
+
+def annotate_read(workspace: str, location: str, path: str) -> Text:
+    return read(Path(workspace).expanduser(), Path(location), path)
+
+
+def annotate_mark(workspace: str, location: str, path: str, version: Version, fragments: Fragments) -> Marked:
+    return mark(Path(workspace).expanduser(), Path(location), path, version, fragments)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (inventory_list, inventory_tag):
+    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark):
         made = Tool.from_function(tool, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
             compact(TypeAdapter(JsonValue).validate_python(made.parameters))
