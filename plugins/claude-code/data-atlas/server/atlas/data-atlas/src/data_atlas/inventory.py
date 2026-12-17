@@ -78,7 +78,15 @@ def in_repository(location: Path) -> bool:
     match run_git(location, "rev-parse", "--is-inside-work-tree"):
         case subprocess.CompletedProcess(returncode=0):
             return True
-        case subprocess.CompletedProcess(stderr=err) if b"not a git repository" in err:
+        case subprocess.CompletedProcess(stderr=err) if any(
+            answer in err
+            for answer in (
+                b"not a git repository",
+                b"not a valid repository",
+                b"invalid gitfile format",
+                b"no path in gitfile",
+            )
+        ):
             return False
         case done:
             raise refused(location, done)

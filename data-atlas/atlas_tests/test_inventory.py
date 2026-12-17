@@ -163,14 +163,14 @@ def test_outside_git_nested_negations_follow_git(tmp_path: Path) -> None:
     ]
 
 
-@pytest.mark.parametrize("marker", [".git/", ".git"])
-def test_stale_git_marker_listed_as_plain_folder(tmp_path: Path, marker: str) -> None:
+@pytest.mark.parametrize("marker", [None, "gitdir: /missing\n", "junk\n", "gitdir: \n"])
+def test_stale_git_marker_listed_as_plain_folder(tmp_path: Path, marker: str | None) -> None:
     workspace, repo = located(tmp_path, {".gitignore": "*.log\n", "a.py": "a", "b.log": "b"})
     match marker:
-        case ".git/":
+        case None:
             (repo / ".git").mkdir()
-        case _:
-            (repo / ".git").write_text("gitdir: /missing\n")
+        case text:
+            (repo / ".git").write_text(text)
     assert entries(workspace, repo) == [".gitignore", "a.py"]
 
 
