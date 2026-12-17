@@ -634,14 +634,14 @@ def test_generated_fragments_resolve_by_rule_m(
             id="one-of-each",
         ),
         pytest.param(
-            {"x/y.md": b"y", "z.bin": b"\xff"},
-            {"z.bin": b"\xfe\xfe\xfe"},
+            {"x/y.md": b"y", "w.txt": b"w"},
+            {"w.txt": "\u2603".encode()},
             ["x/y.md"],
             [
+                Pending(path="w.txt", size=3, status=State.CHANGED),
                 Pending(path="x/y.md", size=None, status=State.MISSING),
-                Pending(path="z.bin", size=3, status=State.CHANGED),
             ],
-            id="changed-binary-missing-nested",
+            id="changed-and-missing-nested",
         ),
     ],
 )
@@ -793,3 +793,56 @@ def test_files_gives_each_size_in_bytes(tmp_path: Path, contents: dict[str, byte
     result: dict[str, int | None] = {each.path: each.size for each in files(workspace, location)}
 
     assert result == {name: len(data) for name, data in contents.items()}, f"sizes {result}"
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "after"),
+    [
+        ("img.png", b"\x89PNG\xff", b"now text"),
+        ("blob.bin", b"\xff\xfe", b"\x00\xff"),
+        ("x.dat", b"\x80", None),
+    ],
+)
+def test_a_file_not_text_at_listing_is_never_offered(
+    tmp_path: Path, name: str, data: bytes, after: bytes | None
+) -> None:
+    """
+    Arrange: a surveyed file that did not decode as UTF-8 when listed, then changed or removed on disk.
+    Act: ask for the text files.
+    Assert: the file is not offered with any status.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    match after:
+        case None:
+            (location / name).unlink()
+        case bytes():
+            (location / name).write_bytes(after)
+
+    result: list[str] = paths(workspace, location)
+
+    assert result == [], f"a file that was not text at listing was offered: {result}"
+
+
+@pytest.mark.parametrize(("name", "data"), [("a.py", b"x = 1"), ("d/b.md", b"# B")])
+@pytest.mark.parametrize("replacement", ["directory", "symbolic link"])
+def test_files_reports_not_regular_when_the_path_is_no_longer_a_file(
+    tmp_path: Path, name: str, data: bytes, replacement: str
+) -> None:
+    """
+    Arrange: a surveyed text file whose path then holds a directory or a symbolic link instead.
+    Act: ask for the text files, and read the path.
+    Assert: the file stays on the list with status not regular and no size, and reading it fails as not text.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    (location / name).unlink()
+    match replacement:
+        case "directory":
+            (location / name).mkdir()
+        case _:
+            (location / name).symlink_to(tmp_path)
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=None, status=State.NOT_REGULAR)], f"files gave {result}"
+    with pytest.raises(NotText):
+        read(workspace, location, name)

@@ -149,12 +149,40 @@ def resolved(location: Path) -> Path:
     return location.expanduser().resolve()
 
 
-def content_hash(path: Path) -> str:
+def content(path: Path) -> bytes:
     match path.is_symlink():
         case True:
-            return hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+            return os.fsencode(os.readlink(path))
         case False:
-            return hashlib.sha256(path.read_bytes()).hexdigest()
+            return path.read_bytes()
+
+
+def content_hash(path: Path) -> str:
+    return hashlib.sha256(content(path)).hexdigest()
+
+
+def text_table() -> str:
+    return "CREATE TABLE IF NOT EXISTS listed_text (file TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY (file, version)) STRICT"
+
+
+def decodes(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def record_text(store: Store, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
+    store.connection.execute(text_table())
+    store.connection.executemany(
+        "INSERT OR IGNORE INTO listed_text VALUES (?, ?)",
+        [
+            (entity, hashlib.sha256(data).hexdigest())
+            for entity, entry, data in files
+            if not (root / entry).is_symlink() and decodes(data)
+        ],
+    )
 
 
 def source_of(store: Store, root: Path) -> EntityId | None:
@@ -213,8 +241,12 @@ def survey(workspace: Path, location: Path) -> list[Row]:
 
 def write(store: Store, root: Path, listed: list[str], run: str) -> None:
     located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
+    read = {entry: content(root / entry) for entry in listed}
     if listed == ["."]:
-        store.apply(server_agent(), [Create(claims=[*described(root, ".", run, Start.FILE), located])])
+        [file] = store.apply(
+            server_agent(), [Create(claims=[*described(entry_claims(".", run, Start.FILE), read["."], run), located])]
+        )
+        record_text(store, root, [(file, ".", read["."])])
         return
     [source] = store.apply(
         server_agent(), [Create(claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located])]
@@ -223,26 +255,33 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
     for folder in directories(listed):
         [made[folder]] = store.apply(
             server_agent(),
-            [Create(claims=[*described(root, str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)])],
+            [Create(claims=[*entry_claims(str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)])],
         )
-    store.apply(
+    entities = store.apply(
         server_agent(),
         [
-            Create(claims=[*described(root, entry, run, Start.FILE), part_of(made[PurePosixPath(entry).parent], run)])
+            Create(
+                claims=[
+                    *described(entry_claims(entry, run, Start.FILE), read[entry], run),
+                    part_of(made[PurePosixPath(entry).parent], run),
+                ]
+            )
             for entry in listed
         ],
     )
+    record_text(store, root, [(entity, entry, read[entry]) for entity, entry in zip(entities, listed, strict=True)])
 
 
 def part_of(parent: EntityId, run: str) -> Claim:
     return claim(Start.PART_OF, EntityValue(id=parent), run)
 
 
-def described(root: Path, entry: str, run: str, start: Start) -> list[Claim]:
-    hashed = (
-        [claim(Start.CONTENT_HASH, StringValue(value=content_hash(root / entry)), run)] if start == Start.FILE else []
-    )
-    return [claim(Start.INSTANCE_OF, kind(start), run), claim(Start.PATH, StringValue(value=entry), run), *hashed]
+def entry_claims(entry: str, run: str, start: Start) -> list[Claim]:
+    return [claim(Start.INSTANCE_OF, kind(start), run), claim(Start.PATH, StringValue(value=entry), run)]
+
+
+def described(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
+    return [*claims, claim(Start.CONTENT_HASH, StringValue(value=hashlib.sha256(data).hexdigest()), run)]
 
 
 def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:

@@ -6,7 +6,7 @@ from urllib.parse import unquote_to_bytes
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from data_atlas.inventory import resolved, source_of
+from data_atlas.inventory import resolved, source_of, text_table
 from data_atlas.store import EntityId, Start, Store, StringValue, store_path
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -44,6 +44,7 @@ class State(StrEnum):
     READY = "ready"
     CHANGED = "changed"
     MISSING = "missing"
+    NOT_REGULAR = "not regular"
 
 
 class Pending(Closed):
@@ -116,7 +117,7 @@ def tables() -> list[str]:
 
 
 def prepared(store: Store) -> None:
-    for table in tables():
+    for table in [*tables(), text_table()]:
         store.connection.execute(table)
 
 
@@ -238,23 +239,21 @@ def regular(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
-def utf8(data: bytes) -> bool:
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return True
-
-
-def pending(entry: str, on_disk: Path, version: str) -> Pending | None:
+def pending(entry: str, on_disk: Path, version: str) -> Pending:
     if not on_disk.exists() and not on_disk.is_symlink():
         return Pending(path=entry, size=None, status=State.MISSING)
     if not regular(on_disk):
-        return None
+        return Pending(path=entry, size=None, status=State.NOT_REGULAR)
     data = on_disk.read_bytes()
-    if hashlib.sha256(data).hexdigest() != version:
-        return Pending(path=entry, size=len(data), status=State.CHANGED)
-    return Pending(path=entry, size=len(data), status=State.READY) if utf8(data) else None
+    match hashlib.sha256(data).hexdigest() == version:
+        case True:
+            return Pending(path=entry, size=len(data), status=State.READY)
+        case False:
+            return Pending(path=entry, size=len(data), status=State.CHANGED)
+
+
+def recorded(store: Store, table: str) -> set[tuple[EntityId, str]]:
+    return {(file, version) for file, version in store.connection.execute(f"SELECT file, version FROM {table}")}
 
 
 def files(workspace: Path, location: Path) -> list[Pending]:
@@ -264,15 +263,14 @@ def files(workspace: Path, location: Path) -> list[Pending]:
             prepared(store)
             root, found = listed(store, location)
             versions = [(entity, entry, hash_of(store, entity)) for entity, entry in found]
-            finished = set(store.connection.execute("SELECT file, version FROM annotated").fetchall())
+            texts = recorded(store, "listed_text")
+            finished = recorded(store, "annotated")
     finally:
         store.close()
     return [
-        each
+        pending(entry, root / entry, version)
         for entity, entry, version in versions
-        if (entity, version) not in finished
-        for each in [pending(entry, root / entry, version)]
-        if each is not None
+        if (entity, version) in texts and (entity, version) not in finished
     ]
 
 
@@ -284,19 +282,20 @@ def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str,
         raise FileMissing(f"no file at {path}; it was removed since listing")
     if not regular(on_disk):
         raise NotText(f"{path} is not a regular file")
-    data = on_disk.read_bytes()
     version = hash_of(store, entity)
+    if (entity, version) not in recorded(store, "listed_text"):
+        raise NotText(f"{path} was not a UTF-8 text file when it was listed")
+    data = on_disk.read_bytes()
     if hashlib.sha256(data).hexdigest() != version:
         raise FileChanged(f"{path} changed since listing")
-    try:
-        return entity, version, data.decode("utf-8")
-    except UnicodeDecodeError as wrong:
-        raise NotText(f"{path} is not UTF-8 text") from wrong
+    return entity, version, data.decode("utf-8")
 
 
 def read(workspace: Path, location: Path, path: str) -> Text:
     store = existing(workspace)
     try:
+        with store.transaction():
+            prepared(store)
         _, version, text = opened_file(store, location, path)
     finally:
         store.close()
