@@ -29,6 +29,8 @@ def names() -> set[str]:
         "export",
         "inventory_list",
         "inventory_tag",
+        "highlight_next",
+        "highlight_kind",
     }
 
 
