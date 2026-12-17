@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
@@ -12,6 +11,7 @@ from hypothesis import strategies as st
 
 from data_atlas.annotate import (
     BadFragment,
+    FileChanged,
     Marked,
     Mention,
     NotListed,
@@ -21,6 +21,7 @@ from data_atlas.annotate import (
     Status,
     Text,
     Unmatched,
+    files,
     mark,
     read,
     staged,
@@ -30,22 +31,36 @@ from data_atlas.mcp import server
 from data_atlas.store import Change, Start, StringValue, opened, store_path
 
 
+def names() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize("name", ["f.txt", "sub dir/g-h.md"])
+
+
 def encoded(term: str) -> str:
     return quote(term, safe="").replace("-", "%2D")
 
 
-def surveyed(tmp_path: Path, files: dict[str, bytes]) -> tuple[Path, Path]:
+def directive(prefix: str, start: str, end: str, suffix: str) -> str:
+    terms: list[str] = [
+        *([f"{encoded(prefix)}-"] if prefix else []),
+        encoded(start),
+        *([encoded(end)] if end else []),
+        *([f"-{encoded(suffix)}"] if suffix else []),
+    ]
+    return "text=" + ",".join(terms)
+
+
+def placed(root: Path, contents: dict[str, bytes]) -> Path:
+    for name, data in contents.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(data)
+    return root
+
+
+def surveyed(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
     workspace: Path = tmp_path / "ws"
-    location: Path = tmp_path / "repo"
-    for name, data in files.items():
-        (location / name).parent.mkdir(parents=True, exist_ok=True)
-        (location / name).write_bytes(data)
+    location: Path = placed(tmp_path / "repo", contents)
     survey(workspace, location)
     return workspace, location
-
-
-def version_of(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
 
 
 def changes(workspace: Path) -> list[Change]:
@@ -56,139 +71,219 @@ def changes(workspace: Path) -> list[Change]:
         store.close()
 
 
+def stored_hash(workspace: Path, path: str) -> str:
+    store = opened(workspace)
+    try:
+        return next(
+            each.value.value
+            for entity in store.with_value(Start.PATH, StringValue(value=path))
+            for each in store.statements(entity)
+            if each.property == Start.CONTENT_HASH and isinstance(each.value, StringValue)
+        )
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("contents", "expected"),
+    [
+        pytest.param(
+            {"a.py": b"x = 1\n", "docs/b.md": "Caf\u00e9\n".encode(), "img.png": b"\x89PNG\xff\x00"},
+            ["a.py", "docs/b.md"],
+            id="binary-left-out",
+        ),
+        pytest.param({"empty.txt": b"", "bad.txt": b"ok \xc3\x28"}, ["empty.txt"], id="empty-kept-bad-utf8-out"),
+        pytest.param({"z.cfg": b"k=v", "y/x.toml": b"a = 1"}, ["y/x.toml", "z.cfg"], id="all-text"),
+    ],
+)
+def test_files_returns_each_text_file_in_the_listing(
+    tmp_path: Path, contents: dict[str, bytes], expected: list[str]
+) -> None:
+    """
+    Arrange: a surveyed location with text files and files that do not decode as UTF-8.
+    Act: ask for the text files.
+    Assert: the result is the listed path of each text file, and only those.
+    """
+    workspace, location = surveyed(tmp_path, contents)
+
+    result: list[str] = files(workspace, location)
+
+    assert result == expected, f"text files {result}, expected {expected}"
+
+
+@pytest.mark.parametrize(("name", "data"), [("f.txt", b"hello"), ("src/m.py", b"pass\n")])
+@pytest.mark.parametrize("reason", list(Reason))
+def test_files_does_not_skip_by_tag(tmp_path: Path, name: str, data: bytes, reason: Reason) -> None:
+    """
+    Arrange: a surveyed location whose one text file is tagged with an inventory reason.
+    Act: ask for the text files.
+    Assert: the file is returned whatever its tag.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    tag(workspace, location, [Tag(entry=name, reason=reason)])
+
+    result: list[str] = files(workspace, location)
+
+    assert result == [name], f"a file tagged {reason} was skipped: {result}"
+
+
+@pytest.mark.parametrize(
+    ("target", "link", "data"),
+    [("real.txt", "alias.txt", b"content"), ("docs/a.md", "b.md", b"# A\n")],
+)
+def test_symbolic_links_are_not_text_files(tmp_path: Path, target: str, link: str, data: bytes) -> None:
+    """
+    Arrange: a location with a text file and a symbolic link to it, surveyed.
+    Act: ask for the text files.
+    Assert: the target is returned and the link is not.
+    """
+    location: Path = placed(tmp_path / "repo", {target: data})
+    (location / link).symlink_to(location / target)
+    survey(tmp_path / "ws", location)
+
+    result: list[str] = files(tmp_path / "ws", location)
+
+    assert result == [target], f"text files {result} should hold only the target"
+
+
+@pytest.mark.parametrize(
+    ("target", "link", "data"),
+    [("real.txt", "alias.txt", b"content"), ("docs/a.md", "b.md", b"# A\n")],
+)
+def test_read_refuses_a_symbolic_link(tmp_path: Path, target: str, link: str, data: bytes) -> None:
+    """
+    Arrange: a location with a text file and a symbolic link to it, surveyed.
+    Act: read the link by its listed path.
+    Assert: the read fails as not text.
+    """
+    location: Path = placed(tmp_path / "repo", {target: data})
+    (location / link).symlink_to(location / target)
+    survey(tmp_path / "ws", location)
+
+    with pytest.raises(NotText):
+        read(tmp_path / "ws", location, link)
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [
         ("a.py", "x = 1\n"),
-        ("docs/b.md", "# Title\n\nCafé — naïve ☃\n"),
+        ("docs/b.md", "# Title\n\nCaf\u00e9 \u2014 na\u00efve \u2603\n"),
         ("deep/er/c.txt", ""),
         ("d.cfg", "\ufeffkey = value\r\n"),
     ],
 )
-def test_read_returns_exact_text_and_version(tmp_path: Path, name: str, text: str) -> None:
+def test_read_returns_exact_text_and_the_stored_version(tmp_path: Path, name: str, text: str) -> None:
     """
-    Arrange: a surveyed location that holds one UTF-8 file.
+    Arrange: a surveyed location that holds one UTF-8 file, unchanged since the survey.
     Act: read the file by its path relative to the location.
-    Assert: the text is the decoded file content as written, and the version is the SHA-256 of its bytes.
+    Assert: the text is the decoded content as written, and the version is the content hash stored for the file.
     """
-    data: bytes = text.encode("utf-8")
-    workspace, location = surveyed(tmp_path, {name: data})
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
 
     result: Text = read(workspace, location, name)
 
-    assert result == Text(text=text, version=version_of(data)), f"read of {name} gave {result}"
+    assert result == Text(text=text, version=stored_hash(workspace, name)), f"read of {name} gave {result}"
 
 
-@pytest.mark.parametrize("name", ["a.py", "lib/b.js"])
-def test_read_version_is_the_inventory_content_hash(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [("f.txt", b"old text", b"new text"), ("lib/m.py", b"same", b"same\n"), ("n.md", b"x", b"")],
+)
+def test_read_refuses_a_file_changed_since_listing(tmp_path: Path, name: str, before: bytes, after: bytes) -> None:
     """
-    Arrange: a surveyed location with one file that has not changed since the survey.
+    Arrange: a surveyed file whose bytes on disk changed after the survey.
     Act: read the file.
-    Assert: the version equals the content hash the inventory stored for the file.
+    Assert: the read fails as changed since listing.
     """
-    workspace, location = surveyed(tmp_path, {name: name.encode()})
-    store = opened(workspace)
-    try:
-        hashes: list[str] = [
-            each.value.value
-            for each in store.statements(store.with_value(Start.PATH, StringValue(value=name))[0])
-            if each.property == Start.CONTENT_HASH and isinstance(each.value, StringValue)
-        ]
-    finally:
-        store.close()
+    workspace, location = surveyed(tmp_path, {name: before})
+    (location / name).write_bytes(after)
 
-    result: Text = read(workspace, location, name)
-
-    assert [result.version] == hashes, f"version {result.version} is not the stored hash {hashes}"
+    with pytest.raises(FileChanged):
+        read(workspace, location, name)
 
 
-@pytest.mark.parametrize("reason", list(Reason))
-def test_read_offers_a_file_whatever_its_tag(tmp_path: Path, reason: Reason) -> None:
-    """
-    Arrange: a surveyed location whose one file is tagged with an inventory reason.
-    Act: read the file.
-    Assert: the file is offered: its text comes back.
-    """
-    workspace, location = surveyed(tmp_path, {"f.txt": b"hello"})
-    tag(workspace, location, [Tag(entry="f.txt", reason=reason)])
-
-    result: Text = read(workspace, location, "f.txt")
-
-    assert result.text == "hello", f"a file tagged {reason} was not offered"
-
-
-@pytest.mark.parametrize("data", [b"\xff\xfe\x00", b"ok \xc3\x28", b"\x80"])
-def test_read_refuses_a_file_that_is_not_utf8(tmp_path: Path, data: bytes) -> None:
+@pytest.mark.parametrize(("name", "data"), [("bin.dat", b"\xff\xfe\x00"), ("x.txt", b"ok \xc3\x28"), ("y", b"\x80")])
+def test_read_refuses_a_file_that_is_not_utf8(tmp_path: Path, name: str, data: bytes) -> None:
     """
     Arrange: a surveyed location with a file whose bytes do not decode as UTF-8.
     Act: read the file.
     Assert: the read fails as not text.
     """
-    workspace, location = surveyed(tmp_path, {"bin.dat": data})
+    workspace, location = surveyed(tmp_path, {name: data})
 
     with pytest.raises(NotText):
-        read(workspace, location, "bin.dat")
+        read(workspace, location, name)
 
 
-@pytest.mark.parametrize("asked", ["missing.py", "lib", "lib/", "./a.py", "A.py"])
-def test_read_refuses_a_path_not_in_the_listing(tmp_path: Path, asked: str) -> None:
+@pytest.mark.parametrize(
+    ("contents", "asked"),
+    [
+        ({"a.py": b"a", "lib/b.py": b"b"}, "missing.py"),
+        ({"a.py": b"a", "lib/b.py": b"b"}, "lib"),
+        ({"a.py": b"a", "lib/b.py": b"b"}, "./a.py"),
+        ({"a.py": b"a"}, "A.py"),
+        ({"x/y.md": b"y"}, "y.md"),
+    ],
+)
+def test_read_refuses_a_path_not_in_the_listing(tmp_path: Path, contents: dict[str, bytes], asked: str) -> None:
     """
-    Arrange: a surveyed location with one file in a subdirectory and one at the top.
+    Arrange: a surveyed location.
     Act: read a path that is not a listed file path as the inventory lists it.
     Assert: the read fails as not listed.
     """
-    workspace, location = surveyed(tmp_path, {"a.py": b"a", "lib/b.py": b"b"})
+    workspace, location = surveyed(tmp_path, contents)
 
     with pytest.raises(NotListed):
         read(workspace, location, asked)
 
 
-@pytest.mark.parametrize("other", ["elsewhere", "repo/lib"])
-def test_read_refuses_a_location_not_surveyed(tmp_path: Path, other: str) -> None:
+@pytest.mark.parametrize(("other", "name"), [("elsewhere", "b.py"), ("repo/lib", "b.py"), ("other", "c.md")])
+def test_read_refuses_a_location_not_surveyed(tmp_path: Path, other: str, name: str) -> None:
     """
     Arrange: a surveyed location, and another directory that was not surveyed.
     Act: read a file through the directory that was not surveyed.
     Assert: the read fails as not found.
     """
-    workspace, _ = surveyed(tmp_path, {"lib/b.py": b"b"})
+    workspace, location = surveyed(tmp_path, {name: name.encode()})
+    placed(location / "lib", {name: name.encode()})
     (tmp_path / other).mkdir(exist_ok=True)
 
     with pytest.raises(FileNotFoundError):
-        read(workspace, tmp_path / other, "b.py")
+        read(workspace, tmp_path / other, name)
 
 
-@pytest.mark.parametrize("name", ["a.py", "notes.md"])
-def test_read_without_a_store_creates_no_store(tmp_path: Path, name: str) -> None:
+@pytest.mark.parametrize(("name", "data"), [("a.py", b"a"), ("notes.md", b"# n")])
+def test_read_without_a_store_creates_no_store(tmp_path: Path, name: str, data: bytes) -> None:
     """
     Arrange: a workspace with no store and a directory with one file.
     Act: read the file.
     Assert: the read fails as not found and no store file is made.
     """
-    (tmp_path / "repo").mkdir()
-    (tmp_path / "repo" / name).write_text(name)
+    location: Path = placed(tmp_path / "repo", {name: data})
 
     with pytest.raises(FileNotFoundError):
-        read(tmp_path / "ws", tmp_path / "repo", name)
+        read(tmp_path / "ws", location, name)
 
     assert not store_path(tmp_path / "ws").exists(), "a read made a store"
 
 
-@pytest.mark.parametrize("text", ["one line\n", "ünïcode ☃ text"])
-def test_read_of_a_single_file_location_uses_dot(tmp_path: Path, text: str) -> None:
+@pytest.mark.parametrize(("name", "text"), [("one.txt", "one line\n"), ("u.md", "\u00fcn\u00efcode \u2603 text")])
+def test_a_single_file_location_is_offered_and_read(tmp_path: Path, name: str, text: str) -> None:
     """
     Arrange: a location that names one regular file, surveyed.
-    Act: read path "." of that location.
-    Assert: the text is the file's text.
+    Act: ask for the text files, then read each one returned.
+    Assert: one path is returned, and its text is the file's text.
     """
-    target: Path = tmp_path / "one.txt"
-    target.write_text(text, encoding="utf-8")
+    target: Path = placed(tmp_path, {name: text.encode()}) / name
     survey(tmp_path / "ws", target)
 
-    result: Text = read(tmp_path / "ws", target, ".")
+    found: list[str] = files(tmp_path / "ws", target)
 
-    assert result.text == text, f"single-file read gave {result.text!r}"
+    assert [read(tmp_path / "ws", target, each).text for each in found] == [text], f"single-file gave {found}"
 
 
+@names()
 @pytest.mark.parametrize(
     ("text", "fragment", "start", "end"),
     [
@@ -198,25 +293,25 @@ def test_read_of_a_single_file_location_uses_dot(tmp_path: Path, text: str) -> N
         ("x = 1\ny = 1\n", "text=%0A-,y", 6, 7),
         ("the cat sat, the cat ran", "text=the%20cat,-%20ran", 13, 20),
         ("a-b a-c", "text=a%2Dc", 4, 7),
-        ("Café ☃ naïve", "text=%E2%98%83", 5, 6),
-        ("Café ☃ naïve", "text=na%C3%AFve", 7, 12),
+        ("Caf\u00e9 \u2603 na\u00efve", "text=%E2%98%83", 5, 6),
+        ("Caf\u00e9 \u2603 na\u00efve", "text=na%C3%AFve", 7, 12),
         ("one, two, three", "text=one%2C,three", 0, 15),
         ("start mid end mid end", "text=start,end", 0, 13),
         ("a b a c", "text=a-,%20,-c", 5, 6),
     ],
 )
 def test_mark_stores_the_one_position_and_its_quote(
-    tmp_path: Path, text: str, fragment: str, start: int, end: int
+    tmp_path: Path, name: str, text: str, fragment: str, start: int, end: int
 ) -> None:
     """
     Arrange: a surveyed file and a fragment that matches one place in its text.
     Act: mark the fragment at the version that was read.
-    Assert: one pending staged mention is stored with that code-point position and the exact quote.
+    Assert: one pending staged mention is stored with that code-point position, the exact quote and the version.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
-    version: str = read(workspace, location, "f.txt").version
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    version: str = read(workspace, location, name).version
 
-    result: Marked = mark(workspace, location, "f.txt", version, [fragment])
+    result: Marked = mark(workspace, location, name, version, [fragment])
 
     mentions: list[Mention] = staged(workspace)
     assert result == Marked(stored=1, already=0), f"mark gave {result}"
@@ -225,6 +320,7 @@ def test_mark_stores_the_one_position_and_its_quote(
     ], f"{fragment} staged {mentions}"
 
 
+@names()
 @pytest.mark.parametrize(
     ("text", "fragment"),
     [
@@ -239,22 +335,23 @@ def test_mark_stores_the_one_position_and_its_quote(
         ("tab\there", "text=tab%20here"),
     ],
 )
-def test_mark_refuses_a_fragment_without_exactly_one_match(tmp_path: Path, text: str, fragment: str) -> None:
+def test_mark_refuses_a_fragment_without_exactly_one_match(tmp_path: Path, name: str, text: str, fragment: str) -> None:
     """
     Arrange: a surveyed file and a fragment that matches no place, or more than one, under exact matching.
     Act: mark the fragment.
-    Assert: the call fails as unmatched and nothing is staged.
+    Assert: the call fails, naming the fragment as unmatched, and nothing is staged.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
-    version: str = read(workspace, location, "f.txt").version
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    version: str = read(workspace, location, name).version
 
     with pytest.raises(Refused) as refused:
-        mark(workspace, location, "f.txt", version, [fragment])
+        mark(workspace, location, name, version, [fragment])
 
     assert isinstance(refused.value.failures[fragment], Unmatched), f"{fragment} failed as {refused.value}"
     assert staged(workspace) == [], "a failed mark staged rows"
 
 
+@names()
 @pytest.mark.parametrize(
     "fragment",
     [
@@ -276,38 +373,42 @@ def test_mark_refuses_a_fragment_without_exactly_one_match(tmp_path: Path, text:
         "text=beta,",
     ],
 )
-def test_mark_refuses_a_fragment_that_does_not_parse(tmp_path: Path, fragment: str) -> None:
+@pytest.mark.parametrize("text", ["alpha beta be ta b\u00e9ta a b c d e", "beta a,b,c be-ta"])
+def test_mark_refuses_a_fragment_that_does_not_parse(tmp_path: Path, name: str, text: str, fragment: str) -> None:
     """
-    Arrange: a surveyed file with text that holds each term once.
+    Arrange: a surveyed file.
     Act: mark a fragment that the spec's text directive parsing rejects.
-    Assert: the call fails as a bad fragment and nothing is staged.
+    Assert: the call fails, naming the fragment as a bad fragment, and nothing is staged.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": "alpha beta be ta béta a b c d e".encode()})
-    version: str = read(workspace, location, "f.txt").version
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    version: str = read(workspace, location, name).version
 
     with pytest.raises(Refused) as refused:
-        mark(workspace, location, "f.txt", version, [fragment])
+        mark(workspace, location, name, version, [fragment])
 
     assert isinstance(refused.value.failures[fragment], BadFragment), f"{fragment} failed as {refused.value}"
-
     assert staged(workspace) == [], "a failed mark staged rows"
 
 
+@names()
 @pytest.mark.parametrize(
-    ("good", "bad"),
+    ("text", "good", "bad"),
     [
-        (["text=alpha"], ["text=zeta", "text=be ta"]),
-        (["text=alpha", "text=gamma"], ["text=a"]),
+        ("alpha beta gamma", ["text=alpha"], ["text=zeta", "text=be ta"]),
+        ("alpha beta gamma", ["text=alpha", "text=gamma"], ["text=a"]),
+        ("x y z", ["text=y"], ["text=X", "text=x-", "text=z,x"]),
     ],
 )
-def test_mark_names_each_failing_fragment_and_stores_nothing(tmp_path: Path, good: list[str], bad: list[str]) -> None:
+def test_mark_names_each_failing_fragment_and_stores_nothing(
+    tmp_path: Path, name: str, text: str, good: list[str], bad: list[str]
+) -> None:
     """
     Arrange: a surveyed file, fragments that resolve and fragments that fail.
     Act: mark all of them in one call through the MCP server.
-    Assert: the call fails, the error names each failing fragment, and nothing is staged.
+    Assert: the call fails, the error names each failing fragment and no good one, and nothing is staged.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": b"alpha beta gamma"})
-    version: str = read(workspace, location, "f.txt").version
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    version: str = read(workspace, location, name).version
 
     async def call() -> None:
         async with Client(server()) as client:
@@ -316,7 +417,7 @@ def test_mark_names_each_failing_fragment_and_stores_nothing(tmp_path: Path, goo
                 {
                     "workspace": str(workspace),
                     "location": str(location),
-                    "path": "f.txt",
+                    "path": name,
                     "version": version,
                     "fragments": [*good, *bad],
                 },
@@ -330,42 +431,73 @@ def test_mark_names_each_failing_fragment_and_stores_nothing(tmp_path: Path, goo
     assert staged(workspace) == [], "a failed mark staged rows"
 
 
-@pytest.mark.parametrize(("before", "after"), [(b"old text", b"new text"), (b"same", b"same\n")])
-def test_mark_refuses_a_version_that_is_not_current(tmp_path: Path, before: bytes, after: bytes) -> None:
+@names()
+@pytest.mark.parametrize(
+    ("before", "after", "fragment"),
+    [(b"old text", b"new text", "text=text"), (b"same", b"same\n", "text=same"), (b"a b", b"b a", "text=b")],
+)
+def test_mark_refuses_a_file_changed_since_listing(
+    tmp_path: Path, name: str, before: bytes, after: bytes, fragment: str
+) -> None:
     """
     Arrange: a surveyed file that was read, then changed on disk.
-    Act: mark with the version that was read before the change.
+    Act: mark with the version that was read.
+    Assert: the call fails as changed since listing and nothing is staged.
+    """
+    workspace, location = surveyed(tmp_path, {name: before})
+    version: str = read(workspace, location, name).version
+    (location / name).write_bytes(after)
+
+    with pytest.raises(FileChanged):
+        mark(workspace, location, name, version, [fragment])
+
+    assert staged(workspace) == [], "a mark on a changed file staged rows"
+
+
+@names()
+@pytest.mark.parametrize(
+    ("text", "version", "fragment"),
+    [("alpha", "0" * 64, "text=alpha"), ("beta gamma", "f" * 64, "text=gamma")],
+)
+def test_mark_refuses_a_version_not_in_the_store(
+    tmp_path: Path, name: str, text: str, version: str, fragment: str
+) -> None:
+    """
+    Arrange: a surveyed, unchanged file, and a version that is not its stored content hash.
+    Act: mark with that version.
     Assert: the call fails as a stale version and nothing is staged.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": before})
-    version: str = read(workspace, location, "f.txt").version
-    (location / "f.txt").write_bytes(after)
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
 
     with pytest.raises(StaleVersion):
-        mark(workspace, location, "f.txt", version, ["text=text"])
+        mark(workspace, location, name, version, [fragment])
 
     assert staged(workspace) == [], "a stale mark staged rows"
 
 
+@names()
 @pytest.mark.parametrize(
-    ("fragments", "repeat"),
+    ("text", "fragments", "repeat"),
     [
-        (["text=beta", "text=beta"], 1),
-        (["text=beta", "text=alpha%20-,beta"], 1),
-        (["text=beta", "text=gamma"], 2),
-        (["text=alpha,beta", "text=alpha,-%20beta"], 3),
+        ("alpha beta gamma", ["text=beta", "text=beta"], 1),
+        ("alpha beta gamma", ["text=beta", "text=alpha%20-,beta"], 1),
+        ("alpha beta gamma", ["text=beta", "text=gamma"], 2),
+        ("alpha beta gamma", ["text=alpha,beta", "text=alpha,-%20beta"], 3),
+        ("x y", ["text=x", "text=x,-%20"], 2),
     ],
 )
-def test_mark_stores_each_position_once(tmp_path: Path, fragments: list[str], repeat: int) -> None:
+def test_mark_stores_each_position_once(
+    tmp_path: Path, name: str, text: str, fragments: list[str], repeat: int
+) -> None:
     """
     Arrange: a surveyed file and fragments, some of which resolve to the same position.
     Act: mark the fragments, the same call several times.
     Assert: each distinct position is staged once.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": b"alpha beta gamma"})
-    version: str = read(workspace, location, "f.txt").version
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    version: str = read(workspace, location, name).version
 
-    results: list[Marked] = [mark(workspace, location, "f.txt", version, fragments) for _ in range(repeat)]
+    results: list[Marked] = [mark(workspace, location, name, version, fragments) for _ in range(repeat)]
 
     positions: list[tuple[int, int]] = [(each.start, each.end) for each in staged(workspace)]
     assert len(positions) == len(set(positions)), f"positions staged twice: {positions}"
@@ -373,30 +505,35 @@ def test_mark_stores_each_position_once(tmp_path: Path, fragments: list[str], re
     assert all(each.stored == 0 for each in results[1:]), f"repeat calls stored rows: {results}"
 
 
-@pytest.mark.parametrize("fragments", [["text=alpha"], ["text=alpha", "text=gamma"]])
-def test_mark_does_not_write_the_store(tmp_path: Path, fragments: list[str]) -> None:
+@names()
+@pytest.mark.parametrize(
+    ("text", "fragments"),
+    [("alpha beta gamma", ["text=alpha"]), ("alpha beta gamma", ["text=alpha", "text=gamma"]), ("q", ["text=q"])],
+)
+def test_annotate_does_not_write_the_store(tmp_path: Path, name: str, text: str, fragments: list[str]) -> None:
     """
     Arrange: a surveyed file.
-    Act: read the file and mark fragments in it.
+    Act: list text files, read each one and mark fragments in it.
     Assert: the store's change log is the same as before.
     """
-    workspace, location = surveyed(tmp_path, {"f.txt": b"alpha beta gamma"})
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
     before: list[Change] = changes(workspace)
 
-    mark(workspace, location, "f.txt", read(workspace, location, "f.txt").version, fragments)
+    for path in files(workspace, location):
+        mark(workspace, location, path, read(workspace, location, path).version, fragments)
 
     assert changes(workspace) == before, "annotate wrote the change log"
 
 
-@pytest.mark.parametrize(("files", "words"), [(4, 6), (2, 15)])
-def test_parallel_marks_lose_no_writes(tmp_path: Path, files: int, words: int) -> None:
+@pytest.mark.parametrize(("count", "words"), [(4, 6), (2, 15)])
+def test_parallel_marks_lose_no_writes(tmp_path: Path, count: int, words: int) -> None:
     """
     Arrange: a surveyed location with several files, each with distinct words.
     Act: mark each word in its own call, all calls in parallel threads.
     Assert: every word is staged once.
     """
     contents: dict[str, bytes] = {
-        f"f{index}.txt": " ".join(f"w{index}x{word}y" for word in range(words)).encode() for index in range(files)
+        f"f{index}.txt": " ".join(f"w{index}x{word}y" for word in range(words)).encode() for index in range(count)
     }
     workspace, location = surveyed(tmp_path, contents)
     versions: dict[str, str] = {name: read(workspace, location, name).version for name in contents}
@@ -413,38 +550,59 @@ def test_parallel_marks_lose_no_writes(tmp_path: Path, files: int, words: int) -
     assert len(staged(workspace)) == len(calls), f"staged {len(staged(workspace))} of {len(calls)}"
 
 
-@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(
-    st.text(st.characters(exclude_categories=["Cs"]), min_size=1, max_size=40).flatmap(
-        lambda text: st.tuples(
-            st.just(text),
-            st.integers(0, len(text) - 1).flatmap(
-                lambda start: st.tuples(st.just(start), st.integers(start + 1, len(text)))
-            ),
-        )
-    )
-)
-def test_an_encoded_unique_quote_resolves_to_its_position(
-    tmp_path_factory: pytest.TempPathFactory, case: tuple[str, tuple[int, int]]
+@st.composite
+def spans(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
+    text: str = draw(st.text(st.sampled_from("ab -,&%\n\u00e9\u2603"), min_size=1, max_size=30))
+    start: int = draw(st.integers(0, len(text) - 1))
+    end: int = draw(st.integers(start + 1, len(text)))
+    before: int = draw(st.integers(0, start))
+    after: int = draw(st.integers(end, len(text)))
+    cut: int = draw(st.integers(start + 1, end))
+    return text, (text[before:start], text[start:cut], text[cut:end], text[end:after])
+
+
+def by_rule_m(text: str, prefix: str, start: str, end: str, suffix: str) -> list[tuple[int, int]]:
+    found: list[tuple[int, int]] = []
+    for at in range(len(text)):
+        if not text.startswith(start, at) or not text[:at].endswith(prefix):
+            continue
+        stop: int = at + len(start)
+        if end:
+            later: int = text.find(end, stop)
+            if later < 0:
+                continue
+            stop = later + len(end)
+        if text.startswith(suffix, stop):
+            found.append((at, stop))
+    return found
+
+
+@settings(max_examples=200, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(case=spans(), name=st.sampled_from(["f.txt", "sub/g.md"]))
+def test_generated_fragments_resolve_by_rule_m(
+    tmp_path_factory: pytest.TempPathFactory, case: tuple[str, tuple[str, str, str, str]], name: str
 ) -> None:
     """
-    Arrange: generated text and a span in it, encoded as a fragment by percent-encoding the span.
+    Arrange: generated text over a small alphabet that forces repeats, and a fragment for a span in it, with
+    the text just before as prefix, the text just after as suffix, and the span split into start and end terms,
+    each of the optional terms present or empty.
     Act: mark the fragment.
-    Assert: when the span occurs once, the staged quote is the span at its position; otherwise the call fails.
+    Assert: when the terms have exactly one position by rule M, that position and its quote are staged; otherwise
+    the call fails and nothing is staged.
     """
-    text, (start, end) = case
-    tmp_path: Path = tmp_path_factory.mktemp("prop")
-    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
-    span: str = text[start:end]
-    places: int = sum(text.startswith(span, at) for at in range(len(text)))
+    text, terms = case
+    fragment: str = directive(*terms)
+    workspace, location = surveyed(tmp_path_factory.mktemp("rule-m"), {name: text.encode()})
+    version: str = read(workspace, location, name).version
+    expected: list[tuple[int, int]] = by_rule_m(text, *terms)
 
-    version: str = read(workspace, location, "f.txt").version
-    if places != 1:
-        with pytest.raises(Refused):
-            mark(workspace, location, "f.txt", version, [f"text={encoded(span)}"])
+    try:
+        mark(workspace, location, name, version, [fragment])
+    except Refused:
+        assert len(expected) != 1, f"{fragment} in {text!r} failed but has one position {expected}"
+        assert staged(workspace) == [], "a failed mark staged rows"
         return
-    mark(workspace, location, "f.txt", version, [f"text={encoded(span)}"])
 
-    assert [(each.start, each.end, each.quote) for each in staged(workspace)] == [(start, end, span)], (
-        f"{span!r} in {text!r} staged {staged(workspace)}"
-    )
+    assert [(each.start, each.end, each.quote) for each in staged(workspace)] == [
+        (at, stop, text[at:stop]) for at, stop in expected
+    ], f"{fragment} in {text!r} staged {staged(workspace)}, expected {expected}"

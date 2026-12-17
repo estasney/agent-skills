@@ -6,8 +6,8 @@ from urllib.parse import unquote_to_bytes
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from data_atlas.inventory import content, resolved, source_of
-from data_atlas.store import EntityId, Store, store_path
+from data_atlas.inventory import resolved, source_of
+from data_atlas.store import EntityId, Start, Store, StringValue, store_path
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Fragments = Annotated[list[str], Field(min_length=1)]
@@ -63,6 +63,10 @@ class NotText(ValueError):
 
 
 class StaleVersion(ValueError):
+    pass
+
+
+class FileChanged(ValueError):
     pass
 
 
@@ -175,22 +179,63 @@ def existing(workspace: Path) -> Store:
     return Store(path)
 
 
-def entity_of(store: Store, location: Path, path: str) -> tuple[EntityId, Path]:
+def hash_of(store: Store, entity: EntityId) -> str:
+    match [
+        each.value.value
+        for each in store.statements(entity)
+        if each.property == Start.CONTENT_HASH and isinstance(each.value, StringValue)
+    ]:
+        case [found]:
+            return found
+        case found:
+            raise LookupError(f"{entity} has {len(found)} content hashes")
+
+
+def listed(store: Store, location: Path) -> tuple[Path, list[tuple[EntityId, str]]]:
     root = resolved(location)
     source = source_of(store, root)
     if source is None:
         raise FileNotFoundError(f"not surveyed: {root}")
-    found = [entity for entity, entry, _ in store.files(source) if entry == path]
-    match found:
+    return root, [(entity, entry) for entity, entry, _ in store.files(source)]
+
+
+def regular(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
+def utf8(data: bytes) -> bool:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def files(workspace: Path, location: Path) -> list[str]:
+    store = existing(workspace)
+    try:
+        root, found = listed(store, location)
+    finally:
+        store.close()
+    return [entry for _, entry in found if regular(root / entry) and utf8((root / entry).read_bytes())]
+
+
+def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str, str]:
+    root, found = listed(store, location)
+    match [entity for entity, entry in found if entry == path]:
         case [entity]:
-            return entity, root / path
+            pass
         case _:
             raise NotListed(f"{path} is not a file in the listing of {root}")
-
-
-def decoded(path: str, data: bytes) -> str:
+    on_disk = root / path
+    if not regular(on_disk):
+        raise NotText(f"{path} is not a regular file")
+    data = on_disk.read_bytes()
+    version = hash_of(store, entity)
+    if hashlib.sha256(data).hexdigest() != version:
+        raise FileChanged(f"{path} changed since listing")
     try:
-        return data.decode("utf-8")
+        return entity, version, data.decode("utf-8")
     except UnicodeDecodeError as wrong:
         raise NotText(f"{path} is not UTF-8 text") from wrong
 
@@ -198,11 +243,10 @@ def decoded(path: str, data: bytes) -> str:
 def read(workspace: Path, location: Path, path: str) -> Text:
     store = existing(workspace)
     try:
-        _, on_disk = entity_of(store, location, path)
+        _, version, text = opened_file(store, location, path)
     finally:
         store.close()
-    data = content(on_disk)
-    return Text(text=decoded(path, data), version=hashlib.sha256(data).hexdigest())
+    return Text(text=text, version=version)
 
 
 def mark(workspace: Path, location: Path, path: str, version: str, fragments: list[str]) -> Marked:
@@ -210,12 +254,9 @@ def mark(workspace: Path, location: Path, path: str, version: str, fragments: li
     try:
         with store.transaction():
             store.connection.execute(staging())
-            file, on_disk = entity_of(store, location, path)
-            data = content(on_disk)
-            current = hashlib.sha256(data).hexdigest()
-            if current != version:
-                raise StaleVersion(f"version {version} of {path} is not current; the current version is {current}")
-            text = decoded(path, data)
+            file, recorded, text = opened_file(store, location, path)
+            if recorded != version:
+                raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
             failed: dict[str, BadFragment | Unmatched] = {}
             found: dict[Position, None] = {}
             for fragment in fragments:
