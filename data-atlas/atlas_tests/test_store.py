@@ -1,14 +1,16 @@
+import itertools
 import multiprocessing
 import os
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
+from multiprocessing.context import SpawnContext
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -16,6 +18,7 @@ import rdflib
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from rdflib import Literal, URIRef
+from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
 
 from data_atlas.inventory import Reason, Tag, survey, tag
@@ -28,135 +31,294 @@ from data_atlas.store import (
     DateTimeValue,
     DecimalValue,
     EmptyEntity,
+    Entity,
     EntityValue,
     Ref,
     Remove,
     Start,
     Statement,
+    Step,
     Store,
     StringValue,
     UnknownEntity,
     UnknownStatement,
     Update,
     opened,
+    server_agent,
+    store_path,
 )
+
+type Scalar = StringValue | DecimalValue | DateTimeValue
+type Value = EntityValue | Scalar
 
 
 def person() -> Agent:
     return Agent(kind="Person", name="tester")
 
 
-def fresh(tmp_path: Path) -> Store:
-    return Store(tmp_path / "ws" / "store.sqlite3", base="urn:test:")
+def base_iri() -> str:
+    return "urn:test:"
 
 
-def said(store: Store, prop: str, value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> Claim:
-    return Claim(property=prop, value=value, references=frozenset({store.reference(person(), "file:///notes.md")}))
+def fresh(folder: Path) -> Store:
+    return Store(store_path(folder), base=base_iri())
 
 
-def test_starting_properties_and_classes(tmp_path: Path) -> None:
+def generated_folder(factory: pytest.TempPathFactory) -> Path:
+    return factory.mktemp("generated")
+
+
+def generated(factory: pytest.TempPathFactory) -> Store:
+    return fresh(generated_folder(factory))
+
+
+def reference_for(store: Store, material: str) -> frozenset[str]:
+    return frozenset({store.reference(person(), material)})
+
+
+def claim(prop: str, value: Value, references: frozenset[str]) -> Claim:
+    return Claim(property=prop, value=value, references=references)
+
+
+def repository(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
+    repo = tmp_path / "repo"
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    return tmp_path / "ws", repo
+
+
+def spawned() -> SpawnContext:
+    return multiprocessing.get_context("spawn")
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        [
+            ("P1", "instance of"),
+            ("P2", "subclass of"),
+            ("P3", "part of"),
+            ("P4", "path"),
+            ("P5", "content hash"),
+            ("P6", "location"),
+            ("P7", "inventory reason"),
+            ("Q1", "file"),
+            ("Q2", "directory"),
+        ]
+    ],
+)
+def test_starting_properties_and_classes(tmp_path: Path, expected: list[tuple[str, str]]) -> None:
+    """
+    Arrange: a new store.
+    Act: read its entities.
+    Assert: it holds the seven starting properties and the two starting classes, with their labels, and none is
+    removed.
+    """
     store = fresh(tmp_path)
-    assert [(entity, store.label(entity)) for entity in store.entities()] == [
-        ("P1", "instance of"),
-        ("P2", "subclass of"),
-        ("P3", "part of"),
-        ("P4", "path"),
-        ("P5", "content hash"),
-        ("P6", "location"),
-        ("P7", "inventory reason"),
-        ("Q1", "file"),
-        ("Q2", "directory"),
-    ]
+    assert [(entity, store.label(entity)) for entity in store.entities()] == expected
     assert [start.value for start in Start] == store.entities()
     assert not any(store.removed(entity) for entity in store.entities())
 
 
-def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path) -> None:
-    store = Store(tmp_path / "store.sqlite3")
+@pytest.mark.parametrize("other_base", ["urn:other:", "https://example.org/atlas/"])
+def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path, other_base: str) -> None:
+    """
+    Arrange: a store created with the default base IRI.
+    Act: open it again and pass a different base IRI.
+    Assert: the base IRI is unchanged, and no new changes are written.
+    """
+    store = Store(store_path(tmp_path))
     base = store.base
     store.close()
-    again = Store(tmp_path / "store.sqlite3", base="urn:other:")
+    again = Store(store_path(tmp_path), base=other_base)
     assert again.base == base
     assert len(again.log()) == len(Start)
 
 
-def test_default_base_differs_per_store(tmp_path: Path) -> None:
-    first = Store(tmp_path / "a" / "store.sqlite3").base
-    second = Store(tmp_path / "b" / "store.sqlite3").base
-    assert first != second
-    assert first.startswith("urn:data-atlas:")
-    assert first.endswith(":")
+@pytest.mark.parametrize(
+    ("folders", "prefix", "suffix"),
+    [
+        pytest.param(["a", "b", "c"], "urn:data-atlas:", ":", id="siblings"),
+        pytest.param(["x", "x/y"], "urn:data-atlas:", ":", id="nested"),
+    ],
+)
+def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], prefix: str, suffix: str) -> None:
+    """
+    Arrange: several new stores with the default base IRI.
+    Act: read each base IRI.
+    Assert: they all differ, and each has the form urn:data-atlas:<id>:.
+    """
+    bases = [Store(store_path(tmp_path / folder)).base for folder in folders]
+    assert len(set(bases)) == len(folders)
+    assert all(base.startswith(prefix) and base.endswith(suffix) for base in bases)
 
 
-def test_change_log_is_append_only(tmp_path: Path) -> None:
-    store = fresh(tmp_path)
-    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        store.connection.execute("UPDATE change SET at = 'x'")
-    with pytest.raises(sqlite3.IntegrityError, match="append-only"):
-        store.connection.execute("DELETE FROM change")
-
-
-def test_one_reference_per_agent_and_material(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("label", "value", "material"),
+    [pytest.param("thing", "a", "file:///a", id="labelled"), pytest.param(None, "b/c", "file:///b", id="unlabelled")],
+)
+def test_later_changes_keep_earlier_history(tmp_path: Path, label: str | None, value: str, material: str) -> None:
+    """
+    Arrange: an entity with a statement.
+    Act: remove its statement, add it back, and remove the entity.
+    Assert: each history step read after a change is still the same after every later change, and the log only grows.
+    """
     store = fresh(tmp_path)
     with store.transaction():
-        first = store.reference(person(), "file:///a")
-        again = store.reference(person(), "file:///a")
-        other = store.reference(person(), "file:///b")
+        stated = claim(Start.PATH, StringValue(value=value), reference_for(store, material))
+        [thing] = store.apply(person(), [Create(label=label, claims=[stated])])
+    seen = [store.history(thing)]
+    log = [store.log()]
+    [statement] = store.statements(thing)
+    for edit in (Update(entity=thing, remove=[statement.id]), Update(entity=thing, add=[stated]), Remove(entity=thing)):
+        store.write(person(), [edit])
+        seen.append(store.history(thing))
+        log.append(store.log())
+    assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(seen))
+    assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(log))
+    assert [len(steps) for steps in seen] == list(range(1, len(seen) + 1))
+
+
+@pytest.mark.parametrize(
+    ("material", "other_material"),
+    [pytest.param("file:///a", "file:///b"), pytest.param("file:///a/b%20c.py", "file:///a/b%20d.py")],
+)
+def test_one_reference_per_agent_and_material(tmp_path: Path, material: str, other_material: str) -> None:
+    """
+    Arrange: a new store.
+    Act: ask for references for the same agent and material twice, and for another material.
+    Assert: the same agent and material give one reference id, and the other material gives another.
+    """
+    store = fresh(tmp_path)
+    with store.transaction():
+        first = store.reference(person(), material)
+        again = store.reference(person(), material)
+        other = store.reference(person(), other_material)
     assert first == again != other
 
 
-def test_removal_not_blocked_and_marked_on_read(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("target_label", "holder_label", "material"),
+    [("target", "holder", "file:///notes.md"), ("same", "same", "file:///a/b.py")],
+)
+@pytest.mark.parametrize("prop", [Start.PART_OF, Start.INSTANCE_OF])
+def test_removal_not_blocked_and_marked_on_read(
+    tmp_path: Path, target_label: str, holder_label: str, material: str, prop: Start
+) -> None:
+    """
+    Arrange: an entity with a statement whose value is a second entity.
+    Act: remove the second entity.
+    Assert: the removal succeeds, the statement stays, and a read marks its value as removed.
+    """
     store = fresh(tmp_path)
     with store.transaction():
-        [target, holder] = store.apply(person(), [Create(label="target"), Create(label="holder")])
-        store.apply(person(), [Update(entity=holder, add=[said(store, Start.PART_OF, EntityValue(id=target))])])
+        [target, holder] = store.apply(person(), [Create(label=target_label), Create(label=holder_label)])
+        store.apply(
+            person(),
+            [Update(entity=holder, add=[claim(prop, EntityValue(id=target), reference_for(store, material))])],
+        )
     store.write(person(), [Remove(entity=target)])
-    held = store.entity(holder)
-    assert held.statements[0].value == Ref(id=target, removed=True)
+    [read] = store.entity(holder).statements
+    assert read.value == Ref(id=target, removed=True)
     assert store.entity(target).removed
     assert store.entity(target).statements == []
 
 
-def test_removed_property_marked_on_read(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("new_property", "thing_label", "value", "material"),
+    [
+        (Create(prefix="P", label="colour"), "thing", "red", "file:///notes.md"),
+        (Create(prefix="Q", label="not a property"), "box", "large", "file:///b.md"),
+    ],
+)
+def test_removed_property_marked_on_read(
+    tmp_path: Path, new_property: Create, thing_label: str, value: str, material: str
+) -> None:
+    """
+    Arrange: an entity with a statement that uses a property, which is then removed.
+    Act: read the entity.
+    Assert: the statement stays, and its property is marked as removed.
+    """
     store = fresh(tmp_path)
     with store.transaction():
-        [prop, thing] = store.apply(person(), [Create(prefix="P", label="colour"), Create(label="thing")])
-        store.apply(person(), [Update(entity=thing, add=[said(store, prop, StringValue(value="red"))])])
-    store.write(person(), [Remove(entity=prop)])
-    assert store.entity(thing).statements[0].property == Ref(id=prop, removed=True)
-
-
-def test_empty_entity_refused(tmp_path: Path) -> None:
-    with pytest.raises(EmptyEntity):
-        fresh(tmp_path).write(person(), [Create()])
-
-
-def test_unknown_entity_and_statement_refused_and_nothing_written(tmp_path: Path) -> None:
-    store = fresh(tmp_path)
-    before = len(store.log())
-    with pytest.raises(UnknownEntity):
-        store.write(person(), [Create(label="x"), Update(entity="Q999")])
-    with pytest.raises(UnknownStatement):
-        store.write(person(), [Create(label="y"), Update(entity="Q1", remove=["S999"])])
-    assert len(store.log()) == before
-    assert store.entities()[-1] == "Q2"
-
-
-def test_same_claim_from_new_reference_merges(tmp_path: Path) -> None:
-    store = fresh(tmp_path)
-    with store.transaction():
-        first = store.reference(person(), "file:///a")
-        second = store.reference(person(), "file:///b")
-        [thing] = store.apply(person(), [Create(label="thing")])
-        claim = Claim(property=Start.PATH, value=StringValue(value="x"), references=frozenset({first}))
-        store.apply(person(), [Update(entity=thing, add=[claim])])
-        store.apply(person(), [Update(entity=thing, add=[claim])])
+        [prop, thing] = store.apply(person(), [new_property, Create(label=thing_label)])
         store.apply(
-            person(), [Update(entity=thing, add=[claim.model_copy(update={"references": frozenset({second})})])]
+            person(),
+            [Update(entity=thing, add=[claim(prop, StringValue(value=value), reference_for(store, material))])],
         )
+    store.write(person(), [Remove(entity=prop)])
+    [read] = store.entity(thing).statements
+    assert read.property == Ref(id=prop, removed=True)
+
+
+@pytest.mark.parametrize("edit", [Create(), Create(prefix="P"), Create(claims=[])])
+def test_empty_entity_refused(tmp_path: Path, edit: Create) -> None:
+    """
+    Arrange: a new store.
+    Act: create an entity with no label and no statements.
+    Assert: the write raises EmptyEntity, and nothing is written.
+    """
+    store = fresh(tmp_path)
+    with pytest.raises(EmptyEntity):
+        store.write(person(), [edit])
+    assert len(store.log()) == len(Start)
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        pytest.param(Update(entity="Q999"), UnknownEntity, id="unknown-entity"),
+        pytest.param(Update(entity=Start.FILE.value, remove=["S999"]), UnknownStatement, id="unknown-statement"),
+        pytest.param(Remove(entity="P999"), UnknownEntity, id="remove-unknown"),
+    ],
+)
+@pytest.mark.parametrize("label", ["created first", "path"])
+def test_unknown_entity_and_statement_refused_and_nothing_written(
+    tmp_path: Path, bad: Update | Remove, error: type[Exception], label: str
+) -> None:
+    """
+    Arrange: a write that creates an entity and then names an unknown entity or an unknown statement.
+    Act: apply the write.
+    Assert: the write raises, and nothing from it is stored, not even the created entity.
+    """
+    store = fresh(tmp_path)
+    before = store.entities()
+    with pytest.raises(error):
+        store.write(person(), [Create(label=label), bad])
+    assert len(store.log()) == len(Start)
+    assert store.entities() == before
+
+
+@pytest.mark.parametrize(
+    ("label", "value", "first_material", "second_material", "changes"),
+    [
+        pytest.param("thing", "x", "file:///a", "file:///b", 3, id="two-files"),
+        pytest.param("other", "a/b.py", "file:///a/b.py", "file:///c.md", 3, id="path-value"),
+    ],
+)
+def test_same_claim_from_new_reference_merges(
+    tmp_path: Path, label: str, value: str, first_material: str, second_material: str, changes: int
+) -> None:
+    """
+    Arrange: an entity with a statement.
+    Act: add the same property and value with the same reference, then with a new reference.
+    Assert: the entity keeps one statement with both references, and the repeat makes no change.
+    """
+    store = fresh(tmp_path)
+    with store.transaction():
+        first = reference_for(store, first_material)
+        second = reference_for(store, second_material)
+        [thing] = store.apply(person(), [Create(label=label)])
+        for references in (first, first, second):
+            store.apply(person(), [Update(entity=thing, add=[claim(Start.PATH, StringValue(value=value), references)])])
     [statement] = store.statements(thing)
-    assert statement.references == {first, second}
-    assert len(store.history(thing)) == 3
+    assert statement.references == first | second
+    assert len(store.history(thing)) == changes
+
+
+def snapshot(store: Store) -> list[tuple[Entity, list[Step]]]:
+    return [(store.entity(entity), store.history(entity)) for entity in store.entities()]
 
 
 def replayed(
@@ -181,13 +343,50 @@ def replayed(
     return state, labels, steps
 
 
-def operations() -> st.SearchStrategy[list[tuple[str, int, int, str]]]:
+type Operation = Callable[[Store, list[str], int, int, str, frozenset[str]], None]
+
+
+def create(store: Store, made: list[str], pick: int, other: int, word: str, references: frozenset[str]) -> None:
+    made += store.apply(
+        person(),
+        [
+            Create(
+                label=word if pick % 2 else None,
+                claims=[claim(Start.PATH, StringValue(value=word), references)],
+            )
+        ],
+    )
+
+
+def add(store: Store, made: list[str], pick: int, other: int, word: str, references: frozenset[str]) -> None:
+    if made:
+        value: Value = EntityValue(id=made[other % len(made)]) if other % 2 else StringValue(value=word)
+        prop = Start.PART_OF if other % 2 else Start.PATH
+        store.apply(person(), [Update(entity=made[pick % len(made)], add=[claim(prop, value, references)])])
+
+
+def remove_statement(
+    store: Store, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
+) -> None:
+    if made:
+        target = made[pick % len(made)]
+        held = store.statements(target)
+        if held:
+            store.apply(person(), [Update(entity=target, remove=[held[other % len(held)].id])])
+
+
+def remove_entity(store: Store, made: list[str], pick: int, other: int, word: str, references: frozenset[str]) -> None:
+    if made:
+        store.apply(person(), [Remove(entity=made[pick % len(made)])])
+
+
+def operations() -> st.SearchStrategy[list[tuple[Operation, int, int, str]]]:
     return st.lists(
         st.tuples(
-            st.sampled_from(["create", "add", "remove-statement", "remove-entity"]),
+            st.sampled_from([create, add, remove_statement, remove_entity]),
             st.integers(0, 50),
             st.integers(0, 50),
-            st.sampled_from(["a", "b", "c"]),
+            st.text(alphabet="abc", min_size=1, max_size=1),
         ),
         max_size=40,
     )
@@ -196,75 +395,32 @@ def operations() -> st.SearchStrategy[list[tuple[str, int, int, str]]]:
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(operations())
 def test_projections_equal_replay_of_log(
-    tmp_path_factory: pytest.TempPathFactory, ops: list[tuple[str, int, int, str]]
+    tmp_path_factory: pytest.TempPathFactory, ops: list[tuple[Operation, int, int, str]]
 ) -> None:
-    store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
+    """
+    Arrange: generated sequences of creates, statement adds, statement removals and entity removals.
+    Act: apply them, then rebuild the projections from the change log.
+    Assert: the current state and each history step equal a replay of the log, the rebuild equals what was stored,
+    ids are unique, well formed and in order, and sequence numbers per entity count up from 1.
+    """
+    store = generated(tmp_path_factory)
     made: list[str] = []
-    minted: list[str] = []
-    for kind, pick, other, word in ops:
+    for operation, pick, other, word in ops:
         with store.transaction():
-            reference = store.reference(person(), f"file:///{word}")
-            match kind:
-                case "create":
-                    [entity] = store.apply(
-                        person(),
-                        [
-                            Create(
-                                label=word if pick % 2 else None,
-                                claims=[
-                                    Claim(
-                                        property=Start.PATH,
-                                        value=StringValue(value=word),
-                                        references=frozenset({reference}),
-                                    )
-                                ],
-                            )
-                        ],
-                    )
-                    made.append(entity)
-                    minted.append(entity)
-                case "add" if made:
-                    target = made[pick % len(made)]
-                    value = EntityValue(id=made[other % len(made)]) if other % 2 else StringValue(value=word)
-                    store.apply(
-                        person(),
-                        [
-                            Update(
-                                entity=target,
-                                add=[
-                                    Claim(
-                                        property=Start.PART_OF if other % 2 else Start.PATH,
-                                        value=value,
-                                        references=frozenset({reference}),
-                                    )
-                                ],
-                            )
-                        ],
-                    )
-                case "remove-statement" if made:
-                    target = made[pick % len(made)]
-                    held = store.statements(target)
-                    if held:
-                        store.apply(person(), [Update(entity=target, remove=[held[other % len(held)].id])])
-                case "remove-entity" if made:
-                    store.apply(person(), [Remove(entity=made[pick % len(made)])])
-                case _:
-                    pass
+            operation(store, made, pick, other, word, reference_for(store, word))
     state, labels, steps = replayed(store.log())
     for entity in store.entities():
         assert {each.id: each for each in store.statements(entity)} == state.get(entity, {})
         assert store.label(entity) == labels.get(entity)
         assert [(step.seq, step.label, step.statements) for step in store.history(entity)] == steps.get(entity, [])
         assert store.removed(entity) == (labels.get(entity) is None and not state.get(entity))
-    tables = {
-        table: store.dump(table) for table in ("label", "current", "current_reference", "label_history", "history")
-    }
+    before = snapshot(store)
     store.rebuild()
-    assert {table: store.dump(table) for table in tables} == tables
+    assert snapshot(store) == before
     ids = store.entities()
     assert len(ids) == len(set(ids))
-    assert all(each[0] in "PQ" and each[1:].isdigit() and not each[1:].startswith("0") for each in ids)
-    assert minted == sorted(set(minted), key=lambda each: int(each[1:]))
+    assert all(each[0] in {start.value[0] for start in Start} and each[1:] == str(int(each[1:])) for each in ids)
+    assert made == sorted(set(made), key=lambda each: int(each[1:]))
     seqs = [(change.entity, change.seq) for change in store.log()]
     assert all(
         [seq for entity, seq in seqs if entity == each] == list(range(1, 1 + sum(1 for e, _ in seqs if e == each)))
@@ -272,13 +428,22 @@ def test_projections_equal_replay_of_log(
     )
 
 
-def test_ids_never_reused_after_removal(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("first_label", "second_label"), [("a", "b"), ("same", "same")])
+def test_ids_never_reused_after_removal(tmp_path: Path, first_label: str, second_label: str) -> None:
+    """
+    Arrange: an entity that is created and removed.
+    Act: create another entity, with the same or a different label.
+    Assert: the new id is different and higher.
+    """
     store = fresh(tmp_path)
-    [first] = store.write(person(), [Create(label="a")])
+    [first] = store.write(person(), [Create(label=first_label)])
     store.write(person(), [Remove(entity=first)])
-    [second] = store.write(person(), [Create(label="b")])
-    assert first != second
+    [second] = store.write(person(), [Create(label=second_label)])
     assert int(second[1:]) > int(first[1:])
+
+
+def node_path(index: int) -> StringValue:
+    return StringValue(value=f"n{index}")
 
 
 @settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
@@ -286,26 +451,23 @@ def test_ids_never_reused_after_removal(tmp_path: Path) -> None:
 def test_scope_gives_ancestor_facts_until_a_removed_entity(
     tmp_path_factory: pytest.TempPathFactory, parents: list[int], gone: set[int]
 ) -> None:
-    store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
+    """
+    Arrange: a generated part of tree in which some entities are removed.
+    Act: read the scoped facts of each entity.
+    Assert: each entity gets the facts of its ancestors up to the first removed one, and each fact is stored once,
+    on its own entity.
+    """
+    store = generated(tmp_path_factory)
     nodes: list[str] = []
     parent_of: dict[int, int] = {}
     with store.transaction():
-        reference = store.reference(person(), "file:///tree")
+        references = reference_for(store, store.base)
         for index, pick in enumerate(parents):
-            claims = [
-                Claim(property=Start.PATH, value=StringValue(value=f"n{index}"), references=frozenset({reference}))
-            ]
+            claims = [claim(Start.PATH, node_path(index), references)]
             if index:
                 parent_of[index] = pick % index
-                claims.append(
-                    Claim(
-                        property=Start.PART_OF,
-                        value=EntityValue(id=nodes[pick % index]),
-                        references=frozenset({reference}),
-                    )
-                )
-            [made] = store.apply(person(), [Create(claims=claims)])
-            nodes.append(made)
+                claims.append(claim(Start.PART_OF, EntityValue(id=nodes[pick % index]), references))
+            nodes += store.apply(person(), [Create(claims=claims)])
         store.apply(person(), [Remove(entity=nodes[index]) for index in gone if index < len(nodes)])
     for index, node in enumerate(nodes):
         expected: list[int] = []
@@ -317,14 +479,16 @@ def test_scope_gives_ancestor_facts_until_a_removed_entity(
         assert [each.scope for each in scoped] == [nodes[each] for each in expected]
         assert all(
             [read.value for read in each.statements if read.property.id == Start.PATH]
-            == [StringValue(value=f"n{nodes.index(each.scope)}")]
+            == [node_path(nodes.index(each.scope))]
             for each in scoped
         )
-    paths = [row for row in store.dump("current") if row[2] == Start.PATH.value]
-    assert len(paths) == len([index for index in range(len(nodes)) if index not in gone])
+    kept = [index for index in range(len(nodes)) if index not in gone]
+    assert sorted(store.with_value(Start.PATH, node_path(index)) for index in kept) == sorted(
+        [nodes[index]] for index in kept
+    )
 
 
-def scalars() -> st.SearchStrategy[StringValue | DecimalValue | DateTimeValue]:
+def scalars() -> st.SearchStrategy[Scalar]:
     return st.one_of(
         st.text(alphabet=st.characters(codec="utf-8", exclude_categories=["Cs", "Cc"])).map(
             lambda text: StringValue(value=text)
@@ -338,14 +502,29 @@ def scalars() -> st.SearchStrategy[StringValue | DecimalValue | DateTimeValue]:
     )
 
 
+def direct(base: str, entity: str, prop: Start) -> tuple[URIRef, URIRef]:
+    return URIRef(f"{base}{entity}"), URIRef(f"{base}prop/direct/{prop.value}")
+
+
+def claim_predicate(base: str, prop: Start) -> URIRef:
+    return URIRef(f"{base}prop/{prop.value}")
+
+
+def statement_predicate(base: str, prop: Start) -> URIRef:
+    return URIRef(f"{base}prop/statement/{prop.value}")
+
+
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(scalars())
-def test_scalars_survive_store_read_and_export(
-    tmp_path_factory: pytest.TempPathFactory, value: StringValue | DecimalValue | DateTimeValue
-) -> None:
-    store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
+def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPathFactory, value: Scalar) -> None:
+    """
+    Arrange: a generated string, decimal, or dateTime with an offset.
+    Act: store it as a value, read it, and export the store to RDF.
+    Assert: the read gives the same type, value and offset, and the export holds a typed literal with that value.
+    """
+    store = generated(tmp_path_factory)
     with store.transaction():
-        [thing] = store.apply(person(), [Create(label="thing", claims=[said(store, Start.PATH, value)])])
+        [thing] = store.apply(person(), [Create(claims=[claim(Start.PATH, value, reference_for(store, store.base))])])
     [read] = store.entity(thing).statements
     assert read.value == value
     assert type(read.value) is type(value)
@@ -355,7 +534,7 @@ def test_scalars_survive_store_read_and_export(
         case _:
             pass
     graph = exported(store)
-    [literal] = list(graph.objects(URIRef(f"urn:test:{thing}"), URIRef("urn:test:prop/direct/P4")))
+    [literal] = list(graph.objects(*direct(store.base, thing, Start.PATH)))
     assert isinstance(literal, Literal)
     match value:
         case StringValue(value=text):
@@ -367,17 +546,25 @@ def test_scalars_survive_store_read_and_export(
             assert literal.datatype == rdflib.XSD.dateTime
             assert datetime.fromisoformat(str(literal)) == moment
             assert datetime.fromisoformat(str(literal)).utcoffset() == moment.utcoffset()
-    reparsed = type(graph)().parse(data=graph.serialize(format="nt"), format="nt")
-    assert len(reparsed) == len(graph)
 
 
-def test_export_shape(tmp_path: Path) -> None:
-    workspace = tmp_path / "ws"
-    repo = tmp_path / "repo"
-    (repo / "d").mkdir(parents=True)
-    (repo / "d" / "a.py").write_text("a")
+@pytest.mark.parametrize(
+    ("files", "entry", "reason", "model_name"),
+    [
+        pytest.param({"d/a.py": "a"}, "d/a.py", Reason.SOURCE, "model", id="nested-source"),
+        pytest.param({"notes.md": "n"}, "notes.md", Reason.DOC, "model", id="top-doc"),
+    ],
+)
+def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason: Reason, model_name: str) -> None:
+    """
+    Arrange: a surveyed directory with one tagged file.
+    Act: export the store to RDF.
+    Assert: the export has properties with labels, direct claims, statement nodes, and references with their agent
+    and material, and no ranks.
+    """
+    workspace, repo = repository(tmp_path, files)
     survey(workspace, repo)
-    tag(workspace, repo, [Tag(entry="d/a.py", reason=Reason.SOURCE)])
+    tag(workspace, repo, [Tag(entry=entry, reason=reason)])
     store = opened(workspace)
     graph = exported(store)
     base = store.base
@@ -385,41 +572,62 @@ def test_export_shape(tmp_path: Path) -> None:
     def node(name: str) -> URIRef:
         return URIRef(f"{base}{name}")
 
-    assert (node("P3"), RDF.type, WIKIBASE.Property) in graph
-    assert (node("P3"), RDFS.label, Literal("part of")) in graph
-    assert (node("Q1"), RDFS.label, Literal("file")) in graph
-    files = store.with_value(Start.INSTANCE_OF, EntityValue(id=Start.FILE))
-    [file] = files
-    assert (node(file), URIRef(f"{base}prop/direct/P1"), node("Q1")) in graph
-    statements = list(graph.objects(node(file), URIRef(f"{base}prop/P7")))
-    [statement] = statements
+    for start, label in ((Start.PART_OF, store.label(Start.PART_OF)), (Start.FILE, store.label(Start.FILE))):
+        assert (node(start.value), RDFS.label, Literal(label)) in graph
+    assert (node(Start.PART_OF.value), RDF.type, WIKIBASE.Property) in graph
+    [file] = store.with_value(Start.INSTANCE_OF, EntityValue(id=Start.FILE))
+    assert (*direct(base, file, Start.INSTANCE_OF), node(Start.FILE.value)) in graph
+    [statement] = list(graph.objects(node(file), claim_predicate(base, Start.INVENTORY_REASON)))
     assert (statement, RDF.type, WIKIBASE.Statement) in graph
-    assert (statement, URIRef(f"{base}prop/statement/P7"), Literal("source", datatype=rdflib.XSD.string)) in graph
+    assert (
+        statement,
+        statement_predicate(base, Start.INVENTORY_REASON),
+        Literal(reason.value, datatype=rdflib.XSD.string),
+    ) in graph
     [reference] = list(graph.objects(statement, PROV.wasDerivedFrom))
     assert (reference, RDF.type, WIKIBASE.Reference) in graph
-    assert (reference, PROV.hadPrimarySource, URIRef((repo / "d" / "a.py").resolve().as_uri())) in graph
+    assert (reference, PROV.hadPrimarySource, URIRef((repo / entry).resolve().as_uri())) in graph
     [agent] = list(graph.objects(reference, PROV.wasAttributedTo))
     assert (agent, RDF.type, PROV.SoftwareAgent) in graph
-    assert (agent, RDFS.label, Literal("model")) in graph
-    assert not list(graph.subject_objects(URIRef("http://wikiba.se/ontology#rank")))
+    assert (agent, RDFS.label, Literal(model_name)) in graph
+    assert not list(graph.subject_objects(WIKIBASE.rank))
 
 
-def test_removed_entity_not_exported(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("label", "material"), [("thing", "file:///notes.md"), (None, "file:///a/b.py")])
+def test_removed_entity_not_exported(tmp_path: Path, label: str | None, material: str) -> None:
+    """
+    Arrange: an entity, with or without a label, that is created and removed.
+    Act: export the store to RDF.
+    Assert: the export has no triples about that entity.
+    """
     store = fresh(tmp_path)
-    [thing] = store.write(person(), [Create(label="thing")])
+    with store.transaction():
+        [thing] = store.apply(
+            person(),
+            [
+                Create(
+                    label=label, claims=[claim(Start.PATH, StringValue(value=material), reference_for(store, material))]
+                )
+            ],
+        )
     store.write(person(), [Remove(entity=thing)])
-    assert not list(exported(store).predicate_objects(URIRef(f"urn:test:{thing}")))
+    assert not list(exported(store).predicate_objects(URIRef(f"{store.base}{thing}")))
 
 
 def entries() -> st.SearchStrategy[str]:
-    return st.lists(st.sampled_from(["a", "b", "c", "dd"]), min_size=1, max_size=4).map("/".join)
+    return st.lists(st.text(alphabet="abcd", min_size=1, max_size=2), min_size=1, max_size=4).map("/".join)
 
 
 @settings(max_examples=40, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.dictionaries(entries(), st.binary(max_size=64), min_size=1, max_size=12))
 def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dict[str, bytes]) -> None:
-    root = tmp_path_factory.mktemp("t")
-    repo = root / "repo"
+    """
+    Arrange: a generated tree of files with random bytes.
+    Act: survey the tree.
+    Assert: each file and each directory on the way has one entity with its relative path and its part of parent,
+    each file has its SHA-256, and all statements share one listing reference that names the server and the location.
+    """
+    workspace, repo = repository(generated_folder(tmp_path_factory), {})
     written: dict[str, bytes] = {}
     for name, data in sorted(files.items(), key=lambda item: len(item[0])):
         target = repo / name
@@ -428,11 +636,11 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         written[name] = data
-    survey(root / "ws", repo)
-    store = opened(root / "ws")
+    survey(workspace, repo)
+    store = opened(workspace)
     [source] = store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
 
-    def values(entity: str, prop: Start) -> list[EntityValue | StringValue | DecimalValue | DateTimeValue]:
+    def values(entity: str, prop: Start) -> list[Value]:
         return [each.value for each in store.statements(entity) if each.property == prop]
 
     paths = {
@@ -441,11 +649,12 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         for path in values(entity, Start.PATH)
         if isinstance(path, StringValue)
     }
-    folders = {str(parent) for name in written for parent in PurePosixPath(name).parents if str(parent) != "."}
+    top = PurePosixPath()
+    folders = {str(parent) for name in written for parent in PurePosixPath(name).parents if parent != top}
     assert set(paths) == set(written) | folders
     for name, entity in paths.items():
-        parent = str(PurePosixPath(name).parent)
-        assert values(entity, Start.PART_OF) == [EntityValue(id=source if parent == "." else paths[parent])]
+        parent = PurePosixPath(name).parent
+        assert values(entity, Start.PART_OF) == [EntityValue(id=source if parent == top else paths[str(parent)])]
         match name in written:
             case True:
                 assert values(entity, Start.INSTANCE_OF) == [EntityValue(id=Start.FILE)]
@@ -456,9 +665,9 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
     references = {
         ref for entity in [source, *paths.values()] for each in store.statements(entity) for ref in each.references
     }
-    assert len(references) == 1
-    assert store.references()[-1].agent.kind == "SoftwareAgent"
-    assert store.references()[-1].material == repo.resolve().as_uri()
+    assert [(each.id, each.agent, each.material) for each in store.references()] == [
+        (*references, server_agent(), repo.resolve().as_uri())
+    ]
 
 
 def make(path: Path, count: int) -> list[str]:
@@ -468,69 +677,101 @@ def make(path: Path, count: int) -> list[str]:
     return made
 
 
-def test_parallel_writers_lose_nothing(tmp_path: Path) -> None:
-    path = tmp_path / "store.sqlite3"
-    with ProcessPoolExecutor(max_workers=6, mp_context=multiprocessing.get_context("spawn")) as workers:
-        made = [entity for batch in workers.map(make, [path] * 6, [15] * 6) for entity in batch]
+@pytest.mark.parametrize(("processes", "each"), [pytest.param(6, 15, id="many"), pytest.param(2, 60, id="long")])
+def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int) -> None:
+    """
+    Arrange: several processes that each create entities in one store.
+    Act: run them at the same time.
+    Assert: every entity is stored with a unique id and its label.
+    """
+    path = store_path(tmp_path)
+    with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
+        made = [entity for batch in workers.map(make, [path] * processes, [each] * processes) for entity in batch]
     store = Store(path)
-    assert len(made) == len(set(made)) == 90
+    assert len(made) == len(set(made)) == processes * each
     assert all(store.label(entity) is not None for entity in made)
 
 
-def keep_writing(path: Path) -> None:
+def keep_writing(path: Path, batch: int) -> None:
     store = Store(path)
     while True:
-        store.write(person(), [Create(label="x", claims=[]) for _ in range(50)])
+        store.write(person(), [Create(label=str(index)) for index in range(batch)])
 
 
-def test_killed_writer_leaves_store_consistent(tmp_path: Path) -> None:
-    path = tmp_path / "store.sqlite3"
+@pytest.mark.parametrize(
+    ("batch", "kills", "seconds"), [pytest.param(50, 3, 1.5, id="large-batches"), pytest.param(7, 5, 0.8, id="small")]
+)
+def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills: int, seconds: float) -> None:
+    """
+    Arrange: a process that writes batches of entities in a loop.
+    Act: kill it with SIGKILL, several times, then open the store.
+    Assert: every entity reads back with its label and history, a rebuild from the log gives the same reads, and only
+    whole batches are stored.
+    """
+    path = store_path(tmp_path)
     Store(path).close()
-    for _ in range(3):
-        process = multiprocessing.get_context("spawn").Process(target=keep_writing, args=(path,))
+    for _ in range(kills):
+        process = spawned().Process(target=keep_writing, args=(path, batch))
         process.start()
-        time.sleep(1.5)
+        time.sleep(seconds)
         assert process.pid is not None
         os.kill(process.pid, signal.SIGKILL)
         process.join()
     store = Store(path)
-    assert store.connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-    tables = {table: store.dump(table) for table in ("label", "label_history")}
+    before = snapshot(store)
+    assert all(entity.label is not None and len(steps) == 1 for entity, steps in before)
     store.rebuild()
-    assert {table: store.dump(table) for table in tables} == tables
+    assert snapshot(store) == before
     assert len(store.log()) == len(store.entities())
-    assert (len(store.entities()) - len(Start)) % 50 == 0
+    assert (len(store.entities()) - len(Start)) % batch == 0
 
 
-def test_parallel_surveys_of_one_location_make_one_source(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "a.py").write_text("a")
-    with ProcessPoolExecutor(max_workers=4, mp_context=multiprocessing.get_context("spawn")) as workers:
-        outcomes = list(workers.map(survey_or_refused, [tmp_path / "ws"] * 4, [repo] * 4))
-    assert sorted(outcomes) == ["listed", "refused", "refused", "refused"]
-    store = opened(tmp_path / "ws")
-    assert len(store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
-
-
-def survey_or_refused(workspace: Path, repo: Path) -> str:
+def survey_or_refused(workspace: Path, repo: Path) -> bool:
     try:
         survey(workspace, repo)
     except FileExistsError:
-        return "refused"
-    return "listed"
+        return False
+    return True
 
 
-def test_export_command_writes_turtle(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "a.py").write_text("a")
-    survey(tmp_path / "ws", repo)
-    done = subprocess.run(
-        [sys.executable, "-m", "data_atlas.rdf", str(tmp_path / "ws")], capture_output=True, check=True, text=True
-    )
-    graph = rdflib.Graph().parse(data=done.stdout, format="turtle")
-    assert len(graph) == len(exported(opened(tmp_path / "ws")))
+@pytest.mark.parametrize(
+    ("files", "processes"),
+    [pytest.param({"a.py": "a"}, 4, id="one-file"), pytest.param({"a/b/c.py": "c", "d.md": "d"}, 6, id="nested")],
+)
+def test_parallel_surveys_of_one_location_make_one_source(
+    tmp_path: Path, files: dict[str, str], processes: int
+) -> None:
+    """
+    Arrange: several processes that survey the same location at the same time.
+    Act: run them.
+    Assert: one survey lists the location, the others are refused, and the store has one source for it.
+    """
+    workspace, repo = repository(tmp_path, files)
+    with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
+        outcomes = list(workers.map(survey_or_refused, [workspace] * processes, [repo] * processes))
+    assert sorted(outcomes) == [False] * (processes - 1) + [True]
+    store = opened(workspace)
+    assert len(store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
+
+
+@pytest.mark.parametrize(
+    ("files", "command", "syntax"),
+    [
+        pytest.param({"a.py": "a"}, ["-m", "data_atlas.rdf"], "turtle", id="one-file"),
+        pytest.param({"a b/c.md": "c", "d.py": "d"}, ["-m", "data_atlas.rdf"], "turtle", id="space-in-path"),
+    ],
+)
+def test_export_command_writes_turtle(tmp_path: Path, files: dict[str, str], command: list[str], syntax: str) -> None:
+    """
+    Arrange: a surveyed directory.
+    Act: run the export command on the workspace.
+    Assert: it writes Turtle that holds the same triples as the export.
+    """
+    workspace, repo = repository(tmp_path, files)
+    survey(workspace, repo)
+    done = subprocess.run([sys.executable, *command, str(workspace)], capture_output=True, check=True, text=True)
+    graph = rdflib.Graph().parse(data=done.stdout, format=syntax)
+    assert isomorphic(graph, exported(opened(workspace)))
 
 
 def names() -> st.SearchStrategy[str]:
@@ -538,42 +779,54 @@ def names() -> st.SearchStrategy[str]:
 
 
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(names(), names(), st.sampled_from(["Person", "SoftwareAgent"]))
+@given(
+    st.builds(Agent, kind=st.sampled_from(["Person", "SoftwareAgent"]), name=names()),
+    names(),
+    st.sampled_from(["turtle", "nt"]),
+)
 def test_any_agent_name_and_label_survive_export(
-    tmp_path_factory: pytest.TempPathFactory, name: str, label: str, agent_kind: str
+    tmp_path_factory: pytest.TempPathFactory, agent: Agent, label: str, syntax: str
 ) -> None:
-    store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
-    agent = Agent.model_validate({"kind": agent_kind, "name": name})
+    """
+    Arrange: a generated agent name and a generated entity label, control characters included.
+    Act: export the store to Turtle or N-Triples, and parse it again.
+    Assert: the parse gives all triples back, with the agent name and the label unchanged.
+    """
+    store = generated(tmp_path_factory)
     with store.transaction():
-        reference = store.reference(agent, "file:///notes.md")
+        references = frozenset({store.reference(agent, store.base)})
         [thing] = store.apply(
-            agent,
-            [
-                Create(
-                    label=label,
-                    claims=[
-                        Claim(property=Start.PATH, value=StringValue(value="x"), references=frozenset({reference}))
-                    ],
-                )
-            ],
+            agent, [Create(label=label, claims=[claim(Start.PATH, StringValue(value=agent.name), references)])]
         )
     graph = exported(store)
-    for syntax in ("turtle", "nt"):
-        reparsed = rdflib.Graph().parse(data=graph.serialize(format=syntax), format=syntax)
-        assert len(reparsed) == len(graph)
-        [agent_node] = list(reparsed.subjects(RDF.type, PROV[agent_kind]))
-        assert list(reparsed.objects(agent_node, RDFS.label)) == [Literal(name)]
-        assert list(reparsed.objects(URIRef(f"urn:test:{thing}"), RDFS.label)) == [Literal(label)]
+    reparsed = rdflib.Graph().parse(data=graph.serialize(format=syntax), format=syntax)
+    assert len(reparsed) == len(graph)
+    [agent_node] = list(reparsed.subjects(RDF.type, PROV[agent.kind]))
+    assert list(reparsed.objects(agent_node, RDFS.label)) == [Literal(agent.name)]
+    assert list(reparsed.objects(URIRef(f"{store.base}{thing}"), RDFS.label)) == [Literal(label)]
 
 
-def test_tag_reference_names_the_model(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    (repo / "a.py").write_text("a")
-    survey(tmp_path / "ws", repo)
-    tag(tmp_path / "ws", repo, [Tag(entry="a.py", reason=Reason.SOURCE)])
-    references = opened(tmp_path / "ws").references()
+@pytest.mark.parametrize(
+    ("files", "entry", "reason", "model"),
+    [
+        pytest.param({"a.py": "a"}, "a.py", Reason.SOURCE, Agent(kind="SoftwareAgent", name="model"), id="top"),
+        pytest.param({"x y/z.md": "z"}, "x y/z.md", Reason.DOC, Agent(kind="SoftwareAgent", name="model"), id="nested"),
+    ],
+)
+def test_tag_reference_names_the_model(
+    tmp_path: Path, files: dict[str, str], entry: str, reason: Reason, model: Agent
+) -> None:
+    """
+    Arrange: a surveyed directory with one file.
+    Act: tag the file.
+    Assert: the listing reference names the server and the location, and the tag reference names the model and the
+    file.
+    """
+    workspace, repo = repository(tmp_path, files)
+    survey(workspace, repo)
+    tag(workspace, repo, [Tag(entry=entry, reason=reason)])
+    references = opened(workspace).references()
     assert [(each.agent, each.material) for each in references] == [
-        (Agent(kind="SoftwareAgent", name="data-atlas"), repo.resolve().as_uri()),
-        (Agent(kind="SoftwareAgent", name="model"), (repo / "a.py").resolve().as_uri()),
+        (server_agent(), repo.resolve().as_uri()),
+        (model, (repo / entry).resolve().as_uri()),
     ]

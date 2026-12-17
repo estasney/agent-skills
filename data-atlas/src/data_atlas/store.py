@@ -1,4 +1,5 @@
 import sqlite3
+import time
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -245,6 +246,18 @@ def projections() -> tuple[str, ...]:
     return ("label", "current", "current_reference", "label_history", "history")
 
 
+def write_ahead(connection: sqlite3.Connection, deadline: float) -> None:
+    while True:
+        try:
+            connection.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
+        else:
+            return
+
+
 def now() -> datetime:
     return datetime.now(UTC)
 
@@ -298,7 +311,7 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
-        self.connection.execute("PRAGMA journal_mode=WAL")
+        write_ahead(self.connection, time.monotonic() + 60)
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
         with self.transaction():
@@ -487,9 +500,6 @@ class Store:
                 self.connection, "SELECT number, entity, seq, agent, at, body FROM change ORDER BY number"
             )
         ]
-
-    def dump(self, table: str) -> list[tuple[str | int | None, ...]]:
-        return sorted(rows(self.connection, f"SELECT * FROM {table}"), key=repr)
 
     def label(self, entity: str) -> str | None:
         found = rows(self.connection, "SELECT label FROM label WHERE entity = ?", entity)
