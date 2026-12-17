@@ -377,7 +377,7 @@ def test_export_shape(tmp_path: Path) -> None:
     (repo / "d").mkdir(parents=True)
     (repo / "d" / "a.py").write_text("a")
     survey(workspace, repo)
-    tag(workspace, repo, [Tag(entry="d/a.py", reason=Reason.SOURCE)], Agent(kind="SoftwareAgent", name="claude-code"))
+    tag(workspace, repo, [Tag(entry="d/a.py", reason=Reason.SOURCE)])
     store = opened(workspace)
     graph = exported(store)
     base = store.base
@@ -400,7 +400,7 @@ def test_export_shape(tmp_path: Path) -> None:
     assert (reference, PROV.hadPrimarySource, URIRef((repo / "d" / "a.py").resolve().as_uri())) in graph
     [agent] = list(graph.objects(reference, PROV.wasAttributedTo))
     assert (agent, RDF.type, PROV.SoftwareAgent) in graph
-    assert (agent, RDFS.label, Literal("claude-code")) in graph
+    assert (agent, RDFS.label, Literal("model")) in graph
     assert not list(graph.subject_objects(URIRef("http://wikiba.se/ontology#rank")))
 
 
@@ -531,3 +531,49 @@ def test_export_command_writes_turtle(tmp_path: Path) -> None:
     )
     graph = rdflib.Graph().parse(data=done.stdout, format="turtle")
     assert len(graph) == len(exported(opened(tmp_path / "ws")))
+
+
+def names() -> st.SearchStrategy[str]:
+    return st.text(alphabet=st.characters(codec="utf-8", exclude_categories=["Cs", "Cc"]), min_size=1)
+
+
+@settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(names(), names(), st.sampled_from(["Person", "SoftwareAgent"]))
+def test_any_agent_name_and_label_survive_export(
+    tmp_path_factory: pytest.TempPathFactory, name: str, label: str, agent_kind: str
+) -> None:
+    store = Store(tmp_path_factory.mktemp("s") / "store.sqlite3", base="urn:test:")
+    agent = Agent.model_validate({"kind": agent_kind, "name": name})
+    with store.transaction():
+        reference = store.reference(agent, "file:///notes.md")
+        [thing] = store.apply(
+            agent,
+            [
+                Create(
+                    label=label,
+                    claims=[
+                        Claim(property=Start.PATH, value=StringValue(value="x"), references=frozenset({reference}))
+                    ],
+                )
+            ],
+        )
+    graph = exported(store)
+    for syntax in ("turtle", "nt", "xml"):
+        reparsed = rdflib.Graph().parse(data=graph.serialize(format=syntax), format=syntax)
+        assert len(reparsed) == len(graph)
+        [agent_node] = list(reparsed.subjects(RDF.type, PROV[agent_kind]))
+        assert list(reparsed.objects(agent_node, RDFS.label)) == [Literal(name)]
+        assert list(reparsed.objects(URIRef(f"urn:test:{thing}"), RDFS.label)) == [Literal(label)]
+
+
+def test_tag_reference_names_the_model(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("a")
+    survey(tmp_path / "ws", repo)
+    tag(tmp_path / "ws", repo, [Tag(entry="a.py", reason=Reason.SOURCE)])
+    references = opened(tmp_path / "ws").references()
+    assert [(each.agent, each.material) for each in references] == [
+        (Agent(kind="SoftwareAgent", name="data-atlas"), repo.resolve().as_uri()),
+        (Agent(kind="SoftwareAgent", name="model"), (repo / "a.py").resolve().as_uri()),
+    ]

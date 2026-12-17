@@ -1,6 +1,7 @@
 import sys
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import quote
 
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import PROV
@@ -71,7 +72,7 @@ def exported(store: Store) -> Graph:
         if reference.id not in used:
             continue
         reference_node = node[reference.id]
-        agent_node = node[f"agent/{reference.agent.kind}/{reference.agent.name}"]
+        agent_node = node[f"agent/{reference.agent.kind}/{quote(reference.agent.name, safe='')}"]
         graph.add((reference_node, RDF.type, WIKIBASE.Reference))
         graph.add((reference_node, PROV.wasAttributedTo, agent_node))
         graph.add((reference_node, PROV.hadPrimarySource, URIRef(reference.material)))

@@ -216,7 +216,7 @@ def schema() -> str:
         value_type TEXT NOT NULL,
         value TEXT NOT NULL
     ) STRICT;
-    CREATE INDEX current_subject ON current (subject);
+    CREATE INDEX current_subject ON current (subject, property);
     CREATE INDEX current_value ON current (property, value_type, value);
     CREATE TABLE current_reference (
         statement TEXT NOT NULL,
@@ -634,12 +634,34 @@ class Store:
             )
         ]
 
+    def files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
+        return [
+            (text(entity), text(path), None if reason is None else text(reason))
+            for entity, path, reason in rows(
+                self.connection,
+                "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
+                "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
+                "SELECT b.id, p.value, (SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
+                "AND r.value_type = 'string' ORDER BY CAST(substr(r.statement, 2) AS INTEGER) LIMIT 1) "
+                "FROM below b "
+                "CROSS JOIN current k ON k.subject = b.id AND k.property = ? AND +k.value_type = 'entity' AND +k.value = ? "
+                "CROSS JOIN current p ON p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
+                "ORDER BY p.value",
+                source,
+                Start.PART_OF.value,
+                Start.INVENTORY_REASON.value,
+                Start.INSTANCE_OF.value,
+                Start.FILE.value,
+                Start.PATH.value,
+            )
+        ]
+
     def inside(self, entity: str) -> list[EntityId]:
         return [
             text(found)
             for (found,) in rows(
                 self.connection,
-                "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM current c JOIN below b "
+                "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
                 "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
                 "SELECT id FROM below WHERE id != ? ORDER BY CAST(substr(id, 2) AS INTEGER)",
                 entity,

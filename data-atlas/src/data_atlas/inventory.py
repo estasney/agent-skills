@@ -245,32 +245,18 @@ def described(root: Path, entry: str, run: str, start: Start) -> list[Claim]:
     return [claim(Start.INSTANCE_OF, kind(start), run), claim(Start.PATH, StringValue(value=entry), run), *hashed]
 
 
-def files(store: Store, source: EntityId) -> dict[str, EntityId]:
-    return {
-        path.value: entity
-        for entity in [source, *store.inside(source)]
-        for statements in [store.statements(entity)]
-        if any(each.property == Start.INSTANCE_OF and each.value == kind(Start.FILE) for each in statements)
-        for path in [next(each.value for each in statements if each.property == Start.PATH)]
-        if isinstance(path, StringValue)
-    }
-
-
-def tagged(store: Store, entity: EntityId) -> bool:
-    return any(each.property == Start.INVENTORY_REASON for each in store.statements(entity))
-
-
-def tag(workspace: Path, location: Path, tags: list[Tag], agent: Agent | None = None) -> Checked:
+def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
     root = resolved(location)
-    model = agent or Agent(kind="SoftwareAgent", name="model")
+    model = Agent(kind="SoftwareAgent", name="model")
     store = opened(workspace)
     try:
         with store.transaction():
             source = source_of(store, root)
             if source is None:
                 raise FileNotFoundError(f"not surveyed: {root}")
-            listed = files(store, source)
-            blank = {entry for entry, entity in listed.items() if not tagged(store, entity)}
+            found = store.files(source)
+            listed = {entry: entity for entity, entry, _ in found}
+            blank = {entry for _, entry, reason in found if reason is None}
             times = Counter(each.entry for each in tags)
             filled = [each for each in tags if each.entry in blank and times[each.entry] == 1]
             store.apply(
@@ -289,7 +275,7 @@ def tag(workspace: Path, location: Path, tags: list[Tag], agent: Agent | None = 
                     for each in filled
                 ],
             )
-            missing = sorted(entry for entry, entity in listed.items() if not tagged(store, entity))
+            missing = sorted(blank - {each.entry for each in filled})
     finally:
         store.close()
     return Checked(
@@ -307,22 +293,9 @@ def inventory(workspace: Path, location: Path) -> list[Row]:
         source = source_of(store, root)
         if source is None:
             raise FileNotFoundError(f"not surveyed: {root}")
-        return sorted(
-            (
-                Row(
-                    entry=entry,
-                    reason=next(
-                        (
-                            Reason(each.value.value)
-                            for each in store.statements(entity)
-                            if each.property == Start.INVENTORY_REASON and isinstance(each.value, StringValue)
-                        ),
-                        None,
-                    ),
-                )
-                for entry, entity in files(store, source).items()
-            ),
-            key=lambda row: row.entry,
-        )
+        return [
+            Row(entry=entry, reason=None if reason is None else Reason(reason))
+            for _, entry, reason in store.files(source)
+        ]
     finally:
         store.close()

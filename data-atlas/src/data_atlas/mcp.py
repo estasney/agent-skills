@@ -2,13 +2,12 @@ import json
 from pathlib import Path
 
 import mcp.types as mt
-from fastmcp import Context, FastMCP
+from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
 from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.inventory import Checked, Row, Tag, survey, tag
-from data_atlas.store import Agent
 
 
 def lean(value: JsonValue) -> JsonValue:
@@ -69,17 +68,8 @@ def inventory_list(workspace: str, location: str) -> list[Row]:
     return survey(Path(workspace).expanduser(), Path(location))
 
 
-def client_agent(context: Context) -> Agent:
-    match context.request_context:
-        case None:
-            name = None
-        case found:
-            name = found.session.client_params.client_info.name if found.session.client_params else None
-    return Agent(kind="SoftwareAgent", name=name or "model")
-
-
-def inventory_tag(workspace: str, location: str, tags: list[Tag], context: Context) -> Checked:
-    return tag(Path(workspace).expanduser(), Path(location), tags, client_agent(context))
+def inventory_tag(workspace: str, location: str, tags: list[Tag]) -> Checked:
+    return tag(Path(workspace).expanduser(), Path(location), tags)
 
 
 def server() -> FastMCP:
