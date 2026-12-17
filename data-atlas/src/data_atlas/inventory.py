@@ -61,19 +61,30 @@ def ignored(path: Path, rules: Rules, *, folder: bool) -> bool:
     return decided is True
 
 
-def git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", "-C", str(location), *args], capture_output=True, check=False)
+class GitRefused(RuntimeError):
+    pass
 
 
-def tracked(location: Path) -> list[str] | None:
-    match git(location, "rev-parse", "--is-inside-work-tree"):
-        case subprocess.CompletedProcess(returncode=0, stdout=b"true\n"):
-            pass
-        case _:
-            return None
+def git(location: Path, *args: str) -> bytes:
+    try:
+        done = subprocess.run(["git", "-C", str(location), *args], capture_output=True, check=False)
+    except FileNotFoundError as missing:
+        raise GitRefused(f"{location} is in a git repository and git is not installed") from missing
+    match done.returncode:
+        case 0:
+            return done.stdout
+        case code:
+            raise GitRefused(f"git refused {location} (exit {code}): {done.stderr.decode().strip()}")
+
+
+def on_disk(path: Path) -> bool:
+    return path.is_symlink() or path.is_file()
+
+
+def tracked(location: Path) -> list[str]:
+    git(location, "rev-parse", "--show-toplevel")
     listed = git(location, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    listed.check_returncode()
-    return sorted({entry for entry in listed.stdout.decode().split("\0") if entry})
+    return sorted({entry for entry in listed.decode().split("\0") if entry and on_disk(location / entry)})
 
 
 def walked(location: Path) -> list[str]:
@@ -99,11 +110,11 @@ def walked(location: Path) -> list[str]:
 
 
 def listing(location: Path) -> list[str]:
-    match tracked(location):
-        case None:
+    match [folder for folder in (location, *location.parents) if (folder / ".git").exists()]:
+        case []:
             return walked(location)
-        case entries:
-            return entries
+        case _:
+            return tracked(location)
 
 
 def resolved(location: Path) -> Path:
