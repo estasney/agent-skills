@@ -418,3 +418,24 @@ def test_interrupted_write_keeps_previous_store(tmp_path: Path, monkeypatch: pyt
         tag_one(workspace, repo, "b.py")
     assert load(workspace, repo) == before
     assert not list((workspace / "inventories").glob("*.tmp"))
+
+
+def test_workspace_inside_location_not_listed(tmp_path: Path) -> None:
+    repo = tree(tmp_path / "repo", {"a.py": "a", ".atlas/inventories/old.json": "{}", ".atlas/notes.md": "n"})
+    assert entries(repo / ".atlas", repo) == ["a.py"]
+
+
+def test_killed_write_leftovers_cleared_on_next_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
+    survey(workspace, repo)
+
+    def killed(_: str, __: str) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr("data_atlas.inventory.os.replace", killed)
+        with pytest.raises(KeyboardInterrupt):
+            tag_one(workspace, repo, "a.py")
+    assert list(workspace.glob("inventories/*.tmp"))
+    tag_one(workspace, repo, "b.py")
+    assert not list(workspace.glob("inventories/*.tmp"))

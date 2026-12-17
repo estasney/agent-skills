@@ -153,7 +153,9 @@ def load(workspace: Path, location: Path) -> Stored:
 def save(workspace: Path, stored: Stored) -> None:
     path = store_path(workspace, Path(stored.location))
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, suffix=".tmp", delete=False) as draft:
+    for stale in path.parent.glob(f"{path.stem}.*.tmp"):
+        stale.unlink(missing_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f"{path.stem}.", suffix=".tmp", delete=False) as draft:
         try:
             draft.write(stored.model_dump_json(indent=1))
             draft.flush()
@@ -178,7 +180,8 @@ def survey(workspace: Path, location: Path) -> list[Row]:
     with locked(workspace, root):
         if store_path(workspace, root).exists():
             raise FileExistsError(f"already surveyed: {root}")
-        rows = [Row(entry=entry) for entry in listing(root)]
+        own = resolved(workspace)
+        rows = [Row(entry=entry) for entry in listing(root) if not (root / entry).is_relative_to(own)]
         save(workspace, Stored(location=str(root), rows=rows))
     return rows
 
