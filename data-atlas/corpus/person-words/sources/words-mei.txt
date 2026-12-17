@@ -1,1 +1,0 @@
-Mei Lin: The orders table holds paid orders only. Unpaid ones live in carts.

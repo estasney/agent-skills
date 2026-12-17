@@ -1,1 +1,0 @@
-QZR_DB is the full Kestrel ledger, not a subset.

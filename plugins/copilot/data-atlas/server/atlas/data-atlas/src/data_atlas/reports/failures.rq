@@ -1,9 +1,0 @@
-SELECT ?activity ?graph ?used ?identifier ?cause ?time WHERE {
-    GRAPH ?graph {
-        ?activity schema:actionStatus schema:FailedActionStatus
-        OPTIONAL { ?activity prov:used ?used }
-        OPTIONAL { ?activity dct:identifier ?identifier }
-        OPTIONAL { ?activity dct:type ?cause }
-        OPTIONAL { ?activity prov:endedAtTime ?time }
-    }
-}

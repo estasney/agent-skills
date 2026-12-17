@@ -1,9 +1,0 @@
-ASK {
-    { STATEMENT prov:wasAttributedTo ?person }
-    UNION
-    {
-        STATEMENT prov:wasDerivedFrom/oa:hasSource ?version .
-        GRAPH ?read { ?version prov:wasAttributedTo ?person }
-    }
-    GRAPH ?typed { ?person a prov:Person }
-}

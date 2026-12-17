@@ -1,5 +1,0 @@
-SELECT ?node ?other ?statement WHERE {
-    VALUES ?node { NODES }
-    VALUES ?link { prov:alternateOf prov:specializationOf owl:sameAs skos:exactMatch skos:closeMatch skos:relatedMatch skos:broadMatch skos:narrowMatch }
-    { GRAPH ?statement { ?node ?link ?other } } UNION { GRAPH ?statement { ?other ?link ?node } }
-}

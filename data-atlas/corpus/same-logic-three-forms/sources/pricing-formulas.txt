@@ -1,2 +1,0 @@
-Sheet: Pricing
-Column gross_margin: =[@unit_price]-[@unit_cost]

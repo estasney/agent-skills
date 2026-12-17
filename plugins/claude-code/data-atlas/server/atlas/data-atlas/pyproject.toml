@@ -6,13 +6,9 @@ dependencies = [
     "fastmcp>=4.0.11,<5",
     "pathspec>=0.12,<2",
     "pydantic>=2.11",
-    "pyoxigraph>=0.5.14,<0.6",
-    "rdflib>=7.6,<8",
-    "tomli-w>=1.2,<2",
 ]
 
 [project.scripts]
-data-atlas-export = "data_atlas.export:main"
 data-atlas-mcp = "data_atlas.mcp:main"
 
 [build-system]

@@ -1,3 +1,0 @@
-SELECT ?out ?in ?statement WHERE {
-    GRAPH ?statement { ?out prov:wasDerivedFrom|prov:wasGeneratedBy/prov:used|prov:used ?in }
-}

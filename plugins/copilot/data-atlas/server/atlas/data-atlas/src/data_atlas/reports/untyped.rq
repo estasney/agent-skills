@@ -1,5 +1,0 @@
-SELECT ?statement ?node WHERE {
-    ?statement adms:status ?state
-    FILTER (?state = IRI(CONCAT(STR(atlas:), "statement-state/unresolved")))
-    OPTIONAL { GRAPH ?statement { ?node ?property ?object } }
-}

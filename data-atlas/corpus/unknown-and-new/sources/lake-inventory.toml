@@ -1,8 +1,0 @@
-[[object]]
-name = "clickstream_raw"
-kind = "hypercube"
-system = "lakespace-eu"
-
-[[object]]
-name = "partner_ledger"
-kind = "table"
