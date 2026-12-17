@@ -82,7 +82,7 @@ def in_repository(location: Path) -> bool:
             answer in err
             for answer in (
                 b"not a git repository",
-                b"not a valid repository",
+                b"does not point to a valid repository",
                 b"invalid gitfile format",
                 b"no path in gitfile",
             )
