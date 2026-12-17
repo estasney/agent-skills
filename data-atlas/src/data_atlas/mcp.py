@@ -14,7 +14,7 @@ from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
 from data_atlas.find import Found
 from data_atlas.find import find as found_things
-from data_atlas.highlight import Next, decide, next_form
+from data_atlas.highlight import Kind, Next, decide, next_form
 from data_atlas.inventory import Checked, Row, Tag, survey, tag
 from data_atlas.questions import surface
 from data_atlas.report import Report
@@ -237,8 +237,8 @@ def highlight_next(workspace: str, location: str) -> Next:
     return next_form(Path(workspace).expanduser(), Path(location))
 
 
-def highlight_kind(workspace: str, location: str, entry: str, kind: str) -> Next:
-    return decide(Path(workspace).expanduser(), Path(location), entry, kind)
+def highlight_kind(workspace: str, location: str, kind: Kind) -> Next:
+    return decide(Path(workspace).expanduser(), Path(location), kind)
 
 
 def server() -> FastMCP:

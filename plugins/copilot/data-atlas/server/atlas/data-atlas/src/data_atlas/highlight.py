@@ -1,5 +1,6 @@
 import hashlib
 import re
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
@@ -39,8 +40,18 @@ class Highlight(Closed):
     layer: Literal[1] = 1
 
 
+class Kind(StrEnum):
+    CODE = "code"
+    TRANSCRIPT = "transcript"
+    DOC = "doc"
+    CATALOG = "catalog"
+    CONFIG = "config"
+    DATA = "data"
+    OTHER = "other"
+
+
 class Decision(Closed):
-    kind: str
+    kind: Kind
     by: Literal["model"] = "model"
 
 
@@ -162,20 +173,15 @@ def next_form(workspace: Path, location: Path) -> Next:
             return Next(form=None, left=0)
 
 
-def decide(workspace: Path, location: Path, entry: str, kind: str) -> Next:
-    kinds = read(workspace).kinds
-    if kind not in kinds:
-        raise Refused(f"kind {kind!r} is not one of {kinds}; call again with one of them")
+def decide(workspace: Path, location: Path, kind: Kind) -> Next:
     current = highlight(workspace, location)
-    match [each for each in current.files if each.entry == entry]:
-        case []:
-            raise Refused(f"{entry!r} is not a kept file in this location")
-        case [Highlighted(kind=Decision())]:
-            raise Refused(f"{entry!r} already has a kind")
-        case _:
+    match [each.entry for each in current.files if each.kind is None]:
+        case [first, *_]:
             files = [
-                each.model_copy(update={"kind": Decision(kind=kind)}) if each.entry == entry else each
+                each.model_copy(update={"kind": Decision(kind=kind)}) if each.entry == first else each
                 for each in current.files
             ]
             save(workspace, current.model_copy(update={"files": files}))
-    return next_form(workspace, location)
+            return next_form(workspace, location)
+        case _:
+            raise Refused("no file is waiting for a kind")

@@ -9,8 +9,10 @@ from pydantic import JsonValue, ValidationError
 
 from data_atlas.highlight import (
     Decision,
+    Form,
     Highlight,
     Highlighted,
+    Kind,
     Refused,
     Source,
     decide,
@@ -160,42 +162,31 @@ def test_next_form_shows_path_and_highlights(tmp_path: Path) -> None:
     assert shown.model_dump() == {"form": {"entry": "a.py", "highlights": ["x = 1", "y = 2"]}, "left": 2}
 
 
-def test_kind_stored_as_model_decision_and_next_follows(tmp_path: Path) -> None:
+def test_kind_applies_to_the_file_handed_out_and_next_follows(tmp_path: Path) -> None:
     workspace, repo = inventoried(tmp_path, {"a.py": ("x\n", Reason.SOURCE), "b.md": ("hi\n", Reason.DOC)})
-    after_a = decide(workspace, repo, "a.py", "code")
+    assert next_form(workspace, repo).form == Form(entry="a.py", highlights=["x"])
+    after_a = decide(workspace, repo, Kind.CODE)
     assert after_a.model_dump() == {"form": {"entry": "b.md", "highlights": ["hi"]}, "left": 1}
-    assert decide(workspace, repo, "b.md", "doc").model_dump() == {"form": None, "left": 0}
-    assert [each.kind for each in stored(workspace, repo).files] == [Decision(kind="code"), Decision(kind="doc")]
+    assert decide(workspace, repo, Kind.DOC).model_dump() == {"form": None, "left": 0}
+    assert [each.kind for each in stored(workspace, repo).files] == [Decision(kind=Kind.CODE), Decision(kind=Kind.DOC)]
 
 
-@pytest.mark.parametrize(
-    ("entry", "kind", "message"),
-    [("a.py", "script", "not one of"), ("zzz.py", "code", "not a kept file"), ("a.py", "Code", "not one of")],
-)
-def test_bad_kind_call_refused_and_nothing_stored(tmp_path: Path, entry: str, kind: str, message: str) -> None:
+def test_nothing_waiting_is_refused(tmp_path: Path) -> None:
     workspace, repo = inventoried(tmp_path, {"a.py": ("x\n", Reason.SOURCE)})
-    highlight(workspace, repo)
-    with pytest.raises(Refused, match=message):
-        decide(workspace, repo, entry, kind)
-    assert [each.kind for each in stored(workspace, repo).files] == [None]
+    decide(workspace, repo, Kind.CODE)
+    with pytest.raises(Refused, match="no file is waiting"):
+        decide(workspace, repo, Kind.DOC)
+    assert [each.kind for each in stored(workspace, repo).files] == [Decision(kind=Kind.CODE)]
 
 
-def test_kind_not_decided_twice(tmp_path: Path) -> None:
-    workspace, repo = inventoried(tmp_path, {"a.py": ("x\n", Reason.SOURCE)})
-    highlight(workspace, repo)
-    decide(workspace, repo, "a.py", "code")
-    with pytest.raises(Refused, match="already"):
-        decide(workspace, repo, "a.py", "doc")
+@pytest.mark.parametrize("raw", ["script", "Code", ""])
+def test_off_enum_kind_cannot_be_built(raw: str) -> None:
+    with pytest.raises(ValidationError):
+        Decision.model_validate({"kind": raw})
 
 
-def test_kind_enum_is_a_setting(tmp_path: Path) -> None:
-    workspace, repo = inventoried(tmp_path, {"a.py": ("x\n", Reason.SOURCE)})
-    (workspace / "settings.toml").write_text('kinds = ["notebook"]\n')
-    highlight(workspace, repo)
-    with pytest.raises(Refused, match="notebook"):
-        decide(workspace, repo, "a.py", "code")
-    decide(workspace, repo, "a.py", "notebook")
-    assert stored(workspace, repo).files[0].kind == Decision(kind="notebook")
+def test_kind_enum() -> None:
+    assert [kind.value for kind in Kind] == ["code", "transcript", "doc", "catalog", "config", "data", "other"]
 
 
 def test_store_is_per_location(tmp_path: Path) -> None:
@@ -219,10 +210,8 @@ async def model_session(workspace: Path, repo: Path) -> tuple[JsonValue, bool, s
     place = {"workspace": str(workspace), "location": str(repo)}
     async with Client(server()) as client:
         form = await client.call_tool("highlight_next", place)
-        refused = await client.call_tool(
-            "highlight_kind", {**place, "entry": "a.py", "kind": "poem"}, raise_on_error=False
-        )
-        done = await client.call_tool("highlight_kind", {**place, "entry": "a.py", "kind": "code"})
+        refused = await client.call_tool("highlight_kind", {**place, "kind": "poem"}, raise_on_error=False)
+        done = await client.call_tool("highlight_kind", {**place, "kind": "code"})
         message = json.dumps([getattr(each, "text", "") for each in refused.content])
         return form.structured_content, refused.is_error, message, done.structured_content
 
@@ -232,9 +221,9 @@ def test_tools_round_trip_with_mocked_model(tmp_path: Path) -> None:
     form, refused, message, done = asyncio.run(model_session(workspace, repo))
     assert form == {"form": {"entry": "a.py", "highlights": ["x = 1"]}, "left": 1}
     assert refused
-    assert "not one of" in message
+    assert "poem" in message
     assert done == {}
-    assert stored(workspace, repo).files[0].kind == Decision(kind="code")
+    assert stored(workspace, repo).files[0].kind == Decision(kind=Kind.CODE)
 
 
 async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
@@ -242,12 +231,10 @@ async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
         return {tool.name: tool.input_schema for tool in await client.list_tools() if tool.name.startswith("highlight")}
 
 
-def test_two_lean_tools() -> None:
+def test_two_lean_tools_with_kind_enum_in_schema() -> None:
     schemas = asyncio.run(tool_schemas())
     assert set(schemas) == {"highlight_next", "highlight_kind"}
-    assert set(json.dumps(schemas["highlight_kind"]).split('"properties"')[1].split('"required"')[0].split('"')) >= {
-        "workspace",
-        "location",
-        "entry",
-        "kind",
-    }
+    kind = schemas["highlight_kind"]
+    assert kind["required"] == ["workspace", "location", "kind"]
+    assert '"enum": ["code", "transcript", "doc", "catalog", "config", "data", "other"]' in json.dumps(kind)
+    assert "entry" not in json.dumps(kind)

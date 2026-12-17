@@ -25,7 +25,6 @@ class Settings(BaseModel):
     authority: list[Authority] = []
     proposed_topics: Literal["count", "ignore"] = "count"
     keep: list[Reason] = [Reason.SOURCE, Reason.DOC, Reason.CONFIG, Reason.DATA, Reason.UNKNOWN]
-    kinds: list[str] = ["code", "transcript", "doc", "catalog", "config", "data", "other"]
     context_words: int = 3
 
 
