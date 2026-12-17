@@ -1,11 +1,10 @@
 import hashlib
-import os
 import subprocess
+import tempfile
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
 
-from pathspec import GitIgnoreSpec
 from pydantic import BaseModel, ConfigDict
 
 
@@ -46,21 +45,6 @@ class Stored(Closed):
     rows: list[Row]
 
 
-type Rules = list[tuple[Path, GitIgnoreSpec]]
-
-
-def ignored(path: Path, rules: Rules, *, folder: bool) -> bool:
-    decided = None
-    for base, spec in rules:
-        inside = path.relative_to(base).as_posix()
-        match spec.check_file(f"{inside}/" if folder else inside).include:
-            case None:
-                pass
-            case verdict:
-                decided = verdict
-    return decided is True
-
-
 class GitRefused(RuntimeError):
     pass
 
@@ -69,7 +53,7 @@ def git(location: Path, *args: str) -> bytes:
     try:
         done = subprocess.run(["git", "-C", str(location), *args], capture_output=True, check=False)
     except FileNotFoundError as missing:
-        raise GitRefused(f"{location} is in a git repository and git is not installed") from missing
+        raise GitRefused(f"git is not installed; cannot list {location}") from missing
     match done.returncode:
         case 0:
             return done.stdout
@@ -81,38 +65,34 @@ def on_disk(path: Path) -> bool:
     return path.is_symlink() or path.is_file()
 
 
-def tracked(location: Path) -> list[str]:
-    git(location, "rev-parse", "--show-toplevel")
-    listed = git(location, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+def kept(location: Path, listed: bytes) -> list[str]:
     return sorted({entry for entry in listed.decode().split("\0") if entry and on_disk(location / entry)})
 
 
-def walked(location: Path) -> list[str]:
-    found: list[str] = []
-    rules_at: dict[Path, Rules] = {}
-    for top, folders, files in os.walk(location):
-        here = Path(top)
-        inherited = rules_at.get(here.parent, []) if here != location else []
-        gitignore = here / ".gitignore"
-        rules = (
-            [*inherited, (here, GitIgnoreSpec.from_lines(gitignore.read_text().splitlines()))]
-            if gitignore.is_file()
-            else inherited
+def tracked(location: Path) -> list[str]:
+    git(location, "rev-parse", "--show-toplevel")
+    return kept(location, git(location, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+
+
+def untracked(location: Path) -> list[str]:
+    with tempfile.TemporaryDirectory() as scratch:
+        git(location, "init", "-q", "--bare", scratch)
+        listed = git(
+            location,
+            f"--git-dir={scratch}",
+            f"--work-tree={location}",
+            "ls-files",
+            "-z",
+            "--others",
+            "--exclude-standard",
         )
-        rules_at[here] = rules
-        folders[:] = sorted(name for name in folders if name != ".git" and not ignored(here / name, rules, folder=True))
-        found += [
-            (here / name).relative_to(location).as_posix()
-            for name in files
-            if not ignored(here / name, rules, folder=False)
-        ]
-    return sorted(found)
+    return kept(location, listed)
 
 
 def listing(location: Path) -> list[str]:
     match [folder for folder in (location, *location.parents) if (folder / ".git").exists()]:
         case []:
-            return walked(location)
+            return untracked(location)
         case _:
             return tracked(location)
 

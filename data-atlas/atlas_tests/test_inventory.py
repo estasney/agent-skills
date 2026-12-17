@@ -134,6 +134,35 @@ def test_symlink_listed_as_entry(tmp_path: Path) -> None:
     assert entries(workspace, repo) == ["link", "real/f.py"]
 
 
+def test_outside_git_nested_negations_follow_git(tmp_path: Path) -> None:
+    workspace, repo = located(
+        tmp_path,
+        {
+            ".gitignore": "*.log\nlogs/*\n!logs/keep/\nbuild/\n",
+            "a/.gitignore": "!*.log\n",
+            "a/b/.gitignore": "x.log\n",
+            "a/b/x.log": "x",
+            "a/b/y.log": "y",
+            "a/z.log": "z",
+            "top.log": "t",
+            "logs/drop.txt": "d",
+            "logs/keep/k.txt": "k",
+            "build/.gitignore": "!out.o\n",
+            "build/out.o": "o",
+            "nested/n.py": "n",
+        },
+    )
+    git_in(repo / "nested", "init", "-q")
+    assert entries(workspace, repo) == [
+        ".gitignore",
+        "a/.gitignore",
+        "a/b/.gitignore",
+        "a/b/y.log",
+        "a/z.log",
+        "logs/keep/k.txt",
+    ]
+
+
 def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {".git": "gitdir: /missing\n", "a.py": "a"})
     with pytest.raises(GitRefused, match="git refused"):
