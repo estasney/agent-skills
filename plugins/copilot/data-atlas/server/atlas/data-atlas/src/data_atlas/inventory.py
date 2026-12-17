@@ -1,5 +1,6 @@
 import hashlib
 import os
+import subprocess
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path
@@ -60,7 +61,22 @@ def ignored(path: Path, rules: Rules, *, folder: bool) -> bool:
     return decided is True
 
 
-def listing(location: Path) -> list[str]:
+def git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(["git", "-C", str(location), *args], capture_output=True, check=False)
+
+
+def tracked(location: Path) -> list[str] | None:
+    match git(location, "rev-parse", "--is-inside-work-tree"):
+        case subprocess.CompletedProcess(returncode=0, stdout=b"true\n"):
+            pass
+        case _:
+            return None
+    listed = git(location, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    listed.check_returncode()
+    return sorted({entry for entry in listed.stdout.decode().split("\0") if entry})
+
+
+def walked(location: Path) -> list[str]:
     found: list[str] = []
     rules_at: dict[Path, Rules] = {}
     for top, folders, files in os.walk(location):
@@ -80,6 +96,14 @@ def listing(location: Path) -> list[str]:
             if not ignored(here / name, rules, folder=False)
         ]
     return sorted(found)
+
+
+def listing(location: Path) -> list[str]:
+    match tracked(location):
+        case None:
+            return walked(location)
+        case entries:
+            return entries
 
 
 def resolved(location: Path) -> Path:

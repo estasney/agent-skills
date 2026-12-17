@@ -1,5 +1,6 @@
 import asyncio
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,48 @@ def test_anchored_pattern_relative_to_its_gitignore(tmp_path: Path) -> None:
 def test_git_folder_not_listed(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {".git/HEAD": "ref", "a.py": "a"})
     assert [row.entry for row in survey(workspace, repo)] == ["a.py"]
+
+
+def committed(repo: Path, add: list[str]) -> Path:
+    run = ["git", "-C", str(repo)]
+    subprocess.run([*run, "init", "-q"], check=True)
+    subprocess.run([*run, "add", "-f", *add], check=True)
+    return repo
+
+
+def git_listed(location: Path) -> list[str]:
+    out = subprocess.run(
+        ["git", "-C", str(location), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    return sorted(entry for entry in out.split("\0") if entry)
+
+
+def test_git_repository_listing_equals_git(tmp_path: Path) -> None:
+    workspace, repo = located(
+        tmp_path,
+        {
+            ".gitignore": "*.log\nbuild/\n",
+            "kept.log": "tracked although ignored",
+            "run.log": "l",
+            "build/out.o": "o",
+            "sub/.gitignore": "!*.log\n/x.py\n",
+            "sub/deep/x.py": "x",
+            "sub/x.py": "x",
+            "sub/deep/a.log": "a",
+            "new.py": "n",
+        },
+    )
+    committed(repo, [".gitignore", "kept.log"])
+    assert [row.entry for row in survey(workspace, repo)] == git_listed(repo)
+    assert "kept.log" in git_listed(repo)
+
+
+def test_folder_inside_git_repository_lists_what_git_lists_there(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "*.tmp\n", "sub/a.py": "a", "sub/b.tmp": "b", "top.py": "t"})
+    committed(repo, [".gitignore"])
+    assert [row.entry for row in survey(workspace, repo / "sub")] == git_listed(repo / "sub") == ["a.py"]
 
 
 def test_location_must_be_folder(tmp_path: Path) -> None:
