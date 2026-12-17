@@ -149,12 +149,16 @@ def resolved(location: Path) -> Path:
     return location.expanduser().resolve()
 
 
-def content_hash(path: Path) -> str:
+def content(path: Path) -> bytes:
     match path.is_symlink():
         case True:
-            return hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+            return os.fsencode(os.readlink(path))
         case False:
-            return hashlib.sha256(path.read_bytes()).hexdigest()
+            return path.read_bytes()
+
+
+def content_hash(path: Path) -> str:
+    return hashlib.sha256(content(path)).hexdigest()
 
 
 def source_of(store: Store, root: Path) -> EntityId | None:
