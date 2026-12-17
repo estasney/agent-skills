@@ -53,10 +53,15 @@ class GitRefused(RuntimeError):
 def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
-            ["git", "-C", str(location), *args],
+            ["git", "-c", f"core.excludesFile={os.devnull}", "-C", str(location), *args],
             capture_output=True,
             check=False,
-            env={**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, "LC_ALL": "C"},
+            env={
+                **{key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
+                "LC_ALL": "C",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
         )
     except FileNotFoundError as missing:
         raise GitRefused(f"git is not installed; cannot list {location}") from missing
