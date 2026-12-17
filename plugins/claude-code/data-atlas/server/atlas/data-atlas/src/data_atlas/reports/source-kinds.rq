@@ -1,3 +1,0 @@
-SELECT ?version ?kind ?name WHERE {
-    GRAPH ?read { ?version dct:type ?kind . ?kind skos:notation ?name }
-}

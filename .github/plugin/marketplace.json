@@ -7,7 +7,7 @@
     {
       "name": "data-atlas",
       "source": "./plugins/copilot/data-atlas",
-      "description": "Record what sources and people say about data, each fact with a quote, and answer questions from it.",
+      "description": "List the files at a location and tag each one in a Data Atlas workspace.",
       "version": "0.1.0"
     },
     {

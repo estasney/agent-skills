@@ -1,2 +1,0 @@
-Anexo B
-Objetivo de disponibilidad: 99,9 % mensual.

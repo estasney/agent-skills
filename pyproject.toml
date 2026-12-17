@@ -15,7 +15,6 @@ dev = [
     "basedpyright>=1.40.2",
     "check-jsonschema>=0.40.0,<0.41.0",
     "pytest>=8",
-    "rdflib>=7.6,<8",
     "ruff>=0.17.6",
 ]
 
@@ -55,7 +54,7 @@ reportUnusedParameter = "none"
 [tool.ruff]
 line-length = 120
 src = ["src", "catalog/server/src", "data-atlas/src"]
-extend-exclude = ["plugins", "data-atlas/corpus", "data-atlas/jobs"]
+extend-exclude = ["plugins"]
 target-version = "py312"
 
 [tool.ruff.lint]

@@ -1,8 +1,0 @@
-SELECT ?annotation ?target ?statement ?creator ?created ?why WHERE {
-    GRAPH ?statement {
-        ?annotation oa:motivatedBy oa:assessing ; oa:hasTarget ?target
-        OPTIONAL { ?annotation dct:creator ?creator }
-        OPTIONAL { ?annotation dct:created ?created }
-        OPTIONAL { ?annotation oa:bodyValue|dct:description ?why }
-    }
-}

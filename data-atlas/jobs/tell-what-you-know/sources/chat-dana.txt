@@ -1,1 +1,0 @@
-QZR_DB is only the EMEA subset of Kestrel. Strip the SR prefix from ids.

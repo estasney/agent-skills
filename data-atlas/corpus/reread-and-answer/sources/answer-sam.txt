@@ -1,1 +1,0 @@
-[2026-11-25T09:00:00Z] Sam Lee: REGION is emea or apac, so the tables are metrics_emea and metrics_apac.

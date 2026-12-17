@@ -1,7 +1,0 @@
-{
-  "steps": [
-    {
-      "read": "sources/catalog-empty.json"
-    }
-  ]
-}

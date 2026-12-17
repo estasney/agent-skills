@@ -1,4 +1,0 @@
-alerts:
-  - name: zqx_lag
-    text: ZQX feed lag above 10 minutes
-    system: Heron

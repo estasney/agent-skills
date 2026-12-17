@@ -1,3 +1,0 @@
-ASK {
-    FILTER NOT EXISTS { STATEMENT prov:wasQuotedFrom ?cited }
-}

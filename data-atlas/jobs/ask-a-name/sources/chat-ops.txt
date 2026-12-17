@@ -1,1 +1,0 @@
-[2026-11-02T09:00:00Z] Ravi Menon: QZR_DB is owned by Platform Ops now, not Finance Data.

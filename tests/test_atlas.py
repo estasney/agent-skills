@@ -20,9 +20,8 @@ def repo_root() -> Path:
 def test_atlas_group_copies_the_library(repo_root: Path, tmp_path: Path) -> None:
     bundle_groups(repo_root / "catalog", ServerUse(tool_groups=[ToolGroup.atlas]), tmp_path)
     root = tmp_path / "server" / "atlas" / "data-atlas"
-    wanted = ["pyproject.toml", "uv.lock", "src/data_atlas/mcp.py", "src/data_atlas/views", "vocab/source-kind.jsonld"]
+    wanted = ["pyproject.toml", "uv.lock", "src/data_atlas/mcp.py", "src/data_atlas/inventory.py"]
     assert [name for name in wanted if not (root / name).exists()] == []
-    assert not (root / "corpus").exists()
     assert not list(root.rglob("__pycache__"))
 
 
