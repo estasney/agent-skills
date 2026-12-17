@@ -6,6 +6,7 @@ from collections import Counter
 from enum import StrEnum
 from pathlib import Path
 
+from filelock import FileLock
 from pydantic import BaseModel, ConfigDict
 
 
@@ -140,9 +141,13 @@ def resolved(location: Path) -> Path:
     return location.expanduser().resolve()
 
 
+def store_folder(workspace: Path) -> Path:
+    return resolved(workspace) / "inventories"
+
+
 def store_path(workspace: Path, location: Path) -> Path:
     key = hashlib.sha256(str(resolved(location)).encode()).hexdigest()[:16]
-    return workspace / "inventories" / f"{key}.json"
+    return store_folder(workspace) / f"{key}.json"
 
 
 def load(workspace: Path, location: Path) -> Stored:
@@ -152,32 +157,53 @@ def load(workspace: Path, location: Path) -> Stored:
 def save(workspace: Path, stored: Stored) -> None:
     path = store_path(workspace, Path(stored.location))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(stored.model_dump_json(indent=1))
+    for stale in path.parent.glob(f"{path.stem}.*.tmp"):
+        stale.unlink(missing_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f"{path.stem}.", suffix=".tmp", delete=False) as draft:
+        try:
+            draft.write(stored.model_dump_json(indent=1))
+            draft.flush()
+            os.fsync(draft.fileno())
+        except BaseException:
+            draft.close()
+            Path(draft.name).unlink()
+            raise
+    os.replace(draft.name, path)
+
+
+def locked(workspace: Path, location: Path) -> FileLock:
+    path = store_path(workspace, location)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(path.with_suffix(".lock"))
 
 
 def survey(workspace: Path, location: Path) -> list[Row]:
     root = resolved(location)
     if not root.is_dir():
         raise NotADirectoryError(str(root))
-    if store_path(workspace, root).exists():
-        raise FileExistsError(f"already surveyed: {root}")
-    rows = [Row(entry=entry) for entry in listing(root)]
-    save(workspace, Stored(location=str(root), rows=rows))
+    if root.is_relative_to(resolved(workspace)):
+        raise ValueError(f"location {root} is the workspace or inside it; the workspace is never part of a source")
+    with locked(workspace, root):
+        if store_path(workspace, root).exists():
+            raise FileExistsError(f"already surveyed: {root}")
+        own = resolved(workspace)
+        rows = [Row(entry=entry) for entry in listing(root) if not (root / entry).is_relative_to(own)]
+        save(workspace, Stored(location=str(root), rows=rows))
     return rows
 
 
 def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
-    stored = load(workspace, location)
-    blank = {row.entry for row in stored.rows if row.reason is None}
-    times = Counter(each.entry for each in tags)
-    repeated = sorted(entry for entry, count in times.items() if count > 1)
-    filled = {each.entry: each.reason for each in tags if each.entry in blank and times[each.entry] == 1}
-    rows = [row.model_copy(update={"reason": filled.get(row.entry, row.reason)}) for row in stored.rows]
-    save(workspace, stored.model_copy(update={"rows": rows}))
+    with locked(workspace, location):
+        stored = load(workspace, location)
+        blank = {row.entry for row in stored.rows if row.reason is None}
+        times = Counter(each.entry for each in tags)
+        filled = {each.entry: each.reason for each in tags if each.entry in blank and times[each.entry] == 1}
+        rows = [row.model_copy(update={"reason": filled.get(row.entry, row.reason)}) for row in stored.rows]
+        save(workspace, stored.model_copy(update={"rows": rows}))
     missing = [row.entry for row in rows if row.reason is None]
     return Checked(
         done=not missing,
         missing=missing,
         extra=sorted({each.entry for each in tags} - blank),
-        repeated=repeated,
+        repeated=sorted(entry for entry, count in times.items() if count > 1),
     )

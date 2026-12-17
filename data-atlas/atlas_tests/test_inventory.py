@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -231,7 +232,7 @@ def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
     git_in(repo, "config", "core.repositoryformatversion", "99")
     with pytest.raises(GitRefused, match="git refused"):
         survey(workspace, repo)
-    assert not (workspace / "inventories").exists()
+    assert not list(workspace.glob("inventories/*.json"))
 
 
 def test_missing_git_fails_in_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -387,3 +388,62 @@ def test_tools_round_trip(tmp_path: Path) -> None:
     assert refused
     assert checked == {"done": True}
     assert load(workspace, repo).rows == [Row(entry="a.py", reason=Reason.SOURCE)]
+
+
+def tag_one(workspace: Path, repo: Path, entry: str) -> Checked:
+    return tag(workspace, repo, [Tag(entry=entry, reason=Reason.SOURCE)])
+
+
+@pytest.mark.parametrize("pool", [ThreadPoolExecutor, ProcessPoolExecutor])
+def test_parallel_tags_all_land(tmp_path: Path, pool: type[ThreadPoolExecutor | ProcessPoolExecutor]) -> None:
+    names = [f"f{number:02}.py" for number in range(24)]
+    workspace, repo = located(tmp_path, dict.fromkeys(names, "x"))
+    survey(workspace, repo)
+    with pool(max_workers=8) as workers:
+        list(workers.map(tag_one, [workspace] * len(names), [repo] * len(names), names))
+    assert [row.reason for row in load(workspace, repo).rows] == [Reason.SOURCE] * len(names)
+
+
+def test_interrupted_write_keeps_previous_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
+    survey(workspace, repo)
+    tag_one(workspace, repo, "a.py")
+    before = load(workspace, repo)
+
+    def cut(_: int) -> None:
+        raise OSError("power cut")
+
+    monkeypatch.setattr("data_atlas.inventory.os.fsync", cut)
+    with pytest.raises(OSError, match="power cut"):
+        tag_one(workspace, repo, "b.py")
+    assert load(workspace, repo) == before
+    assert not list((workspace / "inventories").glob("*.tmp"))
+
+
+def test_workspace_inside_location_not_listed(tmp_path: Path) -> None:
+    repo = tree(tmp_path / "repo", {"a.py": "a", ".atlas/inventories/old.json": "{}", ".atlas/notes.md": "n"})
+    assert entries(repo / ".atlas", repo) == ["a.py"]
+
+
+@pytest.mark.parametrize("workspace", [".", ".."])
+def test_location_at_or_inside_workspace_refused(tmp_path: Path, workspace: str) -> None:
+    repo = tree(tmp_path / "repo", {"a.py": "a"})
+    with pytest.raises(ValueError, match="workspace"):
+        survey(repo / workspace, repo)
+    assert not list((repo / workspace).glob("inventories/*.json"))
+
+
+def test_killed_write_leftovers_cleared_on_next_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
+    survey(workspace, repo)
+
+    def killed(_: str, __: str) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr("data_atlas.inventory.os.replace", killed)
+        with pytest.raises(KeyboardInterrupt):
+            tag_one(workspace, repo, "a.py")
+    assert list(workspace.glob("inventories/*.tmp"))
+    tag_one(workspace, repo, "b.py")
+    assert not list(workspace.glob("inventories/*.tmp"))
