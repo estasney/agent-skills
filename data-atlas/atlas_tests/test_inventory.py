@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -204,6 +206,23 @@ def test_machine_git_config_ignored(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     assert entries(workspace, repo) == ["a.py", "b.md"]
+
+
+def test_clone_private_exclude_ignored(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "*.tmp\n", "a.py": "a", "b.tmp": "b"})
+    git_in(repo, "init", "-q")
+    (repo / ".git" / "info" / "exclude").write_text("a.py\n")
+    assert entries(workspace, repo) == [".gitignore", "a.py"]
+
+
+@pytest.mark.skipif(os.geteuid() != 0, reason="changing a folder's owner needs root")
+def test_location_owned_by_another_user_is_trusted(tmp_path: Path) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "*.log\n", "kept.log": "k", "run.log": "r", "sub/a.py": "a"})
+    committed(repo, [".gitignore", "kept.log"])
+    for path in [repo, *repo.rglob("*")]:
+        shutil.chown(path, "nobody")
+    assert entries(workspace, repo) == [".gitignore", "kept.log", "sub/a.py"]
+    assert entries(tmp_path / "ws2", repo / "sub") == ["a.py"]
 
 
 def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:

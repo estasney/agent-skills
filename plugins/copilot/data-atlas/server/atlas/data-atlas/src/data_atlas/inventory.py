@@ -53,7 +53,15 @@ class GitRefused(RuntimeError):
 def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
-            ["git", "-c", f"core.excludesFile={os.devnull}", "-C", str(location), *args],
+            [
+                "git",
+                "-c",
+                f"core.excludesFile={os.devnull}",
+                *[arg for folder in (location, *location.parents) for arg in ("-c", f"safe.directory={folder}")],
+                "-C",
+                str(location),
+                *args,
+            ],
             capture_output=True,
             check=False,
             env={
@@ -106,7 +114,7 @@ def kept(location: Path, listed: bytes) -> list[str]:
 
 
 def tracked(location: Path) -> list[str]:
-    return kept(location, git(location, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
+    return kept(location, git(location, "ls-files", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore"))
 
 
 def untracked(location: Path) -> list[str]:
@@ -119,7 +127,7 @@ def untracked(location: Path) -> list[str]:
             "ls-files",
             "-z",
             "--others",
-            "--exclude-standard",
+            "--exclude-per-directory=.gitignore",
         )
     return kept(location, listed)
 
