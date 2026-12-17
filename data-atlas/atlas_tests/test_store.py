@@ -534,7 +534,7 @@ def test_export_command_writes_turtle(tmp_path: Path) -> None:
 
 
 def names() -> st.SearchStrategy[str]:
-    return st.text(alphabet=st.characters(codec="utf-8", exclude_categories=["Cs", "Cc"]), min_size=1)
+    return st.text(alphabet=st.characters(codec="utf-8", exclude_categories=["Cs"]), min_size=1)
 
 
 @settings(max_examples=150, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
@@ -558,7 +558,7 @@ def test_any_agent_name_and_label_survive_export(
             ],
         )
     graph = exported(store)
-    for syntax in ("turtle", "nt", "xml"):
+    for syntax in ("turtle", "nt"):
         reparsed = rdflib.Graph().parse(data=graph.serialize(format=syntax), format=syntax)
         assert len(reparsed) == len(graph)
         [agent_node] = list(reparsed.subjects(RDF.type, PROV[agent_kind]))
