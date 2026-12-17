@@ -425,6 +425,14 @@ def test_workspace_inside_location_not_listed(tmp_path: Path) -> None:
     assert entries(repo / ".atlas", repo) == ["a.py"]
 
 
+@pytest.mark.parametrize("workspace", [".", ".."])
+def test_location_at_or_inside_workspace_refused(tmp_path: Path, workspace: str) -> None:
+    repo = tree(tmp_path / "repo", {"a.py": "a"})
+    with pytest.raises(ValueError, match="workspace"):
+        survey(repo / workspace, repo)
+    assert not list((repo / workspace).glob("inventories/*.json"))
+
+
 def test_killed_write_leftovers_cleared_on_next_save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a", "b.py": "b"})
     survey(workspace, repo)

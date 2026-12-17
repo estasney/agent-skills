@@ -141,9 +141,13 @@ def resolved(location: Path) -> Path:
     return location.expanduser().resolve()
 
 
+def store_folder(workspace: Path) -> Path:
+    return resolved(workspace) / "inventories"
+
+
 def store_path(workspace: Path, location: Path) -> Path:
     key = hashlib.sha256(str(resolved(location)).encode()).hexdigest()[:16]
-    return workspace / "inventories" / f"{key}.json"
+    return store_folder(workspace) / f"{key}.json"
 
 
 def load(workspace: Path, location: Path) -> Stored:
@@ -177,6 +181,8 @@ def survey(workspace: Path, location: Path) -> list[Row]:
     root = resolved(location)
     if not root.is_dir():
         raise NotADirectoryError(str(root))
+    if root.is_relative_to(resolved(workspace)):
+        raise ValueError(f"location {root} is the workspace or inside it; the workspace is never part of a source")
     with locked(workspace, root):
         if store_path(workspace, root).exists():
             raise FileExistsError(f"already surveyed: {root}")
