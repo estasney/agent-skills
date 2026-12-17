@@ -56,7 +56,7 @@ def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
             ["git", "-C", str(location), *args],
             capture_output=True,
             check=False,
-            env={**os.environ, "LC_ALL": "C"},
+            env={**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, "LC_ALL": "C"},
         )
     except FileNotFoundError as missing:
         raise GitRefused(f"git is not installed; cannot list {location}") from missing
@@ -106,7 +106,7 @@ def tracked(location: Path) -> list[str]:
 
 def untracked(location: Path) -> list[str]:
     with tempfile.TemporaryDirectory() as scratch:
-        git(location, "init", "-q", "--bare", scratch)
+        git(Path(scratch), "init", "-q", "--bare", ".")
         listed = git(
             location,
             f"--git-dir={scratch}",

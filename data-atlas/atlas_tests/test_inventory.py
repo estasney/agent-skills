@@ -174,6 +174,15 @@ def test_stale_git_marker_listed_as_plain_folder(tmp_path: Path, marker: str | N
     assert entries(workspace, repo) == [".gitignore", "a.py"]
 
 
+def test_inherited_git_variables_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace, repo = located(tmp_path, {"a.py": "a"})
+    other = committed(tree(tmp_path / "other", {"o.py": "o"}), ["o.py"])
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    assert entries(workspace, repo) == ["a.py"]
+
+
 def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
     workspace, repo = located(tmp_path, {"a.py": "a"})
     committed(repo, ["a.py"])
