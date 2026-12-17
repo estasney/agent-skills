@@ -1,5 +1,7 @@
 import asyncio
+import os
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
@@ -12,11 +14,11 @@ from hypothesis import strategies as st
 
 from data_atlas.annotate import (
     BadFragment,
-    Done,
     FileChanged,
     FileMissing,
     Marked,
     Mention,
+    NothingLeft,
     NotJudged,
     NotListed,
     NotText,
@@ -26,8 +28,8 @@ from data_atlas.annotate import (
     State,
     Status,
     Text,
+    UnknownRange,
     Unmatched,
-    done,
     files,
     mark,
     read,
@@ -112,7 +114,9 @@ def stored_hash(workspace: Path, path: str) -> str:
             ["a.py", "docs/b.md"],
             id="binary-left-out",
         ),
-        pytest.param({"empty.txt": b"", "bad.txt": b"ok \xc3\x28"}, ["empty.txt"], id="empty-kept-bad-utf8-out"),
+        pytest.param(
+            {"empty.txt": b"", "bad.txt": b"ok \xc3\x28", "ok.txt": b"k"}, ["ok.txt"], id="empty-done-bad-utf8-out"
+        ),
         pytest.param({"z.cfg": b"k=v", "y/x.toml": b"a = 1"}, ["y/x.toml", "z.cfg"], id="all-text"),
     ],
 )
@@ -189,7 +193,7 @@ def test_read_refuses_a_symbolic_link(tmp_path: Path, target: str, link: str, da
     [
         ("a.py", "x = 1\n"),
         ("docs/b.md", "# Title\n\nCaf\u00e9 \u2014 na\u00efve \u2603\n"),
-        ("deep/er/c.txt", ""),
+        ("deep/er/c.txt", "x"),
         ("d.cfg", "\ufeffkey = value\r\n"),
     ],
 )
@@ -197,13 +201,16 @@ def test_read_returns_exact_text_and_the_stored_version(tmp_path: Path, name: st
     """
     Arrange: a surveyed location that holds one UTF-8 file, unchanged since the survey.
     Act: read the file by its path relative to the location.
-    Assert: the text is the decoded content as written, and the version is the content hash stored for the file.
+    Assert: one range covers the whole text, its text is the decoded content as written, and the version is the
+    content hash stored for the file.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
 
     result: Text = read(workspace, location, name)
 
-    assert result == Text(text=text, version=stored_hash(workspace, name)), f"read of {name} gave {result}"
+    assert result == Text(version=stored_hash(workspace, name), start=0, end=len(text), text=text), (
+        f"read of {name} gave {result}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -329,9 +336,10 @@ def test_mark_stores_the_one_position_and_its_quote(
     Assert: one pending staged mention is stored with that code-point position, the exact quote and the version.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
 
-    result: Marked = mark(workspace, location, name, version, [fragment])
+    result: Marked = mark(workspace, location, name, version, got.start, got.end, [fragment])
 
     mentions: list[Mention] = staged(workspace)
     assert result == Marked(stored=1, already=0), f"mark gave {result}"
@@ -362,10 +370,11 @@ def test_mark_refuses_a_fragment_without_exactly_one_match(tmp_path: Path, name:
     Assert: the call fails, naming the fragment as unmatched, and nothing is staged.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
 
     with pytest.raises(Refused) as refused:
-        mark(workspace, location, name, version, [fragment])
+        mark(workspace, location, name, version, got.start, got.end, [fragment])
 
     assert isinstance(refused.value.failures[fragment], Unmatched), f"{fragment} failed as {refused.value}"
     assert staged(workspace) == [], "a failed mark staged rows"
@@ -401,10 +410,11 @@ def test_mark_refuses_a_fragment_that_does_not_parse(tmp_path: Path, name: str, 
     Assert: the call fails, naming the fragment as a bad fragment, and nothing is staged.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
 
     with pytest.raises(Refused) as refused:
-        mark(workspace, location, name, version, [fragment])
+        mark(workspace, location, name, version, got.start, got.end, [fragment])
 
     assert isinstance(refused.value.failures[fragment], BadFragment), f"{fragment} failed as {refused.value}"
     assert staged(workspace) == [], "a failed mark staged rows"
@@ -428,7 +438,8 @@ def test_mark_names_each_failing_fragment_and_stores_nothing(
     Assert: the call fails, the error names each failing fragment and no good one, and nothing is staged.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
 
     async def call() -> None:
         async with Client(server()) as client:
@@ -439,6 +450,8 @@ def test_mark_names_each_failing_fragment_and_stores_nothing(
                     "location": str(location),
                     "path": name,
                     "version": version,
+                    "start": got.start,
+                    "end": got.end,
                     "fragments": [*good, *bad],
                 },
             )
@@ -465,11 +478,12 @@ def test_mark_refuses_a_file_changed_since_listing(
     Assert: the call fails as changed since listing and nothing is staged.
     """
     workspace, location = surveyed(tmp_path, {name: before})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
     (location / name).write_bytes(after)
 
     with pytest.raises(FileChanged):
-        mark(workspace, location, name, version, [fragment])
+        mark(workspace, location, name, version, got.start, got.end, [fragment])
 
     assert staged(workspace) == [], "a mark on a changed file staged rows"
 
@@ -483,14 +497,15 @@ def test_mark_refuses_a_version_not_in_the_store(
     tmp_path: Path, name: str, text: str, version: str, fragment: str
 ) -> None:
     """
-    Arrange: a surveyed, unchanged file, and a version that is not its stored content hash.
-    Act: mark with that version.
+    Arrange: a surveyed, unchanged file, read, and a version that is not its stored content hash.
+    Act: mark the range read with that version.
     Assert: the call fails as a stale version and nothing is staged.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
+    got: Text = read(workspace, location, name)
 
     with pytest.raises(StaleVersion):
-        mark(workspace, location, name, version, [fragment])
+        mark(workspace, location, name, version, got.start, got.end, [fragment])
 
     assert staged(workspace) == [], "a stale mark staged rows"
 
@@ -515,9 +530,12 @@ def test_mark_stores_each_position_once(
     Assert: each distinct position is staged once.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
 
-    results: list[Marked] = [mark(workspace, location, name, version, fragments) for _ in range(repeat)]
+    results: list[Marked] = [
+        mark(workspace, location, name, version, got.start, got.end, fragments) for _ in range(repeat)
+    ]
 
     positions: list[tuple[int, int]] = [(each.start, each.end) for each in staged(workspace)]
     assert len(positions) == len(set(positions)), f"positions staged twice: {positions}"
@@ -533,16 +551,15 @@ def test_mark_stores_each_position_once(
 def test_annotate_does_not_write_the_store(tmp_path: Path, name: str, text: str, fragments: list[str]) -> None:
     """
     Arrange: a surveyed file.
-    Act: list text files, read each one, mark fragments in it and mark it done.
+    Act: list text files, read each one and mark fragments in the range read.
     Assert: the store's change log is the same as before.
     """
     workspace, location = surveyed(tmp_path, {name: text.encode()})
     before: list[Change] = changes(workspace)
 
     for path in paths(workspace, location):
-        version: str = read(workspace, location, path).version
-        mark(workspace, location, path, version, fragments)
-        done(workspace, location, path, version)
+        got: Text = read(workspace, location, path)
+        mark(workspace, location, path, got.version, got.start, got.end, fragments)
 
     assert changes(workspace) == before, "annotate wrote the change log"
 
@@ -558,13 +575,14 @@ def test_parallel_marks_lose_no_writes(tmp_path: Path, count: int, words: int) -
         f"f{index}.txt": " ".join(f"w{index}x{word}y" for word in range(words)).encode() for index in range(count)
     }
     workspace, location = surveyed(tmp_path, contents)
-    versions: dict[str, str] = {name: read(workspace, location, name).version for name in contents}
+    reads: dict[str, Text] = {name: read(workspace, location, name) for name in contents}
     calls: list[tuple[str, str]] = [
         (name, f"text=w{index}x{word}y") for index, name in enumerate(contents) for word in range(words)
     ]
 
     def one(call: tuple[str, str]) -> Marked:
-        return mark(workspace, location, call[0], versions[call[0]], [call[1]])
+        got: Text = reads[call[0]]
+        return mark(workspace, location, call[0], got.version, got.start, got.end, [call[1]])
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(one, calls))
@@ -615,11 +633,12 @@ def test_generated_fragments_resolve_by_rule_m(
     text, terms = case
     fragment: str = directive(*terms)
     workspace, location = surveyed(tmp_path_factory.mktemp("rule-m"), {name: text.encode()})
-    version: str = read(workspace, location, name).version
+    got: Text = read(workspace, location, name)
+    version: str = got.version
     expected: list[tuple[int, int]] = by_rule_m(text, *terms)
 
     try:
-        mark(workspace, location, name, version, [fragment])
+        mark(workspace, location, name, version, got.start, got.end, [fragment])
     except Refused:
         assert len(expected) != 1, f"{fragment} in {text!r} failed but has one position {expected}"
         assert staged(workspace) == [], "a failed mark staged rows"
@@ -691,69 +710,18 @@ def test_files_leaves_out_files_done(
     tmp_path: Path, contents: dict[str, bytes], finished: list[str], expected: list[str]
 ) -> None:
     """
-    Arrange: a surveyed location where some files were read and marked done, without any mentions.
+    Arrange: a surveyed location where some files were read whole and marked with no fragments.
     Act: ask for the text files.
     Assert: only the files not done are returned.
     """
     workspace, location = surveyed(tmp_path, contents)
     for name in finished:
-        done(workspace, location, name, read(workspace, location, name).version)
+        got: Text = read(workspace, location, name)
+        mark(workspace, location, name, got.version, got.start, got.end, [])
 
     result: list[str] = paths(workspace, location)
 
     assert result == expected, f"files gave {result}, expected {expected}"
-
-
-@pytest.mark.parametrize(
-    ("name", "data", "fragments", "repeat"),
-    [("a.py", b"x = 1", ["text=x"], 1), ("b.md", b"# T\n", ["text=T"], 2), ("c.txt", b"none", [], 3)],
-)
-def test_done_with_or_without_mentions_ends_the_file(
-    tmp_path: Path, name: str, data: bytes, fragments: list[str], repeat: int
-) -> None:
-    """
-    Arrange: a surveyed file, read, with or without fragments marked in it.
-    Act: mark the file done, the same call one or more times.
-    Assert: each call answers done, the file is no longer offered, and the staged mentions are kept.
-    """
-    workspace, location = surveyed(tmp_path, {name: data})
-    version: str = read(workspace, location, name).version
-    if fragments:
-        mark(workspace, location, name, version, fragments)
-
-    results: list[Done] = [done(workspace, location, name, version) for _ in range(repeat)]
-
-    assert results == [Done(done=True)] * repeat, f"done gave {results}"
-    assert paths(workspace, location) == [], "a done file is still offered"
-    assert len(staged(workspace)) == len(fragments), f"staged {staged(workspace)}"
-
-
-@pytest.mark.parametrize(("name", "version"), [("a.py", "0" * 64), ("b/c.md", "f" * 64)])
-def test_done_refuses_a_version_not_in_the_store(tmp_path: Path, name: str, version: str) -> None:
-    """
-    Arrange: a surveyed file and a version that is not its stored content hash.
-    Act: mark that version done.
-    Assert: the call fails as a stale version and the file is still offered.
-    """
-    workspace, location = surveyed(tmp_path, {name: name.encode()})
-
-    with pytest.raises(StaleVersion):
-        done(workspace, location, name, version)
-
-    assert paths(workspace, location) == [name], "a refused done removed the file from the work left"
-
-
-@pytest.mark.parametrize(("listed", "asked"), [("a.py", "b.py"), ("d/e.md", "e.md")])
-def test_done_refuses_a_path_not_in_the_listing(tmp_path: Path, listed: str, asked: str) -> None:
-    """
-    Arrange: a surveyed file.
-    Act: mark done a path that is not in the listing.
-    Assert: the call fails as not listed.
-    """
-    workspace, location = surveyed(tmp_path, {listed: listed.encode()})
-
-    with pytest.raises(NotListed):
-        done(workspace, location, asked, read(workspace, location, listed).version)
 
 
 @pytest.mark.parametrize(("name", "data"), [("gone.py", b"x"), ("d/gone.md", b"# g")])
@@ -791,7 +759,7 @@ def test_a_broken_symbolic_link_is_not_missing(tmp_path: Path, target: str, link
 
 @pytest.mark.parametrize(
     "contents",
-    [{"a.py": b"", "b.md": "\u2603".encode()}, {"big.txt": b"x" * 70000, "d/u.txt": "\u00e9t\u00e9".encode()}],
+    [{"a.py": b"a", "b.md": "\u2603".encode()}, {"big.txt": b"x" * 70000, "d/u.txt": "\u00e9t\u00e9".encode()}],
 )
 def test_files_gives_each_size_in_bytes(tmp_path: Path, contents: dict[str, bytes]) -> None:
     """
@@ -863,7 +831,7 @@ def test_files_reports_not_regular_when_the_path_is_no_longer_a_file(
     ("contents", "link", "expected"),
     [
         ({"a.py": b"x = 1", "img.png": b"\x89PNG\xff"}, "", [("a.py", 5)]),
-        ({"d/b.md": "\u2603".encode(), "c.txt": b""}, "e.txt", [("c.txt", 0), ("d/b.md", 3)]),
+        ({"d/b.md": "\u2603".encode(), "c.txt": b"cc"}, "e.txt", [("c.txt", 2), ("d/b.md", 3)]),
     ],
 )
 def test_a_store_listed_before_text_records_is_judged_from_unchanged_disk(
@@ -941,3 +909,180 @@ def test_a_judgement_from_disk_holds_after_the_file_changes(tmp_path: Path, name
     result: list[Pending] = files(workspace, location)
 
     assert result == [Pending(path=name, size=len(text.encode()) * 2, status=State.CHANGED)], f"files gave {result}"
+
+
+def read_all(workspace: Path, location: Path, name: str) -> list[Text]:
+    ranges: list[Text] = []
+    while True:
+        try:
+            got: Text = read(workspace, location, name)
+        except NothingLeft:
+            return ranges
+        mark(workspace, location, name, got.version, got.start, got.end, [])
+        ranges.append(got)
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "expected"),
+    [
+        ("ab\ncd\nef\n", 7, [(0, 6), (6, 9)]),
+        ("ab\ncd\nef\n", 2, [(0, 2), (2, 3), (3, 5), (5, 6), (6, 8), (8, 9)]),
+        ("abcdef", 4, [(0, 4), (4, 6)]),
+        ("\u2603\u2603\n\u00e9\u00e9\n", 4, [(0, 3), (3, 6)]),
+        ("one\n", 100, [(0, 4)]),
+    ],
+)
+def test_reads_hand_out_the_text_in_limited_ranges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int, expected: list[tuple[int, int]]
+) -> None:
+    """
+    Arrange: a surveyed text file and a read limit in code points.
+    Act: read a range and mark it with no fragments, until nothing is left.
+    Assert: the ranges are the expected ones, in order, each within the limit and ending at a line end where the
+    limit allows, and their texts join to the whole text.
+    """
+    monkeypatch.setenv("DATA_ATLAS_READ_LIMIT", str(limit))
+    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
+
+    ranges: list[Text] = read_all(workspace, location, "f.txt")
+
+    assert [(each.start, each.end) for each in ranges] == expected, f"ranges {ranges}"
+    assert "".join(each.text for each in ranges) == text, f"ranges do not join to the text: {ranges}"
+
+
+@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(
+    text=st.text(st.sampled_from("ab \n\u00e9\u2603"), min_size=1, max_size=40),
+    limit=st.integers(1, 9),
+)
+def test_generated_texts_are_covered_by_ranges(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, text: str, limit: int
+) -> None:
+    """
+    Arrange: generated text with line ends and multi-byte code points, and a generated read limit.
+    Act: read a range and mark it with no fragments, until nothing is left.
+    Assert: the ranges are consecutive from offset 0, each within the limit, each one that stops short of the next
+    has no line end it could have ended on later, they join to the whole text, and the file is then done.
+    """
+    monkeypatch.setenv("DATA_ATLAS_READ_LIMIT", str(limit))
+    workspace, location = surveyed(tmp_path_factory.mktemp("ranges"), {"f.txt": text.encode()})
+
+    ranges: list[Text] = read_all(workspace, location, "f.txt")
+
+    assert [each.start for each in ranges] == [0, *[each.end for each in ranges[:-1]]], f"gaps in {ranges}"
+    assert all(0 < each.end - each.start <= limit for each in ranges), f"a range breaks the limit: {ranges}"
+    assert all(each.text.endswith("\n") or "\n" not in each.text or each.end == len(text) for each in ranges), (
+        f"a range does not end at a line end it held: {ranges}"
+    )
+    assert "".join(each.text for each in ranges) == text, f"ranges do not join: {ranges}"
+    assert paths(workspace, location) == [], "a covered file is still offered"
+
+
+@pytest.mark.parametrize(("text", "limit"), [("ab\ncd\nef\n", 3), ("x\ny\n", 2)])
+def test_a_held_range_is_not_handed_out_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int
+) -> None:
+    """
+    Arrange: a surveyed text file, a read limit, and a long lease.
+    Act: read ranges without marking them, until the read fails.
+    Assert: the ranges do not overlap and cover the text, and the next read fails as nothing left.
+    """
+    monkeypatch.setenv("DATA_ATLAS_READ_LIMIT", str(limit))
+    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    ranges: list[Text] = []
+    while sum(each.end - each.start for each in ranges) < len(text):
+        ranges.append(read(workspace, location, "f.txt"))
+
+    with pytest.raises(NothingLeft):
+        read(workspace, location, "f.txt")
+
+    assert "".join(each.text for each in ranges) == text, f"held ranges overlap or leave gaps: {ranges}"
+
+
+@pytest.mark.parametrize(("text", "lease"), [("ab\ncd\n", 0.05), ("one line", 0.1)])
+def test_a_range_whose_lease_ended_is_handed_out_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, lease: float
+) -> None:
+    """
+    Arrange: a surveyed text file and a short lease, with one range read and not marked.
+    Act: wait past the lease and read again.
+    Assert: the same range is handed out again.
+    """
+    monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", str(lease))
+    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    first: Text = read(workspace, location, "f.txt")
+    time.sleep(lease * 2)
+
+    again: Text = read(workspace, location, "f.txt")
+
+    assert again == first, f"after the lease, read gave {again}, not {first}"
+
+
+@pytest.mark.parametrize(("text", "start", "end"), [("alpha beta", 0, 5), ("alpha beta", 1, 10), ("xy", 0, 1)])
+def test_mark_refuses_a_range_no_read_returned(tmp_path: Path, text: str, start: int, end: int) -> None:
+    """
+    Arrange: a surveyed text file, read once.
+    Act: mark a range that the read did not return.
+    Assert: the call fails as an unknown range and nothing is staged.
+    """
+    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    got: Text = read(workspace, location, "f.txt")
+
+    with pytest.raises(UnknownRange):
+        mark(workspace, location, "f.txt", got.version, start, end, ["text=a"])
+
+    assert staged(workspace) == [], "a mark of an unknown range staged rows"
+
+
+@pytest.mark.parametrize(
+    ("text", "limit", "fragment", "expected"),
+    [
+        ("a b\na c\n", 4, "text=a", (4, 5)),
+        ("cat\ncat dog\n", 4, "text=cat", (4, 7)),
+        ("x\n\u2603y\n", 2, "text=y", (3, 4)),
+    ],
+)
+def test_fragments_resolve_within_the_range_and_store_whole_text_offsets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int, fragment: str, expected: tuple[int, int]
+) -> None:
+    """
+    Arrange: a surveyed text file whose first range was read and marked, and whose second range was read; the
+    fragment matches once in the second range and also in the first.
+    Act: mark the fragment in the second range.
+    Assert: the staged position is the offset into the whole text, with the quote cut from the whole text.
+    """
+    monkeypatch.setenv("DATA_ATLAS_READ_LIMIT", str(limit))
+    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    first: Text = read(workspace, location, "f.txt")
+    mark(workspace, location, "f.txt", first.version, first.start, first.end, [])
+    second: Text = read(workspace, location, "f.txt")
+
+    mark(workspace, location, "f.txt", second.version, second.start, second.end, [fragment])
+
+    assert [(each.start, each.end, each.quote) for each in staged(workspace)] == [
+        (*expected, text[expected[0] : expected[1]])
+    ], f"staged {staged(workspace)}"
+
+
+@pytest.mark.parametrize(("before", "after"), [(b"alpha beta", b"alpha bets"), (b"x = 1\n", b"y = 1\n")])
+def test_a_same_size_change_with_the_old_mtime_is_caught_by_read_and_mark(
+    tmp_path: Path, before: bytes, after: bytes
+) -> None:
+    """
+    Arrange: a surveyed file with one range read, then rewritten with bytes of the same size and its old
+    modification time put back.
+    Act: read the file, and mark the range read before the change.
+    Assert: both calls fail as changed since listing, and nothing is staged.
+    """
+    workspace, location = surveyed(tmp_path, {"f.txt": before})
+    got: Text = read(workspace, location, "f.txt")
+    old: os.stat_result = (location / "f.txt").stat()
+    (location / "f.txt").write_bytes(after)
+    os.utime(location / "f.txt", ns=(old.st_atime_ns, old.st_mtime_ns))
+
+    with pytest.raises(FileChanged):
+        read(workspace, location, "f.txt")
+    with pytest.raises(FileChanged):
+        mark(workspace, location, "f.txt", got.version, got.start, got.end, [])
+
+    assert staged(workspace) == [], "a mark on a changed file staged rows"

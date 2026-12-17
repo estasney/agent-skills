@@ -1,4 +1,7 @@
+import codecs
 import hashlib
+import os
+import time
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -10,7 +13,6 @@ from data_atlas.inventory import content, is_text, resolved, source_of, text_tab
 from data_atlas.store import EntityId, Start, Store, StringValue, store_path
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-Fragments = Annotated[list[str], Field(min_length=1)]
 
 
 class Closed(BaseModel):
@@ -36,8 +38,15 @@ class Position(Closed):
 
 
 class Text(Closed):
-    text: str
     version: Version
+    start: int
+    end: int
+    text: str
+
+
+class Limits(Closed):
+    size: Annotated[int, Field(gt=0)]
+    lease: Annotated[float, Field(gt=0)]
 
 
 class State(StrEnum):
@@ -52,10 +61,6 @@ class Pending(Closed):
     path: str
     size: int | None
     status: State
-
-
-class Done(Closed):
-    done: bool
 
 
 class Marked(Closed):
@@ -96,6 +101,14 @@ class NotJudged(ValueError):
     pass
 
 
+class NothingLeft(LookupError):
+    pass
+
+
+class UnknownRange(LookupError):
+    pass
+
+
 class BadFragment(ValueError):
     pass
 
@@ -117,6 +130,11 @@ def tables() -> list[str]:
         "quote TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending', 'linked', 'dropped')), "
         "PRIMARY KEY (file, version, start, stop)) STRICT",
         "CREATE TABLE IF NOT EXISTS annotated (file TEXT NOT NULL, version TEXT NOT NULL, "
+        "PRIMARY KEY (file, version)) STRICT",
+        "CREATE TABLE IF NOT EXISTS handed (file TEXT NOT NULL, version TEXT NOT NULL, start INTEGER NOT NULL, "
+        "stop INTEGER NOT NULL, byte_start INTEGER NOT NULL, byte_stop INTEGER NOT NULL, held_until REAL NOT NULL, "
+        "marked INTEGER NOT NULL CHECK (marked IN (0, 1)), PRIMARY KEY (file, version, start, stop)) STRICT",
+        "CREATE TABLE IF NOT EXISTS checked (file TEXT NOT NULL, version TEXT NOT NULL, length INTEGER NOT NULL, "
         "PRIMARY KEY (file, version)) STRICT",
     ]
 
@@ -294,7 +312,7 @@ def files(workspace: Path, location: Path) -> list[Pending]:
                 (entry, version, judged(store, entity, version, root / entry))
                 for entity, entry in found
                 for version in [hash_of(store, entity)]
-                if (entity, version) not in finished
+                if (entity, version) not in finished and version != hashlib.sha256(b"").hexdigest()
             ]
     finally:
         store.close()
@@ -307,7 +325,28 @@ def files(workspace: Path, location: Path) -> list[Pending]:
     ]
 
 
-def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str, str]:
+class Opened(Closed):
+    file: EntityId
+    version: Version
+    data: bytes
+    length: int
+
+
+def verified(store: Store, file: EntityId, version: str, data: bytes, path: str) -> int:
+    if hashlib.sha256(data).hexdigest() != version:
+        raise FileChanged(f"{path} changed since listing")
+    match store.connection.execute(
+        "SELECT length FROM checked WHERE file = ? AND version = ?", (file, version)
+    ).fetchall():
+        case [(length,)]:
+            return length
+        case _:
+            length = len(data.decode("utf-8"))
+            store.connection.execute("INSERT OR REPLACE INTO checked VALUES (?, ?, ?)", (file, version, length))
+            return length
+
+
+def opened_file(store: Store, location: Path, path: str) -> Opened:
     root, found = listed(store, location)
     entity = entity_at(root, found, path)
     on_disk = root / path
@@ -324,35 +363,121 @@ def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str,
         case True:
             pass
     data = on_disk.read_bytes()
-    if hashlib.sha256(data).hexdigest() != version:
-        raise FileChanged(f"{path} changed since listing")
-    return entity, version, data.decode("utf-8")
+    return Opened(file=entity, version=version, data=data, length=verified(store, entity, version, data, path))
+
+
+def limits() -> Limits:
+    return Limits(
+        size=int(os.environ.get("DATA_ATLAS_READ_LIMIT", "20000")),
+        lease=float(os.environ.get("DATA_ATLAS_LEASE_SECONDS", "600")),
+    )
+
+
+class Span(Closed):
+    start: int
+    stop: int
+    byte_start: int
+    byte_stop: int
+    marked: bool
+    held_until: float
+
+
+def spans(store: Store, opened: Opened, now: float) -> list[Span]:
+    return [
+        Span(start=start, stop=stop, byte_start=first, byte_stop=last, marked=bool(marked), held_until=until)
+        for start, stop, first, last, marked, until in store.connection.execute(
+            "SELECT start, stop, byte_start, byte_stop, marked, held_until FROM handed "
+            "WHERE file = ? AND version = ? AND (marked = 1 OR held_until > ?) ORDER BY start, stop",
+            (opened.file, opened.version, now),
+        )
+    ]
+
+
+def gap(found: list[Span], length: int, size: int) -> tuple[int, int, int, int]:
+    at, byte_at = 0, 0
+    for span in found:
+        if span.start > at:
+            return at, byte_at, span.start, span.byte_start
+        if span.stop > at:
+            at, byte_at = span.stop, span.byte_stop
+    return at, byte_at, length, size
+
+
+def chunk(whole: bytes, byte_start: int, byte_bound: int, limit: int) -> str:
+    data = whole[byte_start : min(byte_bound, byte_start + limit * 4)]
+    return codecs.getincrementaldecoder("utf-8")().decode(data, final=False)[:limit]
+
+
+def cut(text: str, *, whole: bool) -> str:
+    match whole:
+        case True:
+            return text
+        case False:
+            line = text.rfind("\n")
+            return text[: line + 1] if line >= 0 else text
 
 
 def read(workspace: Path, location: Path, path: str) -> Text:
+    settings = limits()
     store = existing(workspace)
     try:
         with store.transaction():
             prepared(store)
-        _, version, text = opened_file(store, location, path)
+            opened = opened_file(store, location, path)
+            now = time.time()
+            found = spans(store, opened, now)
+            start, byte_start, bound, byte_bound = gap(found, opened.length, len(opened.data))
+            if start >= opened.length:
+                match [span.held_until for span in found if not span.marked]:
+                    case []:
+                        raise NothingLeft(f"all text of {path} is marked")
+                    case held:
+                        raise NothingLeft(f"the rest of {path} is held for {max(held) - now:.0f} more seconds")
+            limit = min(settings.size, bound - start)
+            text = cut(chunk(opened.data, byte_start, byte_bound, limit), whole=limit == bound - start)
+            stop = start + len(text)
+            store.connection.execute(
+                "INSERT INTO handed VALUES (?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (file, version, start, stop) "
+                "DO UPDATE SET held_until = excluded.held_until",
+                (
+                    opened.file,
+                    opened.version,
+                    start,
+                    stop,
+                    byte_start,
+                    byte_start + len(text.encode()),
+                    now + settings.lease,
+                ),
+            )
     finally:
         store.close()
-    return Text(text=text, version=version)
+    return Text(version=opened.version, start=start, end=stop, text=text)
 
 
-def mark(workspace: Path, location: Path, path: str, version: str, fragments: list[str]) -> Marked:
+def mark(
+    workspace: Path, location: Path, path: str, version: str, start: int, end: int, fragments: list[str]
+) -> Marked:
     store = existing(workspace)
     try:
         with store.transaction():
             prepared(store)
-            file, recorded, text = opened_file(store, location, path)
-            if recorded != version:
-                raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
+            opened = opened_file(store, location, path)
+            if opened.version != version:
+                raise StaleVersion(f"version {version} of {path} is not the version in the store, {opened.version}")
+            match store.connection.execute(
+                "SELECT byte_start, byte_stop FROM handed WHERE file = ? AND version = ? AND start = ? AND stop = ?",
+                (opened.file, version, start, end),
+            ).fetchall():
+                case [(byte_start, byte_stop)]:
+                    part = chunk(opened.data, byte_start, byte_stop, end - start)
+                case _:
+                    raise UnknownRange(f"no read of {path} returned the range {start} to {end}")
             failed: dict[str, BadFragment | Unmatched] = {}
             found: dict[Position, None] = {}
             for fragment in fragments:
                 try:
-                    found[position(text, fragment)] = None
+                    within = position(part, fragment)
+                    found[Position(start=start + within.start, end=start + within.end)] = None
                 except (BadFragment, Unmatched) as why:
                     failed[fragment] = why
             if failed:
@@ -360,29 +485,27 @@ def mark(workspace: Path, location: Path, path: str, version: str, fragments: li
             stored = sum(
                 store.connection.execute(
                     "INSERT OR IGNORE INTO staged VALUES (?, ?, ?, ?, ?, ?)",
-                    (file, version, each.start, each.end, text[each.start : each.end], Status.PENDING.value),
+                    (
+                        opened.file,
+                        version,
+                        each.start,
+                        each.end,
+                        part[each.start - start : each.end - start],
+                        Status.PENDING.value,
+                    ),
                 ).rowcount
                 for each in found
             )
+            store.connection.execute(
+                "UPDATE handed SET marked = 1 WHERE file = ? AND version = ? AND start = ? AND stop = ?",
+                (opened.file, version, start, end),
+            )
+            covered = [span for span in spans(store, opened, float("inf")) if span.marked]
+            if gap(covered, opened.length, 0)[0] >= opened.length:
+                store.connection.execute("INSERT OR IGNORE INTO annotated VALUES (?, ?)", (opened.file, version))
     finally:
         store.close()
     return Marked(stored=stored, already=len(found) - stored)
-
-
-def done(workspace: Path, location: Path, path: str, version: str) -> Done:
-    store = existing(workspace)
-    try:
-        with store.transaction():
-            prepared(store)
-            root, found = listed(store, location)
-            file = entity_at(root, found, path)
-            recorded = hash_of(store, file)
-            if recorded != version:
-                raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
-            store.connection.execute("INSERT OR IGNORE INTO annotated VALUES (?, ?)", (file, version))
-    finally:
-        store.close()
-    return Done(done=True)
 
 
 def staged(workspace: Path) -> list[Mention]:
