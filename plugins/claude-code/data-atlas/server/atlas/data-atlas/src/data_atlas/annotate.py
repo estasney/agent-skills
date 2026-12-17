@@ -40,6 +40,22 @@ class Text(Closed):
     version: Version
 
 
+class State(StrEnum):
+    READY = "ready"
+    CHANGED = "changed"
+    MISSING = "missing"
+
+
+class Pending(Closed):
+    path: str
+    size: int | None
+    status: State
+
+
+class Done(Closed):
+    done: bool
+
+
 class Marked(Closed):
     stored: int
     already: int
@@ -70,6 +86,10 @@ class FileChanged(ValueError):
     pass
 
 
+class FileMissing(LookupError):
+    pass
+
+
 class BadFragment(ValueError):
     pass
 
@@ -84,13 +104,20 @@ class Refused(ValueError):
         super().__init__("; ".join(f"{fragment!r}: {why}" for fragment, why in failures.items()))
 
 
-def staging() -> str:
-    return (
+def tables() -> list[str]:
+    return [
         "CREATE TABLE IF NOT EXISTS staged ("
         "file TEXT NOT NULL, version TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, "
         "quote TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending', 'linked', 'dropped')), "
-        "PRIMARY KEY (file, version, start, stop)) STRICT"
-    )
+        "PRIMARY KEY (file, version, start, stop)) STRICT",
+        "CREATE TABLE IF NOT EXISTS annotated (file TEXT NOT NULL, version TEXT NOT NULL, "
+        "PRIMARY KEY (file, version)) STRICT",
+    ]
+
+
+def prepared(store: Store) -> None:
+    for table in tables():
+        store.connection.execute(table)
 
 
 def must_encode() -> frozenset[str]:
@@ -199,6 +226,14 @@ def listed(store: Store, location: Path) -> tuple[Path, list[tuple[EntityId, str
     return root, [(entity, entry) for entity, entry, _ in store.files(source)]
 
 
+def entity_at(root: Path, found: list[tuple[EntityId, str]], path: str) -> EntityId:
+    match [entity for entity, entry in found if entry == path]:
+        case [entity]:
+            return entity
+        case _:
+            raise NotListed(f"{path} is not a file in the listing of {root}")
+
+
 def regular(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
@@ -211,23 +246,42 @@ def utf8(data: bytes) -> bool:
     return True
 
 
-def files(workspace: Path, location: Path) -> list[str]:
+def pending(entry: str, on_disk: Path, version: str) -> Pending | None:
+    if not on_disk.exists() and not on_disk.is_symlink():
+        return Pending(path=entry, size=None, status=State.MISSING)
+    if not regular(on_disk):
+        return None
+    data = on_disk.read_bytes()
+    if hashlib.sha256(data).hexdigest() != version:
+        return Pending(path=entry, size=len(data), status=State.CHANGED)
+    return Pending(path=entry, size=len(data), status=State.READY) if utf8(data) else None
+
+
+def files(workspace: Path, location: Path) -> list[Pending]:
     store = existing(workspace)
     try:
-        root, found = listed(store, location)
+        with store.transaction():
+            prepared(store)
+            root, found = listed(store, location)
+            versions = [(entity, entry, hash_of(store, entity)) for entity, entry in found]
+            finished = set(store.connection.execute("SELECT file, version FROM annotated").fetchall())
     finally:
         store.close()
-    return [entry for _, entry in found if regular(root / entry) and utf8((root / entry).read_bytes())]
+    return [
+        each
+        for entity, entry, version in versions
+        if (entity, version) not in finished
+        for each in [pending(entry, root / entry, version)]
+        if each is not None
+    ]
 
 
 def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str, str]:
     root, found = listed(store, location)
-    match [entity for entity, entry in found if entry == path]:
-        case [entity]:
-            pass
-        case _:
-            raise NotListed(f"{path} is not a file in the listing of {root}")
+    entity = entity_at(root, found, path)
     on_disk = root / path
+    if not on_disk.exists() and not on_disk.is_symlink():
+        raise FileMissing(f"no file at {path}; it was removed since listing")
     if not regular(on_disk):
         raise NotText(f"{path} is not a regular file")
     data = on_disk.read_bytes()
@@ -253,7 +307,7 @@ def mark(workspace: Path, location: Path, path: str, version: str, fragments: li
     store = existing(workspace)
     try:
         with store.transaction():
-            store.connection.execute(staging())
+            prepared(store)
             file, recorded, text = opened_file(store, location, path)
             if recorded != version:
                 raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
@@ -278,11 +332,27 @@ def mark(workspace: Path, location: Path, path: str, version: str, fragments: li
     return Marked(stored=stored, already=len(found) - stored)
 
 
+def done(workspace: Path, location: Path, path: str, version: str) -> Done:
+    store = existing(workspace)
+    try:
+        with store.transaction():
+            prepared(store)
+            root, found = listed(store, location)
+            file = entity_at(root, found, path)
+            recorded = hash_of(store, file)
+            if recorded != version:
+                raise StaleVersion(f"version {version} of {path} is not the version in the store, {recorded}")
+            store.connection.execute("INSERT OR IGNORE INTO annotated VALUES (?, ?)", (file, version))
+    finally:
+        store.close()
+    return Done(done=True)
+
+
 def staged(workspace: Path) -> list[Mention]:
     store = existing(workspace)
     try:
         with store.transaction():
-            store.connection.execute(staging())
+            prepared(store)
         found = store.connection.execute(
             "SELECT file, version, start, stop, quote, status FROM staged ORDER BY file, version, start, stop"
         ).fetchall()
