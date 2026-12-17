@@ -1,9 +1,11 @@
 import tomllib
+from pathlib import Path
 from typing import Literal
 
 import tomli_w
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from data_atlas.inventory import Reason
 from data_atlas.store import Workspace
 
 
@@ -22,10 +24,16 @@ class Settings(BaseModel):
     policy: list[str] = ["person", "primary"]
     authority: list[Authority] = []
     proposed_topics: Literal["count", "ignore"] = "count"
+    keep: list[Reason] = [Reason.SOURCE, Reason.DOC, Reason.CONFIG, Reason.DATA, Reason.UNKNOWN]
+    context_words: int = 3
 
 
 def load(workspace: Workspace) -> Settings:
-    path = workspace.root / "settings.toml"
+    return read(workspace.root)
+
+
+def read(root: Path) -> Settings:
+    path = root / "settings.toml"
     match path.is_file():
         case True:
             return Settings.model_validate(tomllib.loads(path.read_text()))

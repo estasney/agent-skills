@@ -14,6 +14,7 @@ from data_atlas.answer import answer as answered
 from data_atlas.asking import Asked, described
 from data_atlas.find import Found
 from data_atlas.find import find as found_things
+from data_atlas.highlight import Kind, Next, decide, next_form
 from data_atlas.inventory import Checked, Row, Tag, survey, tag
 from data_atlas.questions import surface
 from data_atlas.report import Report
@@ -232,6 +233,14 @@ def inventory_tag(workspace: str, location: str, tags: list[Tag]) -> Checked:
     return tag(Path(workspace).expanduser(), Path(location), tags)
 
 
+def highlight_next(workspace: str, location: str) -> Next:
+    return next_form(Path(workspace).expanduser(), Path(location))
+
+
+def highlight_kind(workspace: str, location: str, kind: Kind) -> Next:
+    return decide(Path(workspace).expanduser(), Path(location), kind)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     for tool in (
@@ -250,6 +259,8 @@ def server() -> FastMCP:
         export,
         inventory_list,
         inventory_tag,
+        highlight_next,
+        highlight_kind,
     ):
         made = Tool.from_function(tool, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
