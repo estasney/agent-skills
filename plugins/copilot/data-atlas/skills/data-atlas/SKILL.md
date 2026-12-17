@@ -10,3 +10,5 @@ Every tool takes `workspace`, a folder. Use the folder the user names. Else use 
 3. `atlas_annotate_files` (workspace, location) returns each text file not done, with its size and status.
 4. `atlas_annotate_read` (workspace, location, path) returns the next range of a text file: version, start, end and text.
 5. `atlas_annotate_mark` (workspace, location, path, version, start, end, fragments) marks text fragments in that range.
+
+Follow each `atlas_annotate_read` with one `atlas_annotate_mark` for that range, with an empty list if it holds no mention.
