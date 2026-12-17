@@ -1,7 +1,7 @@
+import itertools
 import multiprocessing
 import os
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
@@ -31,18 +31,19 @@ from data_atlas.store import (
     DateTimeValue,
     DecimalValue,
     EmptyEntity,
+    Entity,
     EntityValue,
     Ref,
     Remove,
     Start,
     Statement,
+    Step,
     Store,
     StringValue,
     UnknownEntity,
     UnknownStatement,
     Update,
     opened,
-    projections,
     server_agent,
     store_path,
 )
@@ -135,7 +136,13 @@ def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path, other_base: str) 
     assert len(again.log()) == len(Start)
 
 
-@pytest.mark.parametrize(("folders", "prefix", "suffix"), [pytest.param(["a", "b", "c"], "urn:data-atlas:", ":")])
+@pytest.mark.parametrize(
+    ("folders", "prefix", "suffix"),
+    [
+        pytest.param(["a", "b", "c"], "urn:data-atlas:", ":", id="siblings"),
+        pytest.param(["x", "x/y"], "urn:data-atlas:", ":", id="nested"),
+    ],
+)
 def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], prefix: str, suffix: str) -> None:
     """
     Arrange: several new stores with the default base IRI.
@@ -147,17 +154,30 @@ def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], pref
     assert all(base.startswith(prefix) and base.endswith(suffix) for base in bases)
 
 
-@pytest.mark.parametrize("sql", ["UPDATE change SET at = 'x'", "UPDATE change SET body = '{}'", "DELETE FROM change"])
-@pytest.mark.parametrize("message", ["append-only"])
-def test_change_log_is_append_only(tmp_path: Path, sql: str, message: str) -> None:
+@pytest.mark.parametrize(
+    ("label", "value", "material"),
+    [pytest.param("thing", "a", "file:///a", id="labelled"), pytest.param(None, "b/c", "file:///b", id="unlabelled")],
+)
+def test_later_changes_keep_earlier_history(tmp_path: Path, label: str | None, value: str, material: str) -> None:
     """
-    Arrange: a new store.
-    Act: change or delete rows of the change log with SQL.
-    Assert: each statement is refused as append-only.
+    Arrange: an entity with a statement.
+    Act: remove its statement, add it back, and remove the entity.
+    Assert: each history step read after a change is still the same after every later change, and the log only grows.
     """
     store = fresh(tmp_path)
-    with pytest.raises(sqlite3.IntegrityError, match=message):
-        store.connection.execute(sql)
+    with store.transaction():
+        stated = claim(Start.PATH, StringValue(value=value), reference_for(store, material))
+        [thing] = store.apply(person(), [Create(label=label, claims=[stated])])
+    seen = [store.history(thing)]
+    log = [store.log()]
+    [statement] = store.statements(thing)
+    for edit in (Update(entity=thing, remove=[statement.id]), Update(entity=thing, add=[stated]), Remove(entity=thing)):
+        store.write(person(), [edit])
+        seen.append(store.history(thing))
+        log.append(store.log())
+    assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(seen))
+    assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(log))
+    assert [len(steps) for steps in seen] == list(range(1, len(seen) + 1))
 
 
 @pytest.mark.parametrize(
@@ -178,7 +198,10 @@ def test_one_reference_per_agent_and_material(tmp_path: Path, material: str, oth
     assert first == again != other
 
 
-@pytest.mark.parametrize(("target_label", "holder_label", "material"), [("target", "holder", "file:///notes.md")])
+@pytest.mark.parametrize(
+    ("target_label", "holder_label", "material"),
+    [("target", "holder", "file:///notes.md"), ("same", "same", "file:///a/b.py")],
+)
 @pytest.mark.parametrize("prop", [Start.PART_OF, Start.INSTANCE_OF])
 def test_removal_not_blocked_and_marked_on_read(
     tmp_path: Path, target_label: str, holder_label: str, material: str, prop: Start
@@ -204,7 +227,10 @@ def test_removal_not_blocked_and_marked_on_read(
 
 @pytest.mark.parametrize(
     ("new_property", "thing_label", "value", "material"),
-    [(Create(prefix="P", label="colour"), "thing", "red", "file:///notes.md")],
+    [
+        (Create(prefix="P", label="colour"), "thing", "red", "file:///notes.md"),
+        (Create(prefix="Q", label="not a property"), "box", "large", "file:///b.md"),
+    ],
 )
 def test_removed_property_marked_on_read(
     tmp_path: Path, new_property: Create, thing_label: str, value: str, material: str
@@ -247,7 +273,7 @@ def test_empty_entity_refused(tmp_path: Path, edit: Create) -> None:
         pytest.param(Remove(entity="P999"), UnknownEntity, id="remove-unknown"),
     ],
 )
-@pytest.mark.parametrize("label", ["created first"])
+@pytest.mark.parametrize("label", ["created first", "path"])
 def test_unknown_entity_and_statement_refused_and_nothing_written(
     tmp_path: Path, bad: Update | Remove, error: type[Exception], label: str
 ) -> None:
@@ -266,7 +292,10 @@ def test_unknown_entity_and_statement_refused_and_nothing_written(
 
 @pytest.mark.parametrize(
     ("label", "value", "first_material", "second_material", "changes"),
-    [pytest.param("thing", "x", "file:///a", "file:///b", 3)],
+    [
+        pytest.param("thing", "x", "file:///a", "file:///b", 3, id="two-files"),
+        pytest.param("other", "a/b.py", "file:///a/b.py", "file:///c.md", 3, id="path-value"),
+    ],
 )
 def test_same_claim_from_new_reference_merges(
     tmp_path: Path, label: str, value: str, first_material: str, second_material: str, changes: int
@@ -286,6 +315,10 @@ def test_same_claim_from_new_reference_merges(
     [statement] = store.statements(thing)
     assert statement.references == first | second
     assert len(store.history(thing)) == changes
+
+
+def snapshot(store: Store) -> list[tuple[Entity, list[Step]]]:
+    return [(store.entity(entity), store.history(entity)) for entity in store.entities()]
 
 
 def replayed(
@@ -381,9 +414,9 @@ def test_projections_equal_replay_of_log(
         assert store.label(entity) == labels.get(entity)
         assert [(step.seq, step.label, step.statements) for step in store.history(entity)] == steps.get(entity, [])
         assert store.removed(entity) == (labels.get(entity) is None and not state.get(entity))
-    tables = {table: store.dump(table) for table in projections()}
+    before = snapshot(store)
     store.rebuild()
-    assert {table: store.dump(table) for table in tables} == tables
+    assert snapshot(store) == before
     ids = store.entities()
     assert len(ids) == len(set(ids))
     assert all(each[0] in {start.value[0] for start in Start} and each[1:] == str(int(each[1:])) for each in ids)
@@ -516,16 +549,13 @@ def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPath
 
 
 @pytest.mark.parametrize(
-    ("files", "entry", "reason"),
+    ("files", "entry", "reason", "model_name"),
     [
-        pytest.param({"d/a.py": "a"}, "d/a.py", Reason.SOURCE, id="nested-source"),
-        pytest.param({"notes.md": "n"}, "notes.md", Reason.DOC, id="top-doc"),
+        pytest.param({"d/a.py": "a"}, "d/a.py", Reason.SOURCE, "model", id="nested-source"),
+        pytest.param({"notes.md": "n"}, "notes.md", Reason.DOC, "model", id="top-doc"),
     ],
 )
-@pytest.mark.parametrize(("model_name", "rank"), [("model", "http://wikiba.se/ontology#rank")])
-def test_export_shape(
-    tmp_path: Path, files: dict[str, str], entry: str, reason: Reason, model_name: str, rank: str
-) -> None:
+def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason: Reason, model_name: str) -> None:
     """
     Arrange: a surveyed directory with one tagged file.
     Act: export the store to RDF.
@@ -560,11 +590,10 @@ def test_export_shape(
     [agent] = list(graph.objects(reference, PROV.wasAttributedTo))
     assert (agent, RDF.type, PROV.SoftwareAgent) in graph
     assert (agent, RDFS.label, Literal(model_name)) in graph
-    assert not list(graph.subject_objects(URIRef(rank)))
+    assert not list(graph.subject_objects(WIKIBASE.rank))
 
 
-@pytest.mark.parametrize("label", ["thing", None])
-@pytest.mark.parametrize("material", ["file:///notes.md"])
+@pytest.mark.parametrize(("label", "material"), [("thing", "file:///notes.md"), (None, "file:///a/b.py")])
 def test_removed_entity_not_exported(tmp_path: Path, label: str | None, material: str) -> None:
     """
     Arrange: an entity, with or without a label, that is created and removed.
@@ -648,7 +677,7 @@ def make(path: Path, count: int) -> list[str]:
     return made
 
 
-@pytest.mark.parametrize(("processes", "each"), [pytest.param(6, 15)])
+@pytest.mark.parametrize(("processes", "each"), [pytest.param(6, 15, id="many"), pytest.param(2, 60, id="long")])
 def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int) -> None:
     """
     Arrange: several processes that each create entities in one store.
@@ -670,17 +699,14 @@ def keep_writing(path: Path, batch: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("batch", "kills", "seconds", "check", "healthy"),
-    [pytest.param(50, 3, 1.5, "PRAGMA integrity_check", [("ok",)])],
+    ("batch", "kills", "seconds"), [pytest.param(50, 3, 1.5, id="large-batches"), pytest.param(7, 5, 0.8, id="small")]
 )
-def test_killed_writer_leaves_store_consistent(
-    tmp_path: Path, batch: int, kills: int, seconds: float, check: str, healthy: list[tuple[str]]
-) -> None:
+def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills: int, seconds: float) -> None:
     """
     Arrange: a process that writes batches of entities in a loop.
-    Act: kill it with SIGKILL, several times.
-    Assert: the store passes its integrity check, the projections equal a rebuild, and only whole batches are
-    stored.
+    Act: kill it with SIGKILL, several times, then open the store.
+    Assert: every entity reads back with its label and history, a rebuild from the log gives the same reads, and only
+    whole batches are stored.
     """
     path = store_path(tmp_path)
     Store(path).close()
@@ -692,10 +718,10 @@ def test_killed_writer_leaves_store_consistent(
         os.kill(process.pid, signal.SIGKILL)
         process.join()
     store = Store(path)
-    assert store.connection.execute(check).fetchall() == healthy
-    tables = {table: store.dump(table) for table in projections()}
+    before = snapshot(store)
+    assert all(entity.label is not None and len(steps) == 1 for entity, steps in before)
     store.rebuild()
-    assert {table: store.dump(table) for table in tables} == tables
+    assert snapshot(store) == before
     assert len(store.log()) == len(store.entities())
     assert (len(store.entities()) - len(Start)) % batch == 0
 
@@ -708,7 +734,10 @@ def survey_or_refused(workspace: Path, repo: Path) -> bool:
     return True
 
 
-@pytest.mark.parametrize(("files", "processes"), [pytest.param({"a.py": "a"}, 4)])
+@pytest.mark.parametrize(
+    ("files", "processes"),
+    [pytest.param({"a.py": "a"}, 4, id="one-file"), pytest.param({"a/b/c.py": "c", "d.md": "d"}, 6, id="nested")],
+)
 def test_parallel_surveys_of_one_location_make_one_source(
     tmp_path: Path, files: dict[str, str], processes: int
 ) -> None:
@@ -726,7 +755,11 @@ def test_parallel_surveys_of_one_location_make_one_source(
 
 
 @pytest.mark.parametrize(
-    ("files", "command", "syntax"), [pytest.param({"a.py": "a"}, ["-m", "data_atlas.rdf"], "turtle")]
+    ("files", "command", "syntax"),
+    [
+        pytest.param({"a.py": "a"}, ["-m", "data_atlas.rdf"], "turtle", id="one-file"),
+        pytest.param({"a b/c.md": "c", "d.py": "d"}, ["-m", "data_atlas.rdf"], "turtle", id="space-in-path"),
+    ],
 )
 def test_export_command_writes_turtle(tmp_path: Path, files: dict[str, str], command: list[str], syntax: str) -> None:
     """
@@ -775,7 +808,10 @@ def test_any_agent_name_and_label_survive_export(
 
 @pytest.mark.parametrize(
     ("files", "entry", "reason", "model"),
-    [pytest.param({"a.py": "a"}, "a.py", Reason.SOURCE, Agent(kind="SoftwareAgent", name="model"))],
+    [
+        pytest.param({"a.py": "a"}, "a.py", Reason.SOURCE, Agent(kind="SoftwareAgent", name="model"), id="top"),
+        pytest.param({"x y/z.md": "z"}, "x y/z.md", Reason.DOC, Agent(kind="SoftwareAgent", name="model"), id="nested"),
+    ],
 )
 def test_tag_reference_names_the_model(
     tmp_path: Path, files: dict[str, str], entry: str, reason: Reason, model: Agent

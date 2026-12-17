@@ -12,7 +12,7 @@ from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
 from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, inventory, source_of, survey, tag
-from data_atlas.mcp import server
+from data_atlas.mcp import lean, server
 from data_atlas.store import Change, Start, Store, StringValue, opened, store_path
 
 
@@ -42,6 +42,14 @@ def committed(repo: Path, add: list[str]) -> Path:
     initialized(repo)
     git_in(repo, "add", "-f", *add)
     return repo
+
+
+def git_directory() -> str:
+    return ".git"
+
+
+def exclude_file() -> str:
+    return f"{git_directory()}/info/exclude"
 
 
 def recorded(repo: Path) -> Path:
@@ -246,6 +254,13 @@ def test_deleted_tracked_file_not_listed(
         pytest.param(
             {"a.py": "a", "nested/n.py": "n", "mod/m.py": "m"}, "nested", "mod", ["a.py"], id="nested-and-submodule"
         ),
+        pytest.param(
+            {"src/a.py": "a", "x/nested/n.py": "n", "lib/mod/m.py": "m", "lib/b.py": "b"},
+            "x/nested",
+            "lib/mod",
+            ["lib/b.py", "src/a.py"],
+            id="deeper",
+        ),
     ],
 )
 def test_nested_repository_and_submodule_list_nothing_inside(
@@ -287,7 +302,12 @@ def test_symlink_listed_as_entry(
 
 @pytest.mark.parametrize(
     ("files", "nested", "expected"),
-    [pytest.param({"a.py": "a", "nested/n.py": "n"}, "nested", ["a.py"], id="outside-git")],
+    [
+        pytest.param({"a.py": "a", "nested/n.py": "n"}, "nested", ["a.py"], id="top"),
+        pytest.param(
+            {"a/x.py": "x", "a/b/nested/n.py": "n", "a/b/c.md": "c"}, "a/b/nested", ["a/b/c.md", "a/x.py"], id="deep"
+        ),
+    ],
 )
 def test_nested_repository_outside_git_lists_nothing_inside(
     tmp_path: Path, files: dict[str, str], nested: str, expected: list[str]
@@ -304,11 +324,16 @@ def test_nested_repository_outside_git_lists_nothing_inside(
 
 @pytest.mark.parametrize("marker", [None, "gitdir: /missing\n", "junk\n", "gitdir: \n"])
 @pytest.mark.parametrize(
-    ("files", "expected", "git_entry"),
-    [pytest.param({".gitignore": "*.log\n", "a.py": "a", "b.log": "b"}, [".gitignore", "a.py"], ".git")],
+    ("files", "expected"),
+    [
+        pytest.param({".gitignore": "*.log\n", "a.py": "a", "b.log": "b"}, [".gitignore", "a.py"], id="top-ignore"),
+        pytest.param(
+            {"d/.gitignore": "*.tmp\n", "d/x.tmp": "x", "d/y.md": "y"}, ["d/.gitignore", "d/y.md"], id="nested"
+        ),
+    ],
 )
 def test_stale_git_marker_listed_as_plain_folder(
-    tmp_path: Path, marker: str | None, files: dict[str, str], expected: list[str], git_entry: str
+    tmp_path: Path, marker: str | None, files: dict[str, str], expected: list[str]
 ) -> None:
     """
     Arrange: a directory with a .git entry that is not a valid repository: an empty directory or a broken gitdir
@@ -319,16 +344,28 @@ def test_stale_git_marker_listed_as_plain_folder(
     workspace, repo = located(tmp_path, files)
     match marker:
         case None:
-            (repo / git_entry).mkdir()
+            (repo / git_directory()).mkdir()
         case text:
-            (repo / git_entry).write_text(text)
+            (repo / git_directory()).write_text(text)
     assert entries(workspace, repo) == expected
 
 
 @pytest.mark.parametrize(
-    ("files", "other_files", "expected"), [pytest.param({"a.py": "a"}, {"o.py": "o"}, ["a.py"], id="other-repo")]
+    ("files", "other_files", "expected"),
+    [
+        pytest.param({"a.py": "a"}, {"o.py": "o"}, ["a.py"], id="disjoint"),
+        pytest.param({"a.py": "a", "b.md": "b"}, {"a.py": "o"}, ["a.py", "b.md"], id="shared-name"),
+    ],
 )
-@pytest.mark.parametrize("variables", [{"GIT_DIR": ".git", "GIT_WORK_TREE": ".", "GIT_INDEX_FILE": ".git/index"}])
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"GIT_DIR": ".git", "GIT_WORK_TREE": ".", "GIT_INDEX_FILE": ".git/index"},
+        {"GIT_DIR": ".git"},
+        {"GIT_WORK_TREE": "."},
+    ],
+    ids=["all", "git-dir", "work-tree"],
+)
 def test_inherited_git_variables_ignored(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -338,7 +375,8 @@ def test_inherited_git_variables_ignored(
     variables: dict[str, str],
 ) -> None:
     """
-    Arrange: GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE in the environment, pointing at another repository.
+    Arrange: some or all of GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE in the environment, pointing at another
+    repository.
     Act: survey a directory.
     Assert: the listing comes from the surveyed directory, not from the other repository.
     """
@@ -360,7 +398,10 @@ def test_inherited_git_variables_ignored(
 )
 @pytest.mark.parametrize(
     ("files", "expected", "home_name", "environment"),
-    [pytest.param({"a.py": "a", "b.md": "b"}, ["a.py", "b.md"], "home", {"HOME": "", "XDG_CONFIG_HOME": ".config"})],
+    [
+        pytest.param({"a.py": "a", "b.md": "b"}, ["a.py", "b.md"], "home", {"HOME": "", "XDG_CONFIG_HOME": ".config"}),
+        pytest.param({"src/m.py": "m"}, ["src/m.py"], "user", {"HOME": "", "XDG_CONFIG_HOME": ".config"}),
+    ],
 )
 def test_machine_git_config_ignored(
     tmp_path: Path,
@@ -388,20 +429,22 @@ def test_machine_git_config_ignored(
 
 @pytest.mark.parametrize(
     ("files", "excluded", "expected"),
-    [pytest.param({".gitignore": "*.tmp\n", "a.py": "a", "b.tmp": "b"}, "a.py\n", [".gitignore", "a.py"])],
+    [
+        pytest.param({".gitignore": "*.tmp\n", "a.py": "a", "b.tmp": "b"}, "a.py\n", [".gitignore", "a.py"], id="name"),
+        pytest.param({"docs/x.md": "x", "y.md": "y"}, "*.md\n", ["docs/x.md", "y.md"], id="pattern"),
+    ],
 )
-@pytest.mark.parametrize("exclude_file", [".git/info/exclude"])
 def test_clone_private_exclude_ignored(
-    tmp_path: Path, files: dict[str, str], excluded: str, expected: list[str], exclude_file: str
+    tmp_path: Path, files: dict[str, str], excluded: str, expected: list[str]
 ) -> None:
     """
-    Arrange: a git repository whose .git/info/exclude ignores a file.
+    Arrange: a git repository whose .git/info/exclude ignores files by name or by pattern.
     Act: survey the repository.
     Assert: the file is listed, because only .gitignore files in the source decide ignores.
     """
     workspace, repo = located(tmp_path, files)
     initialized(repo)
-    (repo / exclude_file).write_text(excluded)
+    (repo / exclude_file()).write_text(excluded)
     assert entries(workspace, repo) == expected
 
 
@@ -416,7 +459,17 @@ def test_clone_private_exclude_ignored(
             "sub",
             [".gitignore", "kept.log", "sub/a.py"],
             ["a.py"],
-        )
+            id="tracked-ignored",
+        ),
+        pytest.param(
+            {"lib/x.py": "x", "lib/y.md": "y"},
+            ["lib/x.py"],
+            "nobody",
+            "lib",
+            ["lib/x.py", "lib/y.md"],
+            ["x.py", "y.md"],
+            id="untracked",
+        ),
     ],
 )
 def test_location_owned_by_another_user_is_trusted(
@@ -441,7 +494,13 @@ def test_location_owned_by_another_user_is_trusted(
     assert entries(tmp_path / inner, repo / inner) == expected_inner
 
 
-@pytest.mark.parametrize(("files", "version", "message"), [pytest.param({"a.py": "a"}, "99", "git refused")])
+@pytest.mark.parametrize(
+    ("files", "version", "message"),
+    [
+        pytest.param({"a.py": "a"}, "99", "git refused", id="far-future"),
+        pytest.param({"a.py": "a", "b/c.md": "c"}, "2", "git refused", id="next"),
+    ],
+)
 def test_refused_repository_fails_without_fallback(
     tmp_path: Path, files: dict[str, str], version: str, message: str
 ) -> None:
@@ -459,7 +518,11 @@ def test_refused_repository_fails_without_fallback(
 
 
 @pytest.mark.parametrize(
-    ("files", "message", "variable", "value"), [pytest.param({"a.py": "a"}, "not installed", "PATH", "")]
+    ("files", "message", "variable", "value"),
+    [
+        pytest.param({"a.py": "a"}, "not installed", "PATH", "", id="empty-path"),
+        pytest.param({"a.py": "a"}, "not installed", "PATH", "/nonexistent", id="no-git-on-path"),
+    ],
 )
 def test_missing_git_fails_in_repository(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], message: str, variable: str, value: str
@@ -578,7 +641,15 @@ def test_extra_named_and_not_stored(tmp_path: Path, listed: dict[str, Reason], g
 
 @pytest.mark.parametrize(
     ("earlier", "again", "rest"),
-    [pytest.param({"a.py": Reason.SOURCE}, {"a.py": Reason.DOC}, {"b.py": Reason.SOURCE}, id="retag")],
+    [
+        pytest.param({"a.py": Reason.SOURCE}, {"a.py": Reason.DOC}, {"b.py": Reason.SOURCE}, id="one"),
+        pytest.param(
+            {"a.py": Reason.SOURCE, "c.md": Reason.DOC},
+            {"a.py": Reason.SOURCE, "c.md": Reason.DATA},
+            {"b.py": Reason.SOURCE},
+            id="two-same-and-different-reason",
+        ),
+    ],
 )
 def test_already_filled_row_is_extra(
     tmp_path: Path, earlier: dict[str, Reason], again: dict[str, Reason], rest: dict[str, Reason]
@@ -628,13 +699,12 @@ def test_repeated_entry_not_stored_and_asked_again(
 
 
 @pytest.mark.parametrize(
-    ("first", "second"),
+    ("first", "second", "other"),
     [
-        pytest.param({"a.py": Reason.SOURCE}, {"b.md": Reason.DOC}, id="different-files"),
-        pytest.param({"same.py": Reason.SOURCE}, {"same.py": Reason.TEST_DATA}, id="same-path"),
+        pytest.param({"a.py": Reason.SOURCE}, {"b.md": Reason.DOC}, "other", id="different-files"),
+        pytest.param({"same.py": Reason.SOURCE}, {"same.py": Reason.TEST_DATA}, "repo2", id="same-path"),
     ],
 )
-@pytest.mark.parametrize("other", ["other"])
 def test_locations_sit_side_by_side(
     tmp_path: Path, first: dict[str, Reason], second: dict[str, Reason], other: str
 ) -> None:
@@ -746,13 +816,10 @@ async def round_trip(
 
 
 @pytest.mark.parametrize(
-    ("entry", "bad_reason", "reason"),
-    [pytest.param("a.py", "maybe", Reason.SOURCE), pytest.param("docs/b.md", "SOURCE", Reason.DOC)],
+    ("entry", "bad_reason", "reason", "form_key"),
+    [pytest.param("a.py", "maybe", Reason.SOURCE, "result"), pytest.param("docs/b.md", "SOURCE", Reason.DOC, "result")],
 )
-@pytest.mark.parametrize(("form_key", "done"), [pytest.param("result", {"done": True})])
-def test_tools_round_trip(
-    tmp_path: Path, entry: str, bad_reason: str, reason: Reason, form_key: str, done: dict[str, bool]
-) -> None:
+def test_tools_round_trip(tmp_path: Path, entry: str, bad_reason: str, reason: Reason, form_key: str) -> None:
     """
     Arrange: a directory with one file and the MCP server.
     Act: list it, send a tag with an unknown reason, then send a valid tag, through an MCP client.
@@ -762,9 +829,9 @@ def test_tools_round_trip(
     workspace, repo = located(tmp_path, contents([entry]))
     good = Tag(entry=entry, reason=reason).model_dump(mode="json")
     form, refused, checked = asyncio.run(round_trip(workspace, repo, [dict(good, reason=bad_reason)], [good]))
-    assert form == {form_key: [Row(entry=entry).model_dump(exclude_none=True)]}
+    assert form == {form_key: [lean(Row(entry=entry).model_dump(mode="json"))]}
     assert refused
-    assert checked == done
+    assert checked == lean(Checked(done=True, missing=[], extra=[], repeated=[]).model_dump())
     assert inventory(workspace, repo) == [Row(entry=entry, reason=reason)]
 
 
@@ -773,7 +840,13 @@ def tag_one(workspace: Path, repo: Path, entry: str, reason: Reason) -> Checked:
 
 
 @pytest.mark.parametrize("pool", [ThreadPoolExecutor, ProcessPoolExecutor])
-@pytest.mark.parametrize(("count", "workers", "reason", "pattern"), [pytest.param(24, 8, Reason.SOURCE, "f{:04}.py")])
+@pytest.mark.parametrize(
+    ("count", "workers", "reason", "pattern"),
+    [
+        pytest.param(24, 8, Reason.SOURCE, "f{:04}.py", id="flat"),
+        pytest.param(40, 4, Reason.DOC, "d{:03}/notes.md", id="one-file-per-directory"),
+    ],
+)
 def test_parallel_tags_all_land(
     tmp_path: Path,
     pool: type[ThreadPoolExecutor | ProcessPoolExecutor],
@@ -854,7 +927,13 @@ def test_workspace_inside_location_not_listed(
 
 
 @pytest.mark.parametrize("workspace", [".", ".."])
-@pytest.mark.parametrize(("files", "message"), [pytest.param({"a.py": "a"}, "workspace")])
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        pytest.param({"a.py": "a"}, "workspace", id="flat"),
+        pytest.param({"a/b.py": "b", "c.md": "c"}, "workspace", id="nested"),
+    ],
+)
 def test_location_at_or_inside_workspace_refused(
     tmp_path: Path, workspace: str, files: dict[str, str], message: str
 ) -> None:
