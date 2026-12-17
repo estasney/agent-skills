@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
@@ -16,6 +17,7 @@ from data_atlas.annotate import (
     FileMissing,
     Marked,
     Mention,
+    NotJudged,
     NotListed,
     NotText,
     Pending,
@@ -70,6 +72,15 @@ def surveyed(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
 
 def paths(workspace: Path, location: Path) -> list[str]:
     return [each.path for each in files(workspace, location)]
+
+
+def listed_before_text_records(workspace: Path) -> None:
+    connection = sqlite3.connect(store_path(workspace))
+    try:
+        connection.execute("DROP TABLE listed_text")
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def changes(workspace: Path) -> list[Change]:
@@ -846,3 +857,87 @@ def test_files_reports_not_regular_when_the_path_is_no_longer_a_file(
     assert result == [Pending(path=name, size=None, status=State.NOT_REGULAR)], f"files gave {result}"
     with pytest.raises(NotText):
         read(workspace, location, name)
+
+
+@pytest.mark.parametrize(
+    ("contents", "link", "expected"),
+    [
+        ({"a.py": b"x = 1", "img.png": b"\x89PNG\xff"}, "", [("a.py", 5)]),
+        ({"d/b.md": "\u2603".encode(), "c.txt": b""}, "e.txt", [("c.txt", 0), ("d/b.md", 3)]),
+    ],
+)
+def test_a_store_listed_before_text_records_is_judged_from_unchanged_disk(
+    tmp_path: Path, contents: dict[str, bytes], link: str, expected: list[tuple[str, int]]
+) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, with text files, binary files and possibly a
+    symbolic link, all unchanged on disk.
+    Act: ask for the text files.
+    Assert: each text file is offered as ready with its size, and binary files and symbolic links are not offered.
+    """
+    location: Path = placed(tmp_path / "repo", contents)
+    if link:
+        (location / link).symlink_to(location / next(iter(contents)))
+    survey(tmp_path / "ws", location)
+    listed_before_text_records(tmp_path / "ws")
+
+    result: list[Pending] = files(tmp_path / "ws", location)
+
+    assert result == [Pending(path=name, size=size, status=State.READY) for name, size in expected], f"gave {result}"
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [("a.py", b"x = 1", b"x = 2!"), ("b.bin", b"\xff\xfe", b"text now"), ("d/c.md", b"# c", b"\xff")],
+)
+def test_a_changed_file_never_judged_is_reported_not_judged(
+    tmp_path: Path, name: str, before: bytes, after: bytes
+) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, then one file changed on disk.
+    Act: ask for the text files, and read the file.
+    Assert: the file is offered as not judged with its size on disk, and reading it fails as not judged.
+    """
+    workspace, location = surveyed(tmp_path, {name: before})
+    listed_before_text_records(workspace)
+    (location / name).write_bytes(after)
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=len(after), status=State.NOT_JUDGED)], f"files gave {result}"
+    with pytest.raises(NotJudged):
+        read(workspace, location, name)
+
+
+@pytest.mark.parametrize(("name", "data"), [("a.py", b"x"), ("d/b.bin", b"\xff")])
+def test_a_missing_file_never_judged_is_reported_not_judged(tmp_path: Path, name: str, data: bytes) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, then one file removed from disk.
+    Act: ask for the text files.
+    Assert: the file is offered as not judged with no size.
+    """
+    workspace, location = surveyed(tmp_path, {name: data})
+    listed_before_text_records(workspace)
+    (location / name).unlink()
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=None, status=State.NOT_JUDGED)], f"files gave {result}"
+
+
+@pytest.mark.parametrize(("name", "text"), [("a.py", "x = 1"), ("d/b.md", "\u00e9t\u00e9")])
+def test_a_judgement_from_disk_holds_after_the_file_changes(tmp_path: Path, name: str, text: str) -> None:
+    """
+    Arrange: a location surveyed before text files were recorded, judged from unchanged disk by a files call,
+    then the file changed on disk.
+    Act: ask for the text files again.
+    Assert: the file is offered as changed, judged by the recorded result, not as not judged.
+    """
+    workspace, location = surveyed(tmp_path, {name: text.encode()})
+    listed_before_text_records(workspace)
+    files(workspace, location)
+    (location / name).write_bytes(text.encode() * 2)
+
+    result: list[Pending] = files(workspace, location)
+
+    assert result == [Pending(path=name, size=len(text.encode()) * 2, status=State.CHANGED)], f"files gave {result}"

@@ -6,7 +6,7 @@ from urllib.parse import unquote_to_bytes
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from data_atlas.inventory import resolved, source_of, text_table
+from data_atlas.inventory import content, is_text, resolved, source_of, text_table
 from data_atlas.store import EntityId, Start, Store, StringValue, store_path
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -45,6 +45,7 @@ class State(StrEnum):
     CHANGED = "changed"
     MISSING = "missing"
     NOT_REGULAR = "not regular"
+    NOT_JUDGED = "not judged"
 
 
 class Pending(Closed):
@@ -88,6 +89,10 @@ class FileChanged(ValueError):
 
 
 class FileMissing(LookupError):
+    pass
+
+
+class NotJudged(ValueError):
     pass
 
 
@@ -252,8 +257,30 @@ def pending(entry: str, on_disk: Path, version: str) -> Pending:
             return Pending(path=entry, size=len(data), status=State.CHANGED)
 
 
-def recorded(store: Store, table: str) -> set[tuple[EntityId, str]]:
-    return {(file, version) for file, version in store.connection.execute(f"SELECT file, version FROM {table}")}
+def recorded(store: Store) -> set[tuple[EntityId, str]]:
+    return {(file, version) for file, version in store.connection.execute("SELECT file, version FROM annotated")}
+
+
+def judged(store: Store, entity: EntityId, version: str, on_disk: Path) -> bool | None:
+    match store.connection.execute(
+        "SELECT text FROM listed_text WHERE file = ? AND version = ?", (entity, version)
+    ).fetchall():
+        case [(found,)]:
+            return bool(found)
+        case _:
+            pass
+    if not on_disk.is_symlink() and not on_disk.is_file():
+        return None
+    data = content(on_disk)
+    if hashlib.sha256(data).hexdigest() != version:
+        return None
+    text = is_text(on_disk, data)
+    store.connection.execute("INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)", (entity, version, int(text)))
+    return text
+
+
+def size_of(on_disk: Path) -> int | None:
+    return on_disk.stat().st_size if regular(on_disk) else None
 
 
 def files(workspace: Path, location: Path) -> list[Pending]:
@@ -262,15 +289,21 @@ def files(workspace: Path, location: Path) -> list[Pending]:
         with store.transaction():
             prepared(store)
             root, found = listed(store, location)
-            versions = [(entity, entry, hash_of(store, entity)) for entity, entry in found]
-            texts = recorded(store, "listed_text")
-            finished = recorded(store, "annotated")
+            finished = recorded(store)
+            left = [
+                (entry, version, judged(store, entity, version, root / entry))
+                for entity, entry in found
+                for version in [hash_of(store, entity)]
+                if (entity, version) not in finished
+            ]
     finally:
         store.close()
     return [
-        pending(entry, root / entry, version)
-        for entity, entry, version in versions
-        if (entity, version) in texts and (entity, version) not in finished
+        Pending(path=entry, size=size_of(root / entry), status=State.NOT_JUDGED)
+        if text is None
+        else pending(entry, root / entry, version)
+        for entry, version, text in left
+        if text is not False
     ]
 
 
@@ -283,8 +316,13 @@ def opened_file(store: Store, location: Path, path: str) -> tuple[EntityId, str,
     if not regular(on_disk):
         raise NotText(f"{path} is not a regular file")
     version = hash_of(store, entity)
-    if (entity, version) not in recorded(store, "listed_text"):
-        raise NotText(f"{path} was not a UTF-8 text file when it was listed")
+    match judged(store, entity, version, on_disk):
+        case None:
+            raise NotJudged(f"{path} was listed before text files were recorded and has changed since; not judged")
+        case False:
+            raise NotText(f"{path} was not a UTF-8 text file when it was listed")
+        case True:
+            pass
     data = on_disk.read_bytes()
     if hashlib.sha256(data).hexdigest() != version:
         raise FileChanged(f"{path} changed since listing")

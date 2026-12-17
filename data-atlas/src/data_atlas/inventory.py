@@ -162,7 +162,10 @@ def content_hash(path: Path) -> str:
 
 
 def text_table() -> str:
-    return "CREATE TABLE IF NOT EXISTS listed_text (file TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY (file, version)) STRICT"
+    return (
+        "CREATE TABLE IF NOT EXISTS listed_text (file TEXT NOT NULL, version TEXT NOT NULL, "
+        "text INTEGER NOT NULL CHECK (text IN (0, 1)), PRIMARY KEY (file, version)) STRICT"
+    )
 
 
 def decodes(data: bytes) -> bool:
@@ -173,15 +176,15 @@ def decodes(data: bytes) -> bool:
     return True
 
 
+def is_text(path: Path, data: bytes) -> bool:
+    return not path.is_symlink() and decodes(data)
+
+
 def record_text(store: Store, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
     store.connection.execute(text_table())
     store.connection.executemany(
-        "INSERT OR IGNORE INTO listed_text VALUES (?, ?)",
-        [
-            (entity, hashlib.sha256(data).hexdigest())
-            for entity, entry, data in files
-            if not (root / entry).is_symlink() and decodes(data)
-        ],
+        "INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)",
+        [(entity, hashlib.sha256(data).hexdigest(), int(is_text(root / entry, data))) for entity, entry, data in files],
     )
 
 
