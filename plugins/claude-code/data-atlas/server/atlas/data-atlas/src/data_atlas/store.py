@@ -1,0 +1,691 @@
+import sqlite3
+import uuid
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from decimal import Decimal
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+EntityId = Annotated[str, StringConstraints(pattern=r"^[PQ][1-9][0-9]*$")]
+
+
+class Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Start(StrEnum):
+    INSTANCE_OF = "P1"
+    SUBCLASS_OF = "P2"
+    PART_OF = "P3"
+    PATH = "P4"
+    CONTENT_HASH = "P5"
+    LOCATION = "P6"
+    INVENTORY_REASON = "P7"
+    FILE = "Q1"
+    DIRECTORY = "Q2"
+
+
+def starting() -> list[tuple[Start, str]]:
+    return [
+        (Start.INSTANCE_OF, "instance of"),
+        (Start.SUBCLASS_OF, "subclass of"),
+        (Start.PART_OF, "part of"),
+        (Start.PATH, "path"),
+        (Start.CONTENT_HASH, "content hash"),
+        (Start.LOCATION, "location"),
+        (Start.INVENTORY_REASON, "inventory reason"),
+        (Start.FILE, "file"),
+        (Start.DIRECTORY, "directory"),
+    ]
+
+
+class Agent(Closed):
+    kind: Literal["Person", "SoftwareAgent"]
+    name: Annotated[str, StringConstraints(min_length=1)]
+
+
+def server_agent() -> Agent:
+    return Agent(kind="SoftwareAgent", name="data-atlas")
+
+
+class EntityValue(Closed):
+    type: Literal["entity"] = "entity"
+    id: EntityId
+
+
+class StringValue(Closed):
+    type: Literal["string"] = "string"
+    value: str
+
+
+class DecimalValue(Closed):
+    type: Literal["decimal"] = "decimal"
+    value: Annotated[Decimal, Field(allow_inf_nan=False)]
+
+
+class DateTimeValue(Closed):
+    type: Literal["dateTime"] = "dateTime"
+    value: AwareDatetime
+
+
+Value = Annotated[EntityValue | StringValue | DecimalValue | DateTimeValue, Field(discriminator="type")]
+
+
+class Claim(Closed):
+    property: EntityId
+    value: Value
+    references: Annotated[frozenset[str], Field(min_length=1)]
+
+
+class Statement(Closed):
+    id: str
+    subject: EntityId
+    property: EntityId
+    value: Value
+    references: frozenset[str]
+
+
+class Body(Closed):
+    label: str | None = None
+    set_label: bool = False
+    added: list[Statement] = []
+    removed: list[str] = []
+
+
+class Change(Closed):
+    number: int
+    entity: EntityId
+    seq: int
+    agent: Agent
+    at: AwareDatetime
+    body: Body
+
+
+class Create(Closed):
+    kind: Literal["create"] = "create"
+    prefix: Literal["P", "Q"] = "Q"
+    label: str | None = None
+    claims: list[Claim] = []
+
+
+class Update(Closed):
+    kind: Literal["update"] = "update"
+    entity: EntityId
+    add: list[Claim] = []
+    remove: list[str] = []
+
+
+class Remove(Closed):
+    kind: Literal["remove"] = "remove"
+    entity: EntityId
+
+
+Edit = Annotated[Create | Update | Remove, Field(discriminator="kind")]
+
+
+class Ref(Closed):
+    id: EntityId
+    removed: bool
+
+
+class Reference(Closed):
+    id: str
+    agent: Agent
+    material: str
+
+
+class Read(Closed):
+    id: str
+    property: Ref
+    value: Ref | StringValue | DecimalValue | DateTimeValue
+    references: list[str]
+
+
+class Entity(Closed):
+    id: EntityId
+    label: str | None
+    removed: bool
+    statements: list[Read]
+
+
+class Step(Closed):
+    seq: int
+    at: AwareDatetime
+    agent: Agent
+    label: str | None
+    statements: list[Statement]
+
+
+class Scoped(Closed):
+    scope: EntityId
+    statements: list[Read]
+
+
+class EmptyEntity(ValueError):
+    pass
+
+
+class UnknownEntity(KeyError):
+    pass
+
+
+class UnknownStatement(KeyError):
+    pass
+
+
+class UnknownReference(KeyError):
+    pass
+
+
+def schema() -> str:
+    return """
+    CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+    CREATE TABLE counter (prefix TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT;
+    CREATE TABLE entity (id TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE reference (
+        id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        material TEXT NOT NULL,
+        UNIQUE (agent, material)
+    ) STRICT;
+    CREATE TABLE change (
+        number INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity TEXT NOT NULL REFERENCES entity (id),
+        seq INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        at TEXT NOT NULL,
+        body TEXT NOT NULL,
+        UNIQUE (entity, seq)
+    ) STRICT;
+    CREATE TRIGGER change_kept BEFORE UPDATE ON change BEGIN SELECT RAISE(ABORT, 'the change log is append-only'); END;
+    CREATE TRIGGER change_never_removed BEFORE DELETE ON change
+        BEGIN SELECT RAISE(ABORT, 'the change log is append-only'); END;
+    CREATE TRIGGER reference_kept BEFORE UPDATE ON reference
+        BEGIN SELECT RAISE(ABORT, 'references are append-only'); END;
+    CREATE TRIGGER reference_never_removed BEFORE DELETE ON reference
+        BEGIN SELECT RAISE(ABORT, 'references are append-only'); END;
+    CREATE TABLE label (entity TEXT PRIMARY KEY, label TEXT NOT NULL) STRICT;
+    CREATE TABLE current (
+        statement TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        property TEXT NOT NULL,
+        value_type TEXT NOT NULL,
+        value TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX current_subject ON current (subject, property);
+    CREATE INDEX current_value ON current (property, value_type, value);
+    CREATE TABLE current_reference (
+        statement TEXT NOT NULL,
+        reference TEXT NOT NULL,
+        PRIMARY KEY (statement, reference)
+    ) STRICT;
+    CREATE TABLE label_history (
+        entity TEXT NOT NULL,
+        label TEXT,
+        from_seq INTEGER NOT NULL,
+        to_seq INTEGER,
+        PRIMARY KEY (entity, from_seq)
+    ) STRICT;
+    CREATE TABLE history (
+        statement TEXT PRIMARY KEY,
+        body TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        from_seq INTEGER NOT NULL,
+        to_seq INTEGER
+    ) STRICT;
+    CREATE INDEX history_subject ON history (subject, from_seq);
+    """
+
+
+def projections() -> tuple[str, ...]:
+    return ("label", "current", "current_reference", "label_history", "history")
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def encoded(value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> tuple[str, str]:
+    match value:
+        case EntityValue(id=entity):
+            return "entity", entity
+        case StringValue(value=text):
+            return "string", text
+        case DecimalValue(value=number):
+            return "decimal", str(number)
+        case DateTimeValue(value=moment):
+            return "dateTime", moment.isoformat()
+
+
+def decoded(kind: str, text: str) -> EntityValue | StringValue | DecimalValue | DateTimeValue:
+    match kind:
+        case "entity":
+            return EntityValue(id=text)
+        case "string":
+            return StringValue(value=text)
+        case "decimal":
+            return DecimalValue(value=Decimal(text))
+        case _:
+            return DateTimeValue(value=datetime.fromisoformat(text))
+
+
+def rows(connection: sqlite3.Connection, query: str, *args: str | int | None) -> list[tuple[str | int | None, ...]]:
+    return [tuple(row) for row in connection.execute(query, args).fetchall()]
+
+
+def text(value: str | int | None) -> str:
+    match value:
+        case str():
+            return value
+        case _:
+            raise TypeError(value)
+
+
+def number(value: str | int | None) -> int:
+    match value:
+        case int():
+            return value
+        case _:
+            raise TypeError(value)
+
+
+class Store:
+    def __init__(self, path: Path, base: str | None = None) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.connection = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
+        self.connection.execute("PRAGMA journal_mode=WAL")
+        self.connection.execute("PRAGMA synchronous=FULL")
+        self.connection.execute("PRAGMA foreign_keys=ON")
+        with self.transaction():
+            if not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'"):
+                for part in schema().split(";\n"):
+                    if part.strip():
+                        self.connection.execute(part)
+                self.connection.execute(
+                    "INSERT INTO setting VALUES ('base', ?)", (base or f"urn:data-atlas:{uuid.uuid4()}:",)
+                )
+                self.apply(
+                    server_agent(),
+                    [Create(prefix=prefix_of(start), label=label) for start, label in starting()],
+                )
+
+    def close(self) -> None:
+        self.connection.close()
+
+    @property
+    def base(self) -> str:
+        return text(rows(self.connection, "SELECT value FROM setting WHERE name = 'base'")[0][0])
+
+    @contextmanager
+    def transaction(self) -> Generator[None]:
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self.connection.execute("ROLLBACK")
+            raise
+        self.connection.execute("COMMIT")
+
+    def mint(self, prefix: str) -> str:
+        found = rows(self.connection, "SELECT last FROM counter WHERE prefix = ?", prefix)
+        last = number(found[0][0]) + 1 if found else 1
+        self.connection.execute("INSERT OR REPLACE INTO counter VALUES (?, ?)", (prefix, last))
+        return f"{prefix}{last}"
+
+    def reference(self, agent: Agent, material: str) -> str:
+        found = rows(
+            self.connection,
+            "SELECT id FROM reference WHERE agent = ? AND material = ?",
+            agent.model_dump_json(),
+            material,
+        )
+        if found:
+            return text(found[0][0])
+        made = self.mint("R")
+        self.connection.execute("INSERT INTO reference VALUES (?, ?, ?)", (made, agent.model_dump_json(), material))
+        return made
+
+    def write(self, agent: Agent, edits: Sequence[Create | Update | Remove]) -> list[EntityId]:
+        with self.transaction():
+            return self.apply(agent, edits)
+
+    def apply(self, agent: Agent, edits: Sequence[Create | Update | Remove]) -> list[EntityId]:
+        at = now()
+        touched: list[EntityId] = []
+        for edit in edits:
+            match edit:
+                case Create(prefix=prefix, label=label, claims=claims):
+                    if label is None and not claims:
+                        raise EmptyEntity("a new entity needs a label or a statement")
+                    entity = self.mint(prefix)
+                    self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
+                    merged = self.merged(entity, claims, [], {})
+                    body = merged.model_copy(update={"label": label, "set_label": label is not None})
+                case Update(entity=entity, add=claims, remove=removed):
+                    self.known(entity)
+                    held = {statement.id: statement for statement in self.statements(entity)}
+                    unknown = [each for each in removed if each not in held]
+                    if unknown:
+                        raise UnknownStatement(f"{entity} has no statements {unknown}")
+                    body = self.merged(entity, claims, removed, held)
+                case Remove(entity=entity):
+                    self.known(entity)
+                    body = Body(
+                        set_label=self.label(entity) is not None,
+                        removed=[statement.id for statement in self.statements(entity)],
+                    )
+            if body.set_label or body.added or body.removed:
+                self.record(agent, at, entity, body)
+            touched.append(entity)
+        return touched
+
+    def merged(self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]) -> Body:
+        dropped = set(removed)
+        pending: dict[tuple[str, tuple[str, str]], Claim] = {}
+        for claim in claims:
+            key = (claim.property, encoded(claim.value))
+            earlier = pending.get(key)
+            pending[key] = (
+                claim
+                if earlier is None
+                else earlier.model_copy(update={"references": earlier.references | claim.references})
+            )
+        kept = {(each.property, encoded(each.value)): each for key, each in held.items() if key not in dropped}
+        added: list[Claim] = []
+        for key, claim in pending.items():
+            match kept.get(key):
+                case Statement(references=references) if claim.references <= references:
+                    continue
+                case Statement(id=old, references=references):
+                    dropped.add(old)
+                    added.append(claim.model_copy(update={"references": references | claim.references}))
+                case _:
+                    added.append(claim)
+        return Body(added=self.made(entity, added), removed=[each for each in held if each in dropped])
+
+    def made(self, entity: EntityId, claims: list[Claim]) -> list[Statement]:
+        for claim in claims:
+            self.known(claim.property)
+            match claim.value:
+                case EntityValue(id=value):
+                    self.known(value)
+                case _:
+                    pass
+            for reference in claim.references:
+                if not rows(self.connection, "SELECT 1 FROM reference WHERE id = ?", reference):
+                    raise UnknownReference(reference)
+        return [Statement(id=self.mint("S"), subject=entity, **claim.model_dump()) for claim in claims]
+
+    def known(self, entity: str) -> None:
+        if not rows(self.connection, "SELECT 1 FROM entity WHERE id = ?", entity):
+            raise UnknownEntity(entity)
+
+    def record(self, agent: Agent, at: datetime, entity: EntityId, body: Body) -> None:
+        seq = number(rows(self.connection, "SELECT count(*) FROM change WHERE entity = ?", entity)[0][0]) + 1
+        cursor = self.connection.execute(
+            "INSERT INTO change (entity, seq, agent, at, body) VALUES (?, ?, ?, ?, ?)",
+            (entity, seq, agent.model_dump_json(), at.isoformat(), body.model_dump_json()),
+        )
+        self.project(
+            Change(number=cursor.lastrowid or 0, entity=entity, seq=seq, agent=agent, at=at, body=body),
+        )
+
+    def project(self, change: Change) -> None:
+        body = change.body
+        for statement in body.removed:
+            self.connection.execute("DELETE FROM current WHERE statement = ?", (statement,))
+            self.connection.execute("DELETE FROM current_reference WHERE statement = ?", (statement,))
+            self.connection.execute("UPDATE history SET to_seq = ? WHERE statement = ?", (change.seq, statement))
+        for statement in body.added:
+            kind, value = encoded(statement.value)
+            self.connection.execute(
+                "INSERT INTO current VALUES (?, ?, ?, ?, ?)",
+                (statement.id, statement.subject, statement.property, kind, value),
+            )
+            self.connection.executemany(
+                "INSERT INTO current_reference VALUES (?, ?)",
+                [(statement.id, reference) for reference in sorted(statement.references)],
+            )
+            self.connection.execute(
+                "INSERT INTO history VALUES (?, ?, ?, ?, NULL)",
+                (statement.id, statement.model_dump_json(), statement.subject, change.seq),
+            )
+        if body.set_label:
+            self.connection.execute("DELETE FROM label WHERE entity = ?", (change.entity,))
+            if body.label is not None:
+                self.connection.execute("INSERT INTO label VALUES (?, ?)", (change.entity, body.label))
+            self.connection.execute(
+                "UPDATE label_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL", (change.seq, change.entity)
+            )
+            self.connection.execute(
+                "INSERT INTO label_history VALUES (?, ?, ?, NULL)", (change.entity, body.label, change.seq)
+            )
+
+    def rebuild(self) -> None:
+        with self.transaction():
+            for table in projections():
+                self.connection.execute(f"DELETE FROM {table}")
+            for change in self.log():
+                self.project(change)
+
+    def log(self) -> list[Change]:
+        return [
+            Change(
+                number=number(found),
+                entity=text(entity),
+                seq=number(seq),
+                agent=Agent.model_validate_json(text(agent)),
+                at=datetime.fromisoformat(text(at)),
+                body=Body.model_validate_json(text(body)),
+            )
+            for found, entity, seq, agent, at, body in rows(
+                self.connection, "SELECT number, entity, seq, agent, at, body FROM change ORDER BY number"
+            )
+        ]
+
+    def dump(self, table: str) -> list[tuple[str | int | None, ...]]:
+        return sorted(rows(self.connection, f"SELECT * FROM {table}"), key=repr)
+
+    def label(self, entity: str) -> str | None:
+        found = rows(self.connection, "SELECT label FROM label WHERE entity = ?", entity)
+        return text(found[0][0]) if found else None
+
+    def statements(self, entity: str) -> list[Statement]:
+        references: dict[str, set[str]] = {}
+        for statement, reference in rows(
+            self.connection,
+            "SELECT r.statement, r.reference FROM current_reference r JOIN current c ON c.statement = r.statement "
+            "WHERE c.subject = ?",
+            entity,
+        ):
+            references.setdefault(text(statement), set()).add(text(reference))
+        return [
+            Statement(
+                id=text(statement),
+                subject=entity,
+                property=text(prop),
+                value=decoded(text(kind), text(value)),
+                references=frozenset(references[text(statement)]),
+            )
+            for statement, prop, kind, value in rows(
+                self.connection,
+                "SELECT statement, property, value_type, value FROM current WHERE subject = ? "
+                "ORDER BY CAST(substr(statement, 2) AS INTEGER)",
+                entity,
+            )
+        ]
+
+    def removed(self, entity: str) -> bool:
+        return self.label(entity) is None and not rows(
+            self.connection, "SELECT 1 FROM current WHERE subject = ?", entity
+        )
+
+    def ref(self, entity: str) -> Ref:
+        return Ref(id=entity, removed=self.removed(entity))
+
+    def read(self, statement: Statement) -> Read:
+        match statement.value:
+            case EntityValue(id=value):
+                shown: Ref | StringValue | DecimalValue | DateTimeValue = self.ref(value)
+            case other:
+                shown = other
+        return Read(
+            id=statement.id,
+            property=self.ref(statement.property),
+            value=shown,
+            references=sorted(statement.references, key=lambda each: int(each[1:])),
+        )
+
+    def entity(self, entity: str) -> Entity:
+        self.known(entity)
+        return Entity(
+            id=entity,
+            label=self.label(entity),
+            removed=self.removed(entity),
+            statements=[self.read(statement) for statement in self.statements(entity)],
+        )
+
+    def history(self, entity: str) -> list[Step]:
+        self.known(entity)
+        added = [
+            (number(start), number(end) if end is not None else None, Statement.model_validate_json(text(body)))
+            for body, start, end in rows(
+                self.connection, "SELECT body, from_seq, to_seq FROM history WHERE subject = ?", entity
+            )
+        ]
+        labels = [
+            (number(start), number(end) if end is not None else None, None if label is None else text(label))
+            for label, start, end in rows(
+                self.connection, "SELECT label, from_seq, to_seq FROM label_history WHERE entity = ?", entity
+            )
+        ]
+        return [
+            Step(
+                seq=seq,
+                at=datetime.fromisoformat(text(at)),
+                agent=Agent.model_validate_json(text(agent)),
+                label=next((label for start, end, label in labels if alive(start, end, seq)), None),
+                statements=sorted(
+                    (statement for start, end, statement in added if alive(start, end, seq)),
+                    key=lambda each: int(each.id[1:]),
+                ),
+            )
+            for seq, at, agent in [
+                (number(seq), at, agent)
+                for seq, at, agent in rows(
+                    self.connection, "SELECT seq, at, agent FROM change WHERE entity = ? ORDER BY seq", entity
+                )
+            ]
+        ]
+
+    def references(self) -> list[Reference]:
+        return [
+            Reference(id=text(found), agent=Agent.model_validate_json(text(agent)), material=text(material))
+            for found, agent, material in rows(
+                self.connection, "SELECT id, agent, material FROM reference ORDER BY CAST(substr(id, 2) AS INTEGER)"
+            )
+        ]
+
+    def entities(self) -> list[EntityId]:
+        return [
+            text(found)
+            for (found,) in rows(
+                self.connection, "SELECT id FROM entity ORDER BY substr(id, 1, 1), CAST(substr(id, 2) AS INTEGER)"
+            )
+        ]
+
+    def scoped(self, entity: str) -> list[Scoped]:
+        self.known(entity)
+        seen: list[str] = []
+        at: str | None = entity
+        while at is not None and at not in seen and not self.removed(at):
+            seen.append(at)
+            at = next(
+                (
+                    value.id
+                    for statement in self.statements(at)
+                    if statement.property == Start.PART_OF
+                    for value in [statement.value]
+                    if isinstance(value, EntityValue)
+                ),
+                None,
+            )
+        return [
+            Scoped(scope=scope, statements=[self.read(statement) for statement in self.statements(scope)])
+            for scope in seen
+        ]
+
+    def with_value(self, prop: str, value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> list[EntityId]:
+        kind, encoded_value = encoded(value)
+        return [
+            text(subject)
+            for (subject,) in rows(
+                self.connection,
+                "SELECT DISTINCT subject FROM current WHERE property = ? AND value_type = ? AND value = ? "
+                "ORDER BY CAST(substr(subject, 2) AS INTEGER)",
+                prop,
+                kind,
+                encoded_value,
+            )
+        ]
+
+    def files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
+        return [
+            (text(entity), text(path), None if reason is None else text(reason))
+            for entity, path, reason in rows(
+                self.connection,
+                "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
+                "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
+                "SELECT b.id, p.value, (SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
+                "AND r.value_type = 'string' ORDER BY CAST(substr(r.statement, 2) AS INTEGER) LIMIT 1) "
+                "FROM below b "
+                "CROSS JOIN current k ON k.subject = b.id AND k.property = ? AND +k.value_type = 'entity' AND +k.value = ? "
+                "CROSS JOIN current p ON p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
+                "ORDER BY p.value",
+                source,
+                Start.PART_OF.value,
+                Start.INVENTORY_REASON.value,
+                Start.INSTANCE_OF.value,
+                Start.FILE.value,
+                Start.PATH.value,
+            )
+        ]
+
+    def inside(self, entity: str) -> list[EntityId]:
+        return [
+            text(found)
+            for (found,) in rows(
+                self.connection,
+                "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
+                "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
+                "SELECT id FROM below WHERE id != ? ORDER BY CAST(substr(id, 2) AS INTEGER)",
+                entity,
+                Start.PART_OF.value,
+                entity,
+            )
+        ]
+
+
+def prefix_of(start: Start) -> Literal["P", "Q"]:
+    match start.value[0]:
+        case "P":
+            return "P"
+        case _:
+            return "Q"
+
+
+def alive(start: int, end: int | None, seq: int) -> bool:
+    return start <= seq and (end is None or end > seq)
+
+
+def store_path(workspace: Path) -> Path:
+    return workspace.expanduser().resolve() / "store.sqlite3"
+
+
+def opened(workspace: Path) -> Store:
+    return Store(store_path(workspace))

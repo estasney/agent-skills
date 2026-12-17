@@ -4,10 +4,23 @@ import subprocess
 import tempfile
 from collections import Counter
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from filelock import FileLock
 from pydantic import BaseModel, ConfigDict
+
+from data_atlas.store import (
+    Agent,
+    Claim,
+    Create,
+    EntityId,
+    EntityValue,
+    Start,
+    Store,
+    StringValue,
+    Update,
+    opened,
+    server_agent,
+)
 
 
 class Reason(StrEnum):
@@ -40,11 +53,6 @@ class Checked(Closed):
     missing: list[str]
     extra: list[str]
     repeated: list[str]
-
-
-class Stored(Closed):
-    location: str
-    rows: list[Row]
 
 
 class GitRefused(RuntimeError):
@@ -141,69 +149,153 @@ def resolved(location: Path) -> Path:
     return location.expanduser().resolve()
 
 
-def store_folder(workspace: Path) -> Path:
-    return resolved(workspace) / "inventories"
+def content_hash(path: Path) -> str:
+    match path.is_symlink():
+        case True:
+            return hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+        case False:
+            return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def store_path(workspace: Path, location: Path) -> Path:
-    key = hashlib.sha256(str(resolved(location)).encode()).hexdigest()[:16]
-    return store_folder(workspace) / f"{key}.json"
+def source_of(store: Store, root: Path) -> EntityId | None:
+    found = [
+        entity
+        for entity in store.with_value(Start.LOCATION, StringValue(value=root.as_uri()))
+        if not store.removed(entity)
+    ]
+    return found[0] if found else None
 
 
-def load(workspace: Path, location: Path) -> Stored:
-    return Stored.model_validate_json(store_path(workspace, location).read_text())
+def claim(prop: Start, value: EntityValue | StringValue, reference: str) -> Claim:
+    return Claim(property=prop.value, value=value, references=frozenset({reference}))
 
 
-def save(workspace: Path, stored: Stored) -> None:
-    path = store_path(workspace, Path(stored.location))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for stale in path.parent.glob(f"{path.stem}.*.tmp"):
-        stale.unlink(missing_ok=True)
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=f"{path.stem}.", suffix=".tmp", delete=False) as draft:
-        try:
-            draft.write(stored.model_dump_json(indent=1))
-            draft.flush()
-            os.fsync(draft.fileno())
-        except BaseException:
-            draft.close()
-            Path(draft.name).unlink()
-            raise
-    os.replace(draft.name, path)
+def kind(start: Start) -> EntityValue:
+    return EntityValue(id=start.value)
 
 
-def locked(workspace: Path, location: Path) -> FileLock:
-    path = store_path(workspace, location)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return FileLock(path.with_suffix(".lock"))
+def entries(root: Path, own: Path) -> list[str]:
+    match root.is_dir():
+        case True:
+            if root.is_relative_to(own):
+                raise ValueError(
+                    f"location {root} is the workspace or inside it; the workspace is never part of a source"
+                )
+            return [entry for entry in listing(root) if not (root / entry).is_relative_to(own)]
+        case False if root.is_file():
+            return ["."]
+        case _:
+            raise FileNotFoundError(str(root))
+
+
+def directories(listed: list[str]) -> list[PurePosixPath]:
+    return sorted(
+        {parent for entry in listed for parent in PurePosixPath(entry).parents if parent != PurePosixPath(".")},
+        key=lambda each: (len(each.parts), each),
+    )
 
 
 def survey(workspace: Path, location: Path) -> list[Row]:
     root = resolved(location)
-    if not root.is_dir():
-        raise NotADirectoryError(str(root))
-    if root.is_relative_to(resolved(workspace)):
-        raise ValueError(f"location {root} is the workspace or inside it; the workspace is never part of a source")
-    with locked(workspace, root):
-        if store_path(workspace, root).exists():
-            raise FileExistsError(f"already surveyed: {root}")
-        own = resolved(workspace)
-        rows = [Row(entry=entry) for entry in listing(root) if not (root / entry).is_relative_to(own)]
-        save(workspace, Stored(location=str(root), rows=rows))
-    return rows
+    own = resolved(workspace)
+    listed = entries(root, own)
+    store = opened(workspace)
+    try:
+        with store.transaction():
+            if source_of(store, root) is not None:
+                raise FileExistsError(f"already surveyed: {root}")
+            run = store.reference(server_agent(), root.as_uri())
+            write(store, root, listed, run)
+    finally:
+        store.close()
+    return [Row(entry=entry) for entry in listed]
+
+
+def write(store: Store, root: Path, listed: list[str], run: str) -> None:
+    located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
+    if listed == ["."]:
+        store.apply(server_agent(), [Create(claims=[*described(root, ".", run, Start.FILE), located])])
+        return
+    [source] = store.apply(
+        server_agent(), [Create(claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located])]
+    )
+    made: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
+    for folder in directories(listed):
+        [made[folder]] = store.apply(
+            server_agent(),
+            [Create(claims=[*described(root, str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)])],
+        )
+    store.apply(
+        server_agent(),
+        [
+            Create(claims=[*described(root, entry, run, Start.FILE), part_of(made[PurePosixPath(entry).parent], run)])
+            for entry in listed
+        ],
+    )
+
+
+def part_of(parent: EntityId, run: str) -> Claim:
+    return claim(Start.PART_OF, EntityValue(id=parent), run)
+
+
+def described(root: Path, entry: str, run: str, start: Start) -> list[Claim]:
+    hashed = (
+        [claim(Start.CONTENT_HASH, StringValue(value=content_hash(root / entry)), run)] if start == Start.FILE else []
+    )
+    return [claim(Start.INSTANCE_OF, kind(start), run), claim(Start.PATH, StringValue(value=entry), run), *hashed]
 
 
 def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
-    with locked(workspace, location):
-        stored = load(workspace, location)
-        blank = {row.entry for row in stored.rows if row.reason is None}
-        times = Counter(each.entry for each in tags)
-        filled = {each.entry: each.reason for each in tags if each.entry in blank and times[each.entry] == 1}
-        rows = [row.model_copy(update={"reason": filled.get(row.entry, row.reason)}) for row in stored.rows]
-        save(workspace, stored.model_copy(update={"rows": rows}))
-    missing = [row.entry for row in rows if row.reason is None]
+    root = resolved(location)
+    model = Agent(kind="SoftwareAgent", name="model")
+    store = opened(workspace)
+    try:
+        with store.transaction():
+            source = source_of(store, root)
+            if source is None:
+                raise FileNotFoundError(f"not surveyed: {root}")
+            found = store.files(source)
+            listed = {entry: entity for entity, entry, _ in found}
+            blank = {entry for _, entry, reason in found if reason is None}
+            times = Counter(each.entry for each in tags)
+            filled = [each for each in tags if each.entry in blank and times[each.entry] == 1]
+            store.apply(
+                model,
+                [
+                    Update(
+                        entity=listed[each.entry],
+                        add=[
+                            claim(
+                                Start.INVENTORY_REASON,
+                                StringValue(value=each.reason.value),
+                                store.reference(model, (root / each.entry).as_uri()),
+                            )
+                        ],
+                    )
+                    for each in filled
+                ],
+            )
+            missing = sorted(blank - {each.entry for each in filled})
+    finally:
+        store.close()
     return Checked(
         done=not missing,
         missing=missing,
         extra=sorted({each.entry for each in tags} - blank),
         repeated=sorted(entry for entry, count in times.items() if count > 1),
     )
+
+
+def inventory(workspace: Path, location: Path) -> list[Row]:
+    root = resolved(location)
+    store = opened(workspace)
+    try:
+        source = source_of(store, root)
+        if source is None:
+            raise FileNotFoundError(f"not surveyed: {root}")
+        return [
+            Row(entry=entry, reason=None if reason is None else Reason(reason))
+            for _, entry, reason in store.files(source)
+        ]
+    finally:
+        store.close()
