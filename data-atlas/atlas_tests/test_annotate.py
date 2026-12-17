@@ -12,7 +12,6 @@ from fastmcp.exceptions import ToolError
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from data_atlas import annotate
 from data_atlas.annotate import (
     BadFragment,
     FileChanged,
@@ -1066,41 +1065,24 @@ def test_fragments_resolve_within_the_range_and_store_whole_text_offsets(
 
 
 @pytest.mark.parametrize(("before", "after"), [(b"alpha beta", b"alpha bets"), (b"x = 1\n", b"y = 1\n")])
-def test_a_same_size_change_with_the_old_mtime_is_still_caught(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: bytes, after: bytes
+def test_a_same_size_change_with_the_old_mtime_is_caught_by_read_and_mark(
+    tmp_path: Path, before: bytes, after: bytes
 ) -> None:
     """
-    Arrange: a surveyed file whose full check was recorded by a read, then rewritten with bytes of the same size and
-    its old modification time put back.
-    Act: read the file.
-    Assert: the read fails as changed since listing.
+    Arrange: a surveyed file with one range read, then rewritten with bytes of the same size and its old
+    modification time put back.
+    Act: read the file, and mark the range read before the change.
+    Assert: both calls fail as changed since listing, and nothing is staged.
     """
-    monkeypatch.setattr(annotate, "racy_seconds", lambda: 0)
     workspace, location = surveyed(tmp_path, {"f.txt": before})
-    read(workspace, location, "f.txt")
+    got: Text = read(workspace, location, "f.txt")
     old: os.stat_result = (location / "f.txt").stat()
     (location / "f.txt").write_bytes(after)
     os.utime(location / "f.txt", ns=(old.st_atime_ns, old.st_mtime_ns))
 
     with pytest.raises(FileChanged):
         read(workspace, location, "f.txt")
+    with pytest.raises(FileChanged):
+        mark(workspace, location, "f.txt", got.version, got.start, got.end, [])
 
-
-@pytest.mark.parametrize(
-    ("text", "limit"), [("ab\ncd\nef\n", 3), ("\u2603\u00e9x\n" * 5, 4), ("no line end at all", 5)]
-)
-def test_ranges_read_from_a_trusted_check_join_to_the_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int
-) -> None:
-    """
-    Arrange: a surveyed text file whose full check is trusted from the second read on, and a read limit.
-    Act: read a range and mark it with no fragments, until nothing is left.
-    Assert: the ranges join to the whole text.
-    """
-    monkeypatch.setattr(annotate, "racy_seconds", lambda: 0)
-    monkeypatch.setenv("DATA_ATLAS_READ_LIMIT", str(limit))
-    workspace, location = surveyed(tmp_path, {"f.txt": text.encode()})
-
-    ranges: list[Text] = read_all(workspace, location, "f.txt")
-
-    assert "".join(each.text for each in ranges) == text, f"ranges do not join: {ranges}"
+    assert staged(workspace) == [], "a mark on a changed file staged rows"

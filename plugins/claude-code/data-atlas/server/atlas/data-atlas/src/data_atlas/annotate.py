@@ -134,9 +134,8 @@ def tables() -> list[str]:
         "CREATE TABLE IF NOT EXISTS handed (file TEXT NOT NULL, version TEXT NOT NULL, start INTEGER NOT NULL, "
         "stop INTEGER NOT NULL, byte_start INTEGER NOT NULL, byte_stop INTEGER NOT NULL, held_until REAL NOT NULL, "
         "marked INTEGER NOT NULL CHECK (marked IN (0, 1)), PRIMARY KEY (file, version, start, stop)) STRICT",
-        "CREATE TABLE IF NOT EXISTS checked (file TEXT NOT NULL, version TEXT NOT NULL, size INTEGER NOT NULL, "
-        "mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, inode INTEGER NOT NULL, device INTEGER NOT NULL, "
-        "checked_ns INTEGER NOT NULL, length INTEGER NOT NULL, PRIMARY KEY (file, version)) STRICT",
+        "CREATE TABLE IF NOT EXISTS checked (file TEXT NOT NULL, version TEXT NOT NULL, length INTEGER NOT NULL, "
+        "PRIMARY KEY (file, version)) STRICT",
     ]
 
 
@@ -329,48 +328,22 @@ def files(workspace: Path, location: Path) -> list[Pending]:
 class Opened(Closed):
     file: EntityId
     version: Version
-    on_disk: Path
+    data: bytes
     length: int
 
 
-def stat_key(on_disk: Path) -> tuple[int, int, int, int, int]:
-    found = on_disk.stat()
-    return found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino, found.st_dev
-
-
-def racy_seconds() -> int:
-    return 2
-
-
-def trusted(store: Store, file: EntityId, version: str, on_disk: Path) -> int | None:
-    match store.connection.execute(
-        "SELECT size, mtime_ns, ctime_ns, inode, device, checked_ns, length FROM checked "
-        "WHERE file = ? AND version = ?",
-        (file, version),
-    ).fetchall():
-        case [(size, mtime, ctime, inode, device, checked, length)]:
-            same = stat_key(on_disk) == (size, mtime, ctime, inode, device)
-            settled = max(mtime, ctime) < checked - racy_seconds() * 1_000_000_000
-            return length if same and settled else None
-        case _:
-            return None
-
-
-def verified(store: Store, file: EntityId, version: str, on_disk: Path, path: str) -> int:
-    length = trusted(store, file, version, on_disk)
-    if length is not None:
-        return length
-    before = stat_key(on_disk)
-    data = on_disk.read_bytes()
+def verified(store: Store, file: EntityId, version: str, data: bytes, path: str) -> int:
     if hashlib.sha256(data).hexdigest() != version:
         raise FileChanged(f"{path} changed since listing")
-    length = len(data.decode("utf-8"))
-    if stat_key(on_disk) == before:
-        store.connection.execute(
-            "INSERT OR REPLACE INTO checked VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (file, version, *before, time.time_ns(), length),
-        )
-    return length
+    match store.connection.execute(
+        "SELECT length FROM checked WHERE file = ? AND version = ?", (file, version)
+    ).fetchall():
+        case [(length,)]:
+            return length
+        case _:
+            length = len(data.decode("utf-8"))
+            store.connection.execute("INSERT OR REPLACE INTO checked VALUES (?, ?, ?)", (file, version, length))
+            return length
 
 
 def opened_file(store: Store, location: Path, path: str) -> Opened:
@@ -389,7 +362,8 @@ def opened_file(store: Store, location: Path, path: str) -> Opened:
             raise NotText(f"{path} was not a UTF-8 text file when it was listed")
         case True:
             pass
-    return Opened(file=entity, version=version, on_disk=on_disk, length=verified(store, entity, version, on_disk, path))
+    data = on_disk.read_bytes()
+    return Opened(file=entity, version=version, data=data, length=verified(store, entity, version, data, path))
 
 
 def limits() -> Limits:
@@ -429,10 +403,8 @@ def gap(found: list[Span], length: int, size: int) -> tuple[int, int, int, int]:
     return at, byte_at, length, size
 
 
-def chunk(on_disk: Path, byte_start: int, byte_bound: int, limit: int) -> str:
-    with on_disk.open("rb") as handle:
-        handle.seek(byte_start)
-        data = handle.read(min(byte_bound - byte_start, limit * 4))
+def chunk(whole: bytes, byte_start: int, byte_bound: int, limit: int) -> str:
+    data = whole[byte_start : min(byte_bound, byte_start + limit * 4)]
     return codecs.getincrementaldecoder("utf-8")().decode(data, final=False)[:limit]
 
 
@@ -454,7 +426,7 @@ def read(workspace: Path, location: Path, path: str) -> Text:
             opened = opened_file(store, location, path)
             now = time.time()
             found = spans(store, opened, now)
-            start, byte_start, bound, byte_bound = gap(found, opened.length, opened.on_disk.stat().st_size)
+            start, byte_start, bound, byte_bound = gap(found, opened.length, len(opened.data))
             if start >= opened.length:
                 match [span.held_until for span in found if not span.marked]:
                     case []:
@@ -462,7 +434,7 @@ def read(workspace: Path, location: Path, path: str) -> Text:
                     case held:
                         raise NothingLeft(f"the rest of {path} is held for {max(held) - now:.0f} more seconds")
             limit = min(settings.size, bound - start)
-            text = cut(chunk(opened.on_disk, byte_start, byte_bound, limit), whole=limit == bound - start)
+            text = cut(chunk(opened.data, byte_start, byte_bound, limit), whole=limit == bound - start)
             stop = start + len(text)
             store.connection.execute(
                 "INSERT INTO handed VALUES (?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT (file, version, start, stop) "
@@ -497,7 +469,7 @@ def mark(
                 (opened.file, version, start, end),
             ).fetchall():
                 case [(byte_start, byte_stop)]:
-                    part = chunk(opened.on_disk, byte_start, byte_stop, end - start)
+                    part = chunk(opened.data, byte_start, byte_stop, end - start)
                 case _:
                     raise UnknownRange(f"no read of {path} returned the range {start} to {end}")
             failed: dict[str, BadFragment | Unmatched] = {}
