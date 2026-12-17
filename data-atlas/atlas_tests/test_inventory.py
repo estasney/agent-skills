@@ -163,8 +163,21 @@ def test_outside_git_nested_negations_follow_git(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize("marker", [".git/", ".git"])
+def test_stale_git_marker_listed_as_plain_folder(tmp_path: Path, marker: str) -> None:
+    workspace, repo = located(tmp_path, {".gitignore": "*.log\n", "a.py": "a", "b.log": "b"})
+    match marker:
+        case ".git/":
+            (repo / ".git").mkdir()
+        case _:
+            (repo / ".git").write_text("gitdir: /missing\n")
+    assert entries(workspace, repo) == [".gitignore", "a.py"]
+
+
 def test_refused_repository_fails_without_fallback(tmp_path: Path) -> None:
-    workspace, repo = located(tmp_path, {".git": "gitdir: /missing\n", "a.py": "a"})
+    workspace, repo = located(tmp_path, {"a.py": "a"})
+    committed(repo, ["a.py"])
+    git_in(repo, "config", "core.repositoryformatversion", "99")
     with pytest.raises(GitRefused, match="git refused"):
         survey(workspace, repo)
     assert not (workspace / "inventories").exists()

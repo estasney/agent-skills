@@ -1,4 +1,5 @@
 import hashlib
+import os
 import subprocess
 import tempfile
 from collections import Counter
@@ -49,16 +50,38 @@ class GitRefused(RuntimeError):
     pass
 
 
-def git(location: Path, *args: str) -> bytes:
+def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     try:
-        done = subprocess.run(["git", "-C", str(location), *args], capture_output=True, check=False)
+        return subprocess.run(
+            ["git", "-C", str(location), *args],
+            capture_output=True,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
     except FileNotFoundError as missing:
         raise GitRefused(f"git is not installed; cannot list {location}") from missing
-    match done.returncode:
-        case 0:
-            return done.stdout
-        case code:
-            raise GitRefused(f"git refused {location} (exit {code}): {done.stderr.decode().strip()}")
+
+
+def refused(location: Path, done: subprocess.CompletedProcess[bytes]) -> GitRefused:
+    return GitRefused(f"git refused {location} (exit {done.returncode}): {done.stderr.decode().strip()}")
+
+
+def git(location: Path, *args: str) -> bytes:
+    match run_git(location, *args):
+        case subprocess.CompletedProcess(returncode=0, stdout=out):
+            return out
+        case done:
+            raise refused(location, done)
+
+
+def in_repository(location: Path) -> bool:
+    match run_git(location, "rev-parse", "--is-inside-work-tree"):
+        case subprocess.CompletedProcess(returncode=0):
+            return True
+        case subprocess.CompletedProcess(stderr=err) if b"not a git repository" in err:
+            return False
+        case done:
+            raise refused(location, done)
 
 
 def on_disk(path: Path) -> bool:
@@ -70,7 +93,6 @@ def kept(location: Path, listed: bytes) -> list[str]:
 
 
 def tracked(location: Path) -> list[str]:
-    git(location, "rev-parse", "--show-toplevel")
     return kept(location, git(location, "ls-files", "-z", "--cached", "--others", "--exclude-standard"))
 
 
@@ -90,11 +112,7 @@ def untracked(location: Path) -> list[str]:
 
 
 def listing(location: Path) -> list[str]:
-    match [folder for folder in (location, *location.parents) if (folder / ".git").exists()]:
-        case []:
-            return untracked(location)
-        case _:
-            return tracked(location)
+    return tracked(location) if in_repository(location) else untracked(location)
 
 
 def resolved(location: Path) -> Path:
