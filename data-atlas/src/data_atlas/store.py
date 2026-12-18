@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
@@ -263,7 +263,7 @@ class Redirected(KeyError):
 
 class BuiltIn(ValueError):
     def __init__(self, entity: EntityId) -> None:
-        super().__init__(f"{entity} is built in; only entities that workers created can be matched or merged")
+        super().__init__(f"{entity} is a built-in class or property; it cannot be matched or merged")
         self.entity = entity
 
 
@@ -341,7 +341,6 @@ def schema() -> str:
     ) STRICT;
     CREATE TABLE IF NOT EXISTS alias (entity TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY (entity, alias)) STRICT;
     CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS worker (entity TEXT PRIMARY KEY) STRICT;
     CREATE TABLE IF NOT EXISTS term (entity TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (key, entity)) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'unicode61 remove_diacritics 2');
     CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
@@ -359,7 +358,6 @@ def projections() -> tuple[str, ...]:
         "description_history",
         "alias",
         "redirect",
-        "worker",
         "term",
         "term_words",
         "term_grams",
@@ -436,12 +434,12 @@ class Store:
         self.connection.execute("PRAGMA foreign_keys=ON")
         with self.transaction():
             made = not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'")
-            older = not made and not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'worker'")
             for part in schema().split(";\n"):
                 if part.strip():
                     self.connection.execute(part)
-            if older:
+            if not made and self.setting("projection") != projection_version():
                 self.replay()
+            self.connection.execute("INSERT OR REPLACE INTO setting VALUES ('projection', ?)", (projection_version(),))
             if made:
                 self.connection.execute(
                     "INSERT INTO setting VALUES ('base', ?)", (base or f"urn:data-atlas:{uuid.uuid4()}:",)
@@ -453,6 +451,10 @@ class Store:
 
     def close(self) -> None:
         self.connection.close()
+
+    def setting(self, name: str) -> str | None:
+        found = rows(self.connection, "SELECT value FROM setting WHERE name = ?", name)
+        return text(found[0][0]) if found else None
 
     @property
     def base(self) -> str:
@@ -608,11 +610,11 @@ class Store:
         for entity, found in rows(
             self.connection,
             "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
-            "JOIN worker w ON w.entity = d.entity WHERE d.key = ? "
+            "WHERE d.key = ? "
             "ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
             normalized(description),
         ):
-            if text(entity) not in besides and normalized(text(found)) == key:
+            if text(entity) not in besides and not built_in(text(entity)) and normalized(text(found)) == key:
                 raise Duplicate(text(entity))
 
     def merged(self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]) -> Body:
@@ -658,11 +660,8 @@ class Store:
 
     def matchable(self, entity: str) -> None:
         self.live(entity)
-        if not self.made_by_worker(entity):
+        if built_in(entity):
             raise BuiltIn(entity)
-
-    def made_by_worker(self, entity: str) -> bool:
-        return bool(rows(self.connection, "SELECT 1 FROM worker WHERE entity = ?", entity))
 
     def live(self, entity: str) -> None:
         self.known(entity)
@@ -730,18 +729,22 @@ class Store:
         self.connection.executemany(
             "INSERT INTO alias VALUES (?, ?)", [(change.entity, each) for each in body.aliases_added]
         )
-        if change.seq == 1 and change.entity.startswith("Q") and change.agent != server_agent():
-            self.connection.execute("INSERT INTO worker VALUES (?)", (change.entity,))
         if body.redirect is not None:
             self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
-        if body.set_label or body.aliases_added or body.aliases_removed:
+        if body.set_label or body.aliases_added or body.aliases_removed or body.added or body.removed:
             self.index(change.entity)
 
     def index(self, entity: str) -> None:
         for table in ("term", "term_words", "term_grams"):
             self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
         label = self.label(entity)
-        keys = sorted({spelled(name) for name in [*self.aliases(entity), *([label] if label is not None else [])]})
+        files = [
+            PurePosixPath(statement.value.value).name
+            for statement in self.statements(entity)
+            if statement.property == Start.PATH and isinstance(statement.value, StringValue)
+        ]
+        names = [*self.aliases(entity), *([label] if label is not None else []), *files]
+        keys = sorted({spelled(name) for name in names if spelled(name)})
         for table in ("term", "term_words", "term_grams"):
             self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])
 
@@ -842,7 +845,7 @@ class Store:
             if not wanted:
                 continue
             for (entity,) in rows(self.connection, query, wanted):
-                if text(entity) not in found and self.made_by_worker(text(entity)):
+                if text(entity).startswith("Q") and not built_in(text(entity)) and text(entity) not in found:
                     found.append(text(entity))
         return [
             Candidate(id=entity, label=self.label(entity), description=self.description(entity))
@@ -1018,6 +1021,14 @@ def prefix_of(start: Start) -> Literal["P", "Q"]:
             return "P"
         case _:
             return "Q"
+
+
+def projection_version() -> str:
+    return "terms-2"
+
+
+def built_in(entity: str) -> bool:
+    return entity in {start.value for start in Start}
 
 
 def any_of(words: list[str]) -> str:

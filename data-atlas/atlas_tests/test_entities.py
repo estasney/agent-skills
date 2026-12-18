@@ -12,6 +12,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
 from data_atlas.entities import Found, lookup
+from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.rdf import SCHEMA, exported
 from data_atlas.store import (
@@ -552,13 +553,14 @@ def test_removed_entity_has_no_terms(tmp_path: Path, label: str, description: st
         (
             "ledger",
             "table of postings",
-            ["term", "term_words", "term_grams", "description", "alias", "redirect", "worker"],
+            ["term", "term_words", "term_grams", "description", "alias", "redirect"],
         )
     ],
 )
 def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, description: str, dropped: list[str]) -> None:
     """
-    Arrange: a database with an entity, from which the term tables are dropped, as in a database made before them.
+    Arrange: a database with an entity, from which the term tables and the projection version are dropped, as in a
+    database made before them.
     Act: open it again.
     Assert: the tables are made and filled from the change log, so lookups find the entity.
     """
@@ -566,6 +568,7 @@ def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, descript
     entity = made(store, label, description, [])
     for table in dropped:
         store.connection.execute(f"DROP TABLE {table}")
+    store.connection.execute("DELETE FROM setting WHERE name = 'projection'")
     store.close()
     again = Store(store.path)
     assert [each.id for each in again.candidates(label, 10)] == [entity]
@@ -591,17 +594,40 @@ def test_built_in_entities_never_candidates(tmp_path: Path, name: str, label: st
 
 
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
-def test_server_entity_outside_duplicate_check(tmp_path: Path, label: str, description: str) -> None:
+def test_server_entity_inside_duplicate_check(tmp_path: Path, label: str, description: str) -> None:
     """
-    Arrange: an entity with a label and a description, created by the server, as the inventory and built-ins are.
+    Arrange: an entity with a label and a description, created by the server.
     Act: a worker creates an entity with the same label and description.
-    Assert: the create is accepted, and candidates return only the worker's entity.
+    Assert: the create is refused with the server's entity id.
     """
     store = fresh(tmp_path)
     [server_made] = store.write(server_agent(), [Create(label=label, description=description)])
-    entity = made(store, label, description, [])
-    assert entity != server_made
-    assert [each.id for each in store.candidates(label, 10)] == [entity]
+    with pytest.raises(Duplicate) as refused:
+        made(store, label, description, [])
+    assert refused.value.entity == server_made
+
+
+@pytest.mark.parametrize(
+    ("files", "name", "expected"),
+    [
+        pytest.param({"db/orders.sql": "select 1;", "db/customers.sql": "select 2;"}, "orders.sql", "db/orders.sql"),
+        pytest.param({"src/OrderBook.py": "pass", "src/ledger.py": "pass"}, "order_book", "src/OrderBook.py"),
+    ],
+)
+def test_inventoried_file_found_by_file_name(tmp_path: Path, files: dict[str, str], name: str, expected: str) -> None:
+    """
+    Arrange: a surveyed folder of files.
+    Act: look up candidates for the name of one file as text would write it.
+    Assert: the first candidate is that file's entity.
+    """
+    folder = tmp_path / "repo"
+    for path, content in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(content)
+    database = tmp_path / "atlas.sqlite3"
+    survey(database, folder)
+    store = Store(database)
+    assert [store.candidates(name, 10)[0].id] == store.with_value(Start.PATH, StringValue(value=expected))
 
 
 @pytest.mark.parametrize(("built_in", "label", "description"), [("Q1", "file", "a file on disk")])
