@@ -3,12 +3,13 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import quote
 
-from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
-from rdflib.namespace import PROV
+from rdflib import RDF, RDFS, XSD, BNode, Graph, Literal, Namespace, URIRef
+from rdflib.namespace import OWL, PROV, SKOS
 
 from data_atlas.store import DateTimeValue, DecimalValue, EntityValue, Store, StringValue, opened
 
 WIKIBASE = Namespace("http://wikiba.se/ontology#")
+OA = Namespace("http://www.w3.org/ns/oa#")
 
 
 def decimal_text(number: Decimal) -> str:
@@ -36,6 +37,8 @@ def exported(store: Store) -> Graph:
     for prefix, space in (
         ("wikibase", WIKIBASE),
         ("prov", PROV),
+        ("skos", SKOS),
+        ("oa", OA),
         ("wd", node),
         ("wdt", direct),
         ("p", claim),
@@ -44,6 +47,10 @@ def exported(store: Store) -> Graph:
         graph.bind(prefix, space)
     used: set[str] = set()
     for entity in store.entities():
+        target = store.redirect_of(entity)
+        if target is not None:
+            graph.add((node[entity], OWL.sameAs, node[target]))
+            continue
         if store.removed(entity):
             continue
         subject = node[entity]
@@ -58,8 +65,33 @@ def exported(store: Store) -> Graph:
         label = store.label(entity)
         if label is not None:
             graph.add((subject, RDFS.label, Literal(label)))
+        for alias in store.aliases(entity):
+            graph.add((subject, SKOS.altLabel, Literal(alias)))
+        for mention in store.mentions(entity):
+            annotation = node[mention.id]
+            target = BNode()
+            position = BNode()
+            quoted = BNode()
+            graph.add((annotation, RDF.type, OA.Annotation))
+            graph.add((annotation, OA.hasBody, subject))
+            graph.add((annotation, OA.hasTarget, target))
+            graph.add((annotation, PROV.wasDerivedFrom, node[mention.reference]))
+            graph.add((target, RDF.type, OA.SpecificResource))
+            graph.add((target, OA.hasSource, node[mention.file]))
+            graph.add((target, OA.hasSelector, position))
+            graph.add((target, OA.hasSelector, quoted))
+            graph.add((position, RDF.type, OA.TextPositionSelector))
+            graph.add((position, OA.start, Literal(mention.start)))
+            graph.add((position, OA.end, Literal(mention.end)))
+            graph.add((quoted, RDF.type, OA.TextQuoteSelector))
+            graph.add((quoted, OA.exact, Literal(mention.quote)))
+            used.add(mention.reference)
         for statement in store.statements(entity):
-            value = node[statement.value.id] if isinstance(statement.value, EntityValue) else literal(statement.value)
+            match statement.value:
+                case EntityValue(id=found):
+                    value: URIRef | Literal = node[found]
+                case other:
+                    value = literal(other)
             statement_node = node[statement.id]
             graph.add((subject, direct[statement.property], value))
             graph.add((subject, claim[statement.property], statement_node))
@@ -83,14 +115,16 @@ def exported(store: Store) -> Graph:
 
 def main() -> None:
     match sys.argv[1:]:
-        case [workspace]:
-            store = opened(Path(workspace))
-            try:
-                sys.stdout.write(exported(store).serialize(format="turtle"))
-            finally:
-                store.close()
+        case []:
+            store = opened()
+        case [path]:
+            store = opened(Path(path).expanduser().resolve())
         case _:
-            sys.exit("usage: data-atlas-export WORKSPACE")
+            sys.exit("usage: data-atlas-export [DATABASE]")
+    try:
+        sys.stdout.write(exported(store).serialize(format="turtle"))
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":

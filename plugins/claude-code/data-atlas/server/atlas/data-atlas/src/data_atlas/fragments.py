@@ -1,0 +1,101 @@
+from typing import NamedTuple
+from urllib.parse import unquote_to_bytes
+
+
+class Directive(NamedTuple):
+    prefix: str | None
+    start: str
+    end: str | None
+    suffix: str | None
+
+
+class Position(NamedTuple):
+    start: int
+    end: int
+
+
+class BadFragment(ValueError):
+    pass
+
+
+class Unmatched(ValueError):
+    pass
+
+
+def must_encode() -> frozenset[str]:
+    return frozenset('"<>`&')
+
+
+def term(raw: str) -> str:
+    if not raw:
+        raise BadFragment("a term is empty")
+    if "-" in raw:
+        raise BadFragment(f"term {raw!r} has an unencoded '-'")
+    try:
+        return unquote_to_bytes(raw).decode("utf-8")
+    except UnicodeDecodeError as wrong:
+        raise BadFragment(f"term {raw!r} does not percent-decode to UTF-8") from wrong
+
+
+def directive(fragment: str) -> Directive:
+    if not fragment.startswith("text="):
+        raise BadFragment("it does not start with 'text='")
+    value = fragment.removeprefix("text=")
+    unencoded = sorted({each for each in value if not "\x20" < each < "\x7f" or each in must_encode()})
+    if unencoded:
+        raise BadFragment(f"these characters must be percent-encoded: {unencoded}")
+    tokens = value.split(",")
+    if len(tokens) > 4:
+        raise BadFragment("it has more than four terms")
+    prefix = suffix = None
+    if tokens[0].endswith("-"):
+        prefix = term(tokens.pop(0)[:-1])
+    if not tokens:
+        raise BadFragment("it has no start term")
+    if tokens[-1].startswith("-"):
+        suffix = term(tokens.pop()[1:])
+    match tokens:
+        case [start]:
+            return Directive(prefix, term(start), None, suffix)
+        case [start, end]:
+            return Directive(prefix, term(start), term(end), suffix)
+        case []:
+            raise BadFragment("it has no start term")
+        case _:
+            raise BadFragment("it has more than two terms between prefix and suffix")
+
+
+def occurrences(text: str, found: str) -> list[int]:
+    at = text.find(found)
+    seen: list[int] = []
+    while at >= 0:
+        seen.append(at)
+        at = text.find(found, at + 1)
+    return seen
+
+
+def matches(text: str, wanted: Directive) -> list[Position]:
+    found: list[Position] = []
+    for start in occurrences(text, wanted.start):
+        if wanted.prefix is not None and not text.endswith(wanted.prefix, 0, start):
+            continue
+        stop = start + len(wanted.start)
+        if wanted.end is not None:
+            after = text.find(wanted.end, stop)
+            if after < 0:
+                continue
+            stop = after + len(wanted.end)
+        if wanted.suffix is not None and not text.startswith(wanted.suffix, stop):
+            continue
+        found.append(Position(start, stop))
+    return found
+
+
+def position(text: str, fragment: str) -> Position:
+    match matches(text, directive(fragment)):
+        case [one]:
+            return one
+        case []:
+            raise Unmatched("it matches no text")
+        case many:
+            raise Unmatched(f"it matches {len(many)} places")

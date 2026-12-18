@@ -1,14 +1,24 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Annotated
 
 import mcp.types as mt
 from fastmcp import FastMCP
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import Tool, ToolResult
-from pydantic import JsonValue, TypeAdapter
+from pydantic import Field, JsonValue, TypeAdapter
 
-from data_atlas.annotate import Marked, Pending, Text, Version, files, mark, read
-from data_atlas.inventory import Checked, Row, Tag, survey, tag
+from data_atlas import classing, linking, marking, questions
+from data_atlas.classing import Assign, ClassInfo, Unclassified
+from data_atlas.inventory import Checked, Listed, Tag, survey, tag
+from data_atlas.linking import Decision, NameItem, Result
+from data_atlas.marking import MarkResult, Range
+from data_atlas.questions import QuestionView
+from data_atlas.store import Store, database, opened
+from data_atlas.supervisor import Remaining
+from data_atlas.supervisor import remaining as counted
+from data_atlas.work import Page
 
 
 def lean(value: JsonValue) -> JsonValue:
@@ -65,31 +75,92 @@ def compact(schema: JsonValue) -> JsonValue:
             return schema
 
 
-def inventory_list(workspace: str, location: str) -> list[Row]:
-    return survey(Path(workspace).expanduser(), Path(location))
+def inventory_list(location: str) -> Listed:
+    return survey(database(), Path(location))
 
 
-def inventory_tag(workspace: str, location: str, tags: list[Tag]) -> Checked:
-    return tag(Path(workspace).expanduser(), Path(location), tags)
+def inventory_tag(location: str, tags: list[Tag]) -> Checked:
+    return tag(database(), Path(location), tags)
 
 
-def annotate_files(workspace: str, location: str) -> list[Pending]:
-    return files(Path(workspace).expanduser(), Path(location))
+def using[T](work: Callable[[Store], T]) -> T:
+    store = opened()
+    try:
+        return work(store)
+    finally:
+        store.close()
 
 
-def annotate_read(workspace: str, location: str, path: str) -> Text:
-    return read(Path(workspace).expanduser(), Path(location), path)
+def remaining(scope: str | None = None) -> Remaining:
+    return using(lambda store: counted(store, scope))
 
 
-def annotate_mark(
-    workspace: str, location: str, path: str, version: Version, start: int, end: int, fragments: list[str]
-) -> Marked:
-    return mark(Path(workspace).expanduser(), Path(location), path, version, start, end, fragments)
+def lease_range(scope: str | None = None) -> Range:
+    return using(lambda store: marking.lease_range(store, scope))
+
+
+def mark_range(range: str, fragments: list[str]) -> MarkResult:
+    return using(lambda store: marking.mark_range(store, range, fragments))
+
+
+def lease_names(scope: str | None = None) -> list[NameItem]:
+    return using(lambda store: linking.lease_names(store, scope))
+
+
+def link(decisions: list[Decision]) -> list[Result]:
+    return using(lambda store: linking.link(store, decisions))
+
+
+def ask_user(name_item: str) -> str:
+    return using(lambda store: linking.ask_user(store, name_item))
+
+
+def list_classes(cursor: str | None = None) -> Page[ClassInfo]:
+    return using(lambda store: classing.list_classes(store, cursor))
+
+
+def lease_entities(scope: str | None = None) -> list[Unclassified]:
+    return using(lambda store: classing.lease_entities(store, scope))
+
+
+def classify(decisions: list[Assign]) -> list[Result]:
+    return using(lambda store: classing.classify(store, decisions))
+
+
+def propose_class(label: Annotated[str, Field(min_length=1)]) -> str:
+    return using(lambda store: classing.propose_class(store, label))
+
+
+def list_questions(cursor: str | None = None) -> Page[QuestionView]:
+    return using(lambda store: questions.list_questions(store, cursor))
+
+
+def answer(question: str, option: str) -> None:
+    using(lambda store: questions.answer(store, question, option))
+
+
+def tools() -> list[Callable[..., object]]:
+    return [
+        inventory_list,
+        inventory_tag,
+        remaining,
+        lease_range,
+        mark_range,
+        lease_names,
+        link,
+        ask_user,
+        list_classes,
+        lease_entities,
+        classify,
+        propose_class,
+        list_questions,
+        answer,
+    ]
 
 
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark):
+    for tool in tools():
         made = Tool.from_function(tool, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
             compact(TypeAdapter(JsonValue).validate_python(made.parameters))

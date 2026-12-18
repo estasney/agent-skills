@@ -43,6 +43,11 @@ class Row(Closed):
     reason: Reason | None = None
 
 
+class Listed(Closed):
+    source: EntityId
+    entries: list[Row]
+
+
 class Tag(Closed):
     entry: str
     reason: Reason
@@ -180,11 +185,23 @@ def is_text(path: Path, data: bytes) -> bool:
     return not path.is_symlink() and decodes(data)
 
 
+def body_table() -> str:
+    return "CREATE TABLE IF NOT EXISTS text (version TEXT PRIMARY KEY, body TEXT NOT NULL) STRICT"
+
+
 def record_text(store: Store, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
     store.connection.execute(text_table())
+    store.connection.execute(body_table())
+    judged = [
+        (entity, hashlib.sha256(data).hexdigest(), is_text(root / entry, data), data) for entity, entry, data in files
+    ]
     store.connection.executemany(
         "INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)",
-        [(entity, hashlib.sha256(data).hexdigest(), int(is_text(root / entry, data))) for entity, entry, data in files],
+        [(entity, version, int(text)) for entity, version, text, _ in judged],
+    )
+    store.connection.executemany(
+        "INSERT OR IGNORE INTO text VALUES (?, ?)",
+        [(version, data.decode("utf-8")) for _, version, text, data in judged if text],
     )
 
 
@@ -205,14 +222,15 @@ def kind(start: Start) -> EntityValue:
     return EntityValue(id=start.value)
 
 
-def entries(root: Path, own: Path) -> list[str]:
+def own_files(database: Path) -> set[Path]:
+    return {database.with_name(database.name + suffix) for suffix in ("", "-wal", "-shm", "-journal")}
+
+
+def entries(root: Path, database: Path) -> list[str]:
     match root.is_dir():
         case True:
-            if root.is_relative_to(own):
-                raise ValueError(
-                    f"location {root} is the workspace or inside it; the workspace is never part of a source"
-                )
-            return [entry for entry in listing(root) if not (root / entry).is_relative_to(own)]
+            own = own_files(database)
+            return [entry for entry in listing(root) if (root / entry).resolve() not in own]
         case False if root.is_file():
             return ["."]
         case _:
@@ -226,23 +244,22 @@ def directories(listed: list[str]) -> list[PurePosixPath]:
     )
 
 
-def survey(workspace: Path, location: Path) -> list[Row]:
+def survey(database: Path, location: Path) -> Listed:
     root = resolved(location)
-    own = resolved(workspace)
-    listed = entries(root, own)
-    store = opened(workspace)
+    listed = entries(root, resolved(database))
+    store = opened(database)
     try:
         with store.transaction():
             if source_of(store, root) is not None:
                 raise FileExistsError(f"already surveyed: {root}")
             run = store.reference(server_agent(), root.as_uri())
-            write(store, root, listed, run)
+            source = write(store, root, listed, run)
     finally:
         store.close()
-    return [Row(entry=entry) for entry in listed]
+    return Listed(source=source, entries=[Row(entry=entry) for entry in listed])
 
 
-def write(store: Store, root: Path, listed: list[str], run: str) -> None:
+def write(store: Store, root: Path, listed: list[str], run: str) -> EntityId:
     located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
     read = {entry: content(root / entry) for entry in listed}
     if listed == ["."]:
@@ -250,7 +267,7 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
             server_agent(), [Create(claims=[*described(entry_claims(".", run, Start.FILE), read["."], run), located])]
         )
         record_text(store, root, [(file, ".", read["."])])
-        return
+        return file
     [source] = store.apply(
         server_agent(), [Create(claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located])]
     )
@@ -273,6 +290,7 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
         ],
     )
     record_text(store, root, [(entity, entry, read[entry]) for entity, entry in zip(entities, listed, strict=True)])
+    return source
 
 
 def part_of(parent: EntityId, run: str) -> Claim:
@@ -287,10 +305,10 @@ def described(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
     return [*claims, claim(Start.CONTENT_HASH, StringValue(value=hashlib.sha256(data).hexdigest()), run)]
 
 
-def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
+def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
     root = resolved(location)
     model = Agent(kind="SoftwareAgent", name="model")
-    store = opened(workspace)
+    store = opened(database)
     try:
         with store.transaction():
             source = source_of(store, root)
@@ -328,9 +346,9 @@ def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
     )
 
 
-def inventory(workspace: Path, location: Path) -> list[Row]:
+def inventory(database: Path, location: Path) -> list[Row]:
     root = resolved(location)
-    store = opened(workspace)
+    store = opened(database)
     try:
         source = source_of(store, root)
         if source is None:

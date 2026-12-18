@@ -1,3 +1,5 @@
+import json
+import os
 import sqlite3
 import time
 import uuid
@@ -9,9 +11,13 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Literal
 
+from platformdirs import user_data_dir
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
+from data_atlas.forms import caseless, form, signature, words
+
 EntityId = Annotated[str, StringConstraints(pattern=r"^[PQ][1-9][0-9]*$")]
+RecordId = Annotated[str, StringConstraints(pattern=r"^[PQK][1-9][0-9]*$")]
 
 
 class Closed(BaseModel):
@@ -90,16 +96,49 @@ class Statement(Closed):
     references: frozenset[str]
 
 
+class Mentioned(Closed):
+    file: EntityId
+    version: str
+    start: int
+    end: int
+    quote: str
+    reference: str
+
+
+class MentionRecord(Closed):
+    id: str
+    entity: EntityId
+    file: EntityId
+    version: str
+    start: int
+    end: int
+    quote: str
+    reference: str
+
+
+class Question(Closed):
+    id: str
+    about: str
+    options: Annotated[list[str], Field(min_length=1)]
+    answer: str | None = None
+
+
 class Body(Closed):
     label: str | None = None
     set_label: bool = False
     added: list[Statement] = []
     removed: list[str] = []
+    aliases_added: list[str] = []
+    aliases_removed: list[str] = []
+    mentions_added: list[MentionRecord] = []
+    mentions_removed: list[str] = []
+    question: Question | None = None
+    redirect: EntityId | None = None
 
 
 class Change(Closed):
     number: int
-    entity: EntityId
+    entity: RecordId
     seq: int
     agent: Agent
     at: AwareDatetime
@@ -111,6 +150,8 @@ class Create(Closed):
     prefix: Literal["P", "Q"] = "Q"
     label: str | None = None
     claims: list[Claim] = []
+    aliases: list[str] = []
+    mentions: list[Mentioned] = []
 
 
 class Update(Closed):
@@ -118,6 +159,10 @@ class Update(Closed):
     entity: EntityId
     add: list[Claim] = []
     remove: list[str] = []
+    add_aliases: list[str] = []
+    remove_aliases: list[str] = []
+    add_mentions: list[Mentioned] = []
+    remove_mentions: list[str] = []
 
 
 class Remove(Closed):
@@ -125,7 +170,25 @@ class Remove(Closed):
     entity: EntityId
 
 
-Edit = Annotated[Create | Update | Remove, Field(discriminator="kind")]
+class Ask(Closed):
+    kind: Literal["ask"] = "ask"
+    about: str
+    options: Annotated[list[str], Field(min_length=1)]
+
+
+class Answer(Closed):
+    kind: Literal["answer"] = "answer"
+    question: str
+    option: str
+
+
+class Redirect(Closed):
+    kind: Literal["redirect"] = "redirect"
+    entity: EntityId
+    target: EntityId
+
+
+Edit = Annotated[Create | Update | Remove | Ask | Answer | Redirect, Field(discriminator="kind")]
 
 
 class Ref(Closed):
@@ -151,6 +214,7 @@ class Entity(Closed):
     label: str | None
     removed: bool
     statements: list[Read]
+    aliases: list[str] = []
 
 
 class Step(Closed):
@@ -159,6 +223,7 @@ class Step(Closed):
     agent: Agent
     label: str | None
     statements: list[Statement]
+    aliases: list[str] = []
 
 
 class Scoped(Closed):
@@ -179,6 +244,22 @@ class UnknownStatement(KeyError):
 
 
 class UnknownReference(KeyError):
+    pass
+
+
+class UnknownAlias(KeyError):
+    pass
+
+
+class UnknownMention(KeyError):
+    pass
+
+
+class UnknownQuestion(KeyError):
+    pass
+
+
+class Redirected(ValueError):
     pass
 
 
@@ -242,8 +323,42 @@ def schema() -> str:
     """
 
 
+def additions() -> list[str]:
+    return [
+        "CREATE TABLE IF NOT EXISTS alias (entity TEXT NOT NULL, alias TEXT NOT NULL, from_seq INTEGER NOT NULL, "
+        "to_seq INTEGER, PRIMARY KEY (entity, alias, from_seq)) STRICT",
+        "CREATE TABLE IF NOT EXISTS mention (id TEXT PRIMARY KEY, entity TEXT NOT NULL, file TEXT NOT NULL, "
+        "version TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL, quote TEXT NOT NULL, "
+        "reference TEXT NOT NULL, from_seq INTEGER NOT NULL, to_seq INTEGER) STRICT",
+        "CREATE INDEX IF NOT EXISTS mention_entity ON mention (entity, to_seq)",
+        "CREATE TABLE IF NOT EXISTS question (id TEXT PRIMARY KEY, about TEXT NOT NULL, options TEXT NOT NULL, "
+        "answer TEXT) STRICT",
+        "CREATE INDEX IF NOT EXISTS question_about ON question (about)",
+        "CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT",
+        "CREATE TABLE IF NOT EXISTS name (id INTEGER PRIMARY KEY, entity TEXT NOT NULL, name TEXT NOT NULL, "
+        "folded TEXT NOT NULL, form TEXT NOT NULL) STRICT",
+        "CREATE INDEX IF NOT EXISTS name_entity ON name (entity)",
+        "CREATE INDEX IF NOT EXISTS name_form ON name (form)",
+        "CREATE VIRTUAL TABLE IF NOT EXISTS name_words USING fts5(words, tokenize = 'unicode61 remove_diacritics 0')",
+        "CREATE VIRTUAL TABLE IF NOT EXISTS name_trigrams USING fts5(folded, tokenize = 'trigram')",
+    ]
+
+
 def projections() -> tuple[str, ...]:
-    return ("label", "current", "current_reference", "label_history", "history")
+    return (
+        "label",
+        "current",
+        "current_reference",
+        "label_history",
+        "history",
+        "alias",
+        "mention",
+        "question",
+        "redirect",
+        "name",
+        "name_words",
+        "name_trigrams",
+    )
 
 
 def write_ahead(connection: sqlite3.Connection, deadline: float) -> None:
@@ -315,6 +430,8 @@ class Store:
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
         with self.transaction():
+            for part in additions():
+                self.connection.execute(part)
             if not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'"):
                 for part in schema().split(";\n"):
                     if part.strip():
@@ -326,6 +443,7 @@ class Store:
                     server_agent(),
                     [Create(prefix=prefix_of(start), label=label) for start, label in starting()],
                 )
+            self.reformed()
 
     def close(self) -> None:
         self.connection.close()
@@ -363,36 +481,105 @@ class Store:
         self.connection.execute("INSERT INTO reference VALUES (?, ?, ?)", (made, agent.model_dump_json(), material))
         return made
 
-    def write(self, agent: Agent, edits: Sequence[Create | Update | Remove]) -> list[EntityId]:
+    def write(self, agent: Agent, edits: Sequence[Create | Update | Remove | Ask | Answer | Redirect]) -> list[str]:
         with self.transaction():
             return self.apply(agent, edits)
 
-    def apply(self, agent: Agent, edits: Sequence[Create | Update | Remove]) -> list[EntityId]:
+    def apply(self, agent: Agent, edits: Sequence[Create | Update | Remove | Ask | Answer | Redirect]) -> list[str]:
         at = now()
-        touched: list[EntityId] = []
+        touched: list[str] = []
         for edit in edits:
             match edit:
-                case Create(prefix=prefix, label=label, claims=claims):
-                    if label is None and not claims:
-                        raise EmptyEntity("a new entity needs a label or a statement")
+                case Create(prefix=prefix, label=label, claims=claims, aliases=aliases, mentions=mentions):
+                    if label is None and not claims and not aliases:
+                        raise EmptyEntity("a new entity needs a label, an alias or a statement")
                     entity = self.mint(prefix)
                     self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
                     merged = self.merged(entity, claims, [], {})
-                    body = merged.model_copy(update={"label": label, "set_label": label is not None})
-                case Update(entity=entity, add=claims, remove=removed):
+                    body = merged.model_copy(
+                        update={
+                            "label": label,
+                            "set_label": label is not None,
+                            "aliases_added": list(dict.fromkeys(aliases)),
+                            "mentions_added": self.recorded(entity, mentions),
+                        }
+                    )
+                case Update(
+                    entity=entity,
+                    add=claims,
+                    remove=removed,
+                    add_aliases=add_aliases,
+                    remove_aliases=remove_aliases,
+                    add_mentions=add_mentions,
+                    remove_mentions=remove_mentions,
+                ):
                     self.known(entity)
                     held = {statement.id: statement for statement in self.statements(entity)}
                     unknown = [each for each in removed if each not in held]
                     if unknown:
                         raise UnknownStatement(f"{entity} has no statements {unknown}")
-                    body = self.merged(entity, claims, removed, held)
+                    named = self.aliases(entity)
+                    missing = [each for each in remove_aliases if each not in named]
+                    if missing:
+                        raise UnknownAlias(f"{entity} has no aliases {missing}")
+                    kept = {each.id for each in self.mentions(entity)}
+                    absent = [each for each in remove_mentions if each not in kept]
+                    if absent:
+                        raise UnknownMention(f"{entity} has no mention records {absent}")
+                    body = self.merged(entity, claims, removed, held).model_copy(
+                        update={
+                            "aliases_added": [
+                                each
+                                for each in dict.fromkeys(add_aliases)
+                                if each not in named or each in remove_aliases
+                            ],
+                            "aliases_removed": list(dict.fromkeys(remove_aliases)),
+                            "mentions_added": self.recorded(entity, add_mentions),
+                            "mentions_removed": list(dict.fromkeys(remove_mentions)),
+                        }
+                    )
                 case Remove(entity=entity):
                     self.known(entity)
                     body = Body(
                         set_label=self.label(entity) is not None,
                         removed=[statement.id for statement in self.statements(entity)],
+                        aliases_removed=self.aliases(entity),
+                        mentions_removed=[each.id for each in self.mentions(entity)],
                     )
-            if body.set_label or body.added or body.removed:
+                case Ask(about=about, options=options):
+                    entity = self.mint("K")
+                    self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
+                    body = Body(question=Question(id=entity, about=about, options=list(dict.fromkeys(options))))
+                case Answer(question=entity, option=option):
+                    asked = self.question(entity)
+                    if asked.answer is not None:
+                        raise UnknownQuestion(f"{entity} is answered")
+                    if option not in asked.options:
+                        raise UnknownQuestion(f"{entity} has no option {option!r}")
+                    body = Body(question=asked.model_copy(update={"answer": option}))
+                case Redirect(entity=entity, target=target):
+                    self.known(entity)
+                    self.known(target)
+                    if entity == target or self.redirect_of(entity) is not None or self.redirect_of(target) is not None:
+                        raise Redirected(f"{entity} cannot redirect to {target}")
+                    body = Body(
+                        set_label=self.label(entity) is not None,
+                        removed=[statement.id for statement in self.statements(entity)],
+                        aliases_removed=self.aliases(entity),
+                        mentions_removed=[each.id for each in self.mentions(entity)],
+                        redirect=target,
+                    )
+            if (
+                body.set_label
+                or body.added
+                or body.removed
+                or body.aliases_added
+                or body.aliases_removed
+                or body.mentions_added
+                or body.mentions_removed
+                or body.question is not None
+                or body.redirect is not None
+            ):
                 self.record(agent, at, entity, body)
             touched.append(entity)
         return touched
@@ -421,6 +608,13 @@ class Store:
                     added.append(claim)
         return Body(added=self.made(entity, added), removed=[each for each in held if each in dropped])
 
+    def recorded(self, entity: EntityId, mentions: list[Mentioned]) -> list[MentionRecord]:
+        for mention in mentions:
+            self.known(mention.file)
+            if not rows(self.connection, "SELECT 1 FROM reference WHERE id = ?", mention.reference):
+                raise UnknownReference(mention.reference)
+        return [MentionRecord(id=self.mint("M"), entity=entity, **mention.model_dump()) for mention in mentions]
+
     def made(self, entity: EntityId, claims: list[Claim]) -> list[Statement]:
         for claim in claims:
             self.known(claim.property)
@@ -438,7 +632,7 @@ class Store:
         if not rows(self.connection, "SELECT 1 FROM entity WHERE id = ?", entity):
             raise UnknownEntity(entity)
 
-    def record(self, agent: Agent, at: datetime, entity: EntityId, body: Body) -> None:
+    def record(self, agent: Agent, at: datetime, entity: str, body: Body) -> None:
         seq = number(rows(self.connection, "SELECT count(*) FROM change WHERE entity = ?", entity)[0][0]) + 1
         cursor = self.connection.execute(
             "INSERT INTO change (entity, seq, agent, at, body) VALUES (?, ?, ?, ?, ?)",
@@ -468,6 +662,37 @@ class Store:
                 "INSERT INTO history VALUES (?, ?, ?, ?, NULL)",
                 (statement.id, statement.model_dump_json(), statement.subject, change.seq),
             )
+        for alias in body.aliases_removed:
+            self.connection.execute(
+                "UPDATE alias SET to_seq = ? WHERE entity = ? AND alias = ? AND to_seq IS NULL",
+                (change.seq, change.entity, alias),
+            )
+        for alias in body.aliases_added:
+            self.connection.execute("INSERT INTO alias VALUES (?, ?, ?, NULL)", (change.entity, alias, change.seq))
+        for mention in body.mentions_removed:
+            self.connection.execute("UPDATE mention SET to_seq = ? WHERE id = ?", (change.seq, mention))
+        for record in body.mentions_added:
+            self.connection.execute(
+                "INSERT INTO mention VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                (
+                    record.id,
+                    record.entity,
+                    record.file,
+                    record.version,
+                    record.start,
+                    record.end,
+                    record.quote,
+                    record.reference,
+                    change.seq,
+                ),
+            )
+        if body.question is not None:
+            self.connection.execute(
+                "INSERT OR REPLACE INTO question VALUES (?, ?, ?, ?)",
+                (body.question.id, body.question.about, json.dumps(body.question.options), body.question.answer),
+            )
+        if body.redirect is not None:
+            self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
         if body.set_label:
             self.connection.execute("DELETE FROM label WHERE entity = ?", (change.entity,))
             if body.label is not None:
@@ -477,6 +702,27 @@ class Store:
             )
             self.connection.execute(
                 "INSERT INTO label_history VALUES (?, ?, ?, NULL)", (change.entity, body.label, change.seq)
+            )
+        if body.set_label or body.aliases_added or body.aliases_removed:
+            self.named(change.entity)
+
+    def named(self, entity: str) -> None:
+        for (found,) in rows(self.connection, "SELECT id FROM name WHERE entity = ?", entity):
+            self.connection.execute("DELETE FROM name_words WHERE rowid = ?", (found,))
+            self.connection.execute("DELETE FROM name_trigrams WHERE rowid = ?", (found,))
+        self.connection.execute("DELETE FROM name WHERE entity = ?", (entity,))
+        label = self.label(entity)
+        names: list[str] = [*([label] if label is not None else []), *self.aliases(entity)]
+        for each in dict.fromkeys(names):
+            cursor = self.connection.execute(
+                "INSERT INTO name (entity, name, folded, form) VALUES (?, ?, ?, ?)",
+                (entity, each, caseless(each), form(each)),
+            )
+            self.connection.execute(
+                "INSERT INTO name_words (rowid, words) VALUES (?, ?)", (cursor.lastrowid, words(each))
+            )
+            self.connection.execute(
+                "INSERT INTO name_trigrams (rowid, folded) VALUES (?, ?)", (cursor.lastrowid, caseless(each))
             )
 
     def rebuild(self) -> None:
@@ -530,9 +776,85 @@ class Store:
             )
         ]
 
+    def aliases(self, entity: str) -> list[str]:
+        return [
+            text(alias)
+            for (alias,) in rows(
+                self.connection,
+                "SELECT alias FROM alias WHERE entity = ? AND to_seq IS NULL ORDER BY from_seq, alias",
+                entity,
+            )
+        ]
+
+    def mentions(self, entity: str) -> list[MentionRecord]:
+        return [
+            MentionRecord(
+                id=text(found),
+                entity=entity,
+                file=text(file),
+                version=text(version),
+                start=number(start),
+                end=number(stop),
+                quote=text(quote),
+                reference=text(reference),
+            )
+            for found, file, version, start, stop, quote, reference in rows(
+                self.connection,
+                "SELECT id, file, version, start, stop, quote, reference FROM mention "
+                "WHERE entity = ? AND to_seq IS NULL ORDER BY CAST(substr(id, 2) AS INTEGER)",
+                entity,
+            )
+        ]
+
+    def question(self, question: str) -> Question:
+        match rows(self.connection, "SELECT about, options, answer FROM question WHERE id = ?", question):
+            case [(about, options, answer)]:
+                return Question(
+                    id=question,
+                    about=text(about),
+                    options=json.loads(text(options)),
+                    answer=None if answer is None else text(answer),
+                )
+            case _:
+                raise UnknownQuestion(question)
+
+    def questions(self, about: str | None = None) -> list[Question]:
+        return [
+            self.question(text(found))
+            for (found,) in rows(
+                self.connection,
+                "SELECT id FROM question WHERE answer IS NULL AND (? IS NULL OR about = ?) "
+                "ORDER BY CAST(substr(id, 2) AS INTEGER)",
+                about,
+                about,
+            )
+        ]
+
+    def redirect_of(self, entity: str) -> str | None:
+        found = rows(self.connection, "SELECT target FROM redirect WHERE entity = ?", entity)
+        return text(found[0][0]) if found else None
+
+    def resolved(self, entity: str) -> str:
+        seen = {entity}
+        at = entity
+        while (target := self.redirect_of(at)) is not None and target not in seen:
+            seen.add(target)
+            at = target
+        return at
+
+    def reformed(self) -> None:
+        if rows(self.connection, "SELECT 1 FROM setting WHERE name = 'form' AND value = ?", signature()):
+            return
+        for found, name in rows(self.connection, "SELECT id, name FROM name"):
+            self.connection.execute("UPDATE name SET form = ? WHERE id = ?", (form(text(name)), found))
+        self.connection.execute("INSERT OR REPLACE INTO setting VALUES ('form', ?)", (signature(),))
+
     def removed(self, entity: str) -> bool:
-        return self.label(entity) is None and not rows(
-            self.connection, "SELECT 1 FROM current WHERE subject = ?", entity
+        return (
+            self.label(entity) is None
+            and not rows(self.connection, "SELECT 1 FROM current WHERE subject = ?", entity)
+            and not self.aliases(entity)
+            and not self.mentions(entity)
         )
 
     def ref(self, entity: str) -> Ref:
@@ -558,6 +880,7 @@ class Store:
             label=self.label(entity),
             removed=self.removed(entity),
             statements=[self.read(statement) for statement in self.statements(entity)],
+            aliases=self.aliases(entity),
         )
 
     def history(self, entity: str) -> list[Step]:
@@ -574,6 +897,12 @@ class Store:
                 self.connection, "SELECT label, from_seq, to_seq FROM label_history WHERE entity = ?", entity
             )
         ]
+        named = [
+            (number(start), number(end) if end is not None else None, text(alias))
+            for alias, start, end in rows(
+                self.connection, "SELECT alias, from_seq, to_seq FROM alias WHERE entity = ? ORDER BY from_seq", entity
+            )
+        ]
         return [
             Step(
                 seq=seq,
@@ -584,6 +913,7 @@ class Store:
                     (statement for start, end, statement in added if alive(start, end, seq)),
                     key=lambda each: int(each.id[1:]),
                 ),
+                aliases=[alias for start, end, alias in named if alive(start, end, seq)],
             )
             for seq, at, agent in [
                 (number(seq), at, agent)
@@ -605,7 +935,9 @@ class Store:
         return [
             text(found)
             for (found,) in rows(
-                self.connection, "SELECT id FROM entity ORDER BY substr(id, 1, 1), CAST(substr(id, 2) AS INTEGER)"
+                self.connection,
+                "SELECT id FROM entity WHERE substr(id, 1, 1) IN ('P', 'Q') "
+                "ORDER BY substr(id, 1, 1), CAST(substr(id, 2) AS INTEGER)",
             )
         ]
 
@@ -693,9 +1025,14 @@ def alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
 
 
-def store_path(workspace: Path) -> Path:
-    return workspace.expanduser().resolve() / "store.sqlite3"
+def database() -> Path:
+    found = os.environ.get("DATA_ATLAS_DATABASE")
+    match found:
+        case str() if found:
+            return Path(found).expanduser().resolve()
+        case _:
+            return Path(user_data_dir("data-atlas")) / "data-atlas.sqlite3"
 
 
-def opened(workspace: Path) -> Store:
-    return Store(store_path(workspace))
+def opened(path: Path | None = None) -> Store:
+    return Store(path if path is not None else database())
