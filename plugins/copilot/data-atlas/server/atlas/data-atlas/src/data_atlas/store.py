@@ -173,6 +173,10 @@ class BadSetting(LookupError):
         super().__init__(reason)
 
 
+class ForeignDatabase(BadSetting):
+    pass
+
+
 class EmptyEntity(ValueError):
     pass
 
@@ -318,11 +322,15 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
+        if foreign(self.connection):
+            self.connection.close()
+            raise ForeignDatabase(str(path), f"{path} is a SQLite database of another program, not of Data Atlas")
         write_ahead(self.connection, time.monotonic() + 60)
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
         with self.transaction():
             if not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'"):
+                self.connection.execute(f"PRAGMA application_id = {application_id()}")
                 for part in schema().split(";\n"):
                     if part.strip():
                         self.connection.execute(part)
@@ -698,6 +706,20 @@ def prefix_of(start: Start) -> Literal["P", "Q"]:
 
 def alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
+
+
+def application_id() -> int:
+    return int.from_bytes(b"DATL")
+
+
+def foreign(connection: sqlite3.Connection) -> bool:
+    match number(rows(connection, "PRAGMA application_id")[0][0]):
+        case found if found == application_id():
+            return False
+        case 0:
+            return bool(rows(connection, "SELECT 1 FROM sqlite_master LIMIT 1"))
+        case _:
+            return True
 
 
 def sqlite_header() -> bytes:

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -317,3 +318,38 @@ def test_a_bad_database_setting_is_one_plain_line(
 
     assert failed, f"{tool} accepted the setting {setting!r}"
     assert message == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, values)}"
+
+
+@pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
+@pytest.mark.parametrize("table", ["CREATE TABLE notes (body TEXT)"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        '- DATA_ATLAS_DATABASE: sent "<other>". Problem: <other> is a SQLite database of another program, not of '
+        "Data Atlas. Accepted: the path of a Data Atlas database file, or of one that does not exist yet."
+    ],
+)
+@pytest.mark.parametrize("tool", ["inventory_list", "annotate_files"])
+def test_a_database_of_another_program_is_one_plain_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, table: str, line: str, tool: str
+) -> None:
+    """
+    Arrange: a surveyed folder with one text file, and DATA_ATLAS_DATABASE naming a SQLite file with another
+    program's table.
+    Act: call a tool on the folder through the MCP server.
+    Assert: the call fails with one line that names the setting, the file and what is accepted.
+    """
+    values = arranged(tmp_path, monkeypatch, name, text)
+    other = tmp_path / "other.sqlite3"
+    with sqlite3.connect(other) as connection:
+        connection.execute(table)
+    connection.close()
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(other))
+
+    failed, message = asyncio.run(refusal(tool, filled({"location": "<location>"}, values)))
+
+    assert failed, f"{tool} accepted a database of another program"
+    assert (
+        message
+        == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, {'<other>': str(other.resolve())})}"
+    )
