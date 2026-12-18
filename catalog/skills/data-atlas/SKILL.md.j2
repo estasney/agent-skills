@@ -22,7 +22,3 @@ Each worker repeats these steps until `atlas_lease_range` refuses because no ran
 3. `atlas_commit` (range) closes the mark stage. Only the marks of a committed range count. If the lease ends first, the range goes back to the queue and is marked again from the start.
 
 `atlas_get_entities` (entities) returns the label, description and aliases of each entity id, such as a candidate. A merged id returns the entity it was merged into, with `redirected_from`.
-
-## Workers
-
-To mark in parallel, start several workers as subagents of this session. Give each one these steps and the tool names. Before and after, call `atlas_status` to see the work left; stop when no range is left to lease and none is held.
