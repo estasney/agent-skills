@@ -8,8 +8,9 @@ from fastmcp.tools import Tool, ToolResult
 from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.annotate import Marked, Pending, Text, Version, files, mark, read
+from data_atlas.entities import Found, lookup
 from data_atlas.inventory import Checked, Row, Tag, survey, tag
-from data_atlas.store import database_path
+from data_atlas.store import EntityId, database_path
 
 
 def lean(value: JsonValue) -> JsonValue:
@@ -86,9 +87,13 @@ def annotate_mark(location: str, path: str, version: Version, start: int, end: i
     return mark(database_path(), Path(location), path, version, start, end, fragments)
 
 
+def get_entities(entities: list[EntityId]) -> list[Found]:
+    return lookup(database_path(), entities)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark):
+    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark, get_entities):
         made = Tool.from_function(tool, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
             compact(TypeAdapter(JsonValue).validate_python(made.parameters))
