@@ -122,18 +122,34 @@ def test_propose_class_is_refused_for_a_class_with_the_same_token_form(atlas: At
 
 
 @pytest.mark.parametrize(("first", "second"), [("table", "view"), ("metric", "measure")])
-def test_a_new_class_makes_earlier_assignments_stale(atlas: Atlas, first: str, second: str) -> None:
+def test_a_new_class_does_not_reopen_earlier_assignments(atlas: Atlas, first: str, second: str) -> None:
     """
-    Arrange: an entity classified with a class, then a second class proposed.
-    Act: read remaining and lease entities.
-    Assert: the entity is open again and counted under its scope.
+    Arrange: an entity classified with a class.
+    Act: propose a second class and read remaining.
+    Assert: the entity is not counted and keeps its class.
     """
     store, source, [made] = linked(atlas, ["thing"])
     kind = propose_class(store, first)
     classify(store, [Assign(entity=made, class_=kind)])
-    assert remaining(store, source).entities == 0
     propose_class(store, second)
-    assert remaining(store, source).entities == 1, "the stale assignment is not counted"
+    assert remaining(store, source).entities == 0, "a new class reopened an assignment"
+    assert class_of(store, made) == [kind]
+
+
+@pytest.mark.parametrize(("proposed", "existing"), [("table kind", "file"), ("folder kind", "directory")])
+def test_an_assignment_whose_class_is_merged_is_open_again(atlas: Atlas, proposed: str, existing: str) -> None:
+    """
+    Arrange: an entity classified with a proposed class.
+    Act: answer that the proposed class is an existing class, then read remaining and lease entities.
+    Assert: the entity is counted and leased again under its scope.
+    """
+    store, source, [made] = linked(atlas, ["thing"])
+    kind = propose_class(store, proposed)
+    classify(store, [Assign(entity=made, class_=kind)])
+    [target] = [each.id for each in list_classes(store, None).items if each.label == existing]
+    [question] = [each.id for each in list_questions(store, None).items if each.about == kind]
+    answer(store, question, target)
+    assert remaining(store, source).entities == 1, "the merged assignment is not counted"
     assert [each.id for each in lease_entities(store, source)] == [made]
 
 

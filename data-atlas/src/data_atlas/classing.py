@@ -99,11 +99,10 @@ def has_class(store: Store, entity: str) -> bool:
     )
 
 
-def stale_assign(store: Store, entity: str, known: list[str]) -> bool:
-    match store.connection.execute("SELECT classes FROM assigned WHERE entity = ?", (entity,)).fetchall():
-        case [(recorded,)]:
-            seen = json.loads(recorded)
-            return bool(set(known) - set(seen)) or any(store.redirect_of(each) is not None for each in seen)
+def stale_assign(store: Store, entity: str) -> bool:
+    match store.connection.execute("SELECT class FROM assigned WHERE entity = ?", (entity,)).fetchall():
+        case [(kind,)]:
+            return store.redirect_of(kind) is not None
         case _:
             return False
 
@@ -120,7 +119,7 @@ def unclassified(store: Store) -> list[str]:
             for entity in mentioned
             if entity not in kinds
             and living(store, entity)
-            and (not has_class(store, entity) or stale_assign(store, entity, known))
+            and (not has_class(store, entity) or stale_assign(store, entity))
         }
     )
 
@@ -189,7 +188,7 @@ def assigned(store: Store, agent: Agent, decision: Assign) -> Result:
         target = store.redirect_of(kind)
         raise Refusal(f"{kind} is not a class" + ("" if target is None else f"; it redirects to {target}"), target)
     current = [each for each in store.statements(entity) if each.property == Start.INSTANCE_OF]
-    if [each.value for each in current] == [EntityValue(id=kind)] and not stale_assign(store, entity, known):
+    if [each.value for each in current] == [EntityValue(id=kind)] and not stale_assign(store, entity):
         return Result(applied=True, entity=entity)
     store.apply(
         agent,
