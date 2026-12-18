@@ -22,6 +22,26 @@ def normalized(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def boundary(previous: str, current: str, following: str) -> bool:
+    return current.isupper() and (
+        previous.islower() or previous.isdigit() or (previous.isupper() and following.islower())
+    )
+
+
+def words(name: str) -> list[str]:
+    parts: list[str] = []
+    for run in re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", name)):
+        cuts = [
+            index for index in range(1, len(run)) if boundary(run[index - 1], run[index], run[index + 1 : index + 2])
+        ]
+        parts += [run[start:end] for start, end in zip([0, *cuts], [*cuts, len(run)], strict=True)]
+    return [found for part in parts if (found := normalized(part))]
+
+
+def spelled(name: str) -> str:
+    return " ".join(words(name)) or normalized(name)
+
+
 def one_line(text: str) -> str:
     if text.splitlines() != [text]:
         raise ValueError("it must be one line")
@@ -702,7 +722,7 @@ class Store:
         for table in ("term", "term_words", "term_grams"):
             self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
         label = self.label(entity)
-        keys = sorted({normalized(name) for name in [*self.aliases(entity), *([label] if label is not None else [])]})
+        keys = sorted({spelled(name) for name in [*self.aliases(entity), *([label] if label is not None else [])]})
         for table in ("term", "term_words", "term_grams"):
             self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])
 
@@ -789,15 +809,15 @@ class Store:
         return seen[-1]
 
     def candidates(self, name: str, limit: int) -> list[Candidate]:
-        key = normalized(name)
-        words = re.findall(r"[^\W_]+", key)
+        key = spelled(name)
+        split = words(name)
         found: list[str] = []
         for query, wanted in (
             ("SELECT entity FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)", key),
-            ("SELECT entity FROM term_words WHERE term_words MATCH ? ORDER BY rank", any_of(words)),
+            ("SELECT entity FROM term_words WHERE term_words MATCH ? ORDER BY rank", any_of(split)),
             (
                 "SELECT entity FROM term_grams WHERE term_grams MATCH ? ORDER BY rank",
-                any_of([word for word in words if len(word) >= 3]),
+                any_of([word for word in split if len(word) >= 3]),
             ),
         ):
             if not wanted:

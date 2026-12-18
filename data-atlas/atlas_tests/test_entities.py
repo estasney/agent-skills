@@ -1,5 +1,6 @@
 import asyncio
 import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ from data_atlas.store import (
     UnknownAlias,
     UnknownEntity,
     normalized,
+    words,
 )
 
 
@@ -94,6 +96,33 @@ def test_normalized_ignores_compatibility_forms(name: str) -> None:
     Assert: the two results are equal.
     """
     assert normalized(unicodedata.normalize("NFKC", name)) == normalized(name)
+
+
+def styles() -> list[Callable[[list[str]], str]]:
+    return [
+        " ".join,
+        "_".join,
+        "-".join,
+        ".".join,
+        lambda parts: "_".join(parts).upper(),
+        lambda parts: parts[0] + "".join(part.capitalize() for part in parts[1:]),
+        lambda parts: "".join(part.capitalize() for part in parts),
+    ]
+
+
+@settings(max_examples=300)
+@given(
+    st.lists(st.text(alphabet="abcdefghijklmnopqrstuvwxyz", min_size=2, max_size=6), min_size=1, max_size=4),
+    st.sampled_from(styles()),
+)
+def test_words_same_in_every_identifier_style(parts: list[str], style: Callable[[list[str]], str]) -> None:
+    """
+    Arrange: lowercase words written in one identifier style: spaced, snake, kebab, dotted, upper snake, camel or
+    Pascal case.
+    Act: split the written name into words.
+    Assert: the words are the original words.
+    """
+    assert words(style(parts)) == parts
 
 
 @pytest.mark.parametrize(
@@ -232,6 +261,30 @@ def test_removing_unknown_alias_refused(tmp_path: Path, aliases: list[str], miss
             " Ledger ",
             [0, 1, 2],
             id="label-then-word-then-trigram",
+        ),
+        pytest.param(
+            [
+                ("customer_account", "table of customer accounts", list[str]()),
+                ("customer", "a person who buys", list[str]()),
+            ],
+            "customerAccount",
+            [0, 1],
+            id="camel-then-word",
+        ),
+        pytest.param(
+            [
+                ("HTTPServer", "web server class", list[str]()),
+                ("server", "a machine", list[str]()),
+            ],
+            "http-server",
+            [0, 1],
+            id="acronym-then-word",
+        ),
+        pytest.param(
+            [("customer.account", "table of customer accounts", list[str]())],
+            "CustomerAcct",
+            [0],
+            id="pascal-word",
         ),
         pytest.param(
             [("ledger", "table of postings", list[str]())],
