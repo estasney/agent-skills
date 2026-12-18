@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
@@ -157,6 +157,7 @@ class Create(Closed):
     description: Line | None = None
     aliases: list[Line] = []
     claims: list[Claim] = []
+    checked: bool = True
 
 
 class Terms(Closed):
@@ -264,6 +265,15 @@ class Redirected(KeyError):
 class BuiltIn(ValueError):
     def __init__(self, entity: EntityId) -> None:
         super().__init__(f"{entity} is a built-in class or property; it cannot be matched or merged")
+        self.entity = entity
+
+
+class Inventoried(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(
+            f"{entity} is a file or directory in the inventory and cannot be merged; a merge says two entities "
+            "are the same thing, and a thing defined in a file is linked to it in a later epic"
+        )
         self.entity = entity
 
 
@@ -509,10 +519,13 @@ class Store:
 
     def edited(self, edit: Create | Update | Remove | Terms) -> tuple[EntityId, Body]:
         match edit:
-            case Create(prefix=prefix, label=label, description=description, aliases=aliases, claims=claims):
+            case Create(
+                prefix=prefix, label=label, description=description, aliases=aliases, claims=claims, checked=checked
+            ):
                 if label is None and description is None and not aliases and not claims:
                     raise EmptyEntity("a new entity needs a label, a description, an alias or a statement")
-                self.unique(label, description, set())
+                if checked:
+                    self.unique(label, description, set())
                 entity = self.mint(prefix)
                 self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
                 merged = self.merged(entity, claims, [], {})
@@ -565,6 +578,9 @@ class Store:
         kept, gone = sorted(edit.entities, key=lambda each: int(each[1:]))
         self.matchable(kept)
         self.matchable(gone)
+        for entity in (kept, gone):
+            if self.inventoried(entity):
+                raise Inventoried(entity)
         label, description = self.label(kept), self.description(kept)
         gone_label, gone_description = self.label(gone), self.description(gone)
         new_label = gone_label if label is None else label
@@ -663,6 +679,13 @@ class Store:
         if built_in(entity):
             raise BuiltIn(entity)
 
+    def inventoried(self, entity: str) -> bool:
+        return any(
+            statement.property == Start.INSTANCE_OF
+            and statement.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
+            for statement in self.statements(entity)
+        )
+
     def live(self, entity: str) -> None:
         self.known(entity)
         target = self.redirect(entity)
@@ -731,19 +754,14 @@ class Store:
         )
         if body.redirect is not None:
             self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
-        if body.set_label or body.aliases_added or body.aliases_removed or body.added or body.removed:
+        if body.set_label or body.aliases_added or body.aliases_removed:
             self.index(change.entity)
 
     def index(self, entity: str) -> None:
         for table in ("term", "term_words", "term_grams"):
             self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
         label = self.label(entity)
-        files = [
-            PurePosixPath(statement.value.value).name
-            for statement in self.statements(entity)
-            if statement.property == Start.PATH and isinstance(statement.value, StringValue)
-        ]
-        names = [*self.aliases(entity), *([label] if label is not None else []), *files]
+        names = [*self.aliases(entity), *([label] if label is not None else [])]
         keys = sorted({spelled(name) for name in names if spelled(name)})
         for table in ("term", "term_words", "term_grams"):
             self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])

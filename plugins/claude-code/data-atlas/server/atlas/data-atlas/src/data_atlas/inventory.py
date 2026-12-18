@@ -5,6 +5,7 @@ import tempfile
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 
 from pydantic import BaseModel, ConfigDict
 
@@ -251,32 +252,72 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
     read = {entry: content(root / entry) for entry in listed}
     if listed == ["."]:
         [file] = store.apply(
-            server_agent(), [Create(claims=[*described(entry_claims(".", run, Start.FILE), read["."], run), located])]
+            server_agent(),
+            [
+                Create(
+                    **named(root, ".", Start.FILE),
+                    claims=[*described(entry_claims(".", run, Start.FILE), read["."], run), located],
+                )
+            ],
         )
         record_text(store, root, [(file, ".", read["."])])
         return
     [source] = store.apply(
-        server_agent(), [Create(claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located])]
+        server_agent(),
+        [
+            Create(
+                **named(root, ".", Start.DIRECTORY),
+                claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located],
+            )
+        ],
     )
     made: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
     for folder in directories(listed):
         [made[folder]] = store.apply(
             server_agent(),
-            [Create(claims=[*entry_claims(str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)])],
+            [
+                Create(
+                    **named(root, str(folder), Start.DIRECTORY),
+                    claims=[*entry_claims(str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)],
+                )
+            ],
         )
     entities = store.apply(
         server_agent(),
         [
             Create(
+                **named(root, entry, Start.FILE),
                 claims=[
                     *described(entry_claims(entry, run, Start.FILE), read[entry], run),
                     part_of(made[PurePosixPath(entry).parent], run),
-                ]
+                ],
             )
             for entry in listed
         ],
     )
     record_text(store, root, [(entity, entry, read[entry]) for entity, entry in zip(entities, listed, strict=True)])
+
+
+class Named(TypedDict):
+    label: str
+    description: str
+    aliases: list[str]
+    checked: bool
+
+
+def named(root: Path, entry: str, start: Start) -> Named:
+    path = root / entry
+    description = "file in the inventory" if start == Start.FILE else "directory in the inventory"
+    return Named(
+        label=str(path),
+        description=description,
+        aliases=[path.name] if single_line(path.name) else [],
+        checked=False,
+    )
+
+
+def single_line(name: str) -> bool:
+    return name.splitlines() == [name] and name.strip() != ""
 
 
 def part_of(parent: EntityId, run: str) -> Claim:

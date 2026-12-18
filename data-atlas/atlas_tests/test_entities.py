@@ -1,7 +1,7 @@
 import asyncio
 import unicodedata
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from fastmcp import Client
@@ -22,6 +22,7 @@ from data_atlas.store import (
     Claim,
     Create,
     Duplicate,
+    Inventoried,
     Merge,
     Redirected,
     Remove,
@@ -608,17 +609,39 @@ def test_server_entity_inside_duplicate_check(tmp_path: Path, label: str, descri
 
 
 @pytest.mark.parametrize(
-    ("files", "name", "expected"),
+    ("files", "name", "expected", "description"),
     [
-        pytest.param({"db/orders.sql": "select 1;", "db/customers.sql": "select 2;"}, "orders.sql", "db/orders.sql"),
-        pytest.param({"src/OrderBook.py": "pass", "src/ledger.py": "pass"}, "order_book", "src/OrderBook.py"),
+        pytest.param(
+            {"db/orders.sql": "select 1;", "db/customers.sql": "select 2;"},
+            "orders.sql",
+            ["db/orders.sql"],
+            "file in the inventory",
+            id="one-file",
+        ),
+        pytest.param(
+            {"src/orders.sql": "select 1;", "old/orders.sql": "select 2;", "src/ledger.py": "pass"},
+            "orders.sql",
+            ["old/orders.sql", "src/orders.sql"],
+            "file in the inventory",
+            id="same-name-two-folders",
+        ),
+        pytest.param(
+            {"src/OrderBook.py": "pass", "src/ledger.py": "pass"},
+            "order_book",
+            ["src/OrderBook.py"],
+            "file in the inventory",
+            id="identifier-style",
+        ),
     ],
 )
-def test_inventoried_file_found_by_file_name(tmp_path: Path, files: dict[str, str], name: str, expected: str) -> None:
+def test_inventoried_file_found_by_its_name(
+    tmp_path: Path, files: dict[str, str], name: str, expected: list[str], description: str
+) -> None:
     """
     Arrange: a surveyed folder of files.
-    Act: look up candidates for the name of one file as text would write it.
-    Assert: the first candidate is that file's entity.
+    Act: look up candidates for a file name as text would write it.
+    Assert: the first candidates are the files with that name, each labeled with its own path, with the file
+    description and the file name as alias.
     """
     folder = tmp_path / "repo"
     for path, content in files.items():
@@ -627,7 +650,32 @@ def test_inventoried_file_found_by_file_name(tmp_path: Path, files: dict[str, st
     database = tmp_path / "atlas.sqlite3"
     survey(database, folder)
     store = Store(database)
-    assert [store.candidates(name, 10)[0].id] == store.with_value(Start.PATH, StringValue(value=expected))
+    found = store.candidates(name, 10)[: len(expected)]
+    assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
+    assert {each.description for each in found} == {description}
+    assert [store.aliases(each.id) for each in found] == [[PurePosixPath(path).name] for path in expected]
+
+
+@pytest.mark.parametrize(
+    ("files", "inner", "entry"),
+    [pytest.param({"a.py": "a", "b/c.md": "c"}, "b", "b/c.md", id="nested")],
+)
+def test_nested_surveys_both_kept(tmp_path: Path, files: dict[str, str], inner: str, entry: str) -> None:
+    """
+    Arrange: a folder with a subfolder, and a survey of the subfolder.
+    Act: survey the folder.
+    Assert: the survey is accepted, and the file in both surveys has two entities with the same label.
+    """
+    folder = tmp_path / "repo"
+    for path, content in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(content)
+    database = tmp_path / "atlas.sqlite3"
+    survey(database, folder / inner)
+    survey(database, folder)
+    store = Store(database)
+    label = str(folder.resolve() / entry)
+    assert [store.label(each.id) for each in store.candidates(label, 10)][:2] == [label, label]
 
 
 @pytest.mark.parametrize(("built_in", "label", "description"), [("Q1", "file", "a file on disk")])
@@ -643,4 +691,47 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     with pytest.raises(BuiltIn) as refused:
         store.write(person(), [Merge(entities=frozenset({built_in, entity}))])
     assert refused.value.entity == built_in
+    assert store.log() == before
+
+
+@pytest.mark.parametrize(
+    ("files", "first", "second", "label", "description"),
+    [
+        pytest.param({"db/orders.sql": "select 1;"}, "db/orders.sql", None, "orders", "orders table", id="file-worker"),
+        pytest.param({"db/orders.sql": "select 1;"}, "db", None, "db", "database folder", id="directory-worker"),
+        pytest.param(
+            {"db/orders.sql": "select 1;", "db/items.sql": "select 2;"},
+            "db/orders.sql",
+            "db/items.sql",
+            "unused",
+            "unused",
+            id="file-file",
+        ),
+    ],
+)
+def test_merge_with_inventory_entity_refused(
+    tmp_path: Path, files: dict[str, str], first: str, second: str | None, label: str, description: str
+) -> None:
+    """
+    Arrange: a surveyed folder, and an entity a worker created.
+    Act: merge an inventoried file or directory with the worker's entity, or with another inventoried entity.
+    Assert: the merge is refused and names an inventoried id, and nothing is written.
+    """
+    folder = tmp_path / "repo"
+    for path, content in files.items():
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text(content)
+    database = tmp_path / "atlas.sqlite3"
+    survey(database, folder)
+    store = Store(database)
+    [one] = store.with_value(Start.PATH, StringValue(value=first))
+    other = (
+        made(store, label, description, [])
+        if second is None
+        else store.with_value(Start.PATH, StringValue(value=second))[0]
+    )
+    before = store.log()
+    with pytest.raises(Inventoried) as refused:
+        store.write(person(), [Merge(entities=frozenset({one, other}))])
+    assert refused.value.entity in {one, other} - ({other} if second is None else set())
     assert store.log() == before
