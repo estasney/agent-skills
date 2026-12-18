@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from data_atlas.annotate import existing
 from data_atlas.store import Candidate, Closed, EntityId, Store
 
 
@@ -21,12 +22,6 @@ def found(store: Store, entity: EntityId) -> Found:
         description=store.description(target),
         aliases=store.aliases(target),
     )
-
-
-def existing(database: Path) -> Store:
-    if not database.is_file():
-        raise FileNotFoundError(f"no database at {database}")
-    return Store(database)
 
 
 def lookup(database: Path, entities: list[EntityId]) -> list[Found]:

@@ -2,11 +2,12 @@ import itertools
 import multiprocessing
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -33,6 +34,7 @@ from data_atlas.store import (
     EmptyEntity,
     Entity,
     EntityValue,
+    ForeignDatabase,
     Ref,
     Remove,
     Start,
@@ -43,6 +45,7 @@ from data_atlas.store import (
     UnknownEntity,
     UnknownStatement,
     Update,
+    application_id,
     database_path,
     opened,
     server_agent,
@@ -119,6 +122,139 @@ def test_starting_properties_and_classes(tmp_path: Path, expected: list[tuple[st
     assert [(entity, store.label(entity)) for entity in store.entities()] == expected
     assert [start.value for start in Start] == store.entities()
     assert not any(store.removed(entity) for entity in store.entities())
+
+
+def stamped(path: Path) -> int:
+    with sqlite3.connect(path) as connection:
+        return int(connection.execute("PRAGMA application_id").fetchone()[0])
+
+
+def other_program(path: Path, statements: list[str]) -> None:
+    connection = sqlite3.connect(path, isolation_level=None)
+    for statement in statements:
+        connection.execute(statement)
+    connection.close()
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+def test_new_store_is_stamped_as_data_atlas(tmp_path: Path, name: str) -> None:
+    """
+    Arrange: no database file.
+    Act: create a store.
+    Assert: the file carries the Data Atlas application id.
+    """
+    Store(tmp_path / name).close()
+
+    assert stamped(tmp_path / name) == application_id()
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize(
+    "statements",
+    [
+        pytest.param(["CREATE TABLE notes (body TEXT)"], id="tables, no application id"),
+        pytest.param(["CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)"], id="a table named like ours"),
+        pytest.param(
+            [
+                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
+                "INSERT INTO setting VALUES ('base', 'urn:x:')",
+            ],
+            id="a base setting that is not Data Atlas",
+        ),
+        pytest.param(
+            [
+                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
+                "INSERT INTO setting VALUES ('mode', 'urn:data-atlas:')",
+            ],
+            id="a Data Atlas value under another setting",
+        ),
+        pytest.param(
+            ["PRAGMA application_id = 1196444487", "CREATE TABLE features (id INTEGER)"], id="tables, other id"
+        ),
+        pytest.param(["PRAGMA application_id = 252006673"], id="other id, no tables"),
+    ],
+)
+def test_database_of_another_program_is_refused_and_unchanged(tmp_path: Path, name: str, statements: list[str]) -> None:
+    """
+    Arrange: a SQLite file that another program made: tables without the Data Atlas application id, or another
+    program's application id.
+    Act: open it as a store.
+    Assert: the open raises ForeignDatabase that names the file, and the file's bytes are unchanged.
+    """
+    path = tmp_path / name
+    other_program(path, statements)
+    before = path.read_bytes()
+
+    with pytest.raises(ForeignDatabase, match=str(path)):
+        Store(path)
+
+    assert path.read_bytes() == before
+
+
+def opened_or_refused(path: Path) -> str | None:
+    try:
+        Store(path).close()
+    except ForeignDatabase as error:
+        return str(error)
+    return None
+
+
+@pytest.mark.parametrize(("paths", "openers"), [(20, 6)])
+def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths: int, openers: int) -> None:
+    """
+    Arrange: new database paths, and several openers for each path.
+    Act: open each path from all of its openers at the same time.
+    Assert: no opener is refused, and each path holds one stamped store with the starting entities once.
+    """
+    with ThreadPoolExecutor(openers) as pool:
+        refusals = [
+            each
+            for index in range(paths)
+            for each in pool.map(opened_or_refused, [tmp_path / f"{index}.sqlite3"] * openers)
+            if each is not None
+        ]
+
+    assert refusals == []
+    assert {stamped(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {application_id()}
+    assert {len(Store(tmp_path / f"{index}.sqlite3").log()) for index in range(paths)} == {len(Start)}
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize("label", ["kept"])
+def test_unstamped_data_atlas_database_is_stamped_and_kept(tmp_path: Path, name: str, label: str) -> None:
+    """
+    Arrange: a store with an entity, then its application id cleared, as the code before the stamp made it.
+    Act: open it as a store.
+    Assert: it opens with the same base and entities, and now carries the Data Atlas application id.
+    """
+    path = tmp_path / name
+    store = Store(path)
+    entity = store.write(person(), [Create(label=label)])[0]
+    base = store.base
+    store.close()
+    other_program(path, ["PRAGMA application_id = 0"])
+
+    again = Store(path)
+
+    assert (again.base, again.label(entity)) == (base, label)
+    assert stamped(path) == application_id()
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize("statements", [pytest.param([], id="empty file"), pytest.param(["VACUUM"], id="no tables")])
+def test_empty_database_becomes_a_store(tmp_path: Path, name: str, statements: list[str]) -> None:
+    """
+    Arrange: a SQLite file with no tables and no application id.
+    Act: open it as a store.
+    Assert: the store is created in it, with the starting entities and the Data Atlas application id.
+    """
+    path = tmp_path / name
+    other_program(path, statements)
+
+    store = Store(path)
+
+    assert store.entities() == [start.value for start in Start]
+    assert stamped(path) == application_id()
 
 
 @pytest.mark.parametrize("other_base", ["urn:other:", "https://example.org/atlas/"])

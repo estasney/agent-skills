@@ -9,8 +9,9 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from pathlib import Path
-from typing import Annotated, Literal
+from pathlib import Path, PurePosixPath
+from typing import Annotated, Literal, TypedDict
+from urllib.parse import unquote, urlparse
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
@@ -157,7 +158,6 @@ class Create(Closed):
     description: Line | None = None
     aliases: list[Line] = []
     claims: list[Claim] = []
-    checked: bool = True
 
 
 class Terms(Closed):
@@ -227,6 +227,16 @@ class Step(Closed):
 class Scoped(Closed):
     scope: EntityId
     statements: list[Read]
+
+
+class BadSetting(LookupError):
+    def __init__(self, value: str | None, reason: str) -> None:
+        self.value = value
+        super().__init__(reason)
+
+
+class ForeignDatabase(BadSetting):
+    pass
 
 
 class EmptyEntity(ValueError):
@@ -439,25 +449,48 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
+        if (before := found(self.connection)).owner == Owner.OTHER:
+            self.connection.close()
+            raise ForeignDatabase(str(path), before.refusal(path))
         write_ahead(self.connection, time.monotonic() + 60)
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
-        with self.transaction():
-            made = not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'")
-            for part in schema().split(";\n"):
-                if part.strip():
-                    self.connection.execute(part)
-            if not made and self.setting("projection") != projection_version():
-                self.replay()
-            self.connection.execute("INSERT OR REPLACE INTO setting VALUES ('projection', ?)", (projection_version(),))
-            if made:
-                self.connection.execute(
-                    "INSERT INTO setting VALUES ('base', ?)", (base or f"urn:data-atlas:{uuid.uuid4()}:",)
-                )
-                self.apply(
-                    server_agent(),
-                    [Create(prefix=prefix_of(start), label=label) for start, label in starting()],
-                )
+        try:
+            with self.transaction():
+                self.claim(base)
+        except ForeignDatabase:
+            self.connection.close()
+            raise
+
+    def claim(self, base: str | None) -> None:
+        match (seen := found(self.connection)).owner:
+            case Owner.OTHER:
+                raise ForeignDatabase(str(self.path), seen.refusal(self.path))
+            case Owner.UNSTAMPED:
+                self.connection.execute(f"PRAGMA application_id = {application_id()}")
+                self.upgrade()
+            case Owner.EMPTY:
+                self.create(base)
+            case Owner.ATLAS:
+                self.upgrade()
+
+    def upgrade(self) -> None:
+        for part in schema().split(";\n"):
+            if part.strip():
+                self.connection.execute(part)
+        if self.setting("projection") != projection_version():
+            self.replay()
+            self.name_inventory()
+        self.connection.execute("INSERT OR REPLACE INTO setting VALUES ('projection', ?)", (projection_version(),))
+
+    def create(self, base: str | None) -> None:
+        self.connection.execute(f"PRAGMA application_id = {application_id()}")
+        for part in schema().split(";\n"):
+            if part.strip():
+                self.connection.execute(part)
+        self.connection.execute("INSERT INTO setting VALUES ('base', ?)", (base or f"{default_base()}{uuid.uuid4()}:",))
+        self.apply(server_agent(), [Create(prefix=prefix_of(start), label=label) for start, label in starting()])
+        self.connection.execute("INSERT INTO setting VALUES ('projection', ?)", (projection_version(),))
 
     def close(self) -> None:
         self.connection.close()
@@ -519,13 +552,10 @@ class Store:
 
     def edited(self, edit: Create | Update | Remove | Terms) -> tuple[EntityId, Body]:
         match edit:
-            case Create(
-                prefix=prefix, label=label, description=description, aliases=aliases, claims=claims, checked=checked
-            ):
+            case Create(prefix=prefix, label=label, description=description, aliases=aliases, claims=claims):
                 if label is None and description is None and not aliases and not claims:
                     raise EmptyEntity("a new entity needs a label, a description, an alias or a statement")
-                if checked:
-                    self.unique(label, description, set())
+                self.unique(label, description, set())
                 entity = self.mint(prefix)
                 self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
                 merged = self.merged(entity, claims, [], {})
@@ -678,6 +708,70 @@ class Store:
         self.live(entity)
         if built_in(entity):
             raise BuiltIn(entity)
+
+    def name_inventory(self) -> None:
+        for entity in self.entities():
+            if self.label(entity) is not None or not self.inventoried(entity):
+                continue
+            match self.place(entity):
+                case None:
+                    continue
+                case path:
+                    try:
+                        self.apply(server_agent(), [Terms(entity=entity, **inventory_terms(path, self.kind(entity)))])
+                    except Duplicate:
+                        continue
+
+    def place(self, entity: str) -> Path | None:
+        seen: list[str] = []
+        at: str | None = entity
+        while at is not None and at not in seen:
+            seen.append(at)
+            held = self.statements(at)
+            located = [
+                each.value.value
+                for each in held
+                if each.property == Start.LOCATION and isinstance(each.value, StringValue)
+            ]
+            if located:
+                base = Path(unquote(urlparse(located[0]).path))
+                paths = [
+                    each.value.value
+                    for each in self.statements(entity)
+                    if each.property == Start.PATH and isinstance(each.value, StringValue)
+                ]
+                return base / paths[0] if paths else base
+            at = next(
+                (
+                    each.value.id
+                    for each in held
+                    if each.property == Start.PART_OF and isinstance(each.value, EntityValue)
+                ),
+                None,
+            )
+        return None
+
+    def kind(self, entity: str) -> Start:
+        return (
+            Start.FILE
+            if any(
+                each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE)
+                for each in self.statements(entity)
+            )
+            else Start.DIRECTORY
+        )
+
+    def inventoried_at(self, path: str) -> EntityId | None:
+        found = [
+            text(entity)
+            for (entity,) in rows(
+                self.connection,
+                "SELECT entity FROM label WHERE label = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
+                path,
+            )
+            if self.inventoried(text(entity))
+        ]
+        return found[0] if found else None
 
     def inventoried(self, entity: str) -> bool:
         return any(
@@ -997,26 +1091,30 @@ class Store:
         ]
 
     def files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
-        return [
-            (text(entity), text(path), None if reason is None else text(reason))
-            for entity, path, reason in rows(
+        top = self.label(source)
+        found = [
+            (text(entity), relative(top, label, text(path)), None if reason is None else text(reason))
+            for entity, label, path, reason in rows(
                 self.connection,
                 "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
                 "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
-                "SELECT b.id, p.value, (SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
+                "SELECT b.id, l.label, "
+                "(SELECT p.value FROM current p WHERE p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
+                "ORDER BY CAST(substr(p.statement, 2) AS INTEGER) LIMIT 1), "
+                "(SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
                 "AND r.value_type = 'string' ORDER BY CAST(substr(r.statement, 2) AS INTEGER) LIMIT 1) "
                 "FROM below b "
                 "CROSS JOIN current k ON k.subject = b.id AND k.property = ? AND +k.value_type = 'entity' AND +k.value = ? "
-                "CROSS JOIN current p ON p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
-                "ORDER BY p.value",
+                "LEFT JOIN label l ON l.entity = b.id",
                 source,
                 Start.PART_OF.value,
+                Start.PATH.value,
                 Start.INVENTORY_REASON.value,
                 Start.INSTANCE_OF.value,
                 Start.FILE.value,
-                Start.PATH.value,
             )
         ]
+        return sorted(found, key=lambda each: each[1])
 
     def inside(self, entity: str) -> list[EntityId]:
         return [
@@ -1039,6 +1137,29 @@ def prefix_of(start: Start) -> Literal["P", "Q"]:
             return "P"
         case _:
             return "Q"
+
+
+class InventoryTerms(TypedDict):
+    label: str
+    description: str
+    add_aliases: list[str]
+
+
+def inventory_terms(path: Path, start: Start) -> InventoryTerms:
+    name = path.name
+    return InventoryTerms(
+        label=str(path),
+        description="file in the inventory" if start == Start.FILE else "directory in the inventory",
+        add_aliases=[name] if name.splitlines() == [name] and name.strip() != "" else [],
+    )
+
+
+def relative(top: str | None, label: str | int | None, path: str) -> str:
+    match top, label:
+        case str(), str():
+            return str(PurePosixPath(label).relative_to(top))
+        case _:
+            return path
 
 
 def projection_version() -> str:
@@ -1071,12 +1192,90 @@ def alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
 
 
+def application_id() -> int:
+    return int.from_bytes(b"DATL")
+
+
+class Owner(StrEnum):
+    ATLAS = "atlas"
+    UNSTAMPED = "unstamped"
+    EMPTY = "empty"
+    OTHER = "other"
+
+
+def default_base() -> str:
+    return "urn:data-atlas:"
+
+
+class Found(Closed):
+    stamp: int
+    names: frozenset[str]
+    atlas_base: bool
+
+    @property
+    def owner(self) -> Owner:
+        match self.stamp:
+            case stamp if stamp == application_id() and "setting" in self.names:
+                return Owner.ATLAS
+            case stamp if stamp in (0, application_id()) and not self.names:
+                return Owner.EMPTY
+            case 0 if self.atlas_base:
+                return Owner.UNSTAMPED
+            case _:
+                return Owner.OTHER
+
+    def refusal(self, path: Path) -> str:
+        shown = ", ".join(sorted(self.names)) or "none"
+        match self.stamp:
+            case 0:
+                stamp = "no application id"
+            case stamp:
+                stamp = f"application id {stamp}, not the Data Atlas id {application_id()}"
+        return (
+            f"{path} is a SQLite database of another program, not of Data Atlas: it has {stamp}, "
+            f"no Data Atlas base setting, and these tables and indexes: {shown}"
+        )
+
+
+def found(connection: sqlite3.Connection) -> Found:
+    began = not connection.in_transaction
+    if began:
+        connection.execute("BEGIN")
+    try:
+        names = frozenset(text(name) for (name,) in rows(connection, "SELECT name FROM sqlite_master"))
+        return Found(
+            stamp=number(rows(connection, "PRAGMA application_id")[0][0]),
+            names=names,
+            atlas_base="setting" in names
+            and bool(
+                rows(
+                    connection,
+                    "SELECT 1 FROM setting WHERE name = 'base' AND substr(value, 1, length(?)) = ?",
+                    default_base(),
+                    default_base(),
+                )
+            ),
+        )
+    finally:
+        if began:
+            connection.execute("COMMIT")
+
+
+def sqlite_header() -> bytes:
+    return b"SQLite format 3\x00"
+
+
 def database_path() -> Path:
     match os.environ.get("DATA_ATLAS_DATABASE", "").strip():
         case "":
-            raise LookupError("DATA_ATLAS_DATABASE is not set; it names the database file")
+            raise BadSetting(None, "DATA_ATLAS_DATABASE is not set; it names the database file")
         case found:
-            return Path(found).expanduser().resolve()
+            path = Path(found).expanduser().resolve()
+    if path.is_dir():
+        raise BadSetting(found, f"DATA_ATLAS_DATABASE names {path}, which is a folder")
+    if path.is_file() and path.stat().st_size and path.read_bytes()[: len(sqlite_header())] != sqlite_header():
+        raise BadSetting(found, f"DATA_ATLAS_DATABASE names {path}, which is not a SQLite database file")
+    return path
 
 
 def opened(database: Path) -> Store:

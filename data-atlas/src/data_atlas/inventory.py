@@ -5,7 +5,6 @@ import tempfile
 from collections import Counter
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
-from typing import TypedDict
 
 from pydantic import BaseModel, ConfigDict
 
@@ -19,6 +18,7 @@ from data_atlas.store import (
     Store,
     StringValue,
     Update,
+    inventory_terms,
     opened,
     server_agent,
 )
@@ -57,6 +57,22 @@ class Checked(Closed):
 
 
 class GitRefused(RuntimeError):
+    pass
+
+
+class NoLocation(FileNotFoundError):
+    pass
+
+
+class DatabaseLocation(ValueError):
+    pass
+
+
+class AlreadySurveyed(FileExistsError):
+    pass
+
+
+class NotSurveyed(FileNotFoundError):
     pass
 
 
@@ -218,11 +234,11 @@ def entries(root: Path, database: Path) -> list[str]:
         case True:
             return [entry for entry in listing(root) if root / entry not in own]
         case False if root in own:
-            raise ValueError(f"location {root} is the database; the database is never part of a source")
+            raise DatabaseLocation(f"location {root} is the database; the database is never part of a source")
         case False if root.is_file():
             return ["."]
         case _:
-            raise FileNotFoundError(str(root))
+            raise NoLocation(str(root))
 
 
 def directories(listed: list[str]) -> list[PurePosixPath]:
@@ -239,7 +255,7 @@ def survey(database: Path, location: Path) -> list[Row]:
     try:
         with store.transaction():
             if source_of(store, root) is not None:
-                raise FileExistsError(f"already surveyed: {root}")
+                raise AlreadySurveyed(f"already surveyed: {root}")
             run = store.reference(server_agent(), root.as_uri())
             write(store, root, listed, run)
     finally:
@@ -251,73 +267,64 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
     located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
     read = {entry: content(root / entry) for entry in listed}
     if listed == ["."]:
-        [file] = store.apply(
-            server_agent(),
-            [
-                Create(
-                    **named(root, ".", Start.FILE),
-                    claims=[*described(entry_claims(".", run, Start.FILE), read["."], run), located],
-                )
-            ],
+        file = placed(
+            store, root, ".", Start.FILE, [*described(entry_claims(".", run, Start.FILE), read["."], run)], [located]
         )
         record_text(store, root, [(file, ".", read["."])])
         return
-    [source] = store.apply(
-        server_agent(),
-        [
-            Create(
-                **named(root, ".", Start.DIRECTORY),
-                claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located],
-            )
-        ],
+    source = placed(
+        store, root, ".", Start.DIRECTORY, [claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run)], [located]
     )
     made: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
     for folder in directories(listed):
-        [made[folder]] = store.apply(
-            server_agent(),
-            [
-                Create(
-                    **named(root, str(folder), Start.DIRECTORY),
-                    claims=[*entry_claims(str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)],
-                )
-            ],
+        made[folder] = placed(
+            store,
+            root,
+            str(folder),
+            Start.DIRECTORY,
+            entry_claims(str(folder), run, Start.DIRECTORY),
+            [part_of(made[folder.parent], run)],
         )
-    entities = store.apply(
-        server_agent(),
+    record_text(
+        store,
+        root,
         [
-            Create(
-                **named(root, entry, Start.FILE),
-                claims=[
-                    *described(entry_claims(entry, run, Start.FILE), read[entry], run),
-                    part_of(made[PurePosixPath(entry).parent], run),
-                ],
+            (
+                placed(
+                    store,
+                    root,
+                    entry,
+                    Start.FILE,
+                    described(entry_claims(entry, run, Start.FILE), read[entry], run),
+                    [part_of(made[PurePosixPath(entry).parent], run)],
+                ),
+                entry,
+                read[entry],
             )
             for entry in listed
         ],
     )
-    record_text(store, root, [(entity, entry, read[entry]) for entity, entry in zip(entities, listed, strict=True)])
 
 
-class Named(TypedDict):
-    label: str
-    description: str
-    aliases: list[str]
-    checked: bool
-
-
-def named(root: Path, entry: str, start: Start) -> Named:
-    path = root / entry
-    description = "file in the inventory" if start == Start.FILE else "directory in the inventory"
-    return Named(
-        label=str(path),
-        description=description,
-        aliases=[path.name] if single_line(path.name) else [],
-        checked=False,
-    )
-
-
-def single_line(name: str) -> bool:
-    return name.splitlines() == [name] and name.strip() != ""
+def placed(store: Store, root: Path, entry: str, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
+    match store.inventoried_at(str(root / entry)):
+        case None:
+            terms = inventory_terms(root / entry, start)
+            [entity] = store.apply(
+                server_agent(),
+                [
+                    Create(
+                        label=terms["label"],
+                        description=terms["description"],
+                        aliases=terms["add_aliases"],
+                        claims=[*made, *always],
+                    )
+                ],
+            )
+            return entity
+        case found:
+            store.apply(server_agent(), [Update(entity=found, add=always)])
+            return found
 
 
 def part_of(parent: EntityId, run: str) -> Claim:
@@ -340,7 +347,7 @@ def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
         with store.transaction():
             source = source_of(store, root)
             if source is None:
-                raise FileNotFoundError(f"not surveyed: {root}")
+                raise NotSurveyed(f"not surveyed: {root}")
             found = store.files(source)
             listed = {entry: entity for entity, entry, _ in found}
             blank = {entry for _, entry, reason in found if reason is None}
@@ -379,7 +386,7 @@ def inventory(database: Path, location: Path) -> list[Row]:
     try:
         source = source_of(store, root)
         if source is None:
-            raise FileNotFoundError(f"not surveyed: {root}")
+            raise NotSurveyed(f"not surveyed: {root}")
         return [
             Row(entry=entry, reason=None if reason is None else Reason(reason))
             for _, entry, reason in store.files(source)

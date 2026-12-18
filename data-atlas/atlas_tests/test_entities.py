@@ -12,7 +12,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
 from data_atlas.entities import Found, lookup
-from data_atlas.inventory import survey
+from data_atlas.inventory import inventory, survey
 from data_atlas.mcp import server
 from data_atlas.rdf import SCHEMA, exported
 from data_atlas.store import (
@@ -22,6 +22,7 @@ from data_atlas.store import (
     Claim,
     Create,
     Duplicate,
+    EntityValue,
     Inventoried,
     Merge,
     Redirected,
@@ -657,25 +658,118 @@ def test_inventoried_file_found_by_its_name(
 
 
 @pytest.mark.parametrize(
-    ("files", "inner", "entry"),
-    [pytest.param({"a.py": "a", "b/c.md": "c"}, "b", "b/c.md", id="nested")],
+    ("files", "inner", "entry", "outer_entries", "inner_entries"),
+    [
+        pytest.param({"a.py": "a", "b/c.md": "c"}, "b", "b/c.md", ["a.py", "b/c.md"], ["c.md"], id="subfolder"),
+    ],
 )
-def test_nested_surveys_both_kept(tmp_path: Path, files: dict[str, str], inner: str, entry: str) -> None:
+@pytest.mark.parametrize("first", ["inner", "outer"])
+def test_nested_surveys_reuse_one_entity_per_path(
+    tmp_path: Path,
+    files: dict[str, str],
+    inner: str,
+    entry: str,
+    outer_entries: list[str],
+    inner_entries: list[str],
+    first: str,
+) -> None:
     """
-    Arrange: a folder with a subfolder, and a survey of the subfolder.
-    Act: survey the folder.
-    Assert: the survey is accepted, and the file in both surveys has two entities with the same label.
+    Arrange: a folder with a subfolder.
+    Act: survey the subfolder and the folder, in either order.
+    Assert: both surveys are accepted; the shared file is one entity, found by its path; and each location lists
+    its own files with paths relative to it.
     """
     folder = tmp_path / "repo"
     for path, content in files.items():
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    survey(database, folder / inner)
-    survey(database, folder)
+    order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
+    for location in order:
+        survey(database, location)
     store = Store(database)
     label = str(folder.resolve() / entry)
-    assert [store.label(each.id) for each in store.candidates(label, 10)][:2] == [label, label]
+    assert [each.label for each in store.candidates(label, 10)].count(label) == 1
+    assert [row.entry for row in inventory(database, folder)] == outer_entries
+    assert [row.entry for row in inventory(database, folder / inner)] == inner_entries
+
+
+@pytest.mark.parametrize(
+    ("entries", "expected"),
+    [
+        pytest.param(
+            ["a.py", "b/c.md"],
+            [
+                ("a.py", "file in the inventory"),
+                ("b", "directory in the inventory"),
+                ("b/c.md", "file in the inventory"),
+            ],
+            id="files-and-folder",
+        )
+    ],
+)
+def test_older_inventory_named_on_open(tmp_path: Path, entries: list[str], expected: list[tuple[str, str]]) -> None:
+    """
+    Arrange: a database with inventory entities written without terms, as before terms existed, and no projection
+    version.
+    Act: open it again.
+    Assert: each file and folder gets its absolute path as label, its name as alias and its fixed description,
+    written through the change log.
+    """
+    root = tmp_path / "repo"
+    store = fresh(tmp_path)
+    with store.transaction():
+        run = store.reference(server_agent(), root.as_uri())
+
+        def held(prop: Start, value: StringValue | EntityValue) -> Claim:
+            return Claim(property=prop, value=value, references=frozenset({run}))
+
+        [source] = store.apply(
+            server_agent(),
+            [
+                Create(
+                    claims=[
+                        held(Start.INSTANCE_OF, EntityValue(id=Start.DIRECTORY)),
+                        held(Start.LOCATION, StringValue(value=root.as_uri())),
+                    ]
+                )
+            ],
+        )
+        made = {".": source}
+        for entry in sorted({str(PurePosixPath(each).parent) for each in entries} - {"."}):
+            [made[entry]] = store.apply(
+                server_agent(),
+                [
+                    Create(
+                        claims=[
+                            held(Start.INSTANCE_OF, EntityValue(id=Start.DIRECTORY)),
+                            held(Start.PATH, StringValue(value=entry)),
+                            held(Start.PART_OF, EntityValue(id=source)),
+                        ]
+                    )
+                ],
+            )
+        for entry in entries:
+            [made[entry]] = store.apply(
+                server_agent(),
+                [
+                    Create(
+                        claims=[
+                            held(Start.INSTANCE_OF, EntityValue(id=Start.FILE)),
+                            held(Start.PATH, StringValue(value=entry)),
+                            held(Start.PART_OF, EntityValue(id=made[str(PurePosixPath(entry).parent)])),
+                        ]
+                    )
+                ],
+            )
+    store.connection.execute("DELETE FROM setting WHERE name = 'projection'")
+    store.close()
+    again = Store(store.path)
+    assert [
+        (again.label(made[entry]), again.description(made[entry]), again.aliases(made[entry])) for entry, _ in expected
+    ] == [(str(root / entry), description, [PurePosixPath(entry).name]) for entry, description in expected]
+    assert again.label(source) == str(root)
+    assert all(change.agent == server_agent() for change in again.log()[-len(made) :])
 
 
 @pytest.mark.parametrize(("built_in", "label", "description"), [("Q1", "file", "a file on disk")])
@@ -735,3 +829,26 @@ def test_merge_with_inventory_entity_refused(
         store.write(person(), [Merge(entities=frozenset({one, other}))])
     assert refused.value.entity in {one, other} - ({other} if second is None else set())
     assert store.log() == before
+
+
+@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities: sent")])
+def test_get_entities_unknown_id_plain_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
+) -> None:
+    """
+    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Act: call get_entities on the server with an id the database does not hold.
+    Assert: the call fails with one plain-language line that names the entities argument and the id.
+    """
+    store = fresh(tmp_path)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.path))
+
+    async def called() -> tuple[bool, str]:
+        async with Client(server()) as client:
+            result = await client.call_tool("get_entities", {"entities": [unknown]}, raise_on_error=False)
+            return result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
+
+    failed, message = asyncio.run(called())
+    assert failed
+    assert said in message
+    assert unknown in message
