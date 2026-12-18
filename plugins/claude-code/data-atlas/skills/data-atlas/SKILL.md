@@ -8,29 +8,30 @@ The server keeps one database for the user. No tool takes its path.
 
 ## Survey
 
-1. `atlas_inventory_list` (location) lists the files at the location and returns the source's entity id.
+1. `atlas_inventory_list` (location) lists the files at the location and returns the source's entity id. Survey a location again to record files that changed.
 2. `atlas_inventory_tag` (location, tags) gives each listed entry its reason. Repeat until it returns `done`.
 
 ## Steps
 
-`atlas_remaining` (scope) returns the work left in each step. A scope is an entity id, such as a source id. Without a scope, the server picks one.
+`atlas_remaining` (scope) returns the open, leased and failed work of each step. A scope is an entity id, such as a source id. Without a scope, the server picks one.
 Do the step you were given. Repeat it until its lease tool says that nothing is open.
+Each lease tool returns a lease `id` and its `items`. Send that id with the work on those items. A lease ends after a time; the server then refuses its id.
 
 Mark:
-1. `atlas_lease_range` (scope) returns a range of a text.
-2. `atlas_mark_range` (range, fragments) records one text fragment (`text=...`, percent-encoded) for each span of the range that names one thing. Send an empty list when the range names nothing. Call it once for each range you lease.
+1. `atlas_lease_range` (scope) returns a lease of a range of a text.
+2. `atlas_mark_range` (lease, fragments) records one text fragment (`text=...`, percent-encoded) for each span of the range that names one thing. Send an empty list when the range names nothing. Call it once for each range you lease.
 
 Link:
-1. `atlas_lease_names` (scope) returns name items: the quotes of one name, their contexts and candidate entities.
-2. `atlas_link` (decisions) takes, for each name item, one of:
+1. `atlas_lease_names` (scope) returns a lease of name items: the quotes of one name, their contexts and candidate entities.
+2. `atlas_link` (lease, decisions) takes, for each name item of the lease, one of:
    - `link`: the candidate entity that is the same thing.
    - `create`: a new entity, with the thing's common name as label. A refusal gives the entity that has that name. Link to it if it is the same thing.
 3. `atlas_ask_user` (name_item) puts a name item to the user when its contexts do not decide it.
 
 Classify:
 1. `atlas_list_classes` (cursor) once at the start. Pass `nextCursor` back until it is absent.
-2. `atlas_lease_entities` (scope) returns entities that have no class, with their contexts.
-3. `atlas_classify` (decisions) gives each entity one class. When no class fits, `atlas_propose_class` (label) returns a new class id to use.
+2. `atlas_lease_entities` (scope) returns a lease of entities that have no class, with their contexts.
+3. `atlas_classify` (lease, decisions) gives each entity one class. When no class fits, `atlas_propose_class` (label) returns a new class id to use.
 
 ## Questions
 

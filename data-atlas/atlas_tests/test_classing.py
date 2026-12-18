@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping
 import pytest
 
 from data_atlas.classing import Assign, ClassInfo, classify, lease_entities, list_classes, propose_class
+from data_atlas.leases import Counts, LeaseRefused
 from data_atlas.linking import Create, Refusal, lease_names, link
 from data_atlas.marking import lease_range, mark_range
 from data_atlas.questions import answer, list_questions
@@ -19,8 +20,11 @@ def linked(atlas: Atlas, words: list[str]) -> tuple[Store, str, list[str]]:
     store, source = atlas({"a.md": " ".join(words) + "\n"})
     got = lease_range(store, source)
     mark_range(store, got.id, [f"text={word}" for word in words])
-    items = lease_names(store, source)
-    results = link(store, [Create(decision="create", name_items=[each.id], label=each.quotes[0]) for each in items])
+    leased = lease_names(store, source)
+    items = leased.items
+    results = link(
+        store, leased.id, [Create(decision="create", name_items=[each.id], label=each.quotes[0]) for each in items]
+    )
     return store, source, [each.entity for each in results if each.entity is not None]
 
 
@@ -74,7 +78,7 @@ def test_lease_entities_returns_entities_with_no_class_and_their_contexts(
     """
     monkeypatch.setenv("DATA_ATLAS_CONTEXTS_PER_ITEM", contexts)
     store, source, made = linked(atlas, words)
-    found = lease_entities(store, source)
+    found = lease_entities(store, source).items
     assert sorted(each.id for each in found) == sorted(made), f"leased {found}"
     assert all(len(each.contexts) == int(contexts) for each in found), f"contexts {found}"
 
@@ -88,10 +92,10 @@ def test_classify_adds_instance_of_and_the_entity_leaves_remaining(atlas: Atlas,
     """
     store, source, made = linked(atlas, words)
     kind = propose_class(store, label)
-    results = classify(store, [Assign(entity=each, class_=kind) for each in made])
+    results = classify(store, lease_entities(store, None).id, [Assign(entity=each, class_=kind) for each in made])
     assert all(each.applied for each in results), f"results {results}"
     assert all(class_of(store, each) == [kind] for each in made)
-    assert remaining(store, source).entities == 0
+    assert remaining(store, source).entities == Counts()
 
 
 @pytest.mark.parametrize(("bad_class", "word"), [("Q999", "first"), ("P1", "second")])
@@ -102,7 +106,9 @@ def test_classify_refuses_a_value_that_is_not_a_class_alone(atlas: Atlas, bad_cl
     Assert: the good decision is applied and the other is refused with a reason.
     """
     store, _, [made] = linked(atlas, [word])
-    results = classify(store, [Assign(entity=made, class_=bad_class), Assign(entity=made, class_="Q1")])
+    results = classify(
+        store, lease_entities(store, None).id, [Assign(entity=made, class_=bad_class), Assign(entity=made, class_="Q1")]
+    )
     assert [each.applied for each in results] == [False, True], f"results {results}"
     assert class_of(store, made) == ["Q1"]
 
@@ -130,9 +136,9 @@ def test_a_new_class_does_not_reopen_earlier_assignments(atlas: Atlas, first: st
     """
     store, source, [made] = linked(atlas, ["thing"])
     kind = propose_class(store, first)
-    classify(store, [Assign(entity=made, class_=kind)])
+    classify(store, lease_entities(store, None).id, [Assign(entity=made, class_=kind)])
     propose_class(store, second)
-    assert remaining(store, source).entities == 0, "a new class reopened an assignment"
+    assert remaining(store, source).entities == Counts(), "a new class reopened an assignment"
     assert class_of(store, made) == [kind]
 
 
@@ -145,12 +151,12 @@ def test_an_assignment_whose_class_is_merged_is_open_again(atlas: Atlas, propose
     """
     store, source, [made] = linked(atlas, ["thing"])
     kind = propose_class(store, proposed)
-    classify(store, [Assign(entity=made, class_=kind)])
+    classify(store, lease_entities(store, None).id, [Assign(entity=made, class_=kind)])
     [target] = [each.id for each in list_classes(store, None).items if each.label == existing]
     [question] = [each.id for each in list_questions(store, None).items if each.about == kind]
     answer(store, question, target)
-    assert remaining(store, source).entities == 1, "the merged assignment is not counted"
-    assert [each.id for each in lease_entities(store, source)] == [made]
+    assert remaining(store, source).entities == Counts(open=1), "the merged assignment is not counted"
+    assert [each.id for each in lease_entities(store, source).items] == [made]
 
 
 @pytest.mark.parametrize(("proposed", "existing"), [("datatable", "file"), ("folder", "directory")])
@@ -165,7 +171,7 @@ def test_an_answer_that_a_proposed_class_is_an_existing_one_merges_them(
     """
     store, _, [made] = linked(atlas, ["item"])
     kind = propose_class(store, proposed)
-    classify(store, [Assign(entity=made, class_=kind)])
+    classify(store, lease_entities(store, None).id, [Assign(entity=made, class_=kind)])
     [target] = [each.id for each in list_classes(store, None).items if each.label == existing]
     [question] = [each.id for each in list_questions(store, None).items if each.about == kind]
     answer(store, question, target)
@@ -204,11 +210,30 @@ def test_leased_entities_are_hidden_until_the_lease_ends(
     seen: list[str] = []
     while True:
         try:
-            found = lease_entities(store, source)
+            found = lease_entities(store, source).items
         except NothingOpen:
             break
         assert len(found) <= int(batch)
         seen.extend(each.id for each in found)
     assert sorted(seen) == sorted(made), f"leased {seen}"
     clock.now += 601
-    assert lease_entities(store, source), "entities are not open after the lease ended"
+    assert lease_entities(store, source).items, "entities are not open after the lease ended"
+
+
+@pytest.mark.parametrize(("word", "kind"), [("unit", "Q1"), ("part", "Q2")])
+def test_classify_with_a_lease_that_ended_is_refused_and_stores_nothing(
+    atlas: Atlas, clock: Clock, word: str, kind: str
+) -> None:
+    """
+    Arrange: an entity leased by a first caller, whose lease ends, then leased by a second caller.
+    Act: the first caller classifies it, then the second caller does.
+    Assert: the first call raises LeaseRefused and adds no class; the second is applied.
+    """
+    store, source, [made] = linked(atlas, [word])
+    first = lease_entities(store, source)
+    clock.now += 601
+    second = lease_entities(store, source)
+    with pytest.raises(LeaseRefused):
+        classify(store, first.id, [Assign(entity=made, class_=kind)])
+    assert class_of(store, made) == []
+    assert [each.applied for each in classify(store, second.id, [Assign(entity=made, class_=kind)])] == [True]

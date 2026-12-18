@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from data_atlas import classing, linking, marking
+from data_atlas import classing, linking, marking, supervisor
 from data_atlas.inventory import survey
 from data_atlas.store import Store, opened
 
@@ -26,7 +26,7 @@ def database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     found = Clock(1_000_000.0)
-    for module in (marking, linking, classing):
+    for module in (marking, linking, classing, supervisor):
         monkeypatch.setattr(module, "clock", found)
     return found
 

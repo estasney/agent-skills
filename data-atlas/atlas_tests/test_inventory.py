@@ -729,21 +729,23 @@ def test_locations_sit_side_by_side(
         pytest.param({"a.py": Reason.SOURCE}, {"c/d.py": "d"}, "c/..", id="parent"),
     ],
 )
-def test_resurvey_refused_and_keeps_tags(
+def test_resurvey_adds_new_files_and_keeps_tags(
     tmp_path: Path, reasons: dict[str, Reason], added: dict[str, str], spelling: str
 ) -> None:
     """
     Arrange: a surveyed and tagged directory that then gets new files.
     Act: survey the same location again under a different spelling of its path.
-    Assert: the survey raises FileExistsError, and the stored inventory keeps its earlier files and reasons.
+    Assert: the survey returns the same source, the new files are listed without a reason, and the earlier files
+    keep their reasons.
     """
     database, repo = located(tmp_path, contents(reasons))
-    survey(database, repo)
+    first = survey(database, repo).source
     tag(database, repo, tags(reasons))
     tree(repo, added)
-    with pytest.raises(FileExistsError):
-        survey(database, repo / spelling)
-    assert inventory(database, repo) == rows(dict(reasons))
+    assert survey(database, repo / spelling).source == first
+    assert inventory(database, repo) == sorted(
+        [*rows(dict(reasons)), *rows(dict.fromkeys(added))], key=lambda row: row.entry
+    )
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping
 
 import pytest
 
+from data_atlas.leases import Counts, Lease, LeaseRefused
 from data_atlas.linking import Create, Link, NameItem, Refusal, ask_user, lease_names, link
 from data_atlas.marking import lease_range, mark_range
 from data_atlas.questions import answer, list_questions
@@ -22,7 +23,7 @@ def marked(atlas: Atlas, files: dict[str, list[str]]) -> tuple[Store, str]:
             got = lease_range(store, source)
         except NothingOpen:
             return store, source
-        mark_range(store, got.id, [f"text={word}" for word in files[got.path]])
+        mark_range(store, got.id, [f"text={word}" for word in files[got.items.path]])
 
 
 def entity(store: Store, label: str, aliases: list[str]) -> str:
@@ -30,8 +31,10 @@ def entity(store: Store, label: str, aliases: list[str]) -> str:
     return made
 
 
-def created(store: Store, items: list[NameItem], label: str) -> str:
-    [result] = link(store, [Create(decision="create", name_items=[each.id for each in items], label=label)])
+def created(store: Store, leased: Lease[list[NameItem]], label: str) -> str:
+    [result] = link(
+        store, leased.id, [Create(decision="create", name_items=[each.id for each in leased.items], label=label)]
+    )
     assert result.applied and result.entity is not None, f"create refused: {result}"
     return result.entity
 
@@ -52,7 +55,8 @@ def test_mentions_with_equal_token_forms_form_one_name_item(
     Assert: each name item holds the quotes of one token form, with its mention count.
     """
     store, source = marked(atlas, files)
-    items = lease_names(store, source)
+    leased = lease_names(store, source)
+    items = leased.items
     assert sorted(sorted(each.quotes) for each in items) == sorted(sorted(each) for each in groups), f"items {items}"
     assert all(each.mentions == len(each.quotes) for each in items), f"mention counts {items}"
 
@@ -74,7 +78,8 @@ def test_candidates_rank_an_equal_token_form_first(
     """
     store, source = marked(atlas, {"a.md": [quote]})
     made = {label: entity(store, label, aliases) for label, aliases in names.items()}
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     assert item.candidates[0].id == made[first], f"candidates {item.candidates}"
     assert {each.id for each in item.candidates} == set(made.values()), f"candidates {item.candidates}"
 
@@ -92,7 +97,8 @@ def test_candidates_are_limited_by_the_setting(
     store, source = marked(atlas, {"a.md": ["account"]})
     for label in ("account", "account id", "account name"):
         entity(store, label, [])
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     assert len(item.candidates) == count, f"candidates {item.candidates}"
 
 
@@ -114,12 +120,13 @@ def test_link_stores_each_mention_and_adds_quotes_that_are_not_names(
     """
     store, source = marked(atlas, {"a.md": words})
     made = entity(store, label, [])
-    [item] = lease_names(store, source)
-    [result] = link(store, [Link(decision="link", name_items=[item.id], entity=made)])
+    leased = lease_names(store, source)
+    [item] = leased.items
+    [result] = link(store, leased.id, [Link(decision="link", name_items=[item.id], entity=made)])
     assert result.applied and result.entity == made, f"result {result}"
     assert sorted(each.quote for each in store.mentions(made)) == sorted(words), "mentions not stored"
     assert store.aliases(made) == aliases, f"aliases {store.aliases(made)}"
-    assert remaining(store, source).names == 0, "the name item is still open"
+    assert remaining(store, source).names == Counts(), "the name item is still open"
 
 
 @pytest.mark.parametrize(
@@ -138,8 +145,9 @@ def test_create_makes_one_entity_for_all_listed_name_items(
     Assert: one entity has the label, every quote as an alias, and every mention.
     """
     store, source = marked(atlas, files)
-    items = lease_names(store, source)
-    made = created(store, items, label)
+    leased = lease_names(store, source)
+    items = leased.items
+    made = created(store, leased, label)
     quotes = sorted(quote for each in items for quote in each.quotes)
     assert store.label(made) == label
     assert sorted(store.aliases(made)) == quotes, f"aliases {store.aliases(made)}"
@@ -161,8 +169,9 @@ def test_create_is_refused_when_a_name_has_the_same_token_form(
     store, source = marked(atlas, {"a.md": [quote]})
     made = entity(store, existing, [])
     count = len(store.entities())
-    [item] = lease_names(store, source)
-    [result] = link(store, [Create(decision="create", name_items=[item.id], label=label)])
+    leased = lease_names(store, source)
+    [item] = leased.items
+    [result] = link(store, leased.id, [Create(decision="create", name_items=[item.id], label=label)])
     assert not result.applied and result.entity == made, f"result {result}"
     assert len(store.entities()) == count, "a refused create made an entity"
 
@@ -175,9 +184,11 @@ def test_each_decision_is_applied_or_refused_alone(atlas: Atlas, good: str, bad:
     Assert: the first is applied and the second is refused with a reason.
     """
     store, source = marked(atlas, {"a.md": [good]})
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     results = link(
         store,
+        leased.id,
         [
             Create(decision="create", name_items=[item.id], label=good),
             Create(decision="create", name_items=[bad], label=f"{good} two"),
@@ -195,11 +206,13 @@ def test_a_decision_sent_again_returns_the_same_result(atlas: Atlas, word: str, 
     Assert: both return the entity as applied, and no second entity is made.
     """
     store, source = marked(atlas, {"a.md": [word]})
-    [item] = lease_names(store, source)
-    made = created(store, [item], label)
+    leased = lease_names(store, source)
+    [item] = leased.items
+    made = created(store, leased, label)
     count = len(store.entities())
     again = link(
         store,
+        leased.id,
         [
             Create(decision="create", name_items=[item.id], label=label),
             Link(decision="link", name_items=[item.id], entity=made),
@@ -218,12 +231,14 @@ def test_a_new_entity_that_would_be_a_candidate_makes_the_decision_stale(atlas: 
     as a candidate.
     """
     store, source = marked(atlas, {"a.md": [word]})
-    [item] = lease_names(store, source)
-    created(store, [item], word)
-    assert remaining(store, source).names == 0
+    leased = lease_names(store, source)
+    [item] = leased.items
+    created(store, leased, word)
+    assert remaining(store, source).names == Counts()
     newer = entity(store, later, [])
-    assert remaining(store, source).names == 1, "the stale decision is not counted"
-    [again] = lease_names(store, source)
+    assert remaining(store, source).names == Counts(open=1), "the stale decision is not counted"
+    leased = lease_names(store, source)
+    [again] = leased.items
     assert again.id == item.id and newer in [each.id for each in again.candidates], f"leased {again}"
 
 
@@ -242,14 +257,15 @@ def test_leased_name_items_are_hidden_until_the_lease_ends(
     seen: list[str] = []
     while True:
         try:
-            found = lease_names(store, source)
+            leased = lease_names(store, source)
+            found = leased.items
         except NothingOpen:
             break
         assert len(found) <= int(batch), f"lease of {len(found)} items"
         seen.extend(each.id for each in found)
     assert sorted(seen) == sorted(set(seen)) and len(seen) == len(words), f"leased {seen}"
     clock.now += 601
-    assert lease_names(store, source), "items are not open after the lease ended"
+    assert lease_names(store, source).items, "items are not open after the lease ended"
 
 
 @pytest.mark.parametrize(("first", "second"), [("product_code", "productCode"), ("SKU", "sku")])
@@ -260,10 +276,11 @@ def test_candidates_come_from_the_whole_database(atlas: Atlas, first: str, secon
     Assert: the entity from the first source is a candidate.
     """
     one, one_source = marked(atlas, {"a.md": [first]})
-    [item] = lease_names(one, one_source)
-    made = created(one, [item], first)
+    leased = lease_names(one, one_source)
+    made = created(one, leased, first)
     two, two_source = marked(atlas, {"b.md": [second]})
-    [other] = lease_names(two, two_source)
+    leased = lease_names(two, two_source)
+    [other] = leased.items
     assert made in [each.id for each in other.candidates], f"candidates {other.candidates}"
 
 
@@ -280,7 +297,8 @@ def test_contexts_are_read_from_the_stored_text_around_each_mention(
     store, source = atlas({"a.md": text})
     got = lease_range(store, source)
     mark_range(store, got.id, ["text=key"])
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     assert item.contexts == [expected], f"contexts {item.contexts}"
 
 
@@ -294,11 +312,12 @@ def test_ask_user_puts_a_name_item_to_the_user_and_the_answer_links_it(atlas: At
     """
     store, source = marked(atlas, {"a.md": [word]})
     made = entity(store, other, [])
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     question = ask_user(store, item.id)
     [shown] = list_questions(store, None).items
     assert [each.id for each in shown.options] == [made, "new", "none"], f"options {shown.options}"
-    assert remaining(store, source).names == 0, "an asked item is counted"
+    assert remaining(store, source).names == Counts(), "an asked item is counted"
     answer(store, question, made)
     assert [each.quote for each in store.mentions(made)] == [word], "the answer did not link the mention"
 
@@ -311,11 +330,12 @@ def test_an_answer_of_no_thing_or_a_new_entity_closes_the_name_item(atlas: Atlas
     Assert: the question is closed and the name item is not counted; a new entity has the quote as label.
     """
     store, source = marked(atlas, {"a.md": [word]})
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     question = ask_user(store, item.id)
     answer(store, question, option)
     assert list_questions(store, None).items == []
-    assert remaining(store, source).names == 0
+    assert remaining(store, source).names == Counts()
     labelled = [each for each in store.entities() if store.label(each) == word]
     assert len(labelled) == (1 if option == "new" else 0), f"entities labelled {word}: {labelled}"
 
@@ -328,7 +348,8 @@ def test_an_answer_outside_the_options_is_refused(atlas: Atlas, option: str, wor
     Assert: the answer raises Refusal and the question stays open.
     """
     store, source = marked(atlas, {"a.md": [word]})
-    [item] = lease_names(store, source)
+    leased = lease_names(store, source)
+    [item] = leased.items
     question = ask_user(store, item.id)
     with pytest.raises(Refusal):
         answer(store, question, option)
@@ -345,3 +366,47 @@ def test_lease_names_fails_when_nothing_is_open(atlas: Atlas, files: dict[str, l
     store, source = marked(atlas, files)
     with pytest.raises(NothingOpen):
         lease_names(store, source)
+
+
+@pytest.mark.parametrize(("word", "label"), [("route", "route"), ("node_id", "node")])
+def test_link_with_a_lease_that_ended_is_refused_and_stores_nothing(
+    atlas: Atlas, clock: Clock, word: str, label: str
+) -> None:
+    """
+    Arrange: a name item leased by a first caller, whose lease ends, then leased by a second caller.
+    Act: the first caller sends a create, then the second caller sends one.
+    Assert: the first call raises LeaseRefused and makes no entity; the second is applied.
+    """
+    store, source = marked(atlas, {"a.md": [word]})
+    first = lease_names(store, source)
+    clock.now += 601
+    second = lease_names(store, source)
+    count = len(store.entities())
+    with pytest.raises(LeaseRefused):
+        link(store, first.id, [Create(decision="create", name_items=[first.items[0].id], label=label)])
+    assert len(store.entities()) == count, "a refused lease made an entity"
+    assert created(store, second, label) in store.entities()
+
+
+@pytest.mark.parametrize(("words", "batch"), [(["p1", "p2"], "1"), (["q1", "q2", "q3"], "2")])
+def test_a_decision_on_a_name_item_outside_the_lease_is_refused_alone(
+    monkeypatch: pytest.MonkeyPatch, atlas: Atlas, words: list[str], batch: str
+) -> None:
+    """
+    Arrange: two leases that hold different name items.
+    Act: send, with the first lease, one decision on its own item and one on an item of the second lease.
+    Assert: the first decision is applied and the second is refused.
+    """
+    monkeypatch.setenv("DATA_ATLAS_BATCH_SIZE", batch)
+    store, source = marked(atlas, {"a.md": words})
+    first = lease_names(store, source)
+    second = lease_names(store, source)
+    results = link(
+        store,
+        first.id,
+        [
+            Create(decision="create", name_items=[first.items[0].id], label="mine"),
+            Create(decision="create", name_items=[second.items[0].id], label="theirs"),
+        ],
+    )
+    assert [each.applied for each in results] == [True, False], f"results {results}"

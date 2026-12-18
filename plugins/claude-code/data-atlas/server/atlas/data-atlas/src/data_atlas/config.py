@@ -10,6 +10,7 @@ class Settings(BaseModel):
     range_max: Annotated[int, Field(gt=0)]
     batch_size: Annotated[int, Field(gt=0)]
     lease_seconds: Annotated[float, Field(gt=0)]
+    max_attempts: Annotated[int, Field(gt=0)]
     page_size: Annotated[int, Field(gt=0)]
     max_candidates: Annotated[int, Field(ge=0)]
     contexts_per_item: Annotated[int, Field(ge=0)]
@@ -24,6 +25,7 @@ def settings() -> Settings:
         range_max=int(found("DATA_ATLAS_RANGE_MAX", "20000")),
         batch_size=int(found("DATA_ATLAS_BATCH_SIZE", "20")),
         lease_seconds=float(found("DATA_ATLAS_LEASE_SECONDS", "600")),
+        max_attempts=int(found("DATA_ATLAS_MAX_ATTEMPTS", "3")),
         page_size=int(found("DATA_ATLAS_PAGE_SIZE", "100")),
         max_candidates=int(found("DATA_ATLAS_MAX_CANDIDATES", "5")),
         contexts_per_item=int(found("DATA_ATLAS_CONTEXTS_PER_ITEM", "3")),

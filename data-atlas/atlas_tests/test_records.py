@@ -22,8 +22,9 @@ def created(atlas: Atlas, text: str, word: str, label: str) -> tuple[Store, str]
     store, source = atlas({"a.md": text})
     got = lease_range(store, source)
     mark_range(store, got.id, [f"text={word}"])
-    [item] = lease_names(store, source)
-    [result] = link(store, [Create(decision="create", name_items=[item.id], label=label)])
+    leased = lease_names(store, source)
+    [item] = leased.items
+    [result] = link(store, leased.id, [Create(decision="create", name_items=[item.id], label=label)])
     assert result.entity is not None
     return store, result.entity
 
@@ -137,28 +138,46 @@ def test_the_steps_run_through_the_mcp_tools_with_the_database_setting(
     [listed] = asyncio.run(called([("inventory_list", {"location": str(tmp_path / "repo")})]))
     [got] = asyncio.run(called([("lease_range", {})]))
     match got:
-        case {"id": str() as range_id}:
+        case {"id": str() as range_lease, "items": {"text": str()}}:
             pass
         case _:
             raise AssertionError(f"lease_range returned {got}")
     [_, names] = asyncio.run(
-        called([("mark_range", {"range": range_id, "fragments": [f"text={word}"]}), ("lease_names", {})])
+        called([("mark_range", {"lease": range_lease, "fragments": [f"text={word}"]}), ("lease_names", {})])
     )
     match names:
-        case {"result": [{"id": str() as item}]}:
+        case {"id": str() as names_lease, "items": [{"id": str() as item}]}:
             pass
         case _:
             raise AssertionError(f"lease_names returned {names}")
-    [results] = asyncio.run(
-        called([("link", {"decisions": [{"decision": "create", "name_items": [item], "label": word}]})])
+    [results, entities] = asyncio.run(
+        called(
+            [
+                (
+                    "link",
+                    {"lease": names_lease, "decisions": [{"decision": "create", "name_items": [item], "label": word}]},
+                ),
+                ("lease_entities", {}),
+            ]
+        )
     )
     match results:
         case {"result": [{"applied": True, "entity": str() as entity}]}:
             pass
         case _:
             raise AssertionError(f"link returned {results}")
+    match entities:
+        case {"id": str() as entities_lease}:
+            pass
+        case _:
+            raise AssertionError(f"lease_entities returned {entities}")
     [classified, left] = asyncio.run(
-        called([("classify", {"decisions": [{"entity": entity, "class": "Q1"}]}), ("remaining", {})])
+        called(
+            [
+                ("classify", {"lease": entities_lease, "decisions": [{"entity": entity, "class": "Q1"}]}),
+                ("remaining", {}),
+            ]
+        )
     )
     assert classified == {"result": [{"applied": True, "entity": entity}]}, f"classify returned {classified}"
     assert left == {}, f"remaining {left}"

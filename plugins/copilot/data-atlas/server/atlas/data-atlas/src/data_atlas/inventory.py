@@ -250,10 +250,9 @@ def survey(database: Path, location: Path) -> Listed:
     store = opened(database)
     try:
         with store.transaction():
-            if source_of(store, root) is not None:
-                raise FileExistsError(f"already surveyed: {root}")
             run = store.reference(server_agent(), root.as_uri())
-            source = write(store, root, listed, run)
+            found = source_of(store, root)
+            source = write(store, root, listed, run) if found is None else rewrite(store, root, found, listed, run)
     finally:
         store.close()
     return Listed(source=source, entries=[Row(entry=entry) for entry in listed])
@@ -290,6 +289,84 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> EntityId:
         ],
     )
     record_text(store, root, [(entity, entry, read[entry]) for entity, entry in zip(entities, listed, strict=True)])
+    return source
+
+
+def hash_statement(store: Store, entity: str) -> tuple[str, str] | None:
+    for each in store.statements(entity):
+        match each.value:
+            case StringValue(value=value) if each.property == Start.CONTENT_HASH:
+                return each.id, value
+            case _:
+                pass
+    return None
+
+
+def folders(store: Store, source: EntityId) -> dict[PurePosixPath, EntityId]:
+    found: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
+    for entity in store.inside(source):
+        statements = store.statements(entity)
+        if any(each.property == Start.INSTANCE_OF and each.value == kind(Start.DIRECTORY) for each in statements):
+            for each in statements:
+                match each.value:
+                    case StringValue(value=value) if each.property == Start.PATH:
+                        found[PurePosixPath(value)] = entity
+                    case _:
+                        pass
+    return found
+
+
+def rewrite(store: Store, root: Path, source: EntityId, listed: list[str], run: str) -> EntityId:
+    known = {path: entity for entity, path, _ in store.files(source)}
+    if listed == ["."]:
+        known = {".": source}
+    made = folders(store, source)
+    changed: list[tuple[EntityId, str, bytes]] = []
+    for entry in listed:
+        data = content(root / entry)
+        version = hashlib.sha256(data).hexdigest()
+        match known.get(entry):
+            case str() as entity:
+                current = hash_statement(store, entity)
+                if current is not None and current[1] == version:
+                    continue
+                store.apply(
+                    server_agent(),
+                    [
+                        Update(
+                            entity=entity,
+                            remove=[] if current is None else [current[0]],
+                            add=[claim(Start.CONTENT_HASH, StringValue(value=version), run)],
+                        )
+                    ],
+                )
+            case None:
+                for folder in reversed(PurePosixPath(entry).parents):
+                    if folder not in made:
+                        [made[folder]] = store.apply(
+                            server_agent(),
+                            [
+                                Create(
+                                    claims=[
+                                        *entry_claims(str(folder), run, Start.DIRECTORY),
+                                        part_of(made[folder.parent], run),
+                                    ]
+                                )
+                            ],
+                        )
+                [entity] = store.apply(
+                    server_agent(),
+                    [
+                        Create(
+                            claims=[
+                                *described(entry_claims(entry, run, Start.FILE), data, run),
+                                part_of(made[PurePosixPath(entry).parent], run),
+                            ]
+                        )
+                    ],
+                )
+        changed.append((entity, entry, data))
+    record_text(store, root, changed)
     return source
 
 

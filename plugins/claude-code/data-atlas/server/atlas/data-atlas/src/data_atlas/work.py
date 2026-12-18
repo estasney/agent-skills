@@ -82,8 +82,12 @@ def tables() -> list[str]:
     return [
         text_table(),
         body_table(),
+        "CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY, step TEXT NOT NULL, until REAL NOT NULL) STRICT",
+        "CREATE TABLE IF NOT EXISTS lease_item (lease INTEGER NOT NULL, step TEXT NOT NULL, key TEXT NOT NULL, "
+        "completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)), PRIMARY KEY (lease, key)) STRICT",
+        "CREATE INDEX IF NOT EXISTS lease_item_key ON lease_item (step, key, lease)",
         "CREATE TABLE IF NOT EXISTS range (id INTEGER PRIMARY KEY, file TEXT NOT NULL, version TEXT NOT NULL, "
-        "start INTEGER NOT NULL, stop INTEGER NOT NULL, held_until REAL NOT NULL, "
+        "start INTEGER NOT NULL, stop INTEGER NOT NULL, "
         "marked INTEGER NOT NULL CHECK (marked IN (0, 1)), result TEXT) STRICT",
         "CREATE INDEX IF NOT EXISTS range_text ON range (file, version, start)",
         "CREATE TABLE IF NOT EXISTS span (id INTEGER PRIMARY KEY, range INTEGER NOT NULL, file TEXT NOT NULL, "
@@ -93,10 +97,9 @@ def tables() -> list[str]:
         "UNIQUE (file, version, start, stop)) STRICT",
         "CREATE INDEX IF NOT EXISTS span_item ON span (item)",
         "CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY, scope TEXT NOT NULL, form TEXT NOT NULL, "
-        "held_until REAL NOT NULL, offered TEXT NOT NULL, UNIQUE (scope, form)) STRICT",
+        "offered TEXT NOT NULL, UNIQUE (scope, form)) STRICT",
         "CREATE TABLE IF NOT EXISTS decision (item INTEGER PRIMARY KEY, entity TEXT NOT NULL, "
         "candidates TEXT NOT NULL, number INTEGER NOT NULL) STRICT",
-        "CREATE TABLE IF NOT EXISTS held_entity (entity TEXT PRIMARY KEY, held_until REAL NOT NULL) STRICT",
         "CREATE TABLE IF NOT EXISTS assigned (entity TEXT PRIMARY KEY, class TEXT NOT NULL, "
         "classes TEXT NOT NULL, statement TEXT NOT NULL) STRICT",
     ]

@@ -1,5 +1,7 @@
 import json
 from collections import Counter
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -9,6 +11,7 @@ from pydantic import ConfigDict, Field
 
 from data_atlas.config import settings
 from data_atlas.forms import form, words
+from data_atlas.leases import Counts, Held, Lease, checked, complete, held, issue, released
 from data_atlas.store import (
     Agent,
     Ask,
@@ -233,16 +236,38 @@ def stale_items(store: Store) -> list[tuple[int, str]]:
     ]
 
 
+def step() -> str:
+    return "link"
+
+
+def item_held(store: Store, item: int, now: float) -> Held:
+    return held(store, step(), item_name(item), now)
+
+
 def free_spans(store: Store, now: float) -> list[Span]:
-    return spans(store, "s.status = 'open' AND (s.item IS NULL OR i.held_until <= ?)", now)
+    return [
+        each
+        for each in spans(store, "s.status = 'open'")
+        if each.item is None or item_held(store, each.item, now) == "free"
+    ]
 
 
-def remaining_names(store: Store, scope: str | None) -> int:
+def remaining_names(store: Store, scope: str | None, now: float) -> Counts:
     prepared(store)
     up = parents(store)
-    forms = {form(each.quote) for each in spans(store, "s.status = 'open'") if under(each.file, scope, up)}
-    held = {number for number, item_scope in stale_items(store) if under(item_scope, scope, up)}
-    return len(forms) + len(held)
+    states: dict[str, Held] = {}
+    for each in spans(store, "s.status = 'open'"):
+        if under(each.file, scope, up):
+            match each.item:
+                case None:
+                    states.setdefault(f"form {form(each.quote)}", "free")
+                case item:
+                    states[item_name(item)] = item_held(store, item, now)
+    for item, item_scope in stale_items(store):
+        if under(item_scope, scope, up):
+            states[item_name(item)] = item_held(store, item, now)
+    found = list(states.values())
+    return Counts(open=found.count("free"), leased=found.count("leased"), failed=found.count("failed"))
 
 
 def offered_for(store: Store, item: int, quotes: list[str]) -> list[str]:
@@ -251,8 +276,7 @@ def offered_for(store: Store, item: int, quotes: list[str]) -> list[str]:
     return found
 
 
-def shown(store: Store, item: int, now: float, lease: float) -> NameItem:
-    store.connection.execute("UPDATE item SET held_until = ? WHERE id = ?", (now + lease, item))
+def shown(store: Store, item: int) -> NameItem:
     found = item_spans(store, item)
     quotes = [quote for quote, _ in Counter(each.quote for each in found).most_common()]
     return NameItem(
@@ -264,17 +288,15 @@ def shown(store: Store, item: int, now: float, lease: float) -> NameItem:
     )
 
 
-def lease_names(store: Store, scope: str | None) -> list[NameItem]:
-    chosen_settings = settings()
+def lease_names(store: Store, scope: str | None) -> Lease[list[NameItem]]:
+    batch = settings().batch_size
     now = clock()
     with store.transaction():
         prepared(store)
         up = parents(store)
         free = free_spans(store, now)
         stale_free = [
-            (item, item_scope)
-            for item, item_scope in stale_items(store)
-            if store.connection.execute("SELECT held_until FROM item WHERE id = ?", (item,)).fetchone()[0] <= now
+            (item, item_scope) for item, item_scope in stale_items(store) if item_held(store, item, now) == "free"
         ]
         units = [
             *((each.file, form(each.quote)) for each in free),
@@ -287,20 +309,25 @@ def lease_names(store: Store, scope: str | None) -> list[NameItem]:
                 groups.setdefault(form(each.quote), []).append(each)
         items: list[int] = []
         for key, members in groups.items():
-            if len(items) >= chosen_settings.batch_size:
+            if len(items) >= batch:
                 break
             item = store.connection.execute(
-                "INSERT INTO item (scope, form, held_until, offered) VALUES (?, ?, 0, '[]') "
+                "INSERT INTO item (scope, form, offered) VALUES (?, ?, '[]') "
                 "ON CONFLICT (scope, form) DO UPDATE SET scope = excluded.scope RETURNING id",
                 (scope, key),
             ).fetchone()[0]
+            if item_held(store, item, now) != "free":
+                continue
             store.connection.executemany("UPDATE span SET item = ? WHERE id = ?", [(item, each.id) for each in members])
             items.append(item)
         items.extend(item for item, item_scope in stale_free if under(item_scope, scope, up) and item not in items)
-        items = items[: chosen_settings.batch_size]
+        items = items[:batch]
         if not items:
             raise NothingOpen(f"no name item under {scope} is open")
-        return [shown(store, item, now, chosen_settings.lease_seconds) for item in items]
+        return Lease[list[NameItem]](
+            id=issue(store, step(), [item_name(item) for item in items], now),
+            items=[shown(store, item) for item in items],
+        )
 
 
 def file_uri(store: Store, file: str) -> str:
@@ -395,7 +422,6 @@ def attach(store: Store, agent: Agent, entity: str, found: list[Span], items: li
     for item in items:
         offered = store.connection.execute("SELECT offered FROM item WHERE id = ?", (item,)).fetchone()[0]
         store.connection.execute("INSERT OR REPLACE INTO decision VALUES (?, ?, ?, ?)", (item, entity, offered, number))
-        store.connection.execute("UPDATE item SET held_until = 0 WHERE id = ?", (item,))
 
 
 def linked(store: Store, agent: Agent, items: list[int], entity: str) -> str:
@@ -434,16 +460,38 @@ def applied(store: Store, agent: Agent, decision: Link | Create) -> Result:
             return Result(applied=True, entity=created(store, agent, items, label))
 
 
-def link(store: Store, decisions: list[Link | Create]) -> list[Result]:
+@contextmanager
+def alone(store: Store) -> Generator[None]:
+    store.connection.execute("SAVEPOINT alone")
+    try:
+        yield
+    except BaseException:
+        store.connection.execute("ROLLBACK TO alone")
+        store.connection.execute("RELEASE alone")
+        raise
+    store.connection.execute("RELEASE alone")
+
+
+def leased_items(keys: list[str], decision: Link | Create) -> None:
+    outside = [each for each in decision.name_items if each not in keys]
+    if outside:
+        raise Refusal(f"{', '.join(outside)} are not in this lease")
+
+
+def link(store: Store, lease: str, decisions: list[Link | Create]) -> list[Result]:
     results: list[Result] = []
     with store.transaction():
         prepared(store)
-    for decision in decisions:
-        try:
-            with store.transaction():
-                results.append(applied(store, model(), decision))
-        except Refusal as why:
-            results.append(Result(applied=False, entity=why.entity, reason=str(why)))
+        keys = checked(store, step(), lease, clock())
+        for decision in decisions:
+            try:
+                with alone(store):
+                    leased_items(keys, decision)
+                    results.append(applied(store, model(), decision))
+                    for each in decision.name_items:
+                        complete(store, lease, each)
+            except Refusal as why:
+                results.append(Result(applied=False, entity=why.entity, reason=str(why)))
     return results
 
 
@@ -461,6 +509,7 @@ def ask_user(store: Store, name_item: str) -> str:
         quotes = list(dict.fromkeys(each.quote for each in found))
         [question] = store.apply(model(), [Ask(about=about, options=[*candidate_ids(store, quotes), "new", "none"])])
         store.connection.execute("UPDATE span SET status = 'waiting' WHERE item = ? AND status = 'open'", (item,))
+        released(store, step(), about)
         return question
 
 

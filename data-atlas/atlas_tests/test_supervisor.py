@@ -1,8 +1,11 @@
 from collections.abc import Sequence
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from pytest_mock import MockerFixture
 
+from data_atlas.leases import Counts
 from data_atlas.supervisor import ClaudeCode, Remaining, Step, WorkerHandle, launcher, supervise
 from data_atlas.work import MostOpen, OpenScope, picker
 
@@ -31,7 +34,10 @@ class FakeLauncher:
 
 
 def looked(counts: list[tuple[int, int, int]]) -> list[Remaining]:
-    return [Remaining(texts=texts, names=names, entities=entities) for texts, names, entities in counts]
+    return [
+        Remaining(texts=Counts(open=texts), names=Counts(open=names), entities=Counts(open=entities))
+        for texts, names, entities in counts
+    ]
 
 
 @pytest.mark.parametrize(
@@ -41,14 +47,14 @@ def looked(counts: list[tuple[int, int, int]]) -> list[Remaining]:
         ([(1, 1, 1), (1, 1, 1), (0, 0, 0), (0, 0, 0)], 5, [Step.MARK, Step.LINK, Step.CLASSIFY]),
     ],
 )
-def test_the_supervisor_starts_one_worker_per_step_with_work_until_no_work_is_left(
+def test_the_supervisor_starts_one_worker_per_step_with_open_work(
     counts: list[tuple[int, int, int]], lives: int, expected: list[Step]
 ) -> None:
     """
-    Arrange: a fake launcher whose workers run for a number of ticks, and a sequence of remaining counts.
+    Arrange: a fake launcher whose workers run for a number of ticks, and a sequence of open counts.
     Act: supervise until it returns.
-    Assert: it starts a worker for each step with work when no worker of that step runs, and returns when every
-    count is zero and no worker runs.
+    Assert: it starts a worker for each step with open work when no worker of that step runs, and returns when no
+    work is open or leased and no worker runs.
     """
     fake = FakeLauncher(lives)
     seen = iter([*looked(counts), *looked([(0, 0, 0)] * 10)])
@@ -56,9 +62,105 @@ def test_the_supervisor_starts_one_worker_per_step_with_work_until_no_work_is_le
     def wait(_: float) -> None:
         fake.tick()
 
-    supervise(fake, look=lambda: next(seen), wait=wait)
+    supervise(fake, look=lambda: next(seen), wait=wait, now=lambda: 0.0)
     assert fake.started == expected, f"started {fake.started}"
     assert fake.running() == []
+
+
+class World:
+    def __init__(self, items: int, attempts: int, outcomes: list[str]) -> None:
+        self.now = 0.0
+        self.attempts = attempts
+        self.outcomes = outcomes
+        self.state: list[str] = ["open"] * items
+        self.expiries: list[int] = [0] * items
+        self.until: list[float] = [0.0] * items
+        self.started = 0
+        self.workers: dict[str, tuple[int, str, int | None]] = {}
+
+    def expire(self) -> None:
+        for at, state in enumerate(self.state):
+            if state == "leased" and self.until[at] <= self.now:
+                self.expiries[at] += 1
+                self.state[at] = "failed" if self.expiries[at] >= self.attempts else "open"
+
+    def look(self) -> Remaining:
+        self.expire()
+        leased = [self.until[at] for at, state in enumerate(self.state) if state == "leased"]
+        return Remaining(
+            texts=Counts(
+                open=self.state.count("open"), leased=self.state.count("leased"), failed=self.state.count("failed")
+            ),
+            names=Counts(),
+            entities=Counts(),
+            next_expiry=min(leased) if leased else None,
+        )
+
+    def start(self, step: Step, scope: str | None) -> WorkerHandle:
+        outcome = self.outcomes[self.started % len(self.outcomes)]
+        self.started += 1
+        self.expire()
+        item = next((at for at, state in enumerate(self.state) if state == "open"), None)
+        if item is not None and outcome != "refuse":
+            self.state[item] = "leased"
+            self.until[item] = self.now + 600
+        handle = WorkerHandle(id=str(self.started), step=step, scope=scope)
+        self.workers[handle.id] = (1, outcome, item)
+        return handle
+
+    def running(self) -> Sequence[WorkerHandle]:
+        return [
+            WorkerHandle(id=name, step=Step.MARK, scope=None) for name, (left, _, _) in self.workers.items() if left > 0
+        ]
+
+    def wait(self, seconds: float) -> None:
+        self.now += seconds
+        for name, (left, outcome, item) in list(self.workers.items()):
+            if left > 0 and outcome == "finish" and item is not None and self.state[item] == "leased":
+                self.state[item] = "done"
+            self.workers[name] = (0, outcome, item)
+        if self.started > 10_000:
+            raise AssertionError("the supervisor did not stop")
+
+
+@settings(max_examples=60, deadline=None)
+@given(
+    items=st.integers(0, 6),
+    attempts=st.integers(1, 4),
+    outcomes=st.lists(st.sampled_from(["finish", "die", "refuse"]), min_size=1, max_size=8).filter(
+        lambda found: "refuse" not in found or len(set(found)) > 1
+    ),
+)
+def test_supervisor_starts_are_bounded_by_items_and_attempts(items: int, attempts: int, outcomes: list[str]) -> None:
+    """
+    Arrange: a generated number of items, a max attempts setting, and generated worker outcomes: finish the item,
+    die holding its lease, or exit without leasing.
+    Act: supervise a simulated queue with leases that expire.
+    Assert: the supervisor stops with no open or leased work, every item is done or failed, and the starts that
+    took a lease are at most items times max attempts.
+    """
+    world = World(items, attempts, outcomes)
+    found = supervise(world, look=world.look, wait=world.wait, now=lambda: world.now)
+    assert found.texts.open == 0 and found.texts.leased == 0, f"stopped with {found}"
+    assert set(world.state) <= {"done", "failed"}, f"states {world.state}"
+    leasing = sum(1 for _, outcome, item in world.workers.values() if item is not None and outcome != "refuse")
+    assert leasing <= items * attempts, f"{leasing} leasing starts for {items} items"
+
+
+@pytest.mark.parametrize(("expiry", "now"), [(700.0, 100.0), (50.0, 40.0)])
+def test_with_only_leased_work_the_supervisor_waits_for_the_earliest_expiry(expiry: float, now: float) -> None:
+    """
+    Arrange: a remaining count with leased work only, no open work, no running worker, and an earliest expiry.
+    Act: supervise, with a wait that records its length and then reports nothing left.
+    Assert: it starts no worker and waits at least until the earliest expiry.
+    """
+    fake = FakeLauncher(0)
+    seen = iter([Remaining(texts=Counts(leased=1), names=Counts(), entities=Counts(), next_expiry=expiry)])
+    waits: list[float] = []
+    done = Remaining(texts=Counts(), names=Counts(), entities=Counts())
+    supervise(fake, look=lambda: next(seen, done), wait=waits.append, now=lambda: now)
+    assert fake.started == []
+    assert waits and waits[0] >= expiry - now, f"waits {waits}"
 
 
 @pytest.mark.parametrize(("step", "scope"), [(Step.MARK, None), (Step.CLASSIFY, "Q5")])

@@ -12,6 +12,7 @@ from pydantic import Field, JsonValue, TypeAdapter
 from data_atlas import classing, linking, marking, questions
 from data_atlas.classing import Assign, ClassInfo, Unclassified
 from data_atlas.inventory import Checked, Listed, Tag, survey, tag
+from data_atlas.leases import Lease
 from data_atlas.linking import Decision, NameItem, Result
 from data_atlas.marking import MarkResult, Range
 from data_atlas.questions import QuestionView
@@ -95,20 +96,20 @@ def remaining(scope: str | None = None) -> Remaining:
     return using(lambda store: counted(store, scope))
 
 
-def lease_range(scope: str | None = None) -> Range:
+def lease_range(scope: str | None = None) -> Lease[Range]:
     return using(lambda store: marking.lease_range(store, scope))
 
 
-def mark_range(range: str, fragments: list[str]) -> MarkResult:
-    return using(lambda store: marking.mark_range(store, range, fragments))
+def mark_range(lease: str, fragments: list[str]) -> MarkResult:
+    return using(lambda store: marking.mark_range(store, lease, fragments))
 
 
-def lease_names(scope: str | None = None) -> list[NameItem]:
+def lease_names(scope: str | None = None) -> Lease[list[NameItem]]:
     return using(lambda store: linking.lease_names(store, scope))
 
 
-def link(decisions: list[Decision]) -> list[Result]:
-    return using(lambda store: linking.link(store, decisions))
+def link(lease: str, decisions: list[Decision]) -> list[Result]:
+    return using(lambda store: linking.link(store, lease, decisions))
 
 
 def ask_user(name_item: str) -> str:
@@ -119,12 +120,12 @@ def list_classes(cursor: str | None = None) -> Page[ClassInfo]:
     return using(lambda store: classing.list_classes(store, cursor))
 
 
-def lease_entities(scope: str | None = None) -> list[Unclassified]:
+def lease_entities(scope: str | None = None) -> Lease[list[Unclassified]]:
     return using(lambda store: classing.lease_entities(store, scope))
 
 
-def classify(decisions: list[Assign]) -> list[Result]:
-    return using(lambda store: classing.classify(store, decisions))
+def classify(lease: str, decisions: list[Assign]) -> list[Result]:
+    return using(lambda store: classing.classify(store, lease, decisions))
 
 
 def propose_class(label: Annotated[str, Field(min_length=1)]) -> str:

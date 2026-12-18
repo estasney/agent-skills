@@ -7,10 +7,11 @@ from typing import Protocol
 
 from data_atlas.classing import remaining_entities
 from data_atlas.config import settings
+from data_atlas.leases import Counts, earliest
 from data_atlas.linking import remaining_names
 from data_atlas.marking import remaining_texts
 from data_atlas.store import Store, opened
-from data_atlas.work import Closed, prepared
+from data_atlas.work import Closed, clock, prepared
 
 
 class Step(StrEnum):
@@ -20,9 +21,10 @@ class Step(StrEnum):
 
 
 class Remaining(Closed):
-    texts: int
-    names: int
-    entities: int
+    texts: Counts
+    names: Counts
+    entities: Counts
+    next_expiry: float | None = None
 
 
 class WorkerHandle(Closed):
@@ -38,16 +40,18 @@ class WorkerLauncher(Protocol):
 
 
 def remaining(store: Store, scope: str | None) -> Remaining:
+    now = clock()
     with store.transaction():
         prepared(store)
         return Remaining(
-            texts=remaining_texts(store, scope),
-            names=remaining_names(store, scope),
-            entities=remaining_entities(store, scope),
+            texts=remaining_texts(store, scope, now),
+            names=remaining_names(store, scope, now),
+            entities=remaining_entities(store, scope, now),
+            next_expiry=earliest(store, now),
         )
 
 
-def counts(found: Remaining) -> dict[Step, int]:
+def counts(found: Remaining) -> dict[Step, Counts]:
     return {Step.MARK: found.texts, Step.LINK: found.names, Step.CLASSIFY: found.entities}
 
 
@@ -93,18 +97,27 @@ def supervise(
     workers: WorkerLauncher,
     look: Callable[[], Remaining] = checked,
     wait: Callable[[float], None] = time.sleep,
+    now: Callable[[], float] = time.time,
     interval: float = 5.0,
-) -> None:
+) -> Remaining:
     while True:
-        left = counts(look())
+        found = look()
+        left = counts(found)
         busy = {handle.step for handle in workers.running()}
         for step, count in left.items():
-            if count and step not in busy:
+            if count.open and step not in busy:
                 workers.start(step, None)
-        if not any(left.values()) and not workers.running():
-            return
-        wait(interval)
+        running = bool(workers.running())
+        if not running and not any(count.open or count.leased for count in left.values()):
+            return found
+        match found.next_expiry:
+            case float() as expiry if not running and not any(count.open for count in left.values()):
+                wait(max(expiry - now(), 0.0) + interval)
+            case _:
+                wait(interval)
 
 
 def main() -> None:
-    supervise(launcher())
+    found = supervise(launcher())
+    failed = {step.value: count.failed for step, count in counts(found).items() if count.failed}
+    print(f"done; failed: {failed}" if failed else "done")

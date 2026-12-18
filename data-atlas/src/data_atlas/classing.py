@@ -5,7 +5,8 @@ from pydantic import ConfigDict, Field
 
 from data_atlas.config import settings
 from data_atlas.forms import form
-from data_atlas.linking import Refusal, Result, Span, context, file_uri, living, spans
+from data_atlas.leases import Counts, Lease, checked, complete, held, issue
+from data_atlas.linking import Refusal, Result, Span, alone, context, file_uri, living, spans
 from data_atlas.store import Agent, Ask, Claim, Create, EntityId, EntityValue, Redirect, Start, Store, Update
 from data_atlas.work import (
     Closed,
@@ -124,51 +125,54 @@ def unclassified(store: Store) -> list[str]:
     )
 
 
-def remaining_entities(store: Store, scope: str | None) -> int:
+def step() -> str:
+    return "classify"
+
+
+def under_scope(store: Store, entity: str, scope: str | None, up: dict[str, str]) -> bool:
+    return any(under(file, scope, up) for file in mention_files(store, entity))
+
+
+def remaining_entities(store: Store, scope: str | None, now: float) -> Counts:
     prepared(store)
     up = parents(store)
-    return sum(
-        1 for entity in unclassified(store) if any(under(file, scope, up) for file in mention_files(store, entity))
-    )
+    found = [
+        held(store, step(), entity, now) for entity in unclassified(store) if under_scope(store, entity, scope, up)
+    ]
+    return Counts(open=found.count("free"), leased=found.count("leased"), failed=found.count("failed"))
 
 
 def mention_spans(store: Store, entity: str) -> list[Span]:
     return spans(store, "s.entity = ? AND s.status = 'linked'", entity)
 
 
-def lease_entities(store: Store, scope: str | None) -> list[Unclassified]:
+def lease_entities(store: Store, scope: str | None) -> Lease[list[Unclassified]]:
     chosen_settings = settings()
     now = clock()
     with store.transaction():
         prepared(store)
         up = parents(store)
-        held = {
-            entity
-            for (entity,) in store.connection.execute("SELECT entity FROM held_entity WHERE held_until > ?", (now,))
-        }
-        free = [entity for entity in unclassified(store) if entity not in held]
+        free = [entity for entity in unclassified(store) if held(store, step(), entity, now) == "free"]
         units = [(file, entity) for entity in free for file in mention_files(store, entity)]
         scope = chosen(store, scope, distinct(units, up), "classify")
-        picked = [entity for entity in free if any(under(file, scope, up) for file in mention_files(store, entity))][
-            : chosen_settings.batch_size
-        ]
+        picked = [entity for entity in free if under_scope(store, entity, scope, up)][: chosen_settings.batch_size]
         if not picked:
             raise NothingOpen(f"no entity under {scope} is open")
-        store.connection.executemany(
-            "INSERT OR REPLACE INTO held_entity VALUES (?, ?)",
-            [(entity, now + chosen_settings.lease_seconds) for entity in picked],
+        return Lease[list[Unclassified]](
+            id=issue(store, step(), picked, now),
+            items=[
+                Unclassified(
+                    id=entity,
+                    label=store.label(entity),
+                    aliases=store.aliases(entity),
+                    contexts=[
+                        context(store, each)
+                        for each in mention_spans(store, entity)[: chosen_settings.contexts_per_item]
+                    ],
+                )
+                for entity in picked
+            ],
         )
-        return [
-            Unclassified(
-                id=entity,
-                label=store.label(entity),
-                aliases=store.aliases(entity),
-                contexts=[
-                    context(store, each) for each in mention_spans(store, entity)[: chosen_settings.contexts_per_item]
-                ],
-            )
-            for entity in picked
-        ]
 
 
 def reference_for(store: Store, agent: Agent, entity: str) -> str:
@@ -176,8 +180,10 @@ def reference_for(store: Store, agent: Agent, entity: str) -> str:
     return store.reference(agent, file_uri(store, files[0]) if files else entity)
 
 
-def assigned(store: Store, agent: Agent, decision: Assign) -> Result:
+def assigned(store: Store, agent: Agent, decision: Assign, keys: list[str]) -> Result:
     entity = decision.entity
+    if entity not in keys:
+        raise Refusal(f"{entity} is not in this lease")
     kind = decision.class_
     if not living(store, entity):
         raise Refusal(f"{entity} is not a live entity")
@@ -210,20 +216,21 @@ def assigned(store: Store, agent: Agent, decision: Assign) -> Result:
     store.connection.execute(
         "INSERT OR REPLACE INTO assigned VALUES (?, ?, ?, ?)", (entity, kind, json.dumps(known), statement)
     )
-    store.connection.execute("DELETE FROM held_entity WHERE entity = ?", (entity,))
     return Result(applied=True, entity=entity)
 
 
-def classify(store: Store, decisions: list[Assign]) -> list[Result]:
+def classify(store: Store, lease: str, decisions: list[Assign]) -> list[Result]:
+    results: list[Result] = []
     with store.transaction():
         prepared(store)
-    results: list[Result] = []
-    for decision in decisions:
-        try:
-            with store.transaction():
-                results.append(assigned(store, model(), decision))
-        except Refusal as why:
-            results.append(Result(applied=False, entity=why.entity, reason=str(why)))
+        keys = checked(store, step(), lease, clock())
+        for decision in decisions:
+            try:
+                with alone(store):
+                    results.append(assigned(store, model(), decision, keys))
+                    complete(store, lease, decision.entity)
+            except Refusal as why:
+                results.append(Result(applied=False, entity=why.entity, reason=str(why)))
     return results
 
 

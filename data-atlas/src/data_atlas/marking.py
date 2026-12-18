@@ -1,16 +1,15 @@
-import hashlib
 import json
 
 from pydantic import Field
 
 from data_atlas.config import settings
 from data_atlas.fragments import BadFragment, Position, Unmatched, position
+from data_atlas.leases import Counts, Held, Lease, checked, complete, held, issue
 from data_atlas.store import Store
 from data_atlas.work import Closed, NothingOpen, Text, chosen, clock, parents, prepared, summed, texts
 
 
 class Range(Closed):
-    id: str
     path: str
     version: str
     start: int
@@ -28,27 +27,29 @@ class MarkResult(Closed):
     failed: list[Failed] = Field(default_factory=list)
 
 
-class UnknownRange(LookupError):
-    pass
-
-
-class TextChanged(ValueError):
-    pass
-
-
 class Cover(Closed):
     id: int
     start: int
     stop: int
-    held_until: float
     marked: bool
+    held: Held
 
 
-def covers(store: Store, text: Text) -> list[Cover]:
+def step() -> str:
+    return "mark"
+
+
+def covers(store: Store, text: Text, now: float) -> list[Cover]:
     return [
-        Cover(id=found, start=start, stop=stop, held_until=held_until, marked=bool(marked))
-        for found, start, stop, held_until, marked in store.connection.execute(
-            "SELECT id, start, stop, held_until, marked FROM range WHERE file = ? AND version = ? ORDER BY start, id",
+        Cover(
+            id=found,
+            start=start,
+            stop=stop,
+            marked=bool(marked),
+            held="free" if marked else held(store, step(), str(found), now),
+        )
+        for found, start, stop, marked in store.connection.execute(
+            "SELECT id, start, stop, marked FROM range WHERE file = ? AND version = ? ORDER BY start, id",
             (text.file, text.version),
         )
     ]
@@ -61,39 +62,37 @@ def at_line_end(whole: str, start: int, stop: int, bound: int) -> tuple[int, int
     return (start, line + 1) if line >= start else (start, stop)
 
 
-def next_piece(whole: str, found: list[Cover], now: float, limit: int) -> Cover | tuple[int, int] | None:
+def next_piece(whole: str, found: list[Cover], limit: int) -> Cover | tuple[int, int] | None:
     at = 0
     for each in found:
         if each.start > at:
             return at_line_end(whole, at, min(each.start, at + limit), each.start)
-        if not each.marked and each.held_until <= now and each.stop > at:
+        if not each.marked and each.held == "free" and each.stop > at:
             return each
         at = max(at, each.stop)
     return at_line_end(whole, at, min(len(whole), at + limit), len(whole)) if at < len(whole) else None
 
 
-def unmarked(text: Text, found: list[Cover]) -> int:
+def open_points(text: Text, found: list[Cover]) -> int:
     at = 0
     total = 0
     for each in found:
         if each.start > at:
             total += each.start - at
-        if not each.marked and each.stop > at:
+        if not each.marked and each.held == "free" and each.stop > at:
             total += each.stop - max(at, each.start)
         at = max(at, each.stop)
     return total + max(0, text.length - at)
 
 
-def open_points(text: Text, found: list[Cover], now: float) -> int:
-    at = 0
-    total = 0
-    for each in found:
-        if each.start > at:
-            total += each.start - at
-        if not each.marked and each.held_until <= now and each.stop > at:
-            total += each.stop - max(at, each.start)
-        at = max(at, each.stop)
-    return total + max(0, text.length - at)
+def state(text: Text, found: list[Cover]) -> str | None:
+    if open_points(text, found):
+        return "open"
+    if any(each.held == "leased" for each in found):
+        return "leased"
+    if any(each.held == "failed" for each in found):
+        return "failed"
+    return None
 
 
 def body(store: Store, version: str) -> str:
@@ -101,74 +100,43 @@ def body(store: Store, version: str) -> str:
         case [(found,)]:
             return found
         case _:
-            raise UnknownRange(f"no stored text for version {version}")
+            raise NothingOpen(f"no stored text for version {version}")
 
 
-def remaining_texts(store: Store, scope: str | None) -> int:
+def remaining_texts(store: Store, scope: str | None, now: float) -> Counts:
     prepared(store)
-    return sum(1 for each in texts(store, scope) if unmarked(each, covers(store, each)))
+    states = [state(each, covers(store, each, now)) for each in texts(store, scope)]
+    return Counts(open=states.count("open"), leased=states.count("leased"), failed=states.count("failed"))
 
 
-def lease_range(store: Store, scope: str | None) -> Range:
-    chosen_settings = settings()
+def lease_range(store: Store, scope: str | None) -> Lease[Range]:
+    limit = settings().range_max
     now = clock()
     with store.transaction():
         prepared(store)
-        listed = texts(store, None)
-        measured = [(each, covers(store, each)) for each in listed]
-        units = [(each.file, open_points(each, found, now)) for each, found in measured]
+        measured = [(each, covers(store, each, now)) for each in texts(store, None)]
+        units = [(each.file, open_points(each, found)) for each, found in measured]
         scope = chosen(store, scope, summed(units, parents(store)), "mark")
         inside = {each.file for each in texts(store, scope)}
         for each, found in measured:
             if each.file not in inside:
                 continue
             whole = body(store, each.version)
-            match next_piece(whole, found, now, chosen_settings.range_max):
+            match next_piece(whole, found, limit):
                 case None:
                     continue
-                case Cover(id=found_id, start=start, stop=stop):
-                    store.connection.execute(
-                        "UPDATE range SET held_until = ? WHERE id = ?", (now + chosen_settings.lease_seconds, found_id)
-                    )
-                    made = found_id
+                case Cover(id=made, start=start, stop=stop):
+                    pass
                 case (start, stop):
                     made = store.connection.execute(
-                        "INSERT INTO range (file, version, start, stop, held_until, marked) VALUES (?, ?, ?, ?, ?, 0)",
-                        (each.file, each.version, start, stop, now + chosen_settings.lease_seconds),
+                        "INSERT INTO range (file, version, start, stop, marked) VALUES (?, ?, ?, ?, 0)",
+                        (each.file, each.version, start, stop),
                     ).lastrowid
-            return Range(
-                id=str(made),
-                path=each.path,
-                version=each.version,
-                start=start,
-                end=stop,
-                text=whole[start:stop],
+            return Lease[Range](
+                id=issue(store, step(), [str(made)], now),
+                items=Range(path=each.path, version=each.version, start=start, end=stop, text=whole[start:stop]),
             )
-        held = [
-            cover.held_until
-            for each, found in measured
-            if each.file in inside
-            for cover in found
-            if not cover.marked and cover.held_until > now
-        ]
-    if held:
-        raise NothingOpen(
-            f"every open range under {scope} is leased; the first lease ends at {min(held):.0f} (Unix time)"
-        )
     raise NothingOpen(f"no text under {scope} has open code points")
-
-
-def range_row(store: Store, range_id: str) -> tuple[int, str, str, int, int, str | None]:
-    match (
-        range_id.isdigit()
-        and store.connection.execute(
-            "SELECT id, file, version, start, stop, result FROM range WHERE id = ?", (int(range_id),)
-        ).fetchall()
-    ):
-        case [(found, file, version, start, stop, result)]:
-            return found, file, version, start, stop, result
-        case _:
-            raise UnknownRange(f"no range {range_id!r}")
 
 
 def resolved(text: str, start: int, fragment: str) -> Position | Failed:
@@ -193,17 +161,18 @@ def split(spots: list[Position | Failed]) -> tuple[list[Position], list[Failed]]
     return kept, failed
 
 
-def mark_range(store: Store, range_id: str, fragments: list[str]) -> MarkResult:
+def mark_range(store: Store, lease: str, fragments: list[str]) -> MarkResult:
+    now = clock()
     with store.transaction():
         prepared(store)
-        found, file, version, start, stop, result = range_row(store, range_id)
+        [key] = checked(store, step(), lease, now)
+        found, file, version, start, stop, result = store.connection.execute(
+            "SELECT id, file, version, start, stop, result FROM range WHERE id = ?", (int(key),)
+        ).fetchone()
         if result is not None:
             return MarkResult.model_validate_json(result)
         whole = body(store, version)
-        if hashlib.sha256(whole.encode("utf-8")).hexdigest() != version:
-            raise TextChanged(f"the stored text no longer matches version {version}")
-        text = whole[start:stop]
-        kept, failed = split([resolved(text, start, fragment) for fragment in fragments])
+        kept, failed = split([resolved(whole[start:stop], start, fragment) for fragment in fragments])
         stored = sum(
             store.connection.execute(
                 "INSERT OR IGNORE INTO span (range, file, version, start, stop, quote, status) "
@@ -216,4 +185,5 @@ def mark_range(store: Store, range_id: str, fragments: list[str]) -> MarkResult:
         store.connection.execute(
             "UPDATE range SET marked = 1, result = ? WHERE id = ?", (json.dumps(made.model_dump(mode="json")), found)
         )
+        complete(store, lease, key)
     return made

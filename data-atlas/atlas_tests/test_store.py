@@ -725,12 +725,8 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     assert (len(store.entities()) - len(Start)) % batch == 0
 
 
-def survey_or_refused(database: Path, repo: Path) -> bool:
-    try:
-        survey(database, repo)
-    except FileExistsError:
-        return False
-    return True
+def surveyed_source(database: Path, repo: Path) -> str:
+    return survey(database, repo).source
 
 
 @pytest.mark.parametrize(
@@ -743,12 +739,12 @@ def test_parallel_surveys_of_one_location_make_one_source(
     """
     Arrange: several processes that survey the same location at the same time.
     Act: run them.
-    Assert: one survey lists the location, the others are refused, and the store has one source for it.
+    Assert: every survey returns the same source, and the store has one source for the location.
     """
     database, repo = repository(tmp_path, files)
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
-        outcomes = list(workers.map(survey_or_refused, [database] * processes, [repo] * processes))
-    assert sorted(outcomes) == [False] * (processes - 1) + [True]
+        outcomes = list(workers.map(surveyed_source, [database] * processes, [repo] * processes))
+    assert len(set(outcomes)) == 1, f"sources {outcomes}"
     store = opened(database)
     assert len(store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
 

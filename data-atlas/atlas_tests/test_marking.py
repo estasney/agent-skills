@@ -9,8 +9,9 @@ from hypothesis import strategies as st
 
 from data_atlas.fragments import Directive
 from data_atlas.inventory import survey
+from data_atlas.leases import Counts, Lease, LeaseRefused
 from data_atlas.linking import spans
-from data_atlas.marking import MarkResult, Range, TextChanged, UnknownRange, lease_range, mark_range
+from data_atlas.marking import MarkResult, Range, lease_range, mark_range
 from data_atlas.store import Start, Store, StringValue, UnknownEntity, opened
 from data_atlas.supervisor import remaining
 from data_atlas.work import NothingOpen
@@ -28,7 +29,7 @@ def lease_all(store: Store, scope: str | None) -> list[Range]:
         except NothingOpen:
             return found
         mark_range(store, got.id, [])
-        found.append(got)
+        found.append(got.items)
 
 
 def stored(store: Store) -> list[tuple[int, int, str]]:
@@ -98,7 +99,7 @@ def test_generated_texts_are_covered_by_ranges(tmp_path_factory: pytest.TempPath
     assert [each.start for each in found] == [0, *[each.end for each in found[:-1]]], f"gaps in {found}"
     assert all(0 < each.end - each.start <= limit for each in found), f"a range breaks the limit: {found}"
     assert "".join(each.text for each in found) == text, f"ranges do not join: {found}"
-    assert left == 0, "a covered text is still remaining"
+    assert left == Counts(), "a covered text is still remaining"
 
 
 @st.composite
@@ -186,43 +187,69 @@ def test_mark_stores_each_good_fragment_and_names_each_failed_one(
     result = mark_range(store, got.id, fragments)
     assert result.stored == count, f"stored {result.stored}, expected {count}"
     assert [each.fragment for each in result.failed] == bad, f"failed {result.failed}"
-    assert remaining(store, source).texts == 0, "the range is not marked"
+    assert remaining(store, source).texts == Counts(), "the range is not marked"
 
 
-@pytest.mark.parametrize(("text", "fragments"), [("x customer y\n", ["text=customer"]), ("a\nb\n", [])])
-def test_mark_again_returns_the_same_result_and_stores_nothing_twice(
-    atlas: Atlas, text: str, fragments: list[str]
+@pytest.mark.parametrize(
+    ("text", "fragments", "again"),
+    [("x customer y\n", ["text=customer"], ["text=x", "text=y"]), ("a\nb\n", [], ["text=b"])],
+)
+def test_mark_again_within_one_lease_returns_the_first_result(
+    atlas: Atlas, text: str, fragments: list[str], again: list[str]
 ) -> None:
     """
-    Arrange: a range marked once.
-    Act: mark the same range again with the same fragments.
-    Assert: the second result equals the first, and each mention is stored once.
+    Arrange: a range marked once within a live lease.
+    Act: mark it again with the same lease and other fragments.
+    Assert: the second result equals the first, and only the first fragments are stored.
     """
     store, source = atlas({"f.txt": text})
     got = lease_range(store, source)
     first = mark_range(store, got.id, fragments)
     before = stored(store)
-    second = mark_range(store, got.id, fragments)
+    second = mark_range(store, got.id, again)
     assert second == first, f"{second} differs from {first}"
-    assert stored(store) == before, "the second mark stored mentions again"
+    assert stored(store) == before, "the second mark stored mentions"
 
 
-@pytest.mark.parametrize(("text", "tampered"), [("abc\n", "abd\n"), ("\u2603\n", "\u2603\u2603\n")])
-def test_mark_fails_and_stores_nothing_when_the_stored_text_does_not_match_its_version(
-    atlas: Atlas, text: str, tampered: str
+@pytest.mark.parametrize(
+    ("text", "late", "current"), [("a foo b\n", [], ["text=foo"]), ("k1 k2\n", ["text=k1"], ["text=k2"])]
+)
+def test_a_caller_whose_lease_ended_is_refused_and_the_current_holder_stores_its_work(
+    atlas: Atlas, clock: Clock, text: str, late: list[str], current: list[str]
 ) -> None:
     """
-    Arrange: a leased range whose stored text was changed so that it no longer hashes to its version.
-    Act: mark the range.
-    Assert: the mark raises TextChanged, stores nothing and leaves the range not marked.
+    Arrange: a range leased by a first caller, whose lease ends, then leased again by a second caller.
+    Act: the first caller marks the range, then the second caller marks it.
+    Assert: the first mark raises LeaseRefused and stores nothing; the second stores its own fragments.
     """
     store, source = atlas({"f.txt": text})
-    got = lease_range(store, source)
-    store.connection.execute("UPDATE text SET body = ? WHERE version = ?", (tampered, got.version))
-    with pytest.raises(TextChanged):
-        mark_range(store, got.id, [f"text={quote(text[0])}"])
-    assert stored(store) == [], "a failed mark stored mentions"
-    assert remaining(store, source).texts == 1, "a failed mark marked the range"
+    first = lease_range(store, source)
+    clock.now += 601
+    second = lease_range(store, source)
+    with pytest.raises(LeaseRefused):
+        mark_range(store, first.id, late)
+    assert stored(store) == []
+    assert mark_range(store, second.id, current) == MarkResult(stored=len(current))
+    assert [quote for _, _, quote in stored(store)] == [each.removeprefix("text=") for each in current]
+
+
+@pytest.mark.parametrize(("attempts", "text"), [("1", "a\n"), ("3", "b\nc\n")])
+def test_a_range_whose_lease_expires_max_attempts_times_becomes_failed(
+    monkeypatch: pytest.MonkeyPatch, atlas: Atlas, clock: Clock, attempts: str, text: str
+) -> None:
+    """
+    Arrange: a whole text in one range and a max attempts setting.
+    Act: lease the range and let the lease expire that many times.
+    Assert: the text is counted as failed, not open or leased, and the next lease raises NothingOpen.
+    """
+    monkeypatch.setenv("DATA_ATLAS_MAX_ATTEMPTS", attempts)
+    store, source = atlas({"f.txt": text})
+    for _ in range(int(attempts)):
+        lease_range(store, source)
+        clock.now += 601
+    assert remaining(store, source).texts == Counts(failed=1)
+    with pytest.raises(NothingOpen):
+        lease_range(store, source)
 
 
 @pytest.mark.parametrize(("before", "after"), [("first text\n", "other text!\n"), ("x\n", "y\n")])
@@ -237,8 +264,8 @@ def test_a_file_changed_on_disk_after_listing_is_leased_from_the_stored_text(
     store, source = atlas({"f.txt": before})
     (tmp_path / "repo1" / "f.txt").write_text(after)
     got = lease_range(store, source)
-    assert got.text == before, f"leased {got.text!r}, expected the listed text {before!r}"
-    assert got.version == hashlib.sha256(before.encode()).hexdigest(), "the version is not the listed one"
+    assert got.items.text == before, f"leased {got.items.text!r}, expected the listed text {before!r}"
+    assert got.items.version == hashlib.sha256(before.encode()).hexdigest(), "the version is not the listed one"
 
 
 @pytest.mark.parametrize(("before", "after", "wanted"), [("the key\n", "the lock\n", "key"), ("a b\n", "c d\n", "b")])
@@ -265,19 +292,22 @@ def test_a_leased_range_is_not_leased_again_until_its_lease_ends(
     """
     Arrange: a surveyed text, a range limit, and a clock.
     Act: lease ranges without marking them until the lease fails, then move the clock past the lease and lease again.
-    Assert: the held ranges do not overlap and cover the text, the failure gives the time the first lease ends, and
-    after it ends the first range is leased again with its id.
+    Assert: the held ranges do not overlap and cover the text, remaining counts the text as leased with the time
+    the first lease ends, and after it ends the first range is leased again under a new lease id.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(limit))
     store, source = atlas({"f.txt": text})
-    held: list[Range] = []
-    while sum(each.end - each.start for each in held) < len(text):
+    held: list[Lease[Range]] = []
+    while sum(each.items.end - each.items.start for each in held) < len(text):
         held.append(lease_range(store, source))
-    with pytest.raises(NothingOpen, match="first lease ends"):
+    with pytest.raises(NothingOpen):
         lease_range(store, source)
-    assert "".join(each.text for each in held) == text, f"held ranges overlap or leave gaps: {held}"
+    assert "".join(each.items.text for each in held) == text, f"held ranges overlap or leave gaps: {held}"
+    left = remaining(store, source)
+    assert left.texts == Counts(leased=1) and left.next_expiry == clock.now + 600, f"remaining {left}"
     clock.now += 601
-    assert lease_range(store, source) == held[0], "the expired range was not leased again"
+    again = lease_range(store, source)
+    assert again.items == held[0].items and again.id != held[0].id, "the expired range was not leased again"
 
 
 @pytest.mark.parametrize("files", [{"a.txt": "a\n"}, {"x/b.md": "b\n", "c.txt": "c\n"}])
@@ -314,7 +344,7 @@ def test_a_scope_leases_only_texts_inside_it_in_path_order(
     [scope] = store.with_value(Start.PATH, StringValue(value=folder))
     found = lease_all(store, scope)
     assert [each.path for each in found] == inside, f"leased {[each.path for each in found]}"
-    assert remaining(store, None).texts == len(files) - len(inside), "remaining does not count the other texts"
+    assert remaining(store, None).texts == Counts(open=len(files) - len(inside)), "remaining miscounts the others"
 
 
 @pytest.mark.parametrize("scope", ["Q999", "P999"])
@@ -329,16 +359,16 @@ def test_an_unknown_scope_is_refused(atlas: Atlas, scope: str) -> None:
         lease_range(store, scope)
 
 
-@pytest.mark.parametrize("range_id", ["999", "x1"])
-def test_mark_refuses_a_range_no_lease_returned(atlas: Atlas, range_id: str) -> None:
+@pytest.mark.parametrize("lease", ["999", "x1"])
+def test_mark_refuses_a_lease_id_no_lease_returned(atlas: Atlas, lease: str) -> None:
     """
-    Arrange: a surveyed source and a range id that no lease returned.
+    Arrange: a surveyed source and a lease id that no lease returned.
     Act: mark it.
-    Assert: the mark raises UnknownRange.
+    Assert: the mark raises LeaseRefused.
     """
     store, _ = atlas({"a.txt": "a\n"})
-    with pytest.raises(UnknownRange):
-        mark_range(store, range_id, [])
+    with pytest.raises(LeaseRefused):
+        mark_range(store, lease, [])
 
 
 @pytest.mark.parametrize(
@@ -355,4 +385,28 @@ def test_remaining_counts_texts_with_code_points_not_marked(
     counted.
     """
     store, source = atlas(files)
-    assert remaining(store, source).texts == count, f"remaining {remaining(store, source)}"
+    assert remaining(store, source).texts == Counts(open=count), f"remaining {remaining(store, source)}"
+
+
+@pytest.mark.parametrize(("before", "after"), [("old key\n", "new key here\n"), ("a\n", "b\n")])
+def test_a_later_survey_records_a_new_version_that_opens_its_ranges_again(
+    atlas: Atlas, database: Path, tmp_path: Path, before: str, after: str
+) -> None:
+    """
+    Arrange: a text marked with one mention, whose file then changes on disk.
+    Act: survey the folder again.
+    Assert: the survey is not refused, the new version is open in remaining and is leased, and the old mention stays
+    on the old version.
+    """
+    store, source = atlas({"f.txt": before})
+    got = lease_range(store, source)
+    mark_range(store, got.id, [f"text={quote(before[0])}"])
+    old = spans(store, "1 = 1")
+    (tmp_path / "repo1" / "f.txt").write_text(after)
+    assert survey(database, tmp_path / "repo1").source == source
+    assert remaining(store, source).texts == Counts(open=1)
+    assert lease_range(store, source).items.text == after
+    assert [(each.version, each.quote) for each in spans(store, "1 = 1")] == [
+        (each.version, each.quote) for each in old
+    ]
+    assert old[0].version == got.items.version
