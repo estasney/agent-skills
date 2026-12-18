@@ -43,7 +43,7 @@ from data_atlas.inventory import (
     survey,
     tag,
 )
-from data_atlas.store import NoSetting, database_path
+from data_atlas.store import BadSetting, database_path
 
 
 class Problem(BaseModel):
@@ -217,10 +217,6 @@ def refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted:
     )
 
 
-def fragment_at(arguments: dict[str, object], fragment: str) -> str:
-    return f"fragments[{TypeAdapter(list[str]).validate_python(arguments.get('fragments')).index(fragment)}]"
-
-
 def directive(name: str, fragment: str, why: BadFragment | Unmatched) -> Problem:
     match why:
         case BadFragment():
@@ -232,9 +228,12 @@ def directive(name: str, fragment: str, why: BadFragment | Unmatched) -> Problem
 
 def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
     match error:
-        case NoSetting():
+        case BadSetting(value=value):
             return Problem(
-                name="DATA_ATLAS_DATABASE", sent="nothing", wrong=str(error), accepted="the path of the database file"
+                name="DATA_ATLAS_DATABASE",
+                sent="nothing" if value is None else shown(value),
+                wrong=str(error),
+                accepted="the path of a Data Atlas database file, or of one that does not exist yet",
             )
         case NoDatabase():
             return refusal("location", arguments, error, "a location that inventory_list has surveyed")
@@ -274,7 +273,11 @@ def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) 
         case BadCall(__cause__=ValidationError() as cause):
             return [invalid(each, schema) for each in cause.errors()]
         case Refused(failures=failures):
-            return [directive(fragment_at(arguments, key), key, why) for key, why in failures.items()]
+            return [
+                directive(f"fragments[{index}]", fragment, failures[fragment])
+                for index, fragment in enumerate(TypeAdapter(list[str]).validate_python(arguments.get("fragments")))
+                if fragment in failures
+            ]
         case _:
             return [found] if (found := refused(error, arguments)) else []
 

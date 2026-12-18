@@ -6,7 +6,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.annotate import Text, read
+from data_atlas.annotate import Text, read, staged
 from data_atlas.inventory import inventory, survey
 from data_atlas.mcp import server
 
@@ -51,6 +51,7 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
         "<database>": str(database),
         "<elsewhere>": str(tmp_path / "elsewhere"),
         "<absent>": str(tmp_path / "absent"),
+        "<text file>": str(location / name),
         "<version>": got.version,
         "<start>": got.start,
         "<end>": got.end,
@@ -202,9 +203,10 @@ def test_each_kind_of_error_is_one_plain_line(
 
 @pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
 @pytest.mark.parametrize(
-    ("arguments", "lines"),
+    ("tool", "arguments", "lines"),
     [
         pytest.param(
+            "inventory_tag",
             {
                 "location": "<location>",
                 "tags": [
@@ -224,7 +226,27 @@ def test_each_kind_of_error_is_one_plain_line(
                 "- limit: sent 5. Problem: Unexpected keyword argument. Accepted: only location, tags.",
             ],
             id="tag call with four problems",
-        )
+        ),
+        pytest.param(
+            "annotate_mark",
+            {
+                "location": "<location>",
+                "path": "f.txt",
+                "version": "<version>",
+                "start": "<start>",
+                "end": "<end>",
+                "fragments": ["text=beta", "text=zeta", "beta", "text=zeta"],
+            },
+            [
+                '- fragments[1]: sent "text=zeta". Problem: it matches no text. '
+                "Accepted: a text directive that matches exactly one place in the range.",
+                "- fragments[2]: sent \"beta\". Problem: it does not start with 'text='. "
+                "Accepted: a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded.",
+                '- fragments[3]: sent "text=zeta". Problem: it matches no text. '
+                "Accepted: a text directive that matches exactly one place in the range.",
+            ],
+            id="mark call with a bad fragment sent twice",
+        ),
     ],
 )
 def test_a_call_with_several_problems_lists_each_and_changes_nothing(
@@ -232,19 +254,66 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     monkeypatch: pytest.MonkeyPatch,
     name: str,
     text: str,
+    tool: str,
     arguments: dict[str, JsonValue],
     lines: list[str],
 ) -> None:
     """
-    Arrange: a surveyed folder with one untagged file, the database setting, and a tag call with one valid tag and
-    several problems.
+    Arrange: a surveyed folder with one untagged file, the database setting, and a call with one valid item and
+    several problems, one of them sent twice.
     Act: send the call through the MCP server.
-    Assert: the error has one line per problem, and the valid tag is not stored.
+    Assert: the error has one line per bad item, and nothing is stored.
     """
     values = arranged(tmp_path, monkeypatch, name, text)
+    database = tmp_path / "atlas.sqlite3"
 
-    failed, message = asyncio.run(refusal("inventory_tag", filled(arguments, values)))
+    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
 
-    assert failed, "the tag call was accepted"
+    assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [f"Refused; nothing changed. {len(lines)} problems, one per line:", *lines]
-    assert [row.reason for row in inventory(tmp_path / "atlas.sqlite3", Path(str(values["<location>"])))] == [None]
+    assert [row.reason for row in inventory(database, Path(str(values["<location>"])))] == [None]
+    assert staged(database) == []
+
+
+@pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
+@pytest.mark.parametrize(
+    ("setting", "line"),
+    [
+        pytest.param(
+            "",
+            "- DATA_ATLAS_DATABASE: sent nothing. Problem: DATA_ATLAS_DATABASE is not set; it names the database "
+            "file. Accepted: the path of a Data Atlas database file, or of one that does not exist yet.",
+            id="not set",
+        ),
+        pytest.param(
+            "<elsewhere>",
+            '- DATA_ATLAS_DATABASE: sent "<elsewhere>". Problem: DATA_ATLAS_DATABASE names <elsewhere>, which is a '
+            "folder. Accepted: the path of a Data Atlas database file, or of one that does not exist yet.",
+            id="a folder",
+        ),
+        pytest.param(
+            "<text file>",
+            '- DATA_ATLAS_DATABASE: sent "<text file>". Problem: DATA_ATLAS_DATABASE names <text file>, which is '
+            "not a SQLite database file. Accepted: the path of a Data Atlas database file, or of one that does not "
+            "exist yet.",
+            id="not a database",
+        ),
+    ],
+)
+@pytest.mark.parametrize("tool", ["inventory_list", "annotate_files"])
+def test_a_bad_database_setting_is_one_plain_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, setting: str, line: str, tool: str
+) -> None:
+    """
+    Arrange: a surveyed folder with one text file, and DATA_ATLAS_DATABASE unset, naming a folder, or naming a file
+    that is not a database.
+    Act: call a tool on the folder through the MCP server.
+    Assert: the call fails with one line that names the setting, its value and what is accepted.
+    """
+    values = arranged(tmp_path, monkeypatch, name, text)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(filled(setting, values)))
+
+    failed, message = asyncio.run(refusal(tool, filled({"location": "<location>"}, values)))
+
+    assert failed, f"{tool} accepted the setting {setting!r}"
+    assert message == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, values)}"

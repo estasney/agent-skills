@@ -167,8 +167,10 @@ class Scoped(Closed):
     statements: list[Read]
 
 
-class NoSetting(LookupError):
-    pass
+class BadSetting(LookupError):
+    def __init__(self, value: str | None, reason: str) -> None:
+        self.value = value
+        super().__init__(reason)
 
 
 class EmptyEntity(ValueError):
@@ -698,12 +700,21 @@ def alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
 
 
+def sqlite_header() -> bytes:
+    return b"SQLite format 3\x00"
+
+
 def database_path() -> Path:
     match os.environ.get("DATA_ATLAS_DATABASE", "").strip():
         case "":
-            raise NoSetting("DATA_ATLAS_DATABASE is not set; it names the database file")
+            raise BadSetting(None, "DATA_ATLAS_DATABASE is not set; it names the database file")
         case found:
-            return Path(found).expanduser().resolve()
+            path = Path(found).expanduser().resolve()
+    if path.is_dir():
+        raise BadSetting(found, f"DATA_ATLAS_DATABASE names {path}, which is a folder")
+    if path.is_file() and path.stat().st_size and path.read_bytes()[: len(sqlite_header())] != sqlite_header():
+        raise BadSetting(found, f"DATA_ATLAS_DATABASE names {path}, which is not a SQLite database file")
+    return path
 
 
 def opened(database: Path) -> Store:
