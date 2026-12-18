@@ -10,27 +10,7 @@ from fastmcp.tools import FunctionTool, ToolResult
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
-from data_atlas.annotate import (
-    BadFragment,
-    FileChanged,
-    FileMissing,
-    Marked,
-    NoDatabase,
-    NothingLeft,
-    NotJudged,
-    NotListed,
-    NotText,
-    Pending,
-    Refused,
-    StaleVersion,
-    Text,
-    UnknownRange,
-    Unmatched,
-    Version,
-    files,
-    mark,
-    read,
-)
+from data_atlas.directives import BadDirective, Blank, Refused, Unmatched
 from data_atlas.entities import Found, lookup
 from data_atlas.inventory import (
     AlreadySurveyed,
@@ -44,7 +24,25 @@ from data_atlas.inventory import (
     survey,
     tag,
 )
-from data_atlas.store import BadSetting, EntityId, UnknownEntity, database_path
+from data_atlas.ranges import (
+    BadLimit,
+    Committed,
+    Counts,
+    FileChanged,
+    FileMissing,
+    Item,
+    Leased,
+    LeaseEnded,
+    MarkClosed,
+    NothingLeft,
+    RangeId,
+    UnknownRange,
+    commit,
+    lease_range,
+    mark,
+    status,
+)
+from data_atlas.store import BadSetting, EntityId, NoDatabase, UnknownEntity, database_path
 
 
 class Problem(BaseModel):
@@ -191,7 +189,7 @@ def described(schema: JsonValue, root: JsonValue) -> str:
 
 def field_names(schema: JsonValue) -> str:
     match schema:
-        case {"properties": dict(properties)}:
+        case {"properties": dict(properties)} if properties:
             return "only " + ", ".join(properties)
         case _:
             return "no fields"
@@ -218,13 +216,15 @@ def refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted:
     )
 
 
-def directive(name: str, fragment: str, why: BadFragment | Unmatched) -> Problem:
+def directive(name: str, sent: str, why: BadDirective | Unmatched | Blank) -> Problem:
     match why:
-        case BadFragment():
+        case BadDirective():
             accepted = "a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded"
         case Unmatched():
             accepted = "a text directive that matches exactly one place in the range"
-    return Problem(name=name, sent=shown(fragment), wrong=str(why), accepted=accepted)
+        case Blank():
+            accepted = "a text directive whose text has a character that is not white space"
+    return Problem(name=name, sent=shown(sent), wrong=str(why), accepted=accepted)
 
 
 def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
@@ -238,8 +238,15 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             )
         case UnknownEntity():
             return refusal("entities", arguments, error, "ids of entities in the database, such as Q12")
-        case NoDatabase():
-            return refusal("location", arguments, error, "a location that inventory_list has surveyed")
+        case NoDatabase(path=path):
+            return Problem(
+                name="DATA_ATLAS_DATABASE",
+                sent=shown(str(path)),
+                wrong=str(error),
+                accepted="a database that inventory_list has written",
+            )
+        case BadLimit(name=name, value=value):
+            return Problem(name=name, sent=shown(value), wrong=str(error), accepted="a number above 0")
         case NoLocation():
             return refusal("location", arguments, error, "the path of an existing folder or file")
         case DatabaseLocation():
@@ -250,23 +257,23 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             return refusal("location", arguments, error, "a location that inventory_list has surveyed")
         case GitRefused():
             return refusal("location", arguments, error, "a folder that git can read")
-        case NotListed():
-            return refusal("path", arguments, error, "a path that annotate_files lists for this location")
-        case NotText() | NotJudged():
-            return refusal("path", arguments, error, "a path that annotate_files lists as ready")
-        case FileChanged() | FileMissing():
-            return refusal("path", arguments, error, "a file whose bytes on disk match the listing")
         case NothingLeft():
-            return refusal("path", arguments, error, "a path with text that is neither marked nor held")
-        case StaleVersion():
-            return refusal("version", arguments, error, "the version that annotate_read returned for this path")
-        case UnknownRange():
             return Problem(
-                name="start, end",
-                sent=shown([arguments.get("start"), arguments.get("end")]),
+                name="lease_range",
+                sent="a call",
                 wrong=str(error),
-                accepted="the start and end of a range that annotate_read returned for this version",
+                accepted="a call while status counts a range not leased",
             )
+        case UnknownRange():
+            return refusal("range", arguments, error, "an R id that lease_range returned")
+        case LeaseEnded():
+            return refusal(
+                "range", arguments, error, "the R id of a lease that has not ended; lease_range gives new work"
+            )
+        case FileChanged() | FileMissing():
+            return refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
+        case MarkClosed():
+            return refusal("range", arguments, error, "a range whose mark stage is not committed")
         case _:
             return None
 
@@ -277,9 +284,9 @@ def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) 
             return [invalid(each, schema) for each in cause.errors()]
         case Refused(failures=failures):
             return [
-                directive(f"fragments[{index}]", fragment, failures[fragment])
-                for index, fragment in enumerate(TypeAdapter(list[str]).validate_python(arguments.get("fragments")))
-                if fragment in failures
+                directive(f"directives[{index}]", sent, failures[sent])
+                for index, sent in enumerate(TypeAdapter(list[str]).validate_python(arguments.get("directives")))
+                if sent in failures
             ]
         case _:
             return [found] if (found := refused(error, arguments)) else []
@@ -297,10 +304,20 @@ class AtlasTool(FunctionTool):
                     raise ToolError(str(Problems(found))) from error
 
 
+def dropped(value: JsonValue) -> bool:
+    match value:
+        case None | False:
+            return True
+        case dict() | list():
+            return not value
+        case _:
+            return False
+
+
 def lean(value: JsonValue) -> JsonValue:
     match value:
         case dict():
-            return {key: kept for key, item in value.items() if (kept := lean(item)) not in (None, [], {}, False)}
+            return {key: kept for key, item in value.items() if not dropped(kept := lean(item))}
         case list():
             return [lean(item) for item in value]
         case _:
@@ -359,16 +376,20 @@ def inventory_tag(location: str, tags: list[Tag]) -> Checked:
     return tag(database_path(), Path(location), tags)
 
 
-def annotate_files(location: str) -> list[Pending]:
-    return files(database_path(), Path(location))
+def atlas_lease_range() -> Leased:
+    return lease_range(database_path())
 
 
-def annotate_read(location: str, path: str) -> Text:
-    return read(database_path(), Path(location), path)
+def atlas_mark(range: RangeId, directives: list[str]) -> list[Item]:
+    return mark(database_path(), range, directives)
 
 
-def annotate_mark(location: str, path: str, version: Version, start: int, end: int, fragments: list[str]) -> Marked:
-    return mark(database_path(), Path(location), path, version, start, end, fragments)
+def atlas_commit(range: RangeId) -> Committed:
+    return commit(database_path(), range)
+
+
+def atlas_status() -> Counts:
+    return status(database_path())
 
 
 def get_entities(entities: list[EntityId]) -> list[Found]:
@@ -377,8 +398,16 @@ def get_entities(entities: list[EntityId]) -> list[Found]:
 
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark, get_entities):
-        made = AtlasTool.from_function(tool, output_schema=None)
+    for name, tool in (
+        ("inventory_list", inventory_list),
+        ("inventory_tag", inventory_tag),
+        ("lease_range", atlas_lease_range),
+        ("mark", atlas_mark),
+        ("commit", atlas_commit),
+        ("status", atlas_status),
+        ("get_entities", get_entities),
+    ):
+        made = AtlasTool.from_function(tool, name=name, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
             compact(TypeAdapter(JsonValue).validate_python(made.parameters))
         )

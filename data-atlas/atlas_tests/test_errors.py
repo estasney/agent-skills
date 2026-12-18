@@ -7,9 +7,9 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.annotate import Text, read, staged
 from data_atlas.inventory import inventory, survey
 from data_atlas.mcp import server
+from data_atlas.ranges import Leased, items, lease_range
 
 
 def filled(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -46,16 +46,14 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
     (tmp_path / "elsewhere").mkdir()
     survey(database, location)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-    got: Text = read(database, location, name)
+    got: Leased = lease_range(database)
     return {
         "<location>": str(location),
         "<database>": str(database),
         "<elsewhere>": str(tmp_path / "elsewhere"),
         "<absent>": str(tmp_path / "absent"),
         "<text file>": str(location / name),
-        "<version>": got.version,
-        "<start>": got.start,
-        "<end>": got.end,
+        "<range>": got.range,
     }
 
 
@@ -90,72 +88,58 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
             id="extra field",
         ),
         pytest.param(
-            "annotate_read",
-            {"location": "<location>"},
-            "- path: sent nothing. Problem: Missing required argument. Accepted: a string.",
+            "mark",
+            {"directives": ["text=beta"]},
+            "- range: sent nothing. Problem: Missing required argument. Accepted: a string, matching ^R[1-9][0-9]*$.",
             id="missing argument",
         ),
         pytest.param(
-            "annotate_files",
-            {"location": "<location>", "limit": 5},
-            "- limit: sent 5. Problem: Unexpected keyword argument. Accepted: only location.",
+            "status",
+            {"limit": 5},
+            "- limit: sent 5. Problem: Unexpected keyword argument. Accepted: no fields.",
             id="unknown argument",
         ),
         pytest.param(
-            "annotate_mark",
-            {
-                "location": "<location>",
-                "path": "f.txt",
-                "version": "abc",
-                "start": "<start>",
-                "end": "<end>",
-                "fragments": ["text=beta"],
-            },
-            "- version: sent \"abc\". Problem: String should match pattern '^[0-9a-f]{64}$'. "
-            "Accepted: a string, matching ^[0-9a-f]{64}$.",
+            "commit",
+            {"range": "M1"},
+            "- range: sent \"M1\". Problem: String should match pattern '^R[1-9][0-9]*$'. "
+            "Accepted: a string, matching ^R[1-9][0-9]*$.",
             id="pattern",
         ),
         pytest.param(
-            "annotate_mark",
-            {
-                "location": "<location>",
-                "path": "f.txt",
-                "version": "<version>",
-                "start": "<start>",
-                "end": "<end>",
-                "fragments": ["text=zeta"],
-            },
-            '- fragments[0]: sent "text=zeta". Problem: it matches no text. '
+            "mark",
+            {"range": "<range>", "directives": ["text=zeta"]},
+            '- directives[0]: sent "text=zeta". Problem: it matches no text. '
             "Accepted: a text directive that matches exactly one place in the range.",
-            id="fragment matches nothing",
+            id="directive matches nothing",
         ),
         pytest.param(
-            "annotate_mark",
-            {
-                "location": "<location>",
-                "path": "f.txt",
-                "version": "<version>",
-                "start": "<start>",
-                "end": "<end>",
-                "fragments": ["beta"],
-            },
-            "- fragments[0]: sent \"beta\". Problem: it does not start with 'text='. "
+            "mark",
+            {"range": "<range>", "directives": ["beta"]},
+            "- directives[0]: sent \"beta\". Problem: it does not start with 'text='. "
             "Accepted: a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded.",
-            id="fragment is not a directive",
+            id="directive does not parse",
         ),
         pytest.param(
-            "annotate_read",
-            {"location": "<location>", "path": "g.txt"},
-            '- path: sent "g.txt". Problem: g.txt is not a file in the listing of <location>. '
-            "Accepted: a path that annotate_files lists for this location.",
-            id="path not listed",
+            "mark",
+            {"range": "<range>", "directives": ["text=%20,-beta"]},
+            '- directives[0]: sent "text=%20,-beta". Problem: it marks only white space. '
+            "Accepted: a text directive whose text has a character that is not white space.",
+            id="directive marks white space",
         ),
         pytest.param(
-            "annotate_files",
-            {"location": "<elsewhere>"},
-            '- location: sent "<elsewhere>". Problem: not surveyed: <elsewhere>. '
-            "Accepted: a location that inventory_list has surveyed.",
-            id="location not surveyed",
+            "commit",
+            {"range": "R99"},
+            '- range: sent "R99". Problem: R99 is not a range that lease_range returned. '
+            "Accepted: an R id that lease_range returned.",
+            id="range never leased",
+        ),
+        pytest.param(
+            "lease_range",
+            {},
+            "- lease_range: sent a call. Problem: no range is left to lease: every range of a text file is held or "
+            "has its mark stage committed. Accepted: a call while status counts a range not leased.",
+            id="nothing left",
         ),
         pytest.param(
             "inventory_list",
@@ -229,24 +213,17 @@ def test_each_kind_of_error_is_one_plain_line(
             id="tag call with four problems",
         ),
         pytest.param(
-            "annotate_mark",
-            {
-                "location": "<location>",
-                "path": "f.txt",
-                "version": "<version>",
-                "start": "<start>",
-                "end": "<end>",
-                "fragments": ["text=beta", "text=zeta", "beta", "text=zeta"],
-            },
+            "mark",
+            {"range": "<range>", "directives": ["text=beta", "text=zeta", "beta", "text=zeta"]},
             [
-                '- fragments[1]: sent "text=zeta". Problem: it matches no text. '
+                '- directives[1]: sent "text=zeta". Problem: it matches no text. '
                 "Accepted: a text directive that matches exactly one place in the range.",
-                "- fragments[2]: sent \"beta\". Problem: it does not start with 'text='. "
+                "- directives[2]: sent \"beta\". Problem: it does not start with 'text='. "
                 "Accepted: a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded.",
-                '- fragments[3]: sent "text=zeta". Problem: it matches no text. '
+                '- directives[3]: sent "text=zeta". Problem: it matches no text. '
                 "Accepted: a text directive that matches exactly one place in the range.",
             ],
-            id="mark call with a bad fragment sent twice",
+            id="mark call with a bad directive sent twice",
         ),
     ],
 )
@@ -273,7 +250,7 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [f"Refused; nothing changed. {len(lines)} problems, one per line:", *lines]
     assert [row.reason for row in inventory(database, Path(str(values["<location>"])))] == [None]
-    assert staged(database) == []
+    assert items(database) == []
 
 
 @pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
@@ -301,9 +278,16 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
         ),
     ],
 )
-@pytest.mark.parametrize("tool", ["inventory_list", "annotate_files"])
+@pytest.mark.parametrize(("tool", "arguments"), [("inventory_list", {"location": "<location>"}), ("status", {})])
 def test_a_bad_database_setting_is_one_plain_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, setting: str, line: str, tool: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    text: str,
+    setting: str,
+    line: str,
+    tool: str,
+    arguments: dict[str, JsonValue],
 ) -> None:
     """
     Arrange: a surveyed folder with one text file, and DATA_ATLAS_DATABASE unset, naming a folder, or naming a file
@@ -314,7 +298,7 @@ def test_a_bad_database_setting_is_one_plain_line(
     values = arranged(tmp_path, monkeypatch, name, text)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(filled(setting, values)))
 
-    failed, message = asyncio.run(refusal(tool, filled({"location": "<location>"}, values)))
+    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
 
     assert failed, f"{tool} accepted the setting {setting!r}"
     assert message == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, values)}"
@@ -330,9 +314,16 @@ def test_a_bad_database_setting_is_one_plain_line(
         "Accepted: the path of a Data Atlas database file, or of one that does not exist yet."
     ],
 )
-@pytest.mark.parametrize("tool", ["inventory_list", "annotate_files"])
+@pytest.mark.parametrize(("tool", "arguments"), [("inventory_list", {"location": "<location>"}), ("status", {})])
 def test_a_database_of_another_program_is_one_plain_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, table: str, line: str, tool: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    text: str,
+    table: str,
+    line: str,
+    tool: str,
+    arguments: dict[str, JsonValue],
 ) -> None:
     """
     Arrange: a surveyed folder with one text file, and DATA_ATLAS_DATABASE naming a SQLite file with another
@@ -347,7 +338,7 @@ def test_a_database_of_another_program_is_one_plain_line(
     connection.close()
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(other))
 
-    failed, message = asyncio.run(refusal(tool, filled({"location": "<location>"}, values)))
+    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
 
     assert failed, f"{tool} accepted a database of another program"
     assert (
