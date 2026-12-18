@@ -24,7 +24,7 @@ class LeaseRefused(ValueError):
 
 def issue(store: Store, step: str, keys: list[str], now: float) -> str:
     made = store.connection.execute(
-        "INSERT INTO lease (step, until) VALUES (?, ?)", (step, now + settings().lease_seconds)
+        "INSERT INTO lease (step, issued, until) VALUES (?, ?, ?)", (step, now, now + settings().lease_seconds)
     ).lastrowid
     store.connection.executemany(
         "INSERT INTO lease_item (lease, step, key) VALUES (?, ?, ?)", [(made, step, key) for key in keys]
@@ -85,3 +85,10 @@ def earliest(store: Store, now: float) -> float | None:
         (now,),
     ).fetchone()
     return None if found is None else found[0]
+
+
+def taken_since(store: Store, step: str, since: float) -> bool:
+    return (
+        store.connection.execute("SELECT 1 FROM lease WHERE step = ? AND issued >= ? LIMIT 1", (step, since)).fetchone()
+        is not None
+    )

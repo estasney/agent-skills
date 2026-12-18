@@ -82,7 +82,8 @@ def tables() -> list[str]:
     return [
         text_table(),
         body_table(),
-        "CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY, step TEXT NOT NULL, until REAL NOT NULL) STRICT",
+        "CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY, step TEXT NOT NULL, issued REAL NOT NULL, "
+        "until REAL NOT NULL) STRICT",
         "CREATE TABLE IF NOT EXISTS lease_item (lease INTEGER NOT NULL, step TEXT NOT NULL, key TEXT NOT NULL, "
         "completed INTEGER NOT NULL DEFAULT 0 CHECK (completed IN (0, 1)), PRIMARY KEY (lease, key)) STRICT",
         "CREATE INDEX IF NOT EXISTS lease_item_key ON lease_item (step, key, lease)",

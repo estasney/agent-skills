@@ -62,7 +62,7 @@ def test_the_supervisor_starts_one_worker_per_step_with_open_work(
     def wait(_: float) -> None:
         fake.tick()
 
-    supervise(fake, look=lambda: next(seen), wait=wait, now=lambda: 0.0)
+    supervise(fake, look=lambda: next(seen), wait=wait, now=lambda: 0.0, leased=lambda _, __: True)
     assert fake.started == expected, f"started {fake.started}"
     assert fake.running() == []
 
@@ -77,6 +77,10 @@ class World:
         self.until: list[float] = [0.0] * items
         self.started = 0
         self.workers: dict[str, tuple[int, str, int | None]] = {}
+        self.leases: list[float] = []
+
+    def leased(self, step: Step, since: float) -> bool:
+        return any(at >= since for at in self.leases)
 
     def expire(self) -> None:
         for at, state in enumerate(self.state):
@@ -104,6 +108,7 @@ class World:
         if item is not None and outcome != "refuse":
             self.state[item] = "leased"
             self.until[item] = self.now + 600
+            self.leases.append(self.now)
         handle = WorkerHandle(id=str(self.started), step=step, scope=scope)
         self.workers[handle.id] = (1, outcome, item)
         return handle
@@ -127,24 +132,26 @@ class World:
 @given(
     items=st.integers(0, 6),
     attempts=st.integers(1, 4),
-    outcomes=st.lists(st.sampled_from(["finish", "die", "refuse"]), min_size=1, max_size=8).filter(
-        lambda found: "refuse" not in found or len(set(found)) > 1
-    ),
+    outcomes=st.lists(st.sampled_from(["finish", "die", "refuse"]), min_size=1, max_size=8),
 )
-def test_supervisor_starts_are_bounded_by_items_and_attempts(items: int, attempts: int, outcomes: list[str]) -> None:
+def test_supervisor_starts_are_bounded_by_items_attempts_and_restarts(
+    items: int, attempts: int, outcomes: list[str]
+) -> None:
     """
     Arrange: a generated number of items, a max attempts setting, and generated worker outcomes: finish the item,
     die holding its lease, or exit without leasing.
     Act: supervise a simulated queue with leases that expire.
-    Assert: the supervisor stops with no open or leased work, every item is done or failed, and the starts that
-    took a lease are at most items times max attempts.
+    Assert: the supervisor stops; unless the step was stopped, no work is open or leased and every item is done or
+    failed; the starts that took a lease are at most items times max attempts; and all starts are bounded by that
+    number and the restart limit.
     """
     world = World(items, attempts, outcomes)
-    found = supervise(world, look=world.look, wait=world.wait, now=lambda: world.now)
-    assert found.texts.open == 0 and found.texts.leased == 0, f"stopped with {found}"
-    assert set(world.state) <= {"done", "failed"}, f"states {world.state}"
-    leasing = sum(1 for _, outcome, item in world.workers.values() if item is not None and outcome != "refuse")
-    assert leasing <= items * attempts, f"{leasing} leasing starts for {items} items"
+    done = supervise(world, look=world.look, wait=world.wait, now=lambda: world.now, leased=world.leased)
+    if Step.MARK not in done.stopped:
+        assert done.remaining.texts.open == 0 and done.remaining.texts.leased == 0, f"stopped with {done}"
+        assert set(world.state) <= {"done", "failed"}, f"states {world.state}"
+    assert len(world.leases) <= items * attempts, f"{len(world.leases)} leasing starts for {items} items"
+    assert world.started <= (items * attempts + 1) * 3, f"{world.started} starts"
 
 
 @pytest.mark.parametrize(("expiry", "now"), [(700.0, 100.0), (50.0, 40.0)])
@@ -158,7 +165,7 @@ def test_with_only_leased_work_the_supervisor_waits_for_the_earliest_expiry(expi
     seen = iter([Remaining(texts=Counts(leased=1), names=Counts(), entities=Counts(), next_expiry=expiry)])
     waits: list[float] = []
     done = Remaining(texts=Counts(), names=Counts(), entities=Counts())
-    supervise(fake, look=lambda: next(seen, done), wait=waits.append, now=lambda: now)
+    supervise(fake, look=lambda: next(seen, done), wait=waits.append, now=lambda: now, leased=lambda _, __: True)
     assert fake.started == []
     assert waits and waits[0] >= expiry - now, f"waits {waits}"
 
@@ -212,3 +219,42 @@ def test_an_unknown_implementation_setting_is_refused(
     monkeypatch.setenv(setting, value)
     with pytest.raises(ValueError, match=setting):
         {"launcher": launcher, "picker": picker}[make]()
+
+
+@pytest.mark.parametrize(
+    ("restarts", "gap", "expected"), [("3", 5.0, [Step.MARK]), ("2", 5.0, [Step.MARK]), ("3", 200.0, [])]
+)
+def test_a_step_whose_workers_end_without_a_lease_is_stopped_by_restart_intensity(
+    monkeypatch: pytest.MonkeyPatch, restarts: str, gap: float, expected: list[Step]
+) -> None:
+    """
+    Arrange: open work that never shrinks, workers that end after one tick without taking a lease, a restart limit,
+    a 300 second window, and a time between starts.
+    Act: supervise, with a step limit on the run.
+    Assert: when the limit of ends falls inside the window, the supervisor stops starting the step after that many
+    starts and reports it; when the ends are spread past the window, it keeps starting.
+    """
+    monkeypatch.setenv("DATA_ATLAS_MAX_RESTARTS", restarts)
+    monkeypatch.setenv("DATA_ATLAS_RESTART_SECONDS", "300")
+    fake = FakeLauncher(1)
+    clock = [0.0]
+    left = Remaining(texts=Counts(open=1), names=Counts(), entities=Counts())
+
+    def wait(seconds: float) -> None:
+        clock[0] += seconds
+        fake.tick()
+        if len(fake.started) > 20:
+            raise StopIteration
+
+    def run() -> list[Step]:
+        try:
+            return supervise(
+                fake, look=lambda: left, wait=wait, now=lambda: clock[0], leased=lambda _, __: False, interval=gap
+            ).stopped
+        except StopIteration:
+            return []
+
+    found = run()
+    assert found == expected, f"stopped {found} after {len(fake.started)} starts"
+    if expected:
+        assert len(fake.started) == int(restarts), f"{len(fake.started)} starts"

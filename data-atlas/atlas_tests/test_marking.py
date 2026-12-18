@@ -15,6 +15,7 @@ from data_atlas.marking import MarkResult, Range, lease_range, mark_range
 from data_atlas.store import Start, Store, StringValue, UnknownEntity, opened
 from data_atlas.supervisor import remaining
 from data_atlas.work import NothingOpen
+from data_atlas.work import texts as texts_of
 
 from .conftest import Clock
 
@@ -410,3 +411,23 @@ def test_a_later_survey_records_a_new_version_that_opens_its_ranges_again(
         (each.version, each.quote) for each in old
     ]
     assert old[0].version == got.items.version
+
+
+@pytest.mark.parametrize(("gone", "kept", "left"), [("f.txt", "g.txt", 1), ("g.txt", "f.txt", 0)])
+def test_a_file_gone_from_the_location_is_not_leased_and_its_mentions_stay(
+    atlas: Atlas, database: Path, tmp_path: Path, gone: str, kept: str, left: int
+) -> None:
+    """
+    Arrange: two texts, the first marked with one mention and the second not marked, then one file removed.
+    Act: survey the folder again.
+    Assert: only the kept file is a text, remaining counts it only when it is not marked, and the mention stays.
+    """
+    store, source = atlas({"f.txt": "fa\n", "g.txt": "ga\n"})
+    got = lease_range(store, source)
+    mark_range(store, got.id, ["text=fa"])
+    before = stored(store)
+    (tmp_path / "repo1" / gone).unlink()
+    survey(database, tmp_path / "repo1")
+    assert [each.path for each in texts_of(store, source)] == [kept]
+    assert remaining(store, source).texts == Counts(open=left)
+    assert stored(store) == before

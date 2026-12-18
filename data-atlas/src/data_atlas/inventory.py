@@ -366,6 +366,15 @@ def rewrite(store: Store, root: Path, source: EntityId, listed: list[str], run: 
                     ],
                 )
         changed.append((entity, entry, data))
+    gone = [entity for path, entity in known.items() if path not in listed]
+    store.apply(
+        server_agent(),
+        [
+            Update(entity=entity, remove=[current[0]])
+            for entity in gone
+            if (current := hash_statement(store, entity)) is not None
+        ],
+    )
     record_text(store, root, changed)
     return source
 
