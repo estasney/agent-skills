@@ -2,7 +2,7 @@
 name: data-atlas
 description: List the files at a location and tag each one in the Data Atlas database. Use when the user asks to survey a folder or repository for Data Atlas.
 {% if harness == "claude-code" %}
-allowed-tools: {{ tool_prefix }}atlas_inventory_list, {{ tool_prefix }}atlas_inventory_tag, {{ tool_prefix }}atlas_annotate_files, {{ tool_prefix }}atlas_annotate_read, {{ tool_prefix }}atlas_annotate_mark
+allowed-tools: {{ tool_prefix }}atlas_inventory_list, {{ tool_prefix }}atlas_inventory_tag, {{ tool_prefix }}atlas_annotate_files, {{ tool_prefix }}atlas_annotate_read, {{ tool_prefix }}atlas_annotate_mark, {{ tool_prefix }}atlas_get_entities
 {% endif %}
 ---
 
@@ -11,5 +11,6 @@ allowed-tools: {{ tool_prefix }}atlas_inventory_list, {{ tool_prefix }}atlas_inv
 3. `atlas_annotate_files` (location) returns each text file not done, with its size and status.
 4. `atlas_annotate_read` (location, path) returns the next range of a text file: version, start, end and text.
 5. `atlas_annotate_mark` (location, path, version, start, end, fragments) marks text fragments in that range.
+6. `atlas_get_entities` (entities) returns the label, description and aliases of each entity id. A merged id returns the entity it was merged into, with `redirected_from`.
 
 Follow each `atlas_annotate_read` with one `atlas_annotate_mark` for that range, with an empty list if it holds no mention.

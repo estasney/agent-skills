@@ -31,6 +31,7 @@ from data_atlas.annotate import (
     mark,
     read,
 )
+from data_atlas.entities import Found, lookup
 from data_atlas.inventory import (
     AlreadySurveyed,
     Checked,
@@ -43,7 +44,7 @@ from data_atlas.inventory import (
     survey,
     tag,
 )
-from data_atlas.store import BadSetting, database_path
+from data_atlas.store import BadSetting, EntityId, UnknownEntity, database_path
 
 
 class Problem(BaseModel):
@@ -235,6 +236,8 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
                 wrong=str(error),
                 accepted="the path of a Data Atlas database file, or of one that does not exist yet",
             )
+        case UnknownEntity():
+            return refusal("entities", arguments, error, "ids of entities in the database, such as Q12")
         case NoDatabase():
             return refusal("location", arguments, error, "a location that inventory_list has surveyed")
         case NoLocation():
@@ -368,9 +371,13 @@ def annotate_mark(location: str, path: str, version: Version, start: int, end: i
     return mark(database_path(), Path(location), path, version, start, end, fragments)
 
 
+def get_entities(entities: list[EntityId]) -> list[Found]:
+    return lookup(database_path(), entities)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark):
+    for tool in (inventory_list, inventory_tag, annotate_files, annotate_read, annotate_mark, get_entities):
         made = AtlasTool.from_function(tool, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
             compact(TypeAdapter(JsonValue).validate_python(made.parameters))

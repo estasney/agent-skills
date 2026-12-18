@@ -1,18 +1,57 @@
 import os
+import re
 import sqlite3
 import time
+import unicodedata
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
-from pathlib import Path
-from typing import Annotated, Literal
+from pathlib import Path, PurePosixPath
+from typing import Annotated, Literal, TypedDict
+from urllib.parse import unquote, urlparse
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 EntityId = Annotated[str, StringConstraints(pattern=r"^[PQ][1-9][0-9]*$")]
+ItemId = Annotated[str, StringConstraints(pattern=r"^Q[1-9][0-9]*$")]
+
+
+def normalized(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+
+def boundary(previous: str, current: str, following: str) -> bool:
+    return current.isupper() and (
+        previous.islower() or previous.isdigit() or (previous.isupper() and following.islower())
+    )
+
+
+def words(name: str) -> list[str]:
+    parts: list[str] = []
+    for run in re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", name)):
+        cuts = [
+            index for index in range(1, len(run)) if boundary(run[index - 1], run[index], run[index + 1 : index + 2])
+        ]
+        parts += [run[start:end] for start, end in zip([0, *cuts], [*cuts, len(run)], strict=True)]
+    return [found for part in parts if (found := normalized(part))]
+
+
+def spelled(name: str) -> str:
+    return " ".join(words(name)) or normalized(name)
+
+
+def one_line(text: str) -> str:
+    if text.splitlines() != [text]:
+        raise ValueError("it must be one line")
+    if not normalized(text):
+        raise ValueError("it must have a character that is not white space")
+    return text
+
+
+Line = Annotated[str, AfterValidator(one_line)]
 
 
 class Closed(BaseModel):
@@ -94,6 +133,11 @@ class Statement(Closed):
 class Body(Closed):
     label: str | None = None
     set_label: bool = False
+    description: str | None = None
+    set_description: bool = False
+    aliases_added: list[str] = []
+    aliases_removed: list[str] = []
+    redirect: EntityId | None = None
     added: list[Statement] = []
     removed: list[str] = []
 
@@ -111,7 +155,23 @@ class Create(Closed):
     kind: Literal["create"] = "create"
     prefix: Literal["P", "Q"] = "Q"
     label: str | None = None
+    description: Line | None = None
+    aliases: list[Line] = []
     claims: list[Claim] = []
+
+
+class Terms(Closed):
+    kind: Literal["terms"] = "terms"
+    entity: EntityId
+    label: Line | None = None
+    description: Line | None = None
+    add_aliases: list[Line] = []
+    remove_aliases: list[str] = []
+
+
+class Merge(Closed):
+    kind: Literal["merge"] = "merge"
+    entities: Annotated[frozenset[ItemId], Field(min_length=2, max_length=2)]
 
 
 class Update(Closed):
@@ -126,7 +186,8 @@ class Remove(Closed):
     entity: EntityId
 
 
-Edit = Annotated[Create | Update | Remove, Field(discriminator="kind")]
+type Edits = Create | Update | Remove | Terms | Merge
+Edit = Annotated[Create | Update | Remove | Terms | Merge, Field(discriminator="kind")]
 
 
 class Ref(Closed):
@@ -159,6 +220,7 @@ class Step(Closed):
     at: AwareDatetime
     agent: Agent
     label: str | None
+    description: str | None
     statements: list[Statement]
 
 
@@ -193,18 +255,56 @@ class UnknownReference(KeyError):
     pass
 
 
+class UnknownAlias(KeyError):
+    pass
+
+
+class Duplicate(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(f"{entity} already has this label and description")
+        self.entity = entity
+
+
+class Redirected(KeyError):
+    def __init__(self, entity: EntityId, target: EntityId) -> None:
+        super().__init__(f"{entity} was merged into {target}")
+        self.entity = entity
+        self.target = target
+
+
+class BuiltIn(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(f"{entity} is a built-in class or property; it cannot be matched or merged")
+        self.entity = entity
+
+
+class Inventoried(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(
+            f"{entity} is a file or directory in the inventory and cannot be merged; a merge says two entities "
+            "are the same thing, and a thing defined in a file is linked to it in a later epic"
+        )
+        self.entity = entity
+
+
+class Candidate(Closed):
+    id: EntityId
+    label: str | None
+    description: str | None
+
+
 def schema() -> str:
     return """
-    CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-    CREATE TABLE counter (prefix TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT;
-    CREATE TABLE entity (id TEXT PRIMARY KEY) STRICT;
-    CREATE TABLE reference (
+    CREATE TABLE IF NOT EXISTS setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS counter (prefix TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS entity (id TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE IF NOT EXISTS reference (
         id TEXT PRIMARY KEY,
         agent TEXT NOT NULL,
         material TEXT NOT NULL,
         UNIQUE (agent, material)
     ) STRICT;
-    CREATE TABLE change (
+    CREATE TABLE IF NOT EXISTS change (
         number INTEGER PRIMARY KEY AUTOINCREMENT,
         entity TEXT NOT NULL REFERENCES entity (id),
         seq INTEGER NOT NULL,
@@ -213,48 +313,75 @@ def schema() -> str:
         body TEXT NOT NULL,
         UNIQUE (entity, seq)
     ) STRICT;
-    CREATE TRIGGER change_kept BEFORE UPDATE ON change BEGIN SELECT RAISE(ABORT, 'the change log is append-only'); END;
-    CREATE TRIGGER change_never_removed BEFORE DELETE ON change
+    CREATE TRIGGER IF NOT EXISTS change_kept BEFORE UPDATE ON change BEGIN SELECT RAISE(ABORT, 'the change log is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS change_never_removed BEFORE DELETE ON change
         BEGIN SELECT RAISE(ABORT, 'the change log is append-only'); END;
-    CREATE TRIGGER reference_kept BEFORE UPDATE ON reference
+    CREATE TRIGGER IF NOT EXISTS reference_kept BEFORE UPDATE ON reference
         BEGIN SELECT RAISE(ABORT, 'references are append-only'); END;
-    CREATE TRIGGER reference_never_removed BEFORE DELETE ON reference
+    CREATE TRIGGER IF NOT EXISTS reference_never_removed BEFORE DELETE ON reference
         BEGIN SELECT RAISE(ABORT, 'references are append-only'); END;
-    CREATE TABLE label (entity TEXT PRIMARY KEY, label TEXT NOT NULL) STRICT;
-    CREATE TABLE current (
+    CREATE TABLE IF NOT EXISTS label (entity TEXT PRIMARY KEY, label TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS current (
         statement TEXT PRIMARY KEY,
         subject TEXT NOT NULL,
         property TEXT NOT NULL,
         value_type TEXT NOT NULL,
         value TEXT NOT NULL
     ) STRICT;
-    CREATE INDEX current_subject ON current (subject, property);
-    CREATE INDEX current_value ON current (property, value_type, value);
-    CREATE TABLE current_reference (
+    CREATE INDEX IF NOT EXISTS current_subject ON current (subject, property);
+    CREATE INDEX IF NOT EXISTS current_value ON current (property, value_type, value);
+    CREATE TABLE IF NOT EXISTS current_reference (
         statement TEXT NOT NULL,
         reference TEXT NOT NULL,
         PRIMARY KEY (statement, reference)
     ) STRICT;
-    CREATE TABLE label_history (
+    CREATE TABLE IF NOT EXISTS label_history (
         entity TEXT NOT NULL,
         label TEXT,
         from_seq INTEGER NOT NULL,
         to_seq INTEGER,
         PRIMARY KEY (entity, from_seq)
     ) STRICT;
-    CREATE TABLE history (
+    CREATE TABLE IF NOT EXISTS history (
         statement TEXT PRIMARY KEY,
         body TEXT NOT NULL,
         subject TEXT NOT NULL,
         from_seq INTEGER NOT NULL,
         to_seq INTEGER
     ) STRICT;
-    CREATE INDEX history_subject ON history (subject, from_seq);
+    CREATE INDEX IF NOT EXISTS history_subject ON history (subject, from_seq);
+    CREATE TABLE IF NOT EXISTS description (entity TEXT PRIMARY KEY, description TEXT NOT NULL, key TEXT NOT NULL) STRICT;
+    CREATE INDEX IF NOT EXISTS description_key ON description (key);
+    CREATE TABLE IF NOT EXISTS description_history (
+        entity TEXT NOT NULL,
+        description TEXT,
+        from_seq INTEGER NOT NULL,
+        to_seq INTEGER,
+        PRIMARY KEY (entity, from_seq)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS alias (entity TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY (entity, alias)) STRICT;
+    CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS term (entity TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (key, entity)) STRICT;
+    CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'unicode61 remove_diacritics 2');
+    CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
     """
 
 
 def projections() -> tuple[str, ...]:
-    return ("label", "current", "current_reference", "label_history", "history")
+    return (
+        "label",
+        "current",
+        "current_reference",
+        "label_history",
+        "history",
+        "description",
+        "description_history",
+        "alias",
+        "redirect",
+        "term",
+        "term_words",
+        "term_grams",
+    )
 
 
 def write_ahead(connection: sqlite3.Connection, deadline: float) -> None:
@@ -341,10 +468,20 @@ class Store:
                 raise ForeignDatabase(str(self.path), seen.refusal(self.path))
             case Owner.UNSTAMPED:
                 self.connection.execute(f"PRAGMA application_id = {application_id()}")
+                self.upgrade()
             case Owner.EMPTY:
                 self.create(base)
             case Owner.ATLAS:
-                pass
+                self.upgrade()
+
+    def upgrade(self) -> None:
+        for part in schema().split(";\n"):
+            if part.strip():
+                self.connection.execute(part)
+        if self.setting("projection") != projection_version():
+            self.replay()
+            self.name_inventory()
+        self.connection.execute("INSERT OR REPLACE INTO setting VALUES ('projection', ?)", (projection_version(),))
 
     def create(self, base: str | None) -> None:
         self.connection.execute(f"PRAGMA application_id = {application_id()}")
@@ -353,9 +490,14 @@ class Store:
                 self.connection.execute(part)
         self.connection.execute("INSERT INTO setting VALUES ('base', ?)", (base or f"{default_base()}{uuid.uuid4()}:",))
         self.apply(server_agent(), [Create(prefix=prefix_of(start), label=label) for start, label in starting()])
+        self.connection.execute("INSERT INTO setting VALUES ('projection', ?)", (projection_version(),))
 
     def close(self) -> None:
         self.connection.close()
+
+    def setting(self, name: str) -> str | None:
+        found = rows(self.connection, "SELECT value FROM setting WHERE name = ?", name)
+        return text(found[0][0]) if found else None
 
     @property
     def base(self) -> str:
@@ -390,39 +532,136 @@ class Store:
         self.connection.execute("INSERT INTO reference VALUES (?, ?, ?)", (made, agent.model_dump_json(), material))
         return made
 
-    def write(self, agent: Agent, edits: Sequence[Create | Update | Remove]) -> list[EntityId]:
+    def write(self, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
         with self.transaction():
             return self.apply(agent, edits)
 
-    def apply(self, agent: Agent, edits: Sequence[Create | Update | Remove]) -> list[EntityId]:
+    def apply(self, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
         at = now()
         touched: list[EntityId] = []
         for edit in edits:
             match edit:
-                case Create(prefix=prefix, label=label, claims=claims):
-                    if label is None and not claims:
-                        raise EmptyEntity("a new entity needs a label or a statement")
-                    entity = self.mint(prefix)
-                    self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
-                    merged = self.merged(entity, claims, [], {})
-                    body = merged.model_copy(update={"label": label, "set_label": label is not None})
-                case Update(entity=entity, add=claims, remove=removed):
-                    self.known(entity)
-                    held = {statement.id: statement for statement in self.statements(entity)}
-                    unknown = [each for each in removed if each not in held]
-                    if unknown:
-                        raise UnknownStatement(f"{entity} has no statements {unknown}")
-                    body = self.merged(entity, claims, removed, held)
-                case Remove(entity=entity):
-                    self.known(entity)
-                    body = Body(
-                        set_label=self.label(entity) is not None,
-                        removed=[statement.id for statement in self.statements(entity)],
-                    )
-            if body.set_label or body.added or body.removed:
-                self.record(agent, at, entity, body)
-            touched.append(entity)
+                case Merge():
+                    touched.append(self.merge(agent, at, edit))
+                case _:
+                    entity, body = self.edited(edit)
+                    if changed(body):
+                        self.record(agent, at, entity, body)
+                    touched.append(entity)
         return touched
+
+    def edited(self, edit: Create | Update | Remove | Terms) -> tuple[EntityId, Body]:
+        match edit:
+            case Create(prefix=prefix, label=label, description=description, aliases=aliases, claims=claims):
+                if label is None and description is None and not aliases and not claims:
+                    raise EmptyEntity("a new entity needs a label, a description, an alias or a statement")
+                self.unique(label, description, set())
+                entity = self.mint(prefix)
+                self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
+                merged = self.merged(entity, claims, [], {})
+                return entity, merged.model_copy(
+                    update={
+                        "label": label,
+                        "set_label": label is not None,
+                        "description": description,
+                        "set_description": description is not None,
+                        "aliases_added": sorted({each for each in aliases if each != label}),
+                    }
+                )
+            case Update(entity=entity, add=claims, remove=removed):
+                self.live(entity)
+                held = {statement.id: statement for statement in self.statements(entity)}
+                unknown = [each for each in removed if each not in held]
+                if unknown:
+                    raise UnknownStatement(f"{entity} has no statements {unknown}")
+                return entity, self.merged(entity, claims, removed, held)
+            case Terms(entity=entity, label=label, description=description, add_aliases=added, remove_aliases=dropped):
+                self.live(entity)
+                held = set(self.aliases(entity))
+                unknown = sorted(set(dropped) - held)
+                if unknown:
+                    raise UnknownAlias(f"{entity} has no aliases {unknown}")
+                old_label, old_description = self.label(entity), self.description(entity)
+                new_label = old_label if label is None else label
+                new_description = old_description if description is None else description
+                if (new_label, new_description) != (old_label, old_description):
+                    self.unique(new_label, new_description, {entity})
+                kept = held - set(dropped)
+                return entity, Body(
+                    label=new_label,
+                    set_label=new_label != old_label,
+                    description=new_description,
+                    set_description=new_description != old_description,
+                    aliases_added=sorted({each for each in added if each not in kept and each != new_label}),
+                    aliases_removed=sorted(set(dropped)),
+                )
+            case Remove(entity=entity):
+                self.live(entity)
+                return entity, Body(
+                    set_label=self.label(entity) is not None,
+                    set_description=self.description(entity) is not None,
+                    aliases_removed=self.aliases(entity),
+                    removed=[statement.id for statement in self.statements(entity)],
+                )
+
+    def merge(self, agent: Agent, at: datetime, edit: Merge) -> EntityId:
+        kept, gone = sorted(edit.entities, key=lambda each: int(each[1:]))
+        self.matchable(kept)
+        self.matchable(gone)
+        for entity in (kept, gone):
+            if self.inventoried(entity):
+                raise Inventoried(entity)
+        label, description = self.label(kept), self.description(kept)
+        gone_label, gone_description = self.label(gone), self.description(gone)
+        new_label = gone_label if label is None else label
+        new_description = gone_description if description is None else description
+        if (new_label, new_description) != (label, description):
+            self.unique(new_label, new_description, {kept, gone})
+        held = {statement.id: statement for statement in self.statements(kept)}
+        moved = [
+            Claim(property=each.property, value=each.value, references=each.references)
+            for each in self.statements(gone)
+        ]
+        kept_names = {*self.aliases(kept), new_label}
+        names = {*self.aliases(gone), *([gone_label] if gone_label is not None else [])}
+        self.record(
+            agent,
+            at,
+            gone,
+            Body(
+                set_label=gone_label is not None,
+                set_description=gone_description is not None,
+                aliases_removed=self.aliases(gone),
+                redirect=kept,
+                removed=[statement.id for statement in self.statements(gone)],
+            ),
+        )
+        body = self.merged(kept, moved, [], held).model_copy(
+            update={
+                "label": new_label,
+                "set_label": new_label != label,
+                "description": new_description,
+                "set_description": new_description != description,
+                "aliases_added": sorted(names - kept_names),
+            }
+        )
+        if changed(body):
+            self.record(agent, at, kept, body)
+        return kept
+
+    def unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
+        if label is None or description is None:
+            return
+        key = normalized(label)
+        for entity, found in rows(
+            self.connection,
+            "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
+            "WHERE d.key = ? "
+            "ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
+            normalized(description),
+        ):
+            if text(entity) not in besides and not built_in(text(entity)) and normalized(text(found)) == key:
+                raise Duplicate(text(entity))
 
     def merged(self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]) -> Body:
         dropped = set(removed)
@@ -465,6 +704,88 @@ class Store:
         if not rows(self.connection, "SELECT 1 FROM entity WHERE id = ?", entity):
             raise UnknownEntity(entity)
 
+    def matchable(self, entity: str) -> None:
+        self.live(entity)
+        if built_in(entity):
+            raise BuiltIn(entity)
+
+    def name_inventory(self) -> None:
+        for entity in self.entities():
+            if self.label(entity) is not None or not self.inventoried(entity):
+                continue
+            match self.place(entity):
+                case None:
+                    continue
+                case path:
+                    try:
+                        self.apply(server_agent(), [Terms(entity=entity, **inventory_terms(path, self.kind(entity)))])
+                    except Duplicate:
+                        continue
+
+    def place(self, entity: str) -> Path | None:
+        seen: list[str] = []
+        at: str | None = entity
+        while at is not None and at not in seen:
+            seen.append(at)
+            held = self.statements(at)
+            located = [
+                each.value.value
+                for each in held
+                if each.property == Start.LOCATION and isinstance(each.value, StringValue)
+            ]
+            if located:
+                base = Path(unquote(urlparse(located[0]).path))
+                paths = [
+                    each.value.value
+                    for each in self.statements(entity)
+                    if each.property == Start.PATH and isinstance(each.value, StringValue)
+                ]
+                return base / paths[0] if paths else base
+            at = next(
+                (
+                    each.value.id
+                    for each in held
+                    if each.property == Start.PART_OF and isinstance(each.value, EntityValue)
+                ),
+                None,
+            )
+        return None
+
+    def kind(self, entity: str) -> Start:
+        return (
+            Start.FILE
+            if any(
+                each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE)
+                for each in self.statements(entity)
+            )
+            else Start.DIRECTORY
+        )
+
+    def inventoried_at(self, path: str) -> EntityId | None:
+        found = [
+            text(entity)
+            for (entity,) in rows(
+                self.connection,
+                "SELECT entity FROM label WHERE label = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
+                path,
+            )
+            if self.inventoried(text(entity))
+        ]
+        return found[0] if found else None
+
+    def inventoried(self, entity: str) -> bool:
+        return any(
+            statement.property == Start.INSTANCE_OF
+            and statement.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
+            for statement in self.statements(entity)
+        )
+
+    def live(self, entity: str) -> None:
+        self.known(entity)
+        target = self.redirect(entity)
+        if target is not None:
+            raise Redirected(entity, self.target(entity))
+
     def record(self, agent: Agent, at: datetime, entity: EntityId, body: Body) -> None:
         seq = number(rows(self.connection, "SELECT count(*) FROM change WHERE entity = ?", entity)[0][0]) + 1
         cursor = self.connection.execute(
@@ -505,13 +826,49 @@ class Store:
             self.connection.execute(
                 "INSERT INTO label_history VALUES (?, ?, ?, NULL)", (change.entity, body.label, change.seq)
             )
+        if body.set_description:
+            self.connection.execute("DELETE FROM description WHERE entity = ?", (change.entity,))
+            if body.description is not None:
+                self.connection.execute(
+                    "INSERT INTO description VALUES (?, ?, ?)",
+                    (change.entity, body.description, normalized(body.description)),
+                )
+            self.connection.execute(
+                "UPDATE description_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL",
+                (change.seq, change.entity),
+            )
+            self.connection.execute(
+                "INSERT INTO description_history VALUES (?, ?, ?, NULL)", (change.entity, body.description, change.seq)
+            )
+        self.connection.executemany(
+            "DELETE FROM alias WHERE entity = ? AND alias = ?", [(change.entity, each) for each in body.aliases_removed]
+        )
+        self.connection.executemany(
+            "INSERT INTO alias VALUES (?, ?)", [(change.entity, each) for each in body.aliases_added]
+        )
+        if body.redirect is not None:
+            self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
+        if body.set_label or body.aliases_added or body.aliases_removed:
+            self.index(change.entity)
+
+    def index(self, entity: str) -> None:
+        for table in ("term", "term_words", "term_grams"):
+            self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
+        label = self.label(entity)
+        names = [*self.aliases(entity), *([label] if label is not None else [])]
+        keys = sorted({spelled(name) for name in names if spelled(name)})
+        for table in ("term", "term_words", "term_grams"):
+            self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])
 
     def rebuild(self) -> None:
         with self.transaction():
-            for table in projections():
-                self.connection.execute(f"DELETE FROM {table}")
-            for change in self.log():
-                self.project(change)
+            self.replay()
+
+    def replay(self) -> None:
+        for table in projections():
+            self.connection.execute(f"DELETE FROM {table}")
+        for change in self.log():
+            self.project(change)
 
     def log(self) -> list[Change]:
         return [
@@ -557,9 +914,62 @@ class Store:
             )
         ]
 
+    def description(self, entity: str) -> str | None:
+        found = rows(self.connection, "SELECT description FROM description WHERE entity = ?", entity)
+        return text(found[0][0]) if found else None
+
+    def aliases(self, entity: str) -> list[str]:
+        return [
+            text(alias)
+            for (alias,) in rows(self.connection, "SELECT alias FROM alias WHERE entity = ? ORDER BY alias", entity)
+        ]
+
+    def redirect(self, entity: str) -> EntityId | None:
+        found = rows(self.connection, "SELECT target FROM redirect WHERE entity = ?", entity)
+        return text(found[0][0]) if found else None
+
+    def redirects(self) -> list[tuple[EntityId, EntityId]]:
+        return [
+            (text(entity), text(target))
+            for entity, target in rows(
+                self.connection, "SELECT entity, target FROM redirect ORDER BY CAST(substr(entity, 2) AS INTEGER)"
+            )
+        ]
+
+    def target(self, entity: str) -> EntityId:
+        seen = [entity]
+        while (found := self.redirect(seen[-1])) is not None and found not in seen:
+            seen.append(found)
+        return seen[-1]
+
+    def candidates(self, name: str, limit: int) -> list[Candidate]:
+        key = spelled(name)
+        split = words(name)
+        found: list[str] = []
+        for query, wanted in (
+            ("SELECT entity FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)", key),
+            ("SELECT entity FROM term_words WHERE term_words MATCH ? ORDER BY rank", any_of(split)),
+            (
+                "SELECT entity FROM term_grams WHERE term_grams MATCH ? ORDER BY rank",
+                any_of([word for word in split if len(word) >= 3]),
+            ),
+        ):
+            if not wanted:
+                continue
+            for (entity,) in rows(self.connection, query, wanted):
+                if text(entity).startswith("Q") and not built_in(text(entity)) and text(entity) not in found:
+                    found.append(text(entity))
+        return [
+            Candidate(id=entity, label=self.label(entity), description=self.description(entity))
+            for entity in found[:limit]
+        ]
+
     def removed(self, entity: str) -> bool:
-        return self.label(entity) is None and not rows(
-            self.connection, "SELECT 1 FROM current WHERE subject = ?", entity
+        return (
+            self.label(entity) is None
+            and self.description(entity) is None
+            and not self.aliases(entity)
+            and not rows(self.connection, "SELECT 1 FROM current WHERE subject = ?", entity)
         )
 
     def ref(self, entity: str) -> Ref:
@@ -601,12 +1011,21 @@ class Store:
                 self.connection, "SELECT label, from_seq, to_seq FROM label_history WHERE entity = ?", entity
             )
         ]
+        descriptions = [
+            (number(start), number(end) if end is not None else None, None if found is None else text(found))
+            for found, start, end in rows(
+                self.connection,
+                "SELECT description, from_seq, to_seq FROM description_history WHERE entity = ?",
+                entity,
+            )
+        ]
         return [
             Step(
                 seq=seq,
                 at=datetime.fromisoformat(text(at)),
                 agent=Agent.model_validate_json(text(agent)),
                 label=next((label for start, end, label in labels if alive(start, end, seq)), None),
+                description=next((found for start, end, found in descriptions if alive(start, end, seq)), None),
                 statements=sorted(
                     (statement for start, end, statement in added if alive(start, end, seq)),
                     key=lambda each: int(each.id[1:]),
@@ -672,26 +1091,30 @@ class Store:
         ]
 
     def files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
-        return [
-            (text(entity), text(path), None if reason is None else text(reason))
-            for entity, path, reason in rows(
+        top = self.label(source)
+        found = [
+            (text(entity), relative(top, label, text(path)), None if reason is None else text(reason))
+            for entity, label, path, reason in rows(
                 self.connection,
                 "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
                 "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
-                "SELECT b.id, p.value, (SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
+                "SELECT b.id, l.label, "
+                "(SELECT p.value FROM current p WHERE p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
+                "ORDER BY CAST(substr(p.statement, 2) AS INTEGER) LIMIT 1), "
+                "(SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
                 "AND r.value_type = 'string' ORDER BY CAST(substr(r.statement, 2) AS INTEGER) LIMIT 1) "
                 "FROM below b "
                 "CROSS JOIN current k ON k.subject = b.id AND k.property = ? AND +k.value_type = 'entity' AND +k.value = ? "
-                "CROSS JOIN current p ON p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
-                "ORDER BY p.value",
+                "LEFT JOIN label l ON l.entity = b.id",
                 source,
                 Start.PART_OF.value,
+                Start.PATH.value,
                 Start.INVENTORY_REASON.value,
                 Start.INSTANCE_OF.value,
                 Start.FILE.value,
-                Start.PATH.value,
             )
         ]
+        return sorted(found, key=lambda each: each[1])
 
     def inside(self, entity: str) -> list[EntityId]:
         return [
@@ -714,6 +1137,55 @@ def prefix_of(start: Start) -> Literal["P", "Q"]:
             return "P"
         case _:
             return "Q"
+
+
+class InventoryTerms(TypedDict):
+    label: str
+    description: str
+    add_aliases: list[str]
+
+
+def inventory_terms(path: Path, start: Start) -> InventoryTerms:
+    name = path.name
+    return InventoryTerms(
+        label=str(path),
+        description="file in the inventory" if start == Start.FILE else "directory in the inventory",
+        add_aliases=[name] if name.splitlines() == [name] and name.strip() != "" else [],
+    )
+
+
+def relative(top: str | None, label: str | int | None, path: str) -> str:
+    match top, label:
+        case str(), str():
+            return str(PurePosixPath(label).relative_to(top))
+        case _:
+            return path
+
+
+def projection_version() -> str:
+    return "terms-2"
+
+
+def built_in(entity: str) -> bool:
+    return entity in {start.value for start in Start}
+
+
+def any_of(words: list[str]) -> str:
+    return " OR ".join(f'"{word}"' for word in words)
+
+
+def changed(body: Body) -> bool:
+    return any(
+        (
+            body.set_label,
+            body.set_description,
+            body.aliases_added,
+            body.aliases_removed,
+            body.redirect,
+            body.added,
+            body.removed,
+        )
+    )
 
 
 def alive(start: int, end: int | None, seq: int) -> bool:

@@ -3,11 +3,12 @@ from decimal import Decimal
 from urllib.parse import quote
 
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
-from rdflib.namespace import PROV
+from rdflib.namespace import OWL, PROV, SKOS
 
 from data_atlas.store import DateTimeValue, DecimalValue, EntityValue, Store, StringValue, database_path, opened
 
 WIKIBASE = Namespace("http://wikiba.se/ontology#")
+SCHEMA = Namespace("http://schema.org/")
 
 
 def decimal_text(number: Decimal) -> str:
@@ -35,6 +36,9 @@ def exported(store: Store) -> Graph:
     for prefix, space in (
         ("wikibase", WIKIBASE),
         ("prov", PROV),
+        ("schema", SCHEMA),
+        ("skos", SKOS),
+        ("owl", OWL),
         ("wd", node),
         ("wdt", direct),
         ("p", claim),
@@ -57,6 +61,11 @@ def exported(store: Store) -> Graph:
         label = store.label(entity)
         if label is not None:
             graph.add((subject, RDFS.label, Literal(label)))
+        description = store.description(entity)
+        if description is not None:
+            graph.add((subject, SCHEMA.description, Literal(description)))
+        for alias in store.aliases(entity):
+            graph.add((subject, SKOS.altLabel, Literal(alias)))
         for statement in store.statements(entity):
             value = node[statement.value.id] if isinstance(statement.value, EntityValue) else literal(statement.value)
             statement_node = node[statement.id]
@@ -67,6 +76,8 @@ def exported(store: Store) -> Graph:
             for reference in statement.references:
                 graph.add((statement_node, PROV.wasDerivedFrom, node[reference]))
                 used.add(reference)
+    for entity, target in store.redirects():
+        graph.add((node[entity], OWL.sameAs, node[target]))
     for reference in store.references():
         if reference.id not in used:
             continue

@@ -18,6 +18,7 @@ from data_atlas.store import (
     Store,
     StringValue,
     Update,
+    inventory_terms,
     opened,
     server_agent,
 )
@@ -266,33 +267,64 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
     located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
     read = {entry: content(root / entry) for entry in listed}
     if listed == ["."]:
-        [file] = store.apply(
-            server_agent(), [Create(claims=[*described(entry_claims(".", run, Start.FILE), read["."], run), located])]
+        file = placed(
+            store, root, ".", Start.FILE, [*described(entry_claims(".", run, Start.FILE), read["."], run)], [located]
         )
         record_text(store, root, [(file, ".", read["."])])
         return
-    [source] = store.apply(
-        server_agent(), [Create(claims=[claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run), located])]
+    source = placed(
+        store, root, ".", Start.DIRECTORY, [claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run)], [located]
     )
     made: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
     for folder in directories(listed):
-        [made[folder]] = store.apply(
-            server_agent(),
-            [Create(claims=[*entry_claims(str(folder), run, Start.DIRECTORY), part_of(made[folder.parent], run)])],
+        made[folder] = placed(
+            store,
+            root,
+            str(folder),
+            Start.DIRECTORY,
+            entry_claims(str(folder), run, Start.DIRECTORY),
+            [part_of(made[folder.parent], run)],
         )
-    entities = store.apply(
-        server_agent(),
+    record_text(
+        store,
+        root,
         [
-            Create(
-                claims=[
-                    *described(entry_claims(entry, run, Start.FILE), read[entry], run),
-                    part_of(made[PurePosixPath(entry).parent], run),
-                ]
+            (
+                placed(
+                    store,
+                    root,
+                    entry,
+                    Start.FILE,
+                    described(entry_claims(entry, run, Start.FILE), read[entry], run),
+                    [part_of(made[PurePosixPath(entry).parent], run)],
+                ),
+                entry,
+                read[entry],
             )
             for entry in listed
         ],
     )
-    record_text(store, root, [(entity, entry, read[entry]) for entity, entry in zip(entities, listed, strict=True)])
+
+
+def placed(store: Store, root: Path, entry: str, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
+    match store.inventoried_at(str(root / entry)):
+        case None:
+            terms = inventory_terms(root / entry, start)
+            [entity] = store.apply(
+                server_agent(),
+                [
+                    Create(
+                        label=terms["label"],
+                        description=terms["description"],
+                        aliases=terms["add_aliases"],
+                        claims=[*made, *always],
+                    )
+                ],
+            )
+            return entity
+        case found:
+            store.apply(server_agent(), [Update(entity=found, add=always)])
+            return found
 
 
 def part_of(parent: EntityId, run: str) -> Claim:
