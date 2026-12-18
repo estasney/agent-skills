@@ -7,7 +7,7 @@
     {
       "name": "data-atlas",
       "source": "./plugins/copilot/data-atlas",
-      "description": "List the files at a location and tag each one in a Data Atlas workspace.",
+      "description": "List the files at a location and tag each one in the Data Atlas database.",
       "version": "0.1.0"
     },
     {

@@ -205,14 +205,19 @@ def kind(start: Start) -> EntityValue:
     return EntityValue(id=start.value)
 
 
-def entries(root: Path, own: Path) -> list[str]:
+def database_files(database: Path) -> frozenset[Path]:
+    return frozenset(
+        {database, *(database.with_name(database.name + suffix) for suffix in ("-wal", "-shm", "-journal"))}
+    )
+
+
+def entries(root: Path, database: Path) -> list[str]:
+    own = database_files(database)
     match root.is_dir():
         case True:
-            if root.is_relative_to(own):
-                raise ValueError(
-                    f"location {root} is the workspace or inside it; the workspace is never part of a source"
-                )
-            return [entry for entry in listing(root) if not (root / entry).is_relative_to(own)]
+            return [entry for entry in listing(root) if root / entry not in own]
+        case False if root in own:
+            raise ValueError(f"location {root} is the database; the database is never part of a source")
         case False if root.is_file():
             return ["."]
         case _:
@@ -226,11 +231,10 @@ def directories(listed: list[str]) -> list[PurePosixPath]:
     )
 
 
-def survey(workspace: Path, location: Path) -> list[Row]:
+def survey(database: Path, location: Path) -> list[Row]:
     root = resolved(location)
-    own = resolved(workspace)
-    listed = entries(root, own)
-    store = opened(workspace)
+    listed = entries(root, resolved(database))
+    store = opened(database)
     try:
         with store.transaction():
             if source_of(store, root) is not None:
@@ -287,10 +291,10 @@ def described(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
     return [*claims, claim(Start.CONTENT_HASH, StringValue(value=hashlib.sha256(data).hexdigest()), run)]
 
 
-def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
+def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
     root = resolved(location)
     model = Agent(kind="SoftwareAgent", name="model")
-    store = opened(workspace)
+    store = opened(database)
     try:
         with store.transaction():
             source = source_of(store, root)
@@ -328,9 +332,9 @@ def tag(workspace: Path, location: Path, tags: list[Tag]) -> Checked:
     )
 
 
-def inventory(workspace: Path, location: Path) -> list[Row]:
+def inventory(database: Path, location: Path) -> list[Row]:
     root = resolved(location)
-    store = opened(workspace)
+    store = opened(database)
     try:
         source = source_of(store, root)
         if source is None:

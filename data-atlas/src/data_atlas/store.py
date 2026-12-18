@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import time
 import uuid
@@ -693,9 +694,13 @@ def alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
 
 
-def store_path(workspace: Path) -> Path:
-    return workspace.expanduser().resolve() / "store.sqlite3"
+def database_path() -> Path:
+    match os.environ.get("DATA_ATLAS_DATABASE", "").strip():
+        case "":
+            raise LookupError("DATA_ATLAS_DATABASE is not set; it names the database file")
+        case found:
+            return Path(found).expanduser().resolve()
 
 
-def opened(workspace: Path) -> Store:
-    return Store(store_path(workspace))
+def opened(database: Path) -> Store:
+    return Store(database)

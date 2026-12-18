@@ -5,7 +5,7 @@ from typing import assert_never
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
-from agent_skills_mcp.atlas.proxy import atlas_command, build_atlas_proxy
+from agent_skills_mcp.atlas.proxy import atlas_command, atlas_database, build_atlas_proxy
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
@@ -33,7 +33,7 @@ def build_server(settings: ServerSettings) -> FastMCP:
         match group:
             case ToolGroup.atlas:
                 if (command := atlas_command(settings)) is not None:
-                    mcp.mount(build_atlas_proxy(command), namespace="atlas")
+                    mcp.mount(build_atlas_proxy(command, atlas_database(settings, user_settings)), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
