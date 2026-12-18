@@ -16,7 +16,7 @@ def bundled() -> Path:
 def atlas_database(settings: ServerSettings, user_settings: UserSettings) -> Path:
     match user_settings.atlas_database:
         case str() as chosen:
-            return Path(chosen).expanduser()
+            return settings.data_dir / Path(chosen).expanduser()
         case None:
             return settings.data_dir / "data-atlas.sqlite3"
 

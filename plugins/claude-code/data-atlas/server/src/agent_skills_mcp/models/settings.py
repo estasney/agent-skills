@@ -22,7 +22,8 @@ class UserSettings(Model):
     vexicon: bool = Field(default=True, description="Mount the vexicon knowledge store. Takes effect on restart.")
     atlas_database: str | None = Field(
         default=None,
-        description="Data Atlas database file. Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
+        description="Data Atlas database file. A relative path is relative to the data directory. "
+        "Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
     )
 
 

@@ -177,7 +177,10 @@ def test_vexicon_command_makes_the_hugging_face_cache_folder(
         pytest.param(
             "vexicon: false\natlas_database: {data_dir}/chosen.db\n",
             "atlas_database: {data_dir}/chosen.db",
-            id="chosen",
+            id="absolute",
+        ),
+        pytest.param(
+            "vexicon: false\natlas_database: chosen.db\n", "atlas_database: {data_dir}/chosen.db", id="relative"
         ),
     ],
 )
@@ -185,10 +188,10 @@ def test_get_settings_reports_the_atlas_database(
     data_dir: Path, call_tool: ToolCaller, settings_text: str, expected: str
 ) -> None:
     """
-    Arrange: a settings file with or without atlas_database.
+    Arrange: a settings file with no atlas_database, an absolute one or a relative one.
     Act: call get_settings.
-    Assert: the record names the database file in use, data-atlas.sqlite3 in the data directory unless the file names
-    another.
+    Assert: the record names the absolute database file in use: data-atlas.sqlite3 in the data directory when unset,
+    and a relative value under the data directory.
     """
     (data_dir / "settings.yaml").write_text(settings_text.format(data_dir=data_dir))
 

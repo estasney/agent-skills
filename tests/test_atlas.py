@@ -78,21 +78,30 @@ def test_atlas_proxy_passes_the_parent_environment(tmp_path: Path, monkeypatch: 
 
 
 @pytest.mark.parametrize(
-    ("chosen", "variable", "name"),
+    ("chosen", "variable", "expected"),
     [
-        pytest.param(None, "DATA_ATLAS_DATABASE", "data-atlas.sqlite3", id="default"),
-        pytest.param("elsewhere/atlas.db", "DATA_ATLAS_DATABASE", "elsewhere/atlas.db", id="chosen"),
+        pytest.param(None, "DATA_ATLAS_DATABASE", "{data_dir}/data-atlas.sqlite3", id="default"),
+        pytest.param(
+            "{tmp_path}/elsewhere/atlas.db", "DATA_ATLAS_DATABASE", "{tmp_path}/elsewhere/atlas.db", id="absolute"
+        ),
+        pytest.param("atlas.db", "DATA_ATLAS_DATABASE", "{data_dir}/atlas.db", id="relative"),
+        pytest.param("sub/atlas.db", "DATA_ATLAS_DATABASE", "{data_dir}/sub/atlas.db", id="relative-folder"),
     ],
 )
 def test_atlas_proxy_sets_the_database(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str | None, variable: str, name: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: str | None, variable: str, expected: str
 ) -> None:
     """
-    Arrange: atlas_database unset or set in the user settings, and DATA_ATLAS_DATABASE set to another file in the
-    parent environment.
+    Arrange: atlas_database unset, absolute or relative in the user settings, DATA_ATLAS_DATABASE set to another file
+    in the parent environment, and a working directory other than the data directory.
     Act: start the atlas proxy on a probe server and read DATA_ATLAS_DATABASE inside it.
-    Assert: the child sees the database from the settings, data-atlas.sqlite3 in the data directory when unset.
+    Assert: the child sees an absolute path: the chosen file, a relative choice under the data directory, or
+    data-atlas.sqlite3 in the data directory when unset.
     """
+    data_dir = tmp_path / "data"
+    elsewhere = tmp_path / "project"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
     script = tmp_path / "probe.py"
     script.write_text(
         "import os\n"
@@ -104,12 +113,12 @@ def test_atlas_proxy_sets_the_database(
         "mcp.run(show_banner=False)\n"
     )
     monkeypatch.setenv(variable, str(tmp_path / "parent.sqlite3"))
-    user_settings = UserSettings(atlas_database=None if chosen is None else str(tmp_path / chosen))
-    database = atlas_database(ServerSettings(data_dir=tmp_path), user_settings)
+    user_settings = UserSettings(atlas_database=None if chosen is None else chosen.format(tmp_path=tmp_path))
+    database = atlas_database(ServerSettings(data_dir=data_dir), user_settings)
 
     async def seen() -> str:
         async with Client(build_atlas_proxy([sys.executable, str(script)], database)) as client:
             tool = next(tool.name for tool in await client.list_tools() if tool.name.endswith("probe"))
             return str((await client.call_tool(tool, {"name": variable})).data)
 
-    assert asyncio.run(seen()) == str(tmp_path / name)
+    assert asyncio.run(seen()) == expected.format(tmp_path=tmp_path, data_dir=data_dir)
