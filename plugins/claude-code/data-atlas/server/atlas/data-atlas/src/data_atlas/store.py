@@ -322,25 +322,37 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         self.connection = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
-        if foreign(self.connection):
+        if (before := found(self.connection)).owner == Owner.OTHER:
             self.connection.close()
-            raise ForeignDatabase(str(path), f"{path} is a SQLite database of another program, not of Data Atlas")
+            raise ForeignDatabase(str(path), before.refusal(path))
         write_ahead(self.connection, time.monotonic() + 60)
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
-        with self.transaction():
-            if not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'"):
+        try:
+            with self.transaction():
+                self.claim(base)
+        except ForeignDatabase:
+            self.connection.close()
+            raise
+
+    def claim(self, base: str | None) -> None:
+        match (seen := found(self.connection)).owner:
+            case Owner.OTHER:
+                raise ForeignDatabase(str(self.path), seen.refusal(self.path))
+            case Owner.UNSTAMPED:
                 self.connection.execute(f"PRAGMA application_id = {application_id()}")
-                for part in schema().split(";\n"):
-                    if part.strip():
-                        self.connection.execute(part)
-                self.connection.execute(
-                    "INSERT INTO setting VALUES ('base', ?)", (base or f"urn:data-atlas:{uuid.uuid4()}:",)
-                )
-                self.apply(
-                    server_agent(),
-                    [Create(prefix=prefix_of(start), label=label) for start, label in starting()],
-                )
+            case Owner.EMPTY:
+                self.create(base)
+            case Owner.ATLAS:
+                pass
+
+    def create(self, base: str | None) -> None:
+        self.connection.execute(f"PRAGMA application_id = {application_id()}")
+        for part in schema().split(";\n"):
+            if part.strip():
+                self.connection.execute(part)
+        self.connection.execute("INSERT INTO setting VALUES ('base', ?)", (base or f"{default_base()}{uuid.uuid4()}:",))
+        self.apply(server_agent(), [Create(prefix=prefix_of(start), label=label) for start, label in starting()])
 
     def close(self) -> None:
         self.connection.close()
@@ -712,14 +724,69 @@ def application_id() -> int:
     return int.from_bytes(b"DATL")
 
 
-def foreign(connection: sqlite3.Connection) -> bool:
-    match number(rows(connection, "PRAGMA application_id")[0][0]):
-        case found if found == application_id():
-            return False
-        case 0:
-            return bool(rows(connection, "SELECT 1 FROM sqlite_master LIMIT 1"))
-        case _:
-            return True
+class Owner(StrEnum):
+    ATLAS = "atlas"
+    UNSTAMPED = "unstamped"
+    EMPTY = "empty"
+    OTHER = "other"
+
+
+def default_base() -> str:
+    return "urn:data-atlas:"
+
+
+class Found(Closed):
+    stamp: int
+    names: frozenset[str]
+    atlas_base: bool
+
+    @property
+    def owner(self) -> Owner:
+        match self.stamp:
+            case stamp if stamp == application_id() and "setting" in self.names:
+                return Owner.ATLAS
+            case stamp if stamp in (0, application_id()) and not self.names:
+                return Owner.EMPTY
+            case 0 if self.atlas_base:
+                return Owner.UNSTAMPED
+            case _:
+                return Owner.OTHER
+
+    def refusal(self, path: Path) -> str:
+        shown = ", ".join(sorted(self.names)) or "none"
+        match self.stamp:
+            case 0:
+                stamp = "no application id"
+            case stamp:
+                stamp = f"application id {stamp}, not the Data Atlas id {application_id()}"
+        return (
+            f"{path} is a SQLite database of another program, not of Data Atlas: it has {stamp}, "
+            f"no Data Atlas base setting, and these tables and indexes: {shown}"
+        )
+
+
+def found(connection: sqlite3.Connection) -> Found:
+    began = not connection.in_transaction
+    if began:
+        connection.execute("BEGIN")
+    try:
+        names = frozenset(text(name) for (name,) in rows(connection, "SELECT name FROM sqlite_master"))
+        return Found(
+            stamp=number(rows(connection, "PRAGMA application_id")[0][0]),
+            names=names,
+            atlas_base="setting" in names
+            and bool(
+                rows(
+                    connection,
+                    "SELECT 1 FROM setting WHERE name = 'base' AND substr(value, 1, length(?)) = ?",
+                    default_base(),
+                    default_base(),
+                )
+            ),
+        )
+    finally:
+        if began:
+            connection.execute("COMMIT")
 
 
 def sqlite_header() -> bytes:

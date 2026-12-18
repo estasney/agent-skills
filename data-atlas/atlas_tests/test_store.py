@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -155,6 +155,20 @@ def test_new_store_is_stamped_as_data_atlas(tmp_path: Path, name: str) -> None:
         pytest.param(["CREATE TABLE notes (body TEXT)"], id="tables, no application id"),
         pytest.param(["CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)"], id="a table named like ours"),
         pytest.param(
+            [
+                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
+                "INSERT INTO setting VALUES ('base', 'urn:x:')",
+            ],
+            id="a base setting that is not Data Atlas",
+        ),
+        pytest.param(
+            [
+                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
+                "INSERT INTO setting VALUES ('mode', 'urn:data-atlas:')",
+            ],
+            id="a Data Atlas value under another setting",
+        ),
+        pytest.param(
             ["PRAGMA application_id = 1196444487", "CREATE TABLE features (id INTEGER)"], id="tables, other id"
         ),
         pytest.param(["PRAGMA application_id = 252006673"], id="other id, no tables"),
@@ -175,6 +189,55 @@ def test_database_of_another_program_is_refused_and_unchanged(tmp_path: Path, na
         Store(path)
 
     assert path.read_bytes() == before
+
+
+def opened_or_refused(path: Path) -> str | None:
+    try:
+        Store(path).close()
+    except ForeignDatabase as error:
+        return str(error)
+    return None
+
+
+@pytest.mark.parametrize(("paths", "openers"), [(20, 6)])
+def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths: int, openers: int) -> None:
+    """
+    Arrange: new database paths, and several openers for each path.
+    Act: open each path from all of its openers at the same time.
+    Assert: no opener is refused, and each path holds one stamped store with the starting entities once.
+    """
+    with ThreadPoolExecutor(openers) as pool:
+        refusals = [
+            each
+            for index in range(paths)
+            for each in pool.map(opened_or_refused, [tmp_path / f"{index}.sqlite3"] * openers)
+            if each is not None
+        ]
+
+    assert refusals == []
+    assert {stamped(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {application_id()}
+    assert {len(Store(tmp_path / f"{index}.sqlite3").log()) for index in range(paths)} == {len(Start)}
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize("label", ["kept"])
+def test_unstamped_data_atlas_database_is_stamped_and_kept(tmp_path: Path, name: str, label: str) -> None:
+    """
+    Arrange: a store with an entity, then its application id cleared, as the code before the stamp made it.
+    Act: open it as a store.
+    Assert: it opens with the same base and entities, and now carries the Data Atlas application id.
+    """
+    path = tmp_path / name
+    store = Store(path)
+    entity = store.write(person(), [Create(label=label)])[0]
+    base = store.base
+    store.close()
+    other_program(path, ["PRAGMA application_id = 0"])
+
+    again = Store(path)
+
+    assert (again.base, again.label(entity)) == (base, label)
+    assert stamped(path) == application_id()
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])

@@ -326,7 +326,8 @@ def test_a_bad_database_setting_is_one_plain_line(
     "line",
     [
         '- DATA_ATLAS_DATABASE: sent "<other>". Problem: <other> is a SQLite database of another program, not of '
-        "Data Atlas. Accepted: the path of a Data Atlas database file, or of one that does not exist yet."
+        "Data Atlas: it has no application id, no Data Atlas base setting, and these tables and indexes: notes. "
+        "Accepted: the path of a Data Atlas database file, or of one that does not exist yet."
     ],
 )
 @pytest.mark.parametrize("tool", ["inventory_list", "annotate_files"])
