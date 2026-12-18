@@ -223,7 +223,7 @@ def directive(name: str, sent: str, why: BadDirective | Unmatched | Blank) -> Pr
         case Unmatched():
             accepted = "a text directive that matches exactly one place in the range"
         case Blank():
-            accepted = "a text directive whose text has a character that is not white space"
+            accepted = "a text directive whose text begins and ends with a character that is not white space"
     return Problem(name=name, sent=shown(sent), wrong=str(why), accepted=accepted)
 
 

@@ -1,6 +1,6 @@
 from urllib.parse import unquote_to_bytes
 
-from data_atlas.store import Closed, normalized
+from data_atlas.store import Closed
 
 
 class Directive(Closed):
@@ -102,12 +102,19 @@ def matches(text: str, wanted: Directive) -> list[Position]:
     return found
 
 
+def edged(wanted: Directive) -> bool:
+    return wanted.start[0].isspace() or (wanted.end or wanted.start)[-1].isspace()
+
+
 def position(text: str, sent: str) -> Position:
-    match matches(text, directive(sent)):
-        case [one] if normalized(text[one.start : one.end]):
+    wanted = directive(sent)
+    if edged(wanted):
+        raise Blank(
+            "its text begins or ends with white space; mark the name without it, and put the space in the prefix or suffix"
+        )
+    match matches(text, wanted):
+        case [one]:
             return one
-        case [_]:
-            raise Blank("it marks only white space")
         case []:
             raise Unmatched("it matches no text")
         case many:

@@ -123,8 +123,9 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
         pytest.param(
             "mark",
             {"range": "<range>", "directives": ["text=%20,-beta"]},
-            '- directives[0]: sent "text=%20,-beta". Problem: it marks only white space. '
-            "Accepted: a text directive whose text has a character that is not white space.",
+            '- directives[0]: sent "text=%20,-beta". Problem: its text begins or ends with white space; mark the '
+            "name without it, and put the space in the prefix or suffix. "
+            "Accepted: a text directive whose text begins and ends with a character that is not white space.",
             id="directive marks white space",
         ),
         pytest.param(

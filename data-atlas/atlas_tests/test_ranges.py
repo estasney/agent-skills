@@ -609,3 +609,76 @@ def test_the_tools_reply_through_the_server(
         "files_changed": 0,
         "files_missing": 0,
     }
+
+
+@pytest.mark.parametrize(
+    ("target", "link", "data"),
+    [("real.txt", "alias.txt", b"content\n"), ("docs/a.md", "b.md", b"# A\n")],
+)
+def test_a_symbolic_link_is_not_leased(tmp_path: Path, target: str, link: str, data: bytes) -> None:
+    """
+    Arrange: a surveyed folder with a text file and a symbolic link to it.
+    Act: lease ranges until none is left.
+    Assert: only the target's text is leased.
+    """
+    location = placed(tmp_path / "repo", {target: data})
+    (location / link).symlink_to(location / target)
+    database = tmp_path / "atlas.sqlite3"
+    survey(database, location)
+
+    result = [each.path for each in every_lease(database)]
+
+    assert result == [str(location / target)]
+
+
+@pytest.mark.parametrize(("words", "threads"), [(12, 8), (30, 4)])
+def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, threads: int) -> None:
+    """
+    Arrange: one leased range of distinct words.
+    Act: mark each word in its own call, the calls in parallel threads, then commit.
+    Assert: every word is one item with one mention.
+    """
+    text = " ".join(f"w{word}y" for word in range(words)) + "\n"
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+    sent = [f"text=w{word}y" for word in range(words)]
+
+    with ThreadPoolExecutor(max_workers=threads) as pool:
+        list(pool.map(mark, [database] * len(sent), [leased.range] * len(sent), [[one] for one in sent]))
+    commit(database, leased.range)
+
+    assert sorted((kept.name, len(kept.mentions)) for kept in items(database)) == sorted(
+        (one.removeprefix("text="), 1) for one in sent
+    )
+
+
+@pytest.mark.parametrize(("text", "names", "edged"), [("alpha beta alpha\n", ["text=beta"], "text=alpha-,%20beta")])
+def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[str], edged: str) -> None:
+    """
+    Arrange: a leased range marked once at a name.
+    Act: mark the same occurrence again with a span that begins with white space.
+    Assert: the call is refused, and one annotation is stored.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+    mark(database, leased.range, names)
+
+    with pytest.raises(Refused):
+        mark(database, leased.range, [edged])
+
+    assert annotation_rows(database) == len(names)
+
+
+@pytest.mark.parametrize(("text", "nested"), [("customer account\n", ["text=customer%20account", "text=account"])])
+def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nested: list[str]) -> None:
+    """
+    Arrange: a leased range with a name that holds another name.
+    Act: mark both names.
+    Assert: each is its own item.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+
+    result = mark(database, leased.range, nested)
+
+    assert len(result) == len(nested)
