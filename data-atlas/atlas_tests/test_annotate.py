@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import sqlite3
 import time
@@ -461,8 +462,10 @@ def test_mark_names_each_failing_fragment_and_stores_nothing(
     with pytest.raises(ToolError) as failure:
         asyncio.run(call())
 
-    assert all(repr(each) in str(failure.value) for each in bad), f"error {failure.value} misses one of {bad}"
-    assert not any(repr(each) in str(failure.value) for each in good), f"error {failure.value} names a good fragment"
+    assert all(json.dumps(each) in str(failure.value) for each in bad), f"error {failure.value} misses one of {bad}"
+    assert not any(json.dumps(each) in str(failure.value) for each in good), (
+        f"error {failure.value} names a good fragment"
+    )
     assert staged(database) == [], "a failed mark staged rows"
 
 

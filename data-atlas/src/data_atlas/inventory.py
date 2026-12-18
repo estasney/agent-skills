@@ -59,6 +59,22 @@ class GitRefused(RuntimeError):
     pass
 
 
+class NoLocation(FileNotFoundError):
+    pass
+
+
+class DatabaseLocation(ValueError):
+    pass
+
+
+class AlreadySurveyed(FileExistsError):
+    pass
+
+
+class NotSurveyed(FileNotFoundError):
+    pass
+
+
 def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
@@ -217,11 +233,11 @@ def entries(root: Path, database: Path) -> list[str]:
         case True:
             return [entry for entry in listing(root) if root / entry not in own]
         case False if root in own:
-            raise ValueError(f"location {root} is the database; the database is never part of a source")
+            raise DatabaseLocation(f"location {root} is the database; the database is never part of a source")
         case False if root.is_file():
             return ["."]
         case _:
-            raise FileNotFoundError(str(root))
+            raise NoLocation(str(root))
 
 
 def directories(listed: list[str]) -> list[PurePosixPath]:
@@ -238,7 +254,7 @@ def survey(database: Path, location: Path) -> list[Row]:
     try:
         with store.transaction():
             if source_of(store, root) is not None:
-                raise FileExistsError(f"already surveyed: {root}")
+                raise AlreadySurveyed(f"already surveyed: {root}")
             run = store.reference(server_agent(), root.as_uri())
             write(store, root, listed, run)
     finally:
@@ -299,7 +315,7 @@ def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
         with store.transaction():
             source = source_of(store, root)
             if source is None:
-                raise FileNotFoundError(f"not surveyed: {root}")
+                raise NotSurveyed(f"not surveyed: {root}")
             found = store.files(source)
             listed = {entry: entity for entity, entry, _ in found}
             blank = {entry for _, entry, reason in found if reason is None}
@@ -338,7 +354,7 @@ def inventory(database: Path, location: Path) -> list[Row]:
     try:
         source = source_of(store, root)
         if source is None:
-            raise FileNotFoundError(f"not surveyed: {root}")
+            raise NotSurveyed(f"not surveyed: {root}")
         return [
             Row(entry=entry, reason=None if reason is None else Reason(reason))
             for _, entry, reason in store.files(source)

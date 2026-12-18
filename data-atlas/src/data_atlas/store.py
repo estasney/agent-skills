@@ -167,6 +167,10 @@ class Scoped(Closed):
     statements: list[Read]
 
 
+class NoSetting(LookupError):
+    pass
+
+
 class EmptyEntity(ValueError):
     pass
 
@@ -697,7 +701,7 @@ def alive(start: int, end: int | None, seq: int) -> bool:
 def database_path() -> Path:
     match os.environ.get("DATA_ATLAS_DATABASE", "").strip():
         case "":
-            raise LookupError("DATA_ATLAS_DATABASE is not set; it names the database file")
+            raise NoSetting("DATA_ATLAS_DATABASE is not set; it names the database file")
         case found:
             return Path(found).expanduser().resolve()
 
