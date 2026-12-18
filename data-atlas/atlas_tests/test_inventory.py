@@ -787,7 +787,7 @@ async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
     ("tools", "tag_tool", "closed", "enum"),
     [
         pytest.param(
-            {"inventory_list", "inventory_tag", "annotate_files", "annotate_read", "annotate_mark", "get_entities"},
+            {"inventory_list", "inventory_tag", "lease_range", "mark", "commit", "status", "get_entities"},
             "inventory_tag",
             '"additionalProperties": false',
             '"enum": ',
@@ -798,7 +798,7 @@ def test_tool_schema_static_and_closed(tools: set[str], tag_tool: str, closed: s
     """
     Arrange: the data-atlas MCP server.
     Act: list its tool schemas.
-    Assert: the server serves only the inventory and annotate tools, and the tag schema has the fixed reason list
+    Assert: the server serves only the inventory, range and entity tools, and the tag schema has the fixed reason list
     and refuses extra fields.
     """
     schemas = asyncio.run(tool_schemas())
