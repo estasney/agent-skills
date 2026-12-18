@@ -261,6 +261,12 @@ class Redirected(KeyError):
         self.target = target
 
 
+class BuiltIn(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(f"{entity} is built in; only entities that workers created can be matched or merged")
+        self.entity = entity
+
+
 class Candidate(Closed):
     id: EntityId
     label: str | None
@@ -335,6 +341,7 @@ def schema() -> str:
     ) STRICT;
     CREATE TABLE IF NOT EXISTS alias (entity TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY (entity, alias)) STRICT;
     CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS worker (entity TEXT PRIMARY KEY) STRICT;
     CREATE TABLE IF NOT EXISTS term (entity TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (key, entity)) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'unicode61 remove_diacritics 2');
     CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
@@ -352,6 +359,7 @@ def projections() -> tuple[str, ...]:
         "description_history",
         "alias",
         "redirect",
+        "worker",
         "term",
         "term_words",
         "term_grams",
@@ -428,7 +436,7 @@ class Store:
         self.connection.execute("PRAGMA foreign_keys=ON")
         with self.transaction():
             made = not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'setting'")
-            older = not made and not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'term'")
+            older = not made and not rows(self.connection, "SELECT name FROM sqlite_master WHERE name = 'worker'")
             for part in schema().split(";\n"):
                 if part.strip():
                     self.connection.execute(part)
@@ -553,8 +561,8 @@ class Store:
 
     def merge(self, agent: Agent, at: datetime, edit: Merge) -> EntityId:
         kept, gone = sorted(edit.entities, key=lambda each: int(each[1:]))
-        self.live(kept)
-        self.live(gone)
+        self.matchable(kept)
+        self.matchable(gone)
         label, description = self.label(kept), self.description(kept)
         gone_label, gone_description = self.label(gone), self.description(gone)
         new_label = gone_label if label is None else label
@@ -599,7 +607,8 @@ class Store:
         key = normalized(label)
         for entity, found in rows(
             self.connection,
-            "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity WHERE d.key = ? "
+            "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
+            "JOIN worker w ON w.entity = d.entity WHERE d.key = ? "
             "ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
             normalized(description),
         ):
@@ -646,6 +655,14 @@ class Store:
     def known(self, entity: str) -> None:
         if not rows(self.connection, "SELECT 1 FROM entity WHERE id = ?", entity):
             raise UnknownEntity(entity)
+
+    def matchable(self, entity: str) -> None:
+        self.live(entity)
+        if not self.made_by_worker(entity):
+            raise BuiltIn(entity)
+
+    def made_by_worker(self, entity: str) -> bool:
+        return bool(rows(self.connection, "SELECT 1 FROM worker WHERE entity = ?", entity))
 
     def live(self, entity: str) -> None:
         self.known(entity)
@@ -713,6 +730,8 @@ class Store:
         self.connection.executemany(
             "INSERT INTO alias VALUES (?, ?)", [(change.entity, each) for each in body.aliases_added]
         )
+        if change.seq == 1 and change.entity.startswith("Q") and change.agent != server_agent():
+            self.connection.execute("INSERT INTO worker VALUES (?)", (change.entity,))
         if body.redirect is not None:
             self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
         if body.set_label or body.aliases_added or body.aliases_removed:
@@ -823,7 +842,7 @@ class Store:
             if not wanted:
                 continue
             for (entity,) in rows(self.connection, query, wanted):
-                if text(entity).startswith("Q") and text(entity) not in found:
+                if text(entity) not in found and self.made_by_worker(text(entity)):
                     found.append(text(entity))
         return [
             Candidate(id=entity, label=self.label(entity), description=self.description(entity))

@@ -16,6 +16,7 @@ from data_atlas.mcp import server
 from data_atlas.rdf import SCHEMA, exported
 from data_atlas.store import (
     Agent,
+    BuiltIn,
     Candidate,
     Claim,
     Create,
@@ -30,6 +31,7 @@ from data_atlas.store import (
     UnknownAlias,
     UnknownEntity,
     normalized,
+    server_agent,
     words,
 )
 
@@ -546,7 +548,13 @@ def test_removed_entity_has_no_terms(tmp_path: Path, label: str, description: st
 
 @pytest.mark.parametrize(
     ("label", "description", "dropped"),
-    [("ledger", "table of postings", ["term", "term_words", "term_grams", "description", "alias", "redirect"])],
+    [
+        (
+            "ledger",
+            "table of postings",
+            ["term", "term_words", "term_grams", "description", "alias", "redirect", "worker"],
+        )
+    ],
 )
 def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, description: str, dropped: list[str]) -> None:
     """
@@ -562,3 +570,51 @@ def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, descript
     again = Store(store.path)
     assert [each.id for each in again.candidates(label, 10)] == [entity]
     assert again.description(entity) == description
+
+
+@pytest.mark.parametrize(
+    ("name", "label", "description"),
+    [
+        pytest.param("file", "file", "a file on disk", id="class-label"),
+        pytest.param("instance of", "instance", "one thing of a kind", id="property-label"),
+    ],
+)
+def test_built_in_entities_never_candidates(tmp_path: Path, name: str, label: str, description: str) -> None:
+    """
+    Arrange: a store with its built-in classes and properties, and one entity a worker created.
+    Act: look up candidates for the name of a built-in entity.
+    Assert: only the worker's entity is returned.
+    """
+    store = fresh(tmp_path)
+    entity = made(store, label, description, [])
+    assert [each.id for each in store.candidates(name, 10)] == [entity]
+
+
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+def test_server_entity_outside_duplicate_check(tmp_path: Path, label: str, description: str) -> None:
+    """
+    Arrange: an entity with a label and a description, created by the server, as the inventory and built-ins are.
+    Act: a worker creates an entity with the same label and description.
+    Assert: the create is accepted, and candidates return only the worker's entity.
+    """
+    store = fresh(tmp_path)
+    [server_made] = store.write(server_agent(), [Create(label=label, description=description)])
+    entity = made(store, label, description, [])
+    assert entity != server_made
+    assert [each.id for each in store.candidates(label, 10)] == [entity]
+
+
+@pytest.mark.parametrize(("built_in", "label", "description"), [("Q1", "file", "a file on disk")])
+def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, description: str) -> None:
+    """
+    Arrange: a built-in class and an entity a worker created.
+    Act: merge the two.
+    Assert: the merge is refused and names the built-in id, and nothing is written.
+    """
+    store = fresh(tmp_path)
+    entity = made(store, label, description, [])
+    before = store.log()
+    with pytest.raises(BuiltIn) as refused:
+        store.write(person(), [Merge(entities=frozenset({built_in, entity}))])
+    assert refused.value.entity == built_in
+    assert store.log() == before
