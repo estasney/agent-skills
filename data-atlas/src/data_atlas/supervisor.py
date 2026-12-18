@@ -118,7 +118,7 @@ def supervise(
 ) -> Supervised:
     chosen = settings()
     watched: dict[str, tuple[Step, float]] = {}
-    ends: dict[Step, list[float]] = {step: [] for step in Step}
+    misses: dict[Step, int] = dict.fromkeys(Step, 0)
     stopped: list[Step] = []
     while True:
         found = look()
@@ -129,10 +129,9 @@ def supervise(
             if name in alive:
                 continue
             del watched[name]
-            if not leased(step, started):
-                ends[step] = [each for each in [*ends[step], at] if at - each <= chosen.restart_seconds]
-                if len(ends[step]) >= chosen.max_restarts and step not in stopped:
-                    stopped.append(step)
+            misses[step] = 0 if leased(step, started) else misses[step] + 1
+            if misses[step] >= chosen.max_restarts and step not in stopped:
+                stopped.append(step)
         busy = {step for step, _ in watched.values()}
         for step, count in left.items():
             if count.open and step not in busy and step not in stopped:

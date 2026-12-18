@@ -68,7 +68,7 @@ def test_the_supervisor_starts_one_worker_per_step_with_open_work(
 
 
 class World:
-    def __init__(self, items: int, attempts: int, outcomes: list[str]) -> None:
+    def __init__(self, items: int, attempts: int, outcomes: list[tuple[str, float]]) -> None:
         self.now = 0.0
         self.attempts = attempts
         self.outcomes = outcomes
@@ -76,7 +76,7 @@ class World:
         self.expiries: list[int] = [0] * items
         self.until: list[float] = [0.0] * items
         self.started = 0
-        self.workers: dict[str, tuple[int, str, int | None]] = {}
+        self.workers: dict[str, tuple[float, str, int | None, float]] = {}
         self.leases: list[float] = []
 
     def leased(self, step: Step, since: float) -> bool:
@@ -101,7 +101,7 @@ class World:
         )
 
     def start(self, step: Step, scope: str | None) -> WorkerHandle:
-        outcome = self.outcomes[self.started % len(self.outcomes)]
+        outcome, lifetime = self.outcomes[self.started % len(self.outcomes)]
         self.started += 1
         self.expire()
         item = next((at for at, state in enumerate(self.state) if state == "open"), None)
@@ -109,21 +109,26 @@ class World:
             self.state[item] = "leased"
             self.until[item] = self.now + 600
             self.leases.append(self.now)
+        until = self.until[item] if item is not None else 0.0
         handle = WorkerHandle(id=str(self.started), step=step, scope=scope)
-        self.workers[handle.id] = (1, outcome, item)
+        self.workers[handle.id] = (self.now + lifetime, outcome, item, until)
         return handle
 
     def running(self) -> Sequence[WorkerHandle]:
         return [
-            WorkerHandle(id=name, step=Step.MARK, scope=None) for name, (left, _, _) in self.workers.items() if left > 0
+            WorkerHandle(id=name, step=Step.MARK, scope=None)
+            for name, (ends, _, _, _) in self.workers.items()
+            if ends > self.now
         ]
 
     def wait(self, seconds: float) -> None:
         self.now += seconds
-        for name, (left, outcome, item) in list(self.workers.items()):
-            if left > 0 and outcome == "finish" and item is not None and self.state[item] == "leased":
+        for name, (ends, outcome, item, until) in list(self.workers.items()):
+            if ends > self.now:
+                continue
+            if outcome == "finish" and item is not None and self.state[item] == "leased" and self.until[item] == until:
                 self.state[item] = "done"
-            self.workers[name] = (0, outcome, item)
+            del self.workers[name]
         if self.started > 10_000:
             raise AssertionError("the supervisor did not stop")
 
@@ -132,14 +137,16 @@ class World:
 @given(
     items=st.integers(0, 6),
     attempts=st.integers(1, 4),
-    outcomes=st.lists(st.sampled_from(["finish", "die", "refuse"]), min_size=1, max_size=8),
+    outcomes=st.lists(
+        st.tuples(st.sampled_from(["finish", "die", "refuse"]), st.floats(0, 1000)), min_size=1, max_size=8
+    ),
 )
 def test_supervisor_starts_are_bounded_by_items_attempts_and_restarts(
-    items: int, attempts: int, outcomes: list[str]
+    items: int, attempts: int, outcomes: list[tuple[str, float]]
 ) -> None:
     """
-    Arrange: a generated number of items, a max attempts setting, and generated worker outcomes: finish the item,
-    die holding its lease, or exit without leasing.
+    Arrange: a generated number of items, a max attempts setting, and generated workers, each with an outcome (finish
+    the item, die holding its lease, or exit without leasing) and a lifetime from zero to past the lease time.
     Act: supervise a simulated queue with leases that expire.
     Assert: the supervisor stops; unless the step was stopped, no work is open or leased and every item is done or
     failed; the starts that took a lease are at most items times max attempts; and all starts are bounded by that
@@ -222,39 +229,35 @@ def test_an_unknown_implementation_setting_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("restarts", "gap", "expected"), [("3", 5.0, [Step.MARK]), ("2", 5.0, [Step.MARK]), ("3", 200.0, [])]
+    ("restarts", "lifetime", "leases", "starts"),
+    [
+        ("3", 1, [False, False, False], 3),
+        ("2", 1, [False, False], 2),
+        ("3", 120, [False, False, False], 3),
+        ("3", 1, [False, False, True, False, False, False], 6),
+        ("2", 40, [True, False, True, False, False], 5),
+    ],
 )
-def test_a_step_whose_workers_end_without_a_lease_is_stopped_by_restart_intensity(
-    monkeypatch: pytest.MonkeyPatch, restarts: str, gap: float, expected: list[Step]
+def test_a_step_whose_workers_end_without_a_lease_in_a_row_is_stopped(
+    monkeypatch: pytest.MonkeyPatch, restarts: str, lifetime: int, leases: list[bool], starts: int
 ) -> None:
     """
-    Arrange: open work that never shrinks, workers that end after one tick without taking a lease, a restart limit,
-    a 300 second window, and a time between starts.
-    Act: supervise, with a step limit on the run.
-    Assert: when the limit of ends falls inside the window, the supervisor stops starting the step after that many
-    starts and reports it; when the ends are spread past the window, it keeps starting.
+    Arrange: open work that never shrinks, a restart limit, workers that live a number of ticks, and whether each
+    worker in turn took a lease.
+    Act: supervise until it returns.
+    Assert: the supervisor stops the step and reports it when the limit of workers in a row end without a lease, at
+    any worker lifetime, and a worker that takes a lease resets the count.
     """
     monkeypatch.setenv("DATA_ATLAS_MAX_RESTARTS", restarts)
-    monkeypatch.setenv("DATA_ATLAS_RESTART_SECONDS", "300")
-    fake = FakeLauncher(1)
+    fake = FakeLauncher(lifetime)
     clock = [0.0]
     left = Remaining(texts=Counts(open=1), names=Counts(), entities=Counts())
+    took = iter(leases)
 
     def wait(seconds: float) -> None:
         clock[0] += seconds
         fake.tick()
-        if len(fake.started) > 20:
-            raise StopIteration
 
-    def run() -> list[Step]:
-        try:
-            return supervise(
-                fake, look=lambda: left, wait=wait, now=lambda: clock[0], leased=lambda _, __: False, interval=gap
-            ).stopped
-        except StopIteration:
-            return []
-
-    found = run()
-    assert found == expected, f"stopped {found} after {len(fake.started)} starts"
-    if expected:
-        assert len(fake.started) == int(restarts), f"{len(fake.started)} starts"
+    done = supervise(fake, look=lambda: left, wait=wait, now=lambda: clock[0], leased=lambda _, __: next(took))
+    assert done.stopped == [Step.MARK], f"stopped {done.stopped}"
+    assert len(fake.started) == starts, f"{len(fake.started)} starts"
