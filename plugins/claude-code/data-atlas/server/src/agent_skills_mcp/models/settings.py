@@ -20,6 +20,10 @@ class UserSettings(Model):
         default="auto", description="Device that runs the embedding model. Auto uses a GPU when one is present."
     )
     vexicon: bool = Field(default=True, description="Mount the vexicon knowledge store. Takes effect on restart.")
+    atlas_database: str | None = Field(
+        default=None,
+        description="Data Atlas database file. Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
+    )
 
 
 class VexiconPaths(Model):
@@ -33,3 +37,4 @@ class SettingsReport(Model):
     data_dir: str
     settings: UserSettings
     vexicon: VexiconPaths
+    atlas_database: str = Field(description="Data Atlas database file in use.")

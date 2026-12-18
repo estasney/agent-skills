@@ -9,6 +9,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.annotate import Marked, Pending, Text, Version, files, mark, read
 from data_atlas.inventory import Checked, Row, Tag, survey, tag
+from data_atlas.store import database_path
 
 
 def lean(value: JsonValue) -> JsonValue:
@@ -65,26 +66,24 @@ def compact(schema: JsonValue) -> JsonValue:
             return schema
 
 
-def inventory_list(workspace: str, location: str) -> list[Row]:
-    return survey(Path(workspace).expanduser(), Path(location))
+def inventory_list(location: str) -> list[Row]:
+    return survey(database_path(), Path(location))
 
 
-def inventory_tag(workspace: str, location: str, tags: list[Tag]) -> Checked:
-    return tag(Path(workspace).expanduser(), Path(location), tags)
+def inventory_tag(location: str, tags: list[Tag]) -> Checked:
+    return tag(database_path(), Path(location), tags)
 
 
-def annotate_files(workspace: str, location: str) -> list[Pending]:
-    return files(Path(workspace).expanduser(), Path(location))
+def annotate_files(location: str) -> list[Pending]:
+    return files(database_path(), Path(location))
 
 
-def annotate_read(workspace: str, location: str, path: str) -> Text:
-    return read(Path(workspace).expanduser(), Path(location), path)
+def annotate_read(location: str, path: str) -> Text:
+    return read(database_path(), Path(location), path)
 
 
-def annotate_mark(
-    workspace: str, location: str, path: str, version: Version, start: int, end: int, fragments: list[str]
-) -> Marked:
-    return mark(Path(workspace).expanduser(), Path(location), path, version, start, end, fragments)
+def annotate_mark(location: str, path: str, version: Version, start: int, end: int, fragments: list[str]) -> Marked:
+    return mark(database_path(), Path(location), path, version, start, end, fragments)
 
 
 def server() -> FastMCP:

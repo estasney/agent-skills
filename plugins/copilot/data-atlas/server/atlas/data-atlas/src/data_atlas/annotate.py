@@ -10,7 +10,7 @@ from urllib.parse import unquote_to_bytes
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from data_atlas.inventory import content, is_text, resolved, source_of, text_table
-from data_atlas.store import EntityId, Start, Store, StringValue, store_path
+from data_atlas.store import EntityId, Start, Store, StringValue
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -223,11 +223,10 @@ def position(text: str, fragment: str) -> Position:
             raise Unmatched(f"it matches {len(many)} places")
 
 
-def existing(workspace: Path) -> Store:
-    path = store_path(workspace)
-    if not path.is_file():
-        raise FileNotFoundError(f"no store in workspace {workspace}")
-    return Store(path)
+def existing(database: Path) -> Store:
+    if not database.is_file():
+        raise FileNotFoundError(f"no database at {database}")
+    return Store(database)
 
 
 def hash_of(store: Store, entity: EntityId) -> str:
@@ -301,8 +300,8 @@ def size_of(on_disk: Path) -> int | None:
     return on_disk.stat().st_size if regular(on_disk) else None
 
 
-def files(workspace: Path, location: Path) -> list[Pending]:
-    store = existing(workspace)
+def files(database: Path, location: Path) -> list[Pending]:
+    store = existing(database)
     try:
         with store.transaction():
             prepared(store)
@@ -417,9 +416,9 @@ def cut(text: str, *, whole: bool) -> str:
             return text[: line + 1] if line >= 0 else text
 
 
-def read(workspace: Path, location: Path, path: str) -> Text:
+def read(database: Path, location: Path, path: str) -> Text:
     settings = limits()
-    store = existing(workspace)
+    store = existing(database)
     try:
         with store.transaction():
             prepared(store)
@@ -454,10 +453,8 @@ def read(workspace: Path, location: Path, path: str) -> Text:
     return Text(version=opened.version, start=start, end=stop, text=text)
 
 
-def mark(
-    workspace: Path, location: Path, path: str, version: str, start: int, end: int, fragments: list[str]
-) -> Marked:
-    store = existing(workspace)
+def mark(database: Path, location: Path, path: str, version: str, start: int, end: int, fragments: list[str]) -> Marked:
+    store = existing(database)
     try:
         with store.transaction():
             prepared(store)
@@ -508,8 +505,8 @@ def mark(
     return Marked(stored=stored, already=len(found) - stored)
 
 
-def staged(workspace: Path) -> list[Mention]:
-    store = existing(workspace)
+def staged(database: Path) -> list[Mention]:
+    store = existing(database)
     try:
         with store.transaction():
             prepared(store)

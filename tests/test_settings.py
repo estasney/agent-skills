@@ -168,3 +168,30 @@ def test_vexicon_command_makes_the_hugging_face_cache_folder(
 
     made = sorted(path.relative_to(tmp_path).parts for path in tmp_path.rglob("hub*") if path.is_dir())
     assert made == [expected]
+
+
+@pytest.mark.parametrize(
+    ("settings_text", "expected"),
+    [
+        pytest.param("vexicon: false\n", "atlas_database: {data_dir}/data-atlas.sqlite3", id="default"),
+        pytest.param(
+            "vexicon: false\natlas_database: {data_dir}/chosen.db\n",
+            "atlas_database: {data_dir}/chosen.db",
+            id="chosen",
+        ),
+    ],
+)
+def test_get_settings_reports_the_atlas_database(
+    data_dir: Path, call_tool: ToolCaller, settings_text: str, expected: str
+) -> None:
+    """
+    Arrange: a settings file with or without atlas_database.
+    Act: call get_settings.
+    Assert: the record names the database file in use, data-atlas.sqlite3 in the data directory unless the file names
+    another.
+    """
+    (data_dir / "settings.yaml").write_text(settings_text.format(data_dir=data_dir))
+
+    report = call_tool("get_settings", {})
+
+    assert expected.format(data_dir=data_dir) in report.splitlines()

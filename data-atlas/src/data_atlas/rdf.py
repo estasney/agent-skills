@@ -1,12 +1,11 @@
 import sys
 from decimal import Decimal
-from pathlib import Path
 from urllib.parse import quote
 
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import PROV
 
-from data_atlas.store import DateTimeValue, DecimalValue, EntityValue, Store, StringValue, opened
+from data_atlas.store import DateTimeValue, DecimalValue, EntityValue, Store, StringValue, database_path, opened
 
 WIKIBASE = Namespace("http://wikiba.se/ontology#")
 
@@ -83,14 +82,14 @@ def exported(store: Store) -> Graph:
 
 def main() -> None:
     match sys.argv[1:]:
-        case [workspace]:
-            store = opened(Path(workspace))
+        case []:
+            store = opened(database_path())
             try:
                 sys.stdout.write(exported(store).serialize(format="turtle"))
             finally:
                 store.close()
         case _:
-            sys.exit("usage: data-atlas-export WORKSPACE")
+            sys.exit("usage: data-atlas-export, with DATA_ATLAS_DATABASE set")
 
 
 if __name__ == "__main__":

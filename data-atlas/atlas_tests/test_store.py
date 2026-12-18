@@ -43,9 +43,9 @@ from data_atlas.store import (
     UnknownEntity,
     UnknownStatement,
     Update,
+    database_path,
     opened,
     server_agent,
-    store_path,
 )
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
@@ -61,7 +61,7 @@ def base_iri() -> str:
 
 
 def fresh(folder: Path) -> Store:
-    return Store(store_path(folder), base=base_iri())
+    return Store(folder / "atlas.sqlite3", base=base_iri())
 
 
 def generated_folder(factory: pytest.TempPathFactory) -> Path:
@@ -85,7 +85,7 @@ def repository(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
     for name, text in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text)
-    return tmp_path / "ws", repo
+    return tmp_path / "atlas.sqlite3", repo
 
 
 def spawned() -> SpawnContext:
@@ -128,10 +128,10 @@ def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path, other_base: str) 
     Act: open it again and pass a different base IRI.
     Assert: the base IRI is unchanged, and no new changes are written.
     """
-    store = Store(store_path(tmp_path))
+    store = Store(tmp_path / "atlas.sqlite3")
     base = store.base
     store.close()
-    again = Store(store_path(tmp_path), base=other_base)
+    again = Store(tmp_path / "atlas.sqlite3", base=other_base)
     assert again.base == base
     assert len(again.log()) == len(Start)
 
@@ -149,7 +149,7 @@ def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], pref
     Act: read each base IRI.
     Assert: they all differ, and each has the form urn:data-atlas:<id>:.
     """
-    bases = [Store(store_path(tmp_path / folder)).base for folder in folders]
+    bases = [Store(tmp_path / folder / "atlas.sqlite3").base for folder in folders]
     assert len(set(bases)) == len(folders)
     assert all(base.startswith(prefix) and base.endswith(suffix) for base in bases)
 
@@ -562,10 +562,10 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
     Assert: the export has properties with labels, direct claims, statement nodes, and references with their agent
     and material, and no ranks.
     """
-    workspace, repo = repository(tmp_path, files)
-    survey(workspace, repo)
-    tag(workspace, repo, [Tag(entry=entry, reason=reason)])
-    store = opened(workspace)
+    database, repo = repository(tmp_path, files)
+    survey(database, repo)
+    tag(database, repo, [Tag(entry=entry, reason=reason)])
+    store = opened(database)
     graph = exported(store)
     base = store.base
 
@@ -627,7 +627,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
     Assert: each file and each directory on the way has one entity with its relative path and its part of parent,
     each file has its SHA-256, and all statements share one listing reference that names the server and the location.
     """
-    workspace, repo = repository(generated_folder(tmp_path_factory), {})
+    database, repo = repository(generated_folder(tmp_path_factory), {})
     written: dict[str, bytes] = {}
     for name, data in sorted(files.items(), key=lambda item: len(item[0])):
         target = repo / name
@@ -636,8 +636,8 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         written[name] = data
-    survey(workspace, repo)
-    store = opened(workspace)
+    survey(database, repo)
+    store = opened(database)
     [source] = store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
 
     def values(entity: str, prop: Start) -> list[Value]:
@@ -684,7 +684,7 @@ def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int
     Act: run them at the same time.
     Assert: every entity is stored with a unique id and its label.
     """
-    path = store_path(tmp_path)
+    path = tmp_path / "atlas.sqlite3"
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
         made = [entity for batch in workers.map(make, [path] * processes, [each] * processes) for entity in batch]
     store = Store(path)
@@ -708,7 +708,7 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     Assert: every entity reads back with its label and history, a rebuild from the log gives the same reads, and only
     whole batches are stored.
     """
-    path = store_path(tmp_path)
+    path = tmp_path / "atlas.sqlite3"
     Store(path).close()
     for _ in range(kills):
         process = spawned().Process(target=keep_writing, args=(path, batch))
@@ -726,9 +726,9 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     assert (len(store.entities()) - len(Start)) % batch == 0
 
 
-def survey_or_refused(workspace: Path, repo: Path) -> bool:
+def survey_or_refused(database: Path, repo: Path) -> bool:
     try:
-        survey(workspace, repo)
+        survey(database, repo)
     except FileExistsError:
         return False
     return True
@@ -746,32 +746,46 @@ def test_parallel_surveys_of_one_location_make_one_source(
     Act: run them.
     Assert: one survey lists the location, the others are refused, and the store has one source for it.
     """
-    workspace, repo = repository(tmp_path, files)
+    database, repo = repository(tmp_path, files)
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
-        outcomes = list(workers.map(survey_or_refused, [workspace] * processes, [repo] * processes))
+        outcomes = list(workers.map(survey_or_refused, [database] * processes, [repo] * processes))
     assert sorted(outcomes) == [False] * (processes - 1) + [True]
-    store = opened(workspace)
+    store = opened(database)
     assert len(store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
 
 
 @pytest.mark.parametrize(
-    ("files", "command", "syntax"),
+    ("files", "command", "syntax", "variable"),
     [
-        pytest.param({"a.py": "a"}, ["-m", "data_atlas.rdf"], "turtle", id="one-file"),
-        pytest.param({"a b/c.md": "c", "d.py": "d"}, ["-m", "data_atlas.rdf"], "turtle", id="space-in-path"),
+        pytest.param({"a.py": "a"}, ["-m", "data_atlas.rdf"], "turtle", "DATA_ATLAS_DATABASE", id="one-file"),
+        pytest.param(
+            {"a b/c.md": "c", "d.py": "d"},
+            ["-m", "data_atlas.rdf"],
+            "turtle",
+            "DATA_ATLAS_DATABASE",
+            id="space-in-path",
+        ),
     ],
 )
-def test_export_command_writes_turtle(tmp_path: Path, files: dict[str, str], command: list[str], syntax: str) -> None:
+def test_export_command_writes_turtle(
+    tmp_path: Path, files: dict[str, str], command: list[str], syntax: str, variable: str
+) -> None:
     """
-    Arrange: a surveyed directory.
-    Act: run the export command on the workspace.
+    Arrange: a surveyed directory, and DATA_ATLAS_DATABASE set to its database.
+    Act: run the export command.
     Assert: it writes Turtle that holds the same triples as the export.
     """
-    workspace, repo = repository(tmp_path, files)
-    survey(workspace, repo)
-    done = subprocess.run([sys.executable, *command, str(workspace)], capture_output=True, check=True, text=True)
+    database, repo = repository(tmp_path, files)
+    survey(database, repo)
+    done = subprocess.run(
+        [sys.executable, *command],
+        capture_output=True,
+        check=True,
+        text=True,
+        env={**os.environ, variable: str(database)},
+    )
     graph = rdflib.Graph().parse(data=done.stdout, format=syntax)
-    assert isomorphic(graph, exported(opened(workspace)))
+    assert isomorphic(graph, exported(opened(database)))
 
 
 def names() -> st.SearchStrategy[str]:
@@ -822,11 +836,38 @@ def test_tag_reference_names_the_model(
     Assert: the listing reference names the server and the location, and the tag reference names the model and the
     file.
     """
-    workspace, repo = repository(tmp_path, files)
-    survey(workspace, repo)
-    tag(workspace, repo, [Tag(entry=entry, reason=reason)])
-    references = opened(workspace).references()
+    database, repo = repository(tmp_path, files)
+    survey(database, repo)
+    tag(database, repo, [Tag(entry=entry, reason=reason)])
+    references = opened(database).references()
     assert [(each.agent, each.material) for each in references] == [
         (server_agent(), repo.resolve().as_uri()),
         (model, (repo / entry).resolve().as_uri()),
     ]
+
+
+@pytest.mark.parametrize(("variable", "value"), [("DATA_ATLAS_DATABASE", ""), ("DATA_ATLAS_DATABASE", "  ")])
+def test_database_setting_unset_refused(monkeypatch: pytest.MonkeyPatch, variable: str, value: str) -> None:
+    """
+    Arrange: DATA_ATLAS_DATABASE empty or blank.
+    Act: read the database setting.
+    Assert: it raises LookupError that names the setting.
+    """
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(LookupError, match=variable):
+        database_path()
+
+
+@pytest.mark.parametrize(
+    ("variable", "name"), [("DATA_ATLAS_DATABASE", "atlas.sqlite3"), ("DATA_ATLAS_DATABASE", "a b/c.db")]
+)
+def test_database_setting_names_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str, name: str
+) -> None:
+    """
+    Arrange: DATA_ATLAS_DATABASE set to a file path.
+    Act: read the database setting.
+    Assert: it gives that path, resolved.
+    """
+    monkeypatch.setenv(variable, str(tmp_path / name))
+    assert database_path() == (tmp_path / name).resolve()
