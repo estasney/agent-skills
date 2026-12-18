@@ -9,7 +9,7 @@ from urllib.parse import unquote_to_bytes
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from data_atlas.inventory import content, is_text, resolved, source_of, text_table
+from data_atlas.inventory import NotSurveyed, content, is_text, resolved, source_of, text_table
 from data_atlas.store import EntityId, Start, Store, StringValue
 
 Version = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -75,6 +75,10 @@ class Mention(Closed):
     end: int
     quote: str
     status: Status
+
+
+class NoDatabase(FileNotFoundError):
+    pass
 
 
 class NotListed(LookupError):
@@ -225,7 +229,7 @@ def position(text: str, fragment: str) -> Position:
 
 def existing(database: Path) -> Store:
     if not database.is_file():
-        raise FileNotFoundError(f"no database at {database}")
+        raise NoDatabase(f"no database at {database}")
     return Store(database)
 
 
@@ -245,7 +249,7 @@ def listed(store: Store, location: Path) -> tuple[Path, list[tuple[EntityId, str
     root = resolved(location)
     source = source_of(store, root)
     if source is None:
-        raise FileNotFoundError(f"not surveyed: {root}")
+        raise NotSurveyed(f"not surveyed: {root}")
     return root, [(entity, entry) for entity, entry, _ in store.files(source)]
 
 
