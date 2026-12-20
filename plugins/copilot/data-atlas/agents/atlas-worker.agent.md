@@ -1,9 +1,13 @@
 ---
 name: atlas-worker
 description: Marks and resolves the names in Data Atlas ranges until no range is left. Start it from the data-atlas skill.
-model: fusion
-tools: agent-skills-data-atlas/atlas_lease_range, agent-skills-data-atlas/atlas_mark, agent-skills-data-atlas/atlas_commit, agent-skills-data-atlas/atlas_resolve, agent-skills-data-atlas/atlas_get_entities
-user-invocable: false
+model: claude-sonnet-5.5
+tools:
+  - agent-skills-data-atlas/atlas_lease_range
+  - agent-skills-data-atlas/atlas_mark
+  - agent-skills-data-atlas/atlas_commit
+  - agent-skills-data-atlas/atlas_resolve
+  - agent-skills-data-atlas/atlas_get_entities
 ---
 
 You mark and resolve the names in Data Atlas ranges. Do not write a file. Do not ask anyone a question.

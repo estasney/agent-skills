@@ -2,10 +2,12 @@
 name: atlas-worker
 description: Marks and resolves the names in Data Atlas ranges until no range is left. Start it from the data-atlas skill.
 model: {{ models.mid }}
-tools: {{ tool_prefix }}atlas_lease_range, {{ tool_prefix }}atlas_mark, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_get_entities
-{% if harness == "copilot" %}
-user-invocable: false
-{% endif %}
+tools:
+  - {{ tool_prefix }}atlas_lease_range
+  - {{ tool_prefix }}atlas_mark
+  - {{ tool_prefix }}atlas_commit
+  - {{ tool_prefix }}atlas_resolve
+  - {{ tool_prefix }}atlas_get_entities
 ---
 
 You mark and resolve the names in Data Atlas ranges. Do not write a file. Do not ask anyone a question.

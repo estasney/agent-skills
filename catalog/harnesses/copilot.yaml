@@ -17,17 +17,20 @@ server_hooks:
 agents:
   # docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference: the plugin.json agents field
   # defaults to agents/, which holds .agent.md files.
-  # docs.github.com/en/copilot/reference/custom-agents-configuration, 'YAML frontmatter properties': description is
-  # required; tools is a list or a comma-separated string, and an MCP tool is <server>/<tool>; model is the model
-  # the agent runs on; user-invocable false keeps the agent out of the user's agent picker.
-  # model has no effect when the session model is Auto: Auto picks the model (github.com/microsoft/vscode/issues/344576,
-  # reported for the Copilot harness; the CLI docs do not say).
+  # docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference, 'Custom agents reference':
+  # description is required; tools is a list of strings. model is the agent's
+  # model, but when the session model is Auto, subagents always take the resolved session model. A model that
+  # cannot be honored falls back to the session model unless modelPolicy is "required"; modelPolicy stays unset.
+  # docs.github.com/en/copilot/reference/custom-agents-configuration, 'Tools': an MCP tool is <server>/<tool>.
   directory: agents
   suffix: .agent.md
   models:
+    # Model IDs as in docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference
+    # (claude-haiku-4.5). Claude Sonnet 5.5 and Claude Opus 5.5 are GA in github/docs
+    # data/tables/copilot/model-release-status.yml.
     small: claude-haiku-5.5
-    mid: fusion
-    top: fusion
+    mid: claude-sonnet-5.5
+    top: claude-opus-5.5
     # Claude Haiku 5.5 bills a prompt of up to 100,000 tokens at its base rate and a larger one at 5 times it.
     # 100,000 less 10,000 held for the subagent's system prompt, tool definitions and its own messages.
     small_batch_tokens: 90000
