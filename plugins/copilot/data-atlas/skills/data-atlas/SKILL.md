@@ -12,6 +12,10 @@ description: Survey a folder or repository for Data Atlas, mark the names in its
 
 You may start `atlas-worker` subagents with the task tool. Each one runs the steps of Mark and resolve names until no range is left to lease, and its final line gives counts of what it did.
 
+Before you start workers, call `atlas_status` and tell the person the work left in plain words, for example: 12 ranges to mark, 3 waiting for resolve, 1 file changed.
+
+When a worker cannot start, ends with an error, or ends without its counts line, tell the person what failed, in one line for each worker. Then continue with the steps below: one failure does not stop the other work.
+
 A worker also stops when every range left is held by another lease, and a worker that ends early keeps its lease until the lease ends. When the workers end, call `atlas_status`. While `not_leased` or `waiting_for_resolve` is above zero, start workers again. When only `held` is above zero, `retry_after` gives the whole seconds until the next lease ends: call `atlas_status` again after that wait.
 
 ## Mark and resolve names
