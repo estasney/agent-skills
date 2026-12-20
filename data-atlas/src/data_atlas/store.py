@@ -140,6 +140,8 @@ class Body(Closed):
     redirect: EntityId | None = None
     added: list[Statement] = []
     removed: list[str] = []
+    mentions_added: list[int] = []
+    mentions_removed: list[int] = []
 
 
 class Change(Closed):
@@ -158,6 +160,7 @@ class Create(Closed):
     description: Line | None = None
     aliases: list[Line] = []
     claims: list[Claim] = []
+    mentions: list[int] = []
 
 
 class Terms(Closed):
@@ -186,8 +189,16 @@ class Remove(Closed):
     entity: EntityId
 
 
-type Edits = Create | Update | Remove | Terms | Merge
-Edit = Annotated[Create | Update | Remove | Terms | Merge, Field(discriminator="kind")]
+class Mentions(Closed):
+    kind: Literal["mentions"] = "mentions"
+    entity: EntityId
+    add: list[int] = []
+    remove: list[int] = []
+    add_aliases: list[Line] = []
+
+
+type Edits = Create | Update | Remove | Terms | Merge | Mentions
+Edit = Annotated[Create | Update | Remove | Terms | Merge | Mentions, Field(discriminator="kind")]
 
 
 class Ref(Closed):
@@ -361,6 +372,8 @@ def schema() -> str:
     ) STRICT;
     CREATE TABLE IF NOT EXISTS alias (entity TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY (entity, alias)) STRICT;
     CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT;
+    CREATE TABLE IF NOT EXISTS entity_mention (annotation INTEGER PRIMARY KEY, entity TEXT NOT NULL) STRICT;
+    CREATE INDEX IF NOT EXISTS entity_mention_entity ON entity_mention (entity);
     CREATE TABLE IF NOT EXISTS term (entity TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (key, entity)) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'unicode61 remove_diacritics 2');
     CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
@@ -378,6 +391,7 @@ def projections() -> tuple[str, ...]:
         "description_history",
         "alias",
         "redirect",
+        "entity_mention",
         "term",
         "term_words",
         "term_grams",
@@ -550,9 +564,11 @@ class Store:
                     touched.append(entity)
         return touched
 
-    def edited(self, edit: Create | Update | Remove | Terms) -> tuple[EntityId, Body]:
+    def edited(self, edit: Create | Update | Remove | Terms | Mentions) -> tuple[EntityId, Body]:
         match edit:
-            case Create(prefix=prefix, label=label, description=description, aliases=aliases, claims=claims):
+            case Create(
+                prefix=prefix, label=label, description=description, aliases=aliases, claims=claims, mentions=mentions
+            ):
                 if label is None and description is None and not aliases and not claims:
                     raise EmptyEntity("a new entity needs a label, a description, an alias or a statement")
                 self.unique(label, description, set())
@@ -566,7 +582,17 @@ class Store:
                         "description": description,
                         "set_description": description is not None,
                         "aliases_added": sorted({each for each in aliases if each != label}),
+                        "mentions_added": sorted(set(mentions)),
                     }
+                )
+            case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings):
+                self.live(entity)
+                held = set(self.mentions(entity))
+                names = {*self.aliases(entity), self.label(entity)}
+                return entity, Body(
+                    aliases_added=sorted({each for each in spellings if each not in names}),
+                    mentions_added=sorted(set(added) - held),
+                    mentions_removed=sorted(set(dropped) & held),
                 )
             case Update(entity=entity, add=claims, remove=removed):
                 self.live(entity)
@@ -623,6 +649,7 @@ class Store:
             for each in self.statements(gone)
         ]
         kept_names = {*self.aliases(kept), new_label}
+        gone_mentions = self.mentions(gone)
         names = {*self.aliases(gone), *([gone_label] if gone_label is not None else [])}
         self.record(
             agent,
@@ -634,6 +661,7 @@ class Store:
                 aliases_removed=self.aliases(gone),
                 redirect=kept,
                 removed=[statement.id for statement in self.statements(gone)],
+                mentions_removed=gone_mentions,
             ),
         )
         body = self.merged(kept, moved, [], held).model_copy(
@@ -643,6 +671,7 @@ class Store:
                 "description": new_description,
                 "set_description": new_description != description,
                 "aliases_added": sorted(names - kept_names),
+                "mentions_added": gone_mentions,
             }
         )
         if changed(body):
@@ -848,6 +877,13 @@ class Store:
         )
         if body.redirect is not None:
             self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
+        self.connection.executemany(
+            "DELETE FROM entity_mention WHERE annotation = ? AND entity = ?",
+            [(each, change.entity) for each in body.mentions_removed],
+        )
+        self.connection.executemany(
+            "INSERT INTO entity_mention VALUES (?, ?)", [(each, change.entity) for each in body.mentions_added]
+        )
         if body.set_label or body.aliases_added or body.aliases_removed:
             self.index(change.entity)
 
@@ -923,6 +959,23 @@ class Store:
             text(alias)
             for (alias,) in rows(self.connection, "SELECT alias FROM alias WHERE entity = ? ORDER BY alias", entity)
         ]
+
+    def mentions(self, entity: str) -> list[int]:
+        return [
+            number(found)
+            for (found,) in rows(
+                self.connection, "SELECT annotation FROM entity_mention WHERE entity = ? ORDER BY annotation", entity
+            )
+        ]
+
+    def holders(self, annotations: list[int]) -> dict[EntityId, list[int]]:
+        held: dict[EntityId, list[int]] = {}
+        for annotation in annotations:
+            for (entity,) in rows(
+                self.connection, "SELECT entity FROM entity_mention WHERE annotation = ?", annotation
+            ):
+                held.setdefault(text(entity), []).append(annotation)
+        return held
 
     def redirect(self, entity: str) -> EntityId | None:
         found = rows(self.connection, "SELECT target FROM redirect WHERE entity = ?", entity)
@@ -1184,6 +1237,8 @@ def changed(body: Body) -> bool:
             body.redirect,
             body.added,
             body.removed,
+            body.mentions_added,
+            body.mentions_removed,
         )
     )
 

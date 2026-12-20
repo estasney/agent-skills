@@ -139,8 +139,15 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
             "lease_range",
             {},
             "- lease_range: sent a call. Problem: no range is left to lease: every range of a text file is held or "
-            "has its mark stage committed. Accepted: a call while status counts a range not leased.",
+            "done. Accepted: a call while status counts a range not leased.",
             id="nothing left",
+        ),
+        pytest.param(
+            "resolve",
+            {"range": "<range>", "decisions": []},
+            '- range: sent "<range>". Problem: the mark stage of <range> is not committed; commit it before '
+            "resolve. Accepted: a range whose mark stage is committed.",
+            id="resolve before the mark commit",
         ),
         pytest.param(
             "inventory_list",

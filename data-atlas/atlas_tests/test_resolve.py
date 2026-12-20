@@ -1,0 +1,669 @@
+import asyncio
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
+from pydantic import JsonValue
+from rdflib import RDF, Literal, URIRef
+
+from data_atlas.entities import lookup
+from data_atlas.inventory import survey
+from data_atlas.mcp import server
+from data_atlas.ranges import (
+    Created,
+    Decision,
+    DecisionsRefused,
+    Item,
+    Leased,
+    MarkClosed,
+    MarkOpen,
+    Match,
+    Matched,
+    New,
+    NothingLeft,
+    RangeDone,
+    Repeated,
+    Stage,
+    Undecided,
+    UnknownItem,
+    commit,
+    lease_range,
+    mark,
+    resolve,
+    status,
+)
+from data_atlas.rdf import OA, exported
+from data_atlas.store import BuiltIn, Create, Duplicate, Merge, Store, UnknownEntity, server_agent
+
+
+class Clock:
+    def __init__(self, now: float) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    fake = Clock(1000.0)
+    monkeypatch.setattr("data_atlas.ranges.moment", fake)
+    return fake
+
+
+def surveyed(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
+    database = tmp_path / "atlas.sqlite3"
+    location = tmp_path / "repo"
+    for name, data in contents.items():
+        (location / name).parent.mkdir(parents=True, exist_ok=True)
+        (location / name).write_bytes(data)
+    survey(database, location)
+    return database, location
+
+
+def marked(tmp_path: Path, text: str, directives: list[str]) -> tuple[Path, Leased, list[str]]:
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+    found = [each.id for each in mark(database, leased.range, directives)]
+    commit(database, leased.range)
+    return database, leased, found
+
+
+def made(database: Path, label: str, description: str) -> str:
+    store = Store(database)
+    try:
+        [entity] = store.write(server_agent(), [Create(label=label, description=description)])
+    finally:
+        store.close()
+    return entity
+
+
+def matched(item: str, entity: str) -> Matched:
+    return Matched(match=Match(item=item, entity=entity))
+
+
+def created(item: str, label: str, description: str) -> Created:
+    return Created(create=New(item=item, label=label, description=description))
+
+
+def mentions_of(database: Path, entity: str) -> list[str]:
+    with sqlite3.connect(database) as connection:
+        found = connection.execute(
+            "SELECT a.exact FROM entity_mention m JOIN annotation a ON a.id = m.annotation WHERE m.entity = ? "
+            "ORDER BY a.start",
+            (entity,),
+        ).fetchall()
+    connection.close()
+    return [str(quote) for (quote,) in found]
+
+
+def changes_of(database: Path, entity: str) -> int:
+    with sqlite3.connect(database) as connection:
+        (found,) = connection.execute("SELECT count(*) FROM change WHERE entity = ?", (entity,)).fetchone()
+    connection.close()
+    return int(found)
+
+
+@pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
+@pytest.mark.parametrize(("label", "description"), [("cust_acct", "table of customer accounts")])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_a_range_whose_lease_ended_after_marking_is_leased_for_resolve(
+    tmp_path: Path, clock: Clock, text: str, directives: list[str], label: str, description: str, later: float
+) -> None:
+    """
+    Arrange: a range whose mark stage is committed, an entity with the marked name, and the lease ended.
+    Act: ask for a range.
+    Assert: the same text comes back at stage resolve under a new R id, with its item, quotes and candidate.
+    """
+    database, first, [item] = marked(tmp_path, text, directives)
+    entity = made(database, label, description)
+    clock.now += later
+
+    result = lease_range(database)
+
+    assert (result.stage, result.text, result.path) == (Stage.RESOLVE, first.text, first.path)
+    assert result.range != first.range
+    assert [(each.id, each.quotes) for each in result.items] == [(item, ["CUST_ACCT", "cust_acct"])]
+    assert entity in [candidate.id for candidate in result.items[0].candidates]
+
+
+@pytest.mark.parametrize(("text", "first", "second"), [("ab\ncd\n", "text=ab", "text=cd")])
+@pytest.mark.parametrize("limit", ["3"])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    text: str,
+    first: str,
+    second: str,
+    limit: str,
+    later: float,
+) -> None:
+    """
+    Arrange: a file of two ranges; the first range's mark stage is committed and its lease ended.
+    Act: ask for a range.
+    Assert: the first range comes back at stage resolve, before the second range is marked.
+    """
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+    mark(database, leased.range, [first])
+    commit(database, leased.range)
+    clock.now += later
+
+    result = lease_range(database)
+
+    assert (result.stage, result.text) == (Stage.RESOLVE, leased.text)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+def test_resolve_before_the_mark_commit_is_refused(
+    tmp_path: Path, text: str, directive: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a leased range with a mark, not committed.
+    Act: resolve its item.
+    Assert: the call is refused because the mark stage is open.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+    [item] = mark(database, leased.range, [directive])
+
+    with pytest.raises(MarkOpen):
+        resolve(database, leased.range, [created(item.id, label, description)])
+
+
+@pytest.mark.parametrize(
+    ("text", "directives", "label", "expected"),
+    [
+        pytest.param(
+            "cust_acct = CUST_ACCT\n",
+            ["text=cust_acct", "text=CUST_ACCT"],
+            "cust_acct",
+            ["CUST_ACCT"],
+            id="new-spelling-becomes-alias",
+        ),
+        pytest.param("ledger ledger\n", ["text=ledger,-%20", "text=%20-,ledger"], "ledger", [], id="label-not-alias"),
+    ],
+)
+@pytest.mark.parametrize("description", ["a database table"])
+def test_a_match_stores_the_mentions_and_new_spellings(
+    tmp_path: Path, text: str, directives: list[str], label: str, expected: list[str], description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item, and an entity whose label is one spelling of it.
+    Act: match the item to the entity.
+    Assert: each mention is stored on the entity, and each spelling other than the label becomes an alias.
+    """
+    database, leased, [item] = marked(tmp_path, text, directives)
+    entity = made(database, label, description)
+
+    result = resolve(database, leased.range, [matched(item, entity)])
+
+    assert [(each.item, each.entity) for each in result.decided] == [(item, entity)]
+    assert len(mentions_of(database, entity)) == len(directives)
+    assert lookup(database, [entity])[0].aliases == expected
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "descriptions"), [("ledger", ["table of postings", "list of postings"])])
+def test_a_match_on_a_merged_id_stores_on_the_kept_entity(
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a range at stage resolve and two entities merged into the lower id.
+    Act: match the item to the higher, merged id.
+    Assert: the mention is stored on the kept entity, and the reply says which id was sent.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    kept, gone = (made(database, label, each) for each in descriptions)
+    store = Store(database)
+    store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
+    store.close()
+
+    result = resolve(database, leased.range, [matched(item, gone)])
+
+    assert [(each.entity, each.redirected_from) for each in result.decided] == [(kept, gone)]
+    assert mentions_of(database, kept) == [directive.removeprefix("text=")]
+    assert mentions_of(database, gone) == []
+
+
+@pytest.mark.parametrize(("text", "directive"), [("a file\n", "text=file")])
+@pytest.mark.parametrize("built_in", ["Q1", "Q2", "P1", "P4"])
+def test_a_match_on_a_built_in_is_refused(tmp_path: Path, text: str, directive: str, built_in: str) -> None:
+    """
+    Arrange: a range at stage resolve.
+    Act: match the item to a built-in class or property.
+    Assert: the call is refused for that decision, and nothing is stored on the built-in.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+
+    with pytest.raises(DecisionsRefused) as refused:
+        resolve(database, leased.range, [matched(item, built_in)])
+
+    assert isinstance(refused.value.failures[0], BuiltIn)
+    assert mentions_of(database, built_in) == []
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description", "sent"), [("ledger", "table of postings", "LEDGER")])
+def test_a_create_like_an_existing_entity_is_refused_with_its_id(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, sent: str
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity with a label and description.
+    Act: create an entity for the item with the same label and description after normalization.
+    Assert: the call is refused, and the error gives the existing entity's id.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    entity = made(database, label, description)
+
+    with pytest.raises(DecisionsRefused) as refused:
+        resolve(database, leased.range, [created(item, sent, description)])
+
+    match refused.value.failures[0]:
+        case Duplicate(entity=found):
+            assert found == entity
+        case other:
+            pytest.fail(f"refused for {other!r}")
+
+
+@pytest.mark.parametrize(
+    ("text", "directives", "label", "aliases"),
+    [
+        pytest.param("orders and ORDERS\n", ["text=orders", "text=ORDERS"], "orders", ["ORDERS"], id="spelling-alias"),
+        pytest.param("orders\n", ["text=orders"], "order table", ["orders"], id="quote-alias"),
+    ],
+)
+@pytest.mark.parametrize("description", ["database table of orders"])
+def test_a_create_stores_the_entity_with_its_mentions(
+    tmp_path: Path, text: str, directives: list[str], label: str, aliases: list[str], description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item.
+    Act: create an entity for the item.
+    Assert: the new entity has the label, the description, each quote other than the label as alias, and the
+    mentions.
+    """
+    database, leased, [item] = marked(tmp_path, text, directives)
+
+    [result] = resolve(database, leased.range, [created(item, label, description)]).decided
+
+    [found] = lookup(database, [result.entity])
+    assert (found.label, found.description, found.aliases) == (label, description, aliases)
+    assert len(mentions_of(database, result.entity)) == len(directives)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("ledger", "table of postings", "book of accounts")])
+def test_a_new_decision_is_a_revision(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item is matched to one entity.
+    Act: match the item to another entity.
+    Assert: the mention moves to the second entity, and the change log of each entity has a change for it.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    before, after = made(database, label, first), made(database, label, second)
+    resolve(database, leased.range, [matched(item, before)])
+
+    resolve(database, leased.range, [matched(item, after)])
+
+    assert (mentions_of(database, before), mentions_of(database, after)) == ([], [directive.removeprefix("text=")])
+    assert (changes_of(database, before), changes_of(database, after)) == (3, 2)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+@pytest.mark.parametrize("times", [2, 3])
+def test_the_same_decision_again_changes_nothing(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, times: int
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity.
+    Act: match the item to the entity in several calls.
+    Assert: the entity's change log has one change for the match.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    entity = made(database, label, description)
+
+    for _ in range(times):
+        resolve(database, leased.range, [matched(item, entity)])
+
+    assert changes_of(database, entity) == 2
+
+
+@pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"])])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+def test_commit_is_refused_while_an_item_is_undecided(
+    tmp_path: Path, text: str, directives: list[str], label: str, description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with two items, one decided.
+    Act: commit the range.
+    Assert: the commit is refused and names the undecided item.
+    """
+    database, leased, [first, second] = marked(tmp_path, text, directives)
+    resolve(database, leased.range, [created(first, label, description)])
+
+    with pytest.raises(Undecided) as refused:
+        commit(database, leased.range)
+
+    assert refused.value.undecided == [second]
+
+
+@pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"]), ("blank\n", [])])
+@pytest.mark.parametrize("description", ["a word in the test text"])
+def test_commit_after_every_decision_finishes_the_range(
+    tmp_path: Path, text: str, directives: list[str], description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve whose every item has a decision.
+    Act: commit the range.
+    Assert: the range is done, and status counts it as done.
+    """
+    database, leased, found = marked(tmp_path, text, directives)
+    resolve(
+        database,
+        leased.range,
+        [
+            created(item, directive.removeprefix("text="), description)
+            for item, directive in zip(found, directives, strict=True)
+        ],
+    )
+
+    result = commit(database, leased.range)
+
+    assert result.stage == Stage.DONE
+    assert status(database).done == 1
+
+
+@pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
+@pytest.mark.parametrize("call", ["mark", "resolve", "commit"])
+def test_a_done_range_takes_no_more_calls(tmp_path: Path, text: str, directive: str, call: str) -> None:
+    """
+    Arrange: a range whose mark and resolve stages are committed.
+    Act: mark, resolve or commit it again.
+    Assert: the call is refused.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    leased = lease_range(database)
+    commit(database, leased.range)
+    commit(database, leased.range)
+
+    with pytest.raises((MarkClosed, RangeDone)):
+        match call:
+            case "mark":
+                mark(database, leased.range, [directive])
+            case "resolve":
+                resolve(database, leased.range, [])
+            case _:
+                commit(database, leased.range)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_decides_again(
+    tmp_path: Path, clock: Clock, text: str, directive: str, label: str, description: str, later: float
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item got an entity, and the lease ended before the commit.
+    Act: lease the range again and commit it without a decision.
+    Assert: the entity and its mention are kept, and the commit is refused until the new lease decides the item.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    [kept] = resolve(database, leased.range, [created(item, label, description)]).decided
+    clock.now += later
+    again = lease_range(database)
+
+    with pytest.raises(Undecided):
+        commit(database, again.range)
+
+    assert [each.id for each in again.items] == [item]
+    assert mentions_of(database, kept.entity) == [directive.removeprefix("text=")]
+
+
+@pytest.mark.parametrize(("text", "directives"), [("alpha beta\n", ["text=alpha", "text=beta"])])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+@pytest.mark.parametrize("unknown", ["M99", "Q99"])
+def test_one_bad_decision_refuses_the_whole_call(
+    tmp_path: Path, text: str, directives: list[str], label: str, description: str, unknown: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with two items.
+    Act: resolve with one good decision and one with an unknown item or entity.
+    Assert: the call is refused for the bad decision only, and the good decision stores nothing.
+    """
+    database, leased, [first, second] = marked(tmp_path, text, directives)
+    bad = matched(unknown, "Q1") if unknown.startswith("M") else matched(second, unknown)
+
+    with pytest.raises(DecisionsRefused) as refused:
+        resolve(database, leased.range, [created(first, label, description), bad])
+
+    assert list(refused.value.failures) == [1]
+    assert isinstance(refused.value.failures[1], UnknownItem | UnknownEntity)
+    assert entities_labelled(database, label) == []
+
+
+@pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
+@pytest.mark.parametrize(("label", "description"), [("alpha", "the first letter")])
+def test_two_decisions_on_one_item_in_a_call_are_refused(
+    tmp_path: Path, text: str, directive: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve with one item.
+    Act: send two decisions for the item in one call.
+    Assert: both decisions are refused.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+
+    with pytest.raises(DecisionsRefused) as refused:
+        resolve(database, leased.range, [created(item, label, description), matched(item, "Q1")])
+
+    assert {index: type(why) for index, why in refused.value.failures.items()} == {0: Repeated, 1: Repeated}
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see the ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description", "start", "end"), [("ledger", "table of postings", 8, 14)])
+def test_the_export_has_each_mention_as_a_web_annotation(
+    tmp_path: Path, text: str, directive: str, label: str, description: str, start: int, end: int
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item got a new entity.
+    Act: export the store.
+    Assert: the mention is an annotation with the entity as body, the file as source, and position and quote
+    selectors.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    [kept] = resolve(database, leased.range, [created(item, label, description)]).decided
+    store = Store(database)
+
+    graph = exported(store)
+
+    base = store.base
+    store.close()
+    [annotation] = graph.subjects(OA.hasBody, URIRef(f"{base}{kept.entity}"))
+    [target] = graph.objects(annotation, OA.hasTarget)
+    selectors = {graph.value(each, RDF.type): each for each in graph.objects(target, OA.hasSelector)}
+    position, quoted = selectors[OA.TextPositionSelector], selectors[OA.TextQuoteSelector]
+    assert (annotation, RDF.type, OA.Annotation) in graph
+    assert str(graph.value(target, OA.hasSource)).startswith(base)
+    assert (str(graph.value(position, OA.start)), str(graph.value(position, OA.end))) == (str(start), str(end))
+    assert graph.value(quoted, OA.exact) == Literal(directive.removeprefix("text="))
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "descriptions"), [("ledger", ["table of postings", "list of postings"])])
+def test_a_merge_moves_the_mentions_to_the_kept_entity(
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a range whose item is matched to the higher of two entities.
+    Act: merge the two entities.
+    Assert: the mention is on the kept, lower entity.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    kept, gone = (made(database, label, each) for each in descriptions)
+    resolve(database, leased.range, [matched(item, gone)])
+    store = Store(database)
+
+    store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
+
+    store.close()
+    assert (mentions_of(database, kept), mentions_of(database, gone)) == ([directive.removeprefix("text=")], [])
+
+
+def decisions_for(found: list[Item], description: str, existing: dict[str, str]) -> list[Decision]:
+    return [
+        matched(each.id, existing[each.quotes[0]])
+        if each.quotes[0] in existing
+        else created(each.id, each.quotes[0], description)
+        for each in found
+    ]
+
+
+def worker(database: Path, names: list[str], description: str) -> list[str]:
+    done: list[str] = []
+    while True:
+        try:
+            leased = lease_range(database)
+        except NothingLeft:
+            return done
+        found = leased.items
+        if leased.stage == Stage.MARK:
+            found = mark(database, leased.range, [f"text={name}" for name in names])
+            commit(database, leased.range)
+        existing: dict[str, str] = {}
+        while True:
+            sent = decisions_for(found, description, existing)
+            try:
+                resolve(database, leased.range, sent)
+                break
+            except DecisionsRefused as refused:
+                existing |= {
+                    found[index].quotes[0]: why.entity
+                    for index, why in refused.failures.items()
+                    if isinstance(why, Duplicate)
+                }
+        commit(database, leased.range)
+        done.append(leased.text)
+
+
+@pytest.mark.parametrize(("files", "lines", "workers"), [(4, 5, 4), (8, 2, 8)])
+@pytest.mark.parametrize(("names", "description"), [(["orders", "ledger"], "a table the test text names")])
+def test_parallel_workers_resolve_each_name_to_one_entity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: int,
+    lines: int,
+    workers: int,
+    names: list[str],
+    description: str,
+) -> None:
+    """
+    Arrange: several files whose every line names the same things, one line per range.
+    Act: run workers in parallel; each leases, marks, commits, resolves and commits until nothing is left, and
+    matches the entity a refused create names.
+    Assert: every range is done once, each name is one entity, and that entity holds every mention of the name.
+    """
+    line = " ".join(names) + "\n"
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(len(line)))
+    database, _ = surveyed(tmp_path, {f"f{file}.txt": (line * lines).encode() for file in range(files)})
+    total = status(database).not_leased
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        result = [
+            text
+            for done in pool.map(worker, [database] * workers, [names] * workers, [description] * workers)
+            for text in done
+        ]
+
+    labelled = {name: entities_labelled(database, name) for name in names}
+    assert len(result) == total
+    assert status(database).done == total
+    assert all(len(found) == 1 for found in labelled.values())
+    assert {name: len(mentions_of(database, found[0])) for name, found in labelled.items()} == dict.fromkeys(
+        names, total
+    )
+
+
+def entities_labelled(database: Path, label: str) -> list[str]:
+    with sqlite3.connect(database) as connection:
+        found = connection.execute("SELECT entity FROM label WHERE label = ?", (label,)).fetchall()
+    connection.close()
+    return [str(entity) for (entity,) in found]
+
+
+async def mcp_resolve(decisions: list[JsonValue]) -> tuple[JsonValue, str]:
+    async with Client(server()) as client:
+        leased = await client.call_tool("lease_range", {})
+        assert isinstance(leased.structured_content, dict)
+        bound = leased.structured_content["range"]
+        await client.call_tool("mark", {"range": bound, "directives": ["text=ledger"]})
+        await client.call_tool("commit", {"range": bound})
+        first = await client.call_tool("resolve", {"range": bound, "decisions": decisions})
+        try:
+            await client.call_tool("resolve", {"range": bound, "decisions": decisions})
+        except ToolError as refused:
+            return first.structured_content, str(refused)
+        return first.structured_content, ""
+
+
+@pytest.mark.parametrize(("text", "label", "description"), [("see ledger\n", "ledger", "table of postings")])
+def test_resolve_replies_through_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a surveyed file and the database setting.
+    Act: lease, mark, commit and resolve through the MCP server with a create, then send the same create again.
+    Assert: the first reply gives the new entity; the second is refused in plain language and names that entity.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+    decisions: list[JsonValue] = [{"create": {"item": "M1", "label": label, "description": description}}]
+
+    first, refused = asyncio.run(mcp_resolve(decisions))
+
+    assert isinstance(first, dict)
+    match first:
+        case {"decided": [{"item": "M1", "entity": str(entity)}]}:
+            assert "decisions[0]: sent" in refused
+            assert f"{entity} already has this label and description" in refused
+            assert f'"entity":"{entity}"' in refused
+        case _:
+            pytest.fail(f"unexpected reply {first}")
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_status_counts_the_resolve_stage(
+    tmp_path: Path, clock: Clock, text: str, directive: str, label: str, description: str, later: float
+) -> None:
+    """
+    Arrange: a range whose mark stage is committed and whose lease ended.
+    Act: read the status, lease the range for resolve and read it, then resolve, commit and read it.
+    Assert: the range counts as waiting for resolve, then held, then done.
+    """
+    database, _, _ = marked(tmp_path, text, [directive])
+    clock.now += later
+
+    waiting = status(database)
+    leased = lease_range(database)
+    holding = status(database)
+    resolve(database, leased.range, [created(leased.items[0].id, label, description)])
+    commit(database, leased.range)
+    done = status(database)
+
+    assert [(each.waiting_for_resolve, each.held, each.done) for each in (waiting, holding, done)] == [
+        (1, 0, 0),
+        (0, 1, 0),
+        (0, 0, 1),
+    ]

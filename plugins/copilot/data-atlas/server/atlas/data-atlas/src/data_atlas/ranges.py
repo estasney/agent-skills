@@ -9,14 +9,35 @@ from pydantic import StringConstraints
 
 from data_atlas.directives import positions
 from data_atlas.inventory import decodes, text_table
-from data_atlas.store import Candidate, Closed, EntityId, Start, Store, existing, normalized, rows, text
+from data_atlas.store import (
+    BuiltIn,
+    Candidate,
+    Closed,
+    Create,
+    Duplicate,
+    EntityId,
+    Line,
+    Mentions,
+    Start,
+    Store,
+    UnknownEntity,
+    built_in,
+    existing,
+    normalized,
+    number,
+    rows,
+    server_agent,
+    text,
+)
 
 RangeId = Annotated[str, StringConstraints(pattern=r"^R[1-9][0-9]*$")]
+ItemRef = Annotated[str, StringConstraints(pattern=r"^M[1-9][0-9]*$")]
 
 
 class Stage(StrEnum):
     MARK = "mark"
     RESOLVE = "resolve"
+    DONE = "done"
 
 
 class State(Enum):
@@ -25,17 +46,51 @@ class State(Enum):
     NOT_TEXT = "not text"
 
 
+class Item(Closed):
+    id: str
+    quotes: list[str]
+    candidates: list[Candidate]
+
+
 class Leased(Closed):
     range: RangeId
     stage: Stage
     path: str
     text: str
+    items: list[Item]
 
 
-class Item(Closed):
-    id: str
-    quotes: list[str]
-    candidates: list[Candidate]
+class Match(Closed):
+    item: ItemRef
+    entity: EntityId
+
+
+class New(Closed):
+    item: ItemRef
+    label: Line
+    description: Line
+
+
+class Matched(Closed):
+    match: Match
+
+
+class Created(Closed):
+    create: New
+
+
+type Decision = Matched | Created
+
+
+class Decided(Closed):
+    item: str
+    entity: EntityId
+    redirected_from: EntityId | None = None
+
+
+class Resolved(Closed):
+    decided: list[Decided]
+    undecided: list[str]
 
 
 class Committed(Closed):
@@ -113,6 +168,37 @@ class MarkClosed(ValueError):
     pass
 
 
+class MarkOpen(ValueError):
+    pass
+
+
+class RangeDone(ValueError):
+    pass
+
+
+class Undecided(ValueError):
+    def __init__(self, leased: str, undecided: list[str]) -> None:
+        self.undecided = undecided
+        super().__init__(f"{', '.join(undecided)} of {leased} have no decision from this lease")
+
+
+class UnknownItem(LookupError):
+    pass
+
+
+class Repeated(ValueError):
+    pass
+
+
+type Refusal = UnknownItem | Repeated | UnknownEntity | BuiltIn | Duplicate
+
+
+class DecisionsRefused(ValueError):
+    def __init__(self, failures: dict[int, Refusal]) -> None:
+        self.failures = failures
+        super().__init__("; ".join(f"decisions[{index}]: {why}" for index, why in failures.items()))
+
+
 def workflow() -> list[str]:
     return [
         "CREATE TABLE IF NOT EXISTS chunk (id INTEGER PRIMARY KEY, file TEXT NOT NULL, version TEXT NOT NULL, "
@@ -123,6 +209,8 @@ def workflow() -> list[str]:
         "CREATE TABLE IF NOT EXISTS stage_commit (chunk INTEGER NOT NULL REFERENCES chunk (id), "
         "stage TEXT NOT NULL CHECK (stage IN ('mark', 'resolve')), lease INTEGER NOT NULL REFERENCES lease (id), "
         "PRIMARY KEY (chunk, stage)) STRICT",
+        "CREATE TABLE IF NOT EXISTS decision (lease INTEGER NOT NULL REFERENCES lease (id), "
+        "item INTEGER NOT NULL REFERENCES item (id), entity TEXT NOT NULL, PRIMARY KEY (lease, item)) STRICT",
     ]
 
 
@@ -237,6 +325,34 @@ def chunk_of(found: tuple[str | int | None, ...]) -> Chunk:
             raise TypeError(found)
 
 
+def resolve_chunks(store: Store, now: float) -> list[Chunk]:
+    return [
+        chunk_of(found)
+        for found in rows(
+            store.connection,
+            "SELECT c.id, c.file, c.version, c.start, c.stop FROM chunk c "
+            "WHERE EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'mark') "
+            "AND NOT EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'resolve') "
+            "AND NOT EXISTS (SELECT 1 FROM lease l WHERE l.chunk = c.id AND l.held_until > ?) "
+            "ORDER BY CAST(substr(c.file, 2) AS INTEGER), c.start",
+            str(now),
+        )
+    ]
+
+
+def first_held(store: Store, found: list[Chunk]) -> Held | None:
+    seen: dict[str, tuple[Path | None, str | State]] = {}
+    for each in found:
+        if each.file not in seen:
+            seen[each.file] = current(store, each.file, each.version)
+        match seen[each.file]:
+            case (Path() as path, str(whole)):
+                return Held(lease=0, chunk=each, path=path, text=whole[each.start : each.stop])
+            case _:
+                continue
+    return None
+
+
 def open_chunks(store: Store, now: float) -> list[Chunk]:
     return [
         chunk_of(found)
@@ -259,16 +375,7 @@ def chunked(store: Store) -> set[tuple[str, str]]:
 
 
 def reopened(store: Store, now: float) -> Held | None:
-    seen: dict[str, tuple[Path | None, str | State]] = {}
-    for each in open_chunks(store, now):
-        if each.file not in seen:
-            seen[each.file] = current(store, each.file, each.version)
-        match seen[each.file]:
-            case (Path() as path, str(whole)):
-                return Held(lease=0, chunk=each, path=path, text=whole[each.start : each.stop])
-            case _:
-                continue
-    return None
+    return first_held(store, open_chunks(store, now))
 
 
 def first_new(store: Store, size: int) -> Held | None:
@@ -298,25 +405,31 @@ def first_new(store: Store, size: int) -> Held | None:
     return None
 
 
-def lease_range(database: Path) -> Leased:
+def lease_range(database: Path, limit: int = 10) -> Leased:
     size, seconds = range_max(), lease_seconds()
     store = existing(database)
     try:
         with store.transaction():
             prepared(store)
             now = moment()
-            match reopened(store, now) or first_new(store, size):
+            match first_held(store, resolve_chunks(store, now)) or reopened(store, now) or first_new(store, size):
                 case None:
-                    raise NothingLeft(
-                        "no range is left to lease: every range of a text file is held or has its mark stage committed"
-                    )
+                    raise NothingLeft("no range is left to lease: every range of a text file is held or done")
                 case found:
-                    number = store.connection.execute(
+                    lease = store.connection.execute(
                         "INSERT INTO lease (chunk, held_until) VALUES (?, ?)", (found.chunk.id, now + seconds)
                     ).lastrowid
+            if mark_committed(store, found.chunk):
+                return Leased(
+                    range=f"R{lease}",
+                    stage=Stage.RESOLVE,
+                    path=str(found.path),
+                    text=found.text,
+                    items=[shown(store, each, limit) for each in chunk_items(store, found.chunk)],
+                )
     finally:
         store.close()
-    return Leased(range=f"R{number}", stage=Stage.MARK, path=str(found.path), text=found.text)
+    return Leased(range=f"R{lease}", stage=Stage.MARK, path=str(found.path), text=found.text, items=[])
 
 
 def number_of(leased: str) -> int:
@@ -351,6 +464,48 @@ def renewed(store: Store, lease: int, now: float, seconds: float) -> None:
 
 def mark_committed(store: Store, chunk: Chunk) -> bool:
     return bool(rows(store.connection, "SELECT 1 FROM stage_commit WHERE chunk = ? AND stage = 'mark'", chunk.id))
+
+
+def resolve_committed(store: Store, chunk: Chunk) -> bool:
+    return bool(rows(store.connection, "SELECT 1 FROM stage_commit WHERE chunk = ? AND stage = 'resolve'", chunk.id))
+
+
+class Marked(Closed):
+    number: int
+    name: str
+    annotations: list[int]
+    quotes: list[str]
+
+
+def chunk_items(store: Store, chunk: Chunk) -> list[Marked]:
+    found: dict[int, Marked] = {}
+    for item_number, name, annotation, quote in rows(
+        store.connection,
+        "SELECT i.id, i.name, a.id, a.exact FROM stage_commit s JOIN item i ON i.range = s.lease "
+        "JOIN mention m ON m.item = i.id JOIN annotation a ON a.id = m.annotation "
+        "WHERE s.chunk = ? AND s.stage = 'mark' ORDER BY i.id, a.start, a.stop",
+        chunk.id,
+    ):
+        key = number(item_number)
+        before = found.get(key) or Marked(number=key, name=text(name), annotations=[], quotes=[])
+        found[key] = before.model_copy(
+            update={
+                "annotations": [*before.annotations, number(annotation)],
+                "quotes": sorted({*before.quotes, text(quote)}),
+            }
+        )
+    return list(found.values())
+
+
+def shown(store: Store, marked: Marked, limit: int) -> Item:
+    return Item(id=f"M{marked.number}", quotes=marked.quotes, candidates=store.candidates(marked.name, limit))
+
+
+def undecided(store: Store, now: Held) -> list[str]:
+    decided = {
+        number(found) for (found,) in rows(store.connection, "SELECT item FROM decision WHERE lease = ?", now.lease)
+    }
+    return [f"M{each.number}" for each in chunk_items(store, now.chunk) if each.number not in decided]
 
 
 def one_id(store: Store, query: str, *args: str | int) -> int:
@@ -427,15 +582,107 @@ def commit(database: Path, leased: str) -> Committed:
             prepared(store)
             now = moment()
             found = held(store, leased, now)
+            if resolve_committed(store, found.chunk):
+                raise RangeDone(f"{leased} is done: its mark and resolve stages are committed")
             if mark_committed(store, found.chunk):
-                raise MarkClosed(f"the mark stage of {leased} is committed already; resolve comes next")
-            store.connection.execute(
-                "INSERT INTO stage_commit VALUES (?, ?, ?)", (found.chunk.id, Stage.MARK.value, found.lease)
-            )
+                if left := undecided(store, found):
+                    raise Undecided(leased, left)
+                stage, after = Stage.RESOLVE, Stage.DONE
+            else:
+                stage, after = Stage.MARK, Stage.RESOLVE
+            store.connection.execute("INSERT INTO stage_commit VALUES (?, ?, ?)", (found.chunk.id, stage, found.lease))
             renewed(store, found.lease, now, seconds)
     finally:
         store.close()
-    return Committed(range=leased, stage=Stage.RESOLVE)
+    return Committed(range=leased, stage=after)
+
+
+def spellings(quotes: list[str]) -> list[str]:
+    return [each for each in quotes if each.splitlines() == [each]]
+
+
+def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Decided:
+    holders = store.holders(marked.annotations)
+    match decision:
+        case Matched(match=Match(entity=entity)):
+            store.known(entity)
+            target = store.target(entity)
+            if built_in(target):
+                raise BuiltIn(target)
+            store.apply(
+                server_agent(),
+                [
+                    *(Mentions(entity=holder, remove=held) for holder, held in holders.items() if holder != target),
+                    Mentions(entity=target, add=marked.annotations, add_aliases=spellings(marked.quotes)),
+                ],
+            )
+            made = Decided(
+                item=f"M{marked.number}", entity=target, redirected_from=None if target == entity else entity
+            )
+        case Created(create=New(label=label, description=description)):
+            touched = store.apply(
+                server_agent(),
+                [
+                    *(Mentions(entity=holder, remove=held) for holder, held in holders.items()),
+                    Create(
+                        label=label,
+                        description=description,
+                        aliases=[each for each in spellings(marked.quotes) if each != label],
+                        mentions=marked.annotations,
+                    ),
+                ],
+            )
+            made = Decided(item=f"M{marked.number}", entity=touched[-1])
+    store.connection.execute(
+        "INSERT OR REPLACE INTO decision VALUES (?, ?, ?)", (now.lease, marked.number, made.entity)
+    )
+    return made
+
+
+def item_of(decision: Decision) -> str:
+    match decision:
+        case Matched(match=Match(item=item)) | Created(create=New(item=item)):
+            return item
+
+
+def chosen(known: dict[str, Marked], sent: list[str], index: int, leased: str) -> Marked:
+    if sent.count(sent[index]) > 1:
+        raise Repeated(f"{sent[index]} has more than one decision in this call")
+    if sent[index] not in known:
+        raise UnknownItem(f"{sent[index]} is not an item of {leased}")
+    return known[sent[index]]
+
+
+def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
+    seconds = lease_seconds()
+    store = existing(database)
+    try:
+        with store.transaction():
+            prepared(store)
+            now = moment()
+            found = held(store, leased, now)
+            if resolve_committed(store, found.chunk):
+                raise RangeDone(f"{leased} is done: its resolve stage is committed")
+            if not mark_committed(store, found.chunk):
+                raise MarkOpen(f"the mark stage of {leased} is not committed; commit it before resolve")
+            known = {f"M{each.number}": each for each in chunk_items(store, found.chunk)}
+            sent = [item_of(each) for each in decisions]
+            failures: dict[int, Refusal] = {}
+            made: list[Decided] = []
+            for index, decision in enumerate(decisions):
+                store.connection.execute("SAVEPOINT decision")
+                try:
+                    made.append(decided(store, found, chosen(known, sent, index, leased), decision))
+                except (UnknownItem, Repeated, UnknownEntity, BuiltIn, Duplicate) as why:
+                    failures[index] = why
+                    store.connection.execute("ROLLBACK TO decision")
+                store.connection.execute("RELEASE decision")
+            if failures:
+                raise DecisionsRefused(failures)
+            renewed(store, found.lease, now, seconds)
+            return Resolved(decided=made, undecided=undecided(store, found))
+    finally:
+        store.close()
 
 
 def chunk_counts(store: Store, file: str, version: str, now: float) -> Counts:
@@ -515,17 +762,17 @@ def items(database: Path) -> list[Kept]:
     finally:
         store.close()
     kept: dict[int, Kept] = {}
-    for number, lease, name, file, version, start, stop, quote in found:
-        match number, lease, name, file, version, start, stop, quote:
+    for kept_id, lease, name, file, version, start, stop, quote in found:
+        match kept_id, lease, name, file, version, start, stop, quote:
             case int(), int(), str(), str(), str(), int(), int(), str():
                 mention = Mention(file=file, version=version, start=start, end=stop, quote=quote)
-                before = kept.get(number)
-                kept[number] = Kept(
-                    id=f"M{number}",
+                before = kept.get(kept_id)
+                kept[kept_id] = Kept(
+                    id=f"M{kept_id}",
                     range=f"R{lease}",
                     name=name,
                     mentions=[*(before.mentions if before else []), mention],
                 )
             case _:
-                raise TypeError(number)
+                raise TypeError(kept_id)
     return list(kept.values())

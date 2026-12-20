@@ -787,7 +787,7 @@ async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
     ("tools", "tag_tool", "closed", "enum"),
     [
         pytest.param(
-            {"inventory_list", "inventory_tag", "lease_range", "mark", "commit", "status", "get_entities"},
+            {"inventory_list", "inventory_tag", "lease_range", "mark", "resolve", "commit", "status", "get_entities"},
             "inventory_tag",
             '"additionalProperties": false',
             '"enum": ',
