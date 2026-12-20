@@ -1280,3 +1280,15 @@ def database_path() -> Path:
 
 def opened(database: Path) -> Store:
     return Store(database)
+
+
+class NoDatabase(FileNotFoundError):
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        super().__init__(f"no database at {path}")
+
+
+def existing(database: Path) -> Store:
+    if not database.is_file():
+        raise NoDatabase(database)
+    return Store(database)

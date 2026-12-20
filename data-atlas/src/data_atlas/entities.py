@@ -1,7 +1,6 @@
 from pathlib import Path
 
-from data_atlas.annotate import existing
-from data_atlas.store import Candidate, Closed, EntityId, Store
+from data_atlas.store import Candidate, Closed, EntityId, Store, existing
 
 
 class Found(Closed):
