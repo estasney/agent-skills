@@ -15,6 +15,13 @@ server_hooks:
   source: hooks/copilot.json
   manifest_field: hooks
 agents:
+  # docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference: the plugin.json agents field
+  # defaults to agents/, which holds .agent.md files.
+  # docs.github.com/en/copilot/reference/custom-agents-configuration, 'YAML frontmatter properties': description is
+  # required; tools is a list or a comma-separated string, and an MCP tool is <server>/<tool>; model is the model
+  # the agent runs on; user-invocable false keeps the agent out of the user's agent picker.
+  # model has no effect when the session model is Auto: Auto picks the model (github.com/microsoft/vscode/issues/344576,
+  # reported for the Copilot harness; the CLI docs do not say).
   directory: agents
   suffix: .agent.md
   models:

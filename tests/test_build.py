@@ -143,6 +143,31 @@ def test_unknown_subagent_fails_the_build(catalog_with_agent: Path) -> None:
         build(catalog_with_agent, catalog_with_agent)
 
 
+@pytest.mark.parametrize(
+    ("harness_name", "plugin", "agent", "tool"),
+    [
+        ("claude-code", "data-atlas", "atlas-worker", "mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range"),
+        ("copilot", "data-atlas", "atlas-worker", "agent-skills-data-atlas/atlas_lease_range"),
+    ],
+)
+def test_plugin_subagent_is_written_with_suffix_mid_model_and_tools(
+    repo_root: Path, built: Path, harness_name: str, plugin: str, agent: str, tool: str
+) -> None:
+    """
+    Arrange: a fresh build of the repository catalog.
+    Act: read the plugin's subagent file at the harness's directory and suffix.
+    Assert: the file names the harness's mid-tier model and the harness's name for an atlas tool.
+    """
+    harness = load_yaml(Harness, repo_root / f"catalog/harnesses/{harness_name}.yaml")
+
+    text = (
+        built / harness.plugins_dir / plugin / harness.agents.directory / f"{agent}{harness.agents.suffix}"
+    ).read_text()
+
+    assert f"model: {harness.agents.models.mid}\n" in text
+    assert tool in text
+
+
 def test_unknown_plugin_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
     """
     Arrange: a copy of the catalog whose Copilot harness names a plugin that does not exist.

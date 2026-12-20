@@ -9,6 +9,10 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_inventory_l
 1. `atlas_inventory_list` (location) lists the files at the location.
 2. `atlas_inventory_tag` (location, tags) gives each listed entry its reason. Repeat until it returns `done`.
 
+## Workers
+
+You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves ranges until no range is left, and its final line gives counts of what it did. `atlas_status` () reports the work left.
+
 ## Mark and resolve names
 
 `atlas_status` () returns counts of work: ranges not leased, held, waiting for resolve and done, and files changed or missing since the survey. A count is a number; it does not list the work.
