@@ -9,7 +9,6 @@ from pathlib import Path, PurePosixPath
 from pydantic import BaseModel, ConfigDict
 
 from data_atlas.store import (
-    Agent,
     Claim,
     Create,
     EntityId,
@@ -21,6 +20,7 @@ from data_atlas.store import (
     inventory_terms,
     opened,
     server_agent,
+    worker_agent,
 )
 
 
@@ -341,7 +341,7 @@ def described(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
 
 def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
     root = resolved(location)
-    model = Agent(kind="SoftwareAgent", name="model")
+    model = worker_agent()
     store = opened(database)
     try:
         with store.transaction():

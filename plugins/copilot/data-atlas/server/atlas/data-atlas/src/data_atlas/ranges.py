@@ -18,6 +18,7 @@ from data_atlas.store import (
     EntityId,
     Line,
     Mentions,
+    RemovedEntity,
     Start,
     Store,
     UnknownEntity,
@@ -26,8 +27,8 @@ from data_atlas.store import (
     normalized,
     number,
     rows,
-    server_agent,
     text,
+    worker_agent,
 )
 
 RangeId = Annotated[str, StringConstraints(pattern=r"^R[1-9][0-9]*$")]
@@ -190,7 +191,7 @@ class Repeated(ValueError):
     pass
 
 
-type Refusal = UnknownItem | Repeated | UnknownEntity | BuiltIn | Duplicate
+type Refusal = UnknownItem | Repeated | UnknownEntity | BuiltIn | RemovedEntity | Duplicate
 
 
 class DecisionsRefused(ValueError):
@@ -609,8 +610,10 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
             target = store.target(entity)
             if built_in(target):
                 raise BuiltIn(target)
+            if store.removed(target):
+                raise RemovedEntity(target)
             store.apply(
-                server_agent(),
+                worker_agent(),
                 [
                     *(Mentions(entity=holder, remove=held) for holder, held in holders.items() if holder != target),
                     Mentions(entity=target, add=marked.annotations, add_aliases=spellings(marked.quotes)),
@@ -621,7 +624,7 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
             )
         case Created(create=New(label=label, description=description)):
             touched = store.apply(
-                server_agent(),
+                worker_agent(),
                 [
                     *(Mentions(entity=holder, remove=held) for holder, held in holders.items()),
                     Create(
@@ -673,7 +676,7 @@ def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
                 store.connection.execute("SAVEPOINT decision")
                 try:
                     made.append(decided(store, found, chosen(known, sent, index, leased), decision))
-                except (UnknownItem, Repeated, UnknownEntity, BuiltIn, Duplicate) as why:
+                except (UnknownItem, Repeated, UnknownEntity, BuiltIn, RemovedEntity, Duplicate) as why:
                     failures[index] = why
                     store.connection.execute("ROLLBACK TO decision")
                 store.connection.execute("RELEASE decision")

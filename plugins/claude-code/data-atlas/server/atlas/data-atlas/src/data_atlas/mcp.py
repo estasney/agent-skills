@@ -52,7 +52,16 @@ from data_atlas.ranges import (
     status,
 )
 from data_atlas.ranges import resolve as resolve_range
-from data_atlas.store import BadSetting, BuiltIn, Duplicate, EntityId, NoDatabase, UnknownEntity, database_path
+from data_atlas.store import (
+    BadSetting,
+    BuiltIn,
+    Duplicate,
+    EntityId,
+    NoDatabase,
+    RemovedEntity,
+    UnknownEntity,
+    database_path,
+)
 
 
 class Problem(BaseModel):
@@ -250,6 +259,8 @@ def decision(name: str, sent: object, why: Refusal) -> Problem:
             )
         case BuiltIn(entity=entity):
             wrong, accepted = str(why), f"an entity other than {entity}, which is a built-in class or property"
+        case RemovedEntity(entity=entity):
+            wrong, accepted = str(why), f"an entity other than {entity}, such as a candidate from a new mark or lease"
         case Duplicate(entity=entity):
             wrong, accepted = (
                 str(why),

@@ -93,6 +93,10 @@ def server_agent() -> Agent:
     return Agent(kind="SoftwareAgent", name="data-atlas")
 
 
+def worker_agent() -> Agent:
+    return Agent(kind="SoftwareAgent", name="model")
+
+
 class EntityValue(Closed):
     type: Literal["entity"] = "entity"
     id: EntityId
@@ -295,6 +299,12 @@ class Inventoried(ValueError):
             f"{entity} is a file or directory in the inventory and cannot be merged; a merge says two entities "
             "are the same thing, and a thing defined in a file is linked to it in a later epic"
         )
+        self.entity = entity
+
+
+class RemovedEntity(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(f"{entity} is removed; it has no label or description to match")
         self.entity = entity
 
 

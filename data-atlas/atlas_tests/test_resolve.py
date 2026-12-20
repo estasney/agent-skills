@@ -36,7 +36,18 @@ from data_atlas.ranges import (
     status,
 )
 from data_atlas.rdf import OA, exported
-from data_atlas.store import BuiltIn, Create, Duplicate, Merge, Store, UnknownEntity, server_agent
+from data_atlas.store import (
+    BuiltIn,
+    Create,
+    Duplicate,
+    Merge,
+    Remove,
+    RemovedEntity,
+    Store,
+    UnknownEntity,
+    server_agent,
+    worker_agent,
+)
 
 
 class Clock:
@@ -667,3 +678,54 @@ def test_status_counts_the_resolve_stage(
         (0, 1, 0),
         (0, 0, 1),
     ]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+def test_a_match_on_a_removed_entity_is_refused(
+    tmp_path: Path, text: str, directive: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity that was removed.
+    Act: match the item to the removed entity.
+    Assert: the call is refused for that decision, and nothing is stored on the entity.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    entity = made(database, label, description)
+    store = Store(database)
+    store.write(server_agent(), [Remove(entity=entity)])
+    store.close()
+
+    with pytest.raises(DecisionsRefused) as refused:
+        resolve(database, leased.range, [matched(item, entity)])
+
+    assert isinstance(refused.value.failures[0], RemovedEntity)
+    assert (mentions_of(database, entity), lookup(database, [entity])[0].aliases) == ([], [])
+
+
+def agents_of(database: Path, entity: str) -> list[str]:
+    with sqlite3.connect(database) as connection:
+        found = connection.execute("SELECT agent FROM change WHERE entity = ? ORDER BY seq", (entity,)).fetchall()
+    connection.close()
+    return [str(agent) for (agent,) in found]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "descriptions"), [("ledger", ["table of postings", "list of postings"])])
+def test_decisions_are_recorded_under_the_worker(
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a range at stage resolve and an entity the server wrote.
+    Act: create an entity for the item, then match the item to the other entity.
+    Assert: each change the decisions made is recorded under the worker's agent, not the server's.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    other = made(database, label, descriptions[1])
+    [first] = resolve(database, leased.range, [created(item, label, descriptions[0])]).decided
+
+    resolve(database, leased.range, [matched(item, other)])
+
+    worker = worker_agent().model_dump_json()
+    assert agents_of(database, first.entity) == [worker, worker]
+    assert agents_of(database, other)[1:] == [worker]
