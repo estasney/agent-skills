@@ -17,7 +17,7 @@ Before you start workers, call `atlas_status` and tell the person the work left 
 
 When a worker cannot start, ends with an error, or ends without its counts line, tell the person what failed, in one line for each worker. Then continue with the steps below: one failure does not stop the other work.
 
-A worker also stops when every range left is held by another lease, and a worker that ends early keeps its lease until the lease ends. When the workers end, call `atlas_status`. While `not_leased` or `waiting_for_resolve` is above zero, start workers again. When only `held` is above zero, `retry_after` gives the whole seconds until the next lease ends: call `atlas_status` again after that wait.
+A worker also stops when every range left is held by another lease, and a worker that ends early keeps its lease until the lease ends. When the workers end, call `atlas_status`. While `not_leased` or `waiting_for_resolve` is above zero and the last round of workers changed the counts, start workers again. When a round ends with the counts unchanged from before that round, or `atlas_status` itself fails, stop and tell the person what failed. When only `held` is above zero, `retry_after` gives the whole seconds until the next lease ends: call `atlas_status` again after that wait. A wait is not a round of workers.
 
 ## Mark and resolve names
 
