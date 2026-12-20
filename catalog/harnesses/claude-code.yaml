@@ -13,6 +13,10 @@ manifest_fields: {}
 server_hooks:
   source: hooks/claude-code.json
 agents:
+  # code.claude.com/docs/en/sub-agents, 'Choose the subagent scope': a plugin's subagents are the files in its
+  # agents/ directory, named <plugin>:<name>. 'Frontmatter reference': name and description are required; tools is
+  # a comma-separated string or a YAML list, and an MCP tool is mcp__<server>__<tool>; model is an alias (haiku, sonnet, opus), a full
+  # model ID or inherit. Plugin subagents ignore hooks, mcpServers and permissionMode.
   directory: agents
   suffix: .md
   models:

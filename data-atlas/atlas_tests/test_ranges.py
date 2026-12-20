@@ -492,6 +492,41 @@ def test_status_counts_ranges_through_the_mark_stage(
     assert ended == counts(2, 0, 1, 0, 0)
 
 
+@pytest.mark.parametrize(
+    ("text", "leases", "step", "expected"),
+    [
+        pytest.param("ab\ncd\n", 2, 100.0, 400, id="all-held-earliest-end"),
+        pytest.param("ab\ncd\n", 1, 100.0, None, id="a-range-not-leased"),
+    ],
+)
+@pytest.mark.parametrize("limit", ["3"])
+def test_status_gives_seconds_until_the_next_lease_ends_when_all_work_left_is_held(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    text: str,
+    leases: int,
+    step: float,
+    expected: int | None,
+    limit: str,
+) -> None:
+    """
+    Arrange: a file of two ranges; leases taken one clock step apart, with the default lease time of 600 seconds.
+    Act: read the status.
+    Assert: the whole seconds until the first lease ends when every range left is held, and none while a range is
+    not leased.
+    """
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    for _ in range(leases):
+        lease_range(database)
+        clock.now += step
+
+    result = status(database)
+
+    assert result.retry_after == expected
+
+
 @pytest.mark.parametrize(("changed", "removed", "kept"), [(b"other\n", "b.txt", "c.txt")])
 def test_status_counts_files_changed_or_missing(tmp_path: Path, changed: bytes, removed: str, kept: str) -> None:
     """
@@ -567,7 +602,7 @@ def test_parallel_workers_each_take_a_range_once(
     assert sorted("".join(result).splitlines()) == sorted(
         line for data in contents.values() for line in data.decode().splitlines()
     )
-    assert status(database) == counts(0, total, 0, 0, 0)
+    assert status(database).model_copy(update={"retry_after": None}) == counts(0, total, 0, 0, 0)
 
 
 async def mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
@@ -580,14 +615,16 @@ async def mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonVa
 
 
 @pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
+@pytest.mark.parametrize("lease_seconds", [600])
 def test_the_tools_reply_through_the_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, directives: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, directives: list[str], lease_seconds: int
 ) -> None:
     """
     Arrange: a surveyed file and the database setting.
     Act: lease a range, mark it and read the status through the MCP server.
     Assert: the lease has an R id, stage, path and text; the mark reply has one M item with both quotes; the status
-    keeps counts of zero.
+    keeps counts of zero and gives the whole seconds, at most the lease time, until
+    the only lease ends.
     """
     database, location = surveyed(tmp_path, {"f.txt": text.encode()})
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
@@ -596,7 +633,9 @@ def test_the_tools_reply_through_the_server(
 
     assert leased == {"range": "R1", "stage": "mark", "path": str(location / "f.txt"), "text": text}
     assert marked == {"result": [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"]}]}
-    assert counted == {
+    assert isinstance(counted, dict)
+    assert counted.get("retry_after") in range(1, lease_seconds + 1)
+    assert {key: value for key, value in counted.items() if key != "retry_after"} == {
         "not_leased": 0,
         "held": 1,
         "waiting_for_resolve": 0,

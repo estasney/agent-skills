@@ -7,3 +7,5 @@ skills:
 server:
   tool_groups:
     - atlas
+agents:
+  - atlas-worker
