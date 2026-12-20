@@ -14,31 +14,25 @@ You mark and resolve the names in Data Atlas ranges. Do not write a file. Do not
 
 ## Loop
 
-Repeat until `atlas_lease_range` refuses because no range is left. Then stop.
+Repeat these steps until `atlas_lease_range` refuses because no range is left to lease. Then stop.
 
-1. `atlas_lease_range` () returns a range: its R id, its stage, the absolute path of its file and its text. The lease is the permission to write to that range. Each successful call on the range renews it. A call after the lease ended is refused: then go to step 1.
-2. At stage `mark`, call `atlas_mark` (range, directives), then `atlas_commit` (range).
-3. At stage `resolve`, the reply also gives the range's items. Call `atlas_resolve` (range, decisions) until its reply lists no undecided item, then `atlas_commit` (range).
-4. Go to step 1.
+1. `atlas_lease_range` () returns a range: its R id, its stage, the absolute path of its file and its text. At stage `resolve` it also gives the range's items; go to step 4. The lease is the permission to write to that range. Each successful call on the range renews it.
+2. `atlas_mark` (range, directives) marks each occurrence of a name in the range's text. A name is a word or phrase that names one thing, such as a table, a column, a file, a system or a business term. A directive is a Text Directive, `text=[prefix-,]start[,end][,-suffix]`, each term percent-encoded (encode `-`, `,` and `&` too). It must match exactly one place in the range: add a prefix or a suffix to tell occurrences apart. The marked text must not begin or end with white space; put spaces in the prefix or suffix. Mark each occurrence. The reply has one M item per name, with its quotes and the candidate entities found for it. Call it again for more names; an empty list marks nothing.
+3. `atlas_commit` (range) closes the mark stage. Only the marks of a committed range count. If the lease ends first, the range goes back to the queue and is marked again from the start.
+4. `atlas_resolve` (range, decisions) says which thing each item is. Each decision is one of:
+   ```json
+   {"match":{"item":"M41","entity":"Q7"}}
+   ```
+   ```json
+   {"create":{"item":"M42","label":"ledger","description":"database table of postings"}}
+   ```
+   Match when a candidate is the thing the text means; read more about a candidate with `atlas_get_entities`. Create when none is: give a label and a one-line description that tells the thing apart from others with the same name. A create with the label and description of an existing entity is refused, and the error gives that entity's id: match it instead. Decide with the evidence you have and ask no one; a wrong match is fixed later. Call it again to decide more items, or to change a decision. The reply lists the items still undecided.
+5. `atlas_commit` (range) closes the resolve stage. It is refused while an item has no decision from this lease. If the lease ends first, the entities and mentions stay, and the next worker decides every item of the range again.
+6. Go to step 1.
 
-## Mark
+When a call on a range is refused because the lease ended or the file changed or is gone, go to step 1: `atlas_lease_range` gives another range.
 
-A name is a word or phrase in the text that names one thing, such as a table, a column, a file, a system or a business term. Mark each occurrence of each name.
-
-A directive is a Text Directive, `text=[prefix-,]start[,end][,-suffix]`, each term percent-encoded (encode `-`, `,` and `&` too). It must match exactly one place in the range: add a prefix or a suffix to tell occurrences apart. The marked text must not begin or end with white space; put spaces in the prefix or suffix.
-
-The reply has one M item per name, with its quotes and the candidate entities that the server found for it. Call `atlas_mark` again for more names. When the text names nothing, commit with no marks.
-
-## Resolve
-
-Each item of the range gets one decision from this lease, also an item that an earlier worker decided:
-
-- Match: the item names a candidate entity. The item's mentions go to that entity.
-- Create: no candidate is the thing that the item names. Give a label and a one-line description that tells this thing apart from other things with the same name.
-
-Decide from the range's text and the candidates. When a candidate's description is not enough to decide, call `atlas_get_entities` (entities) for its label, description and aliases.
-
-Be bold: decide with the evidence you have. A wrong match is corrected later by a revision, and a duplicate by a merge. A create that the server refuses because an entity has the same label and description gives that entity's id: match the item to it.
+`atlas_get_entities` (entities) returns the label, description and aliases of each entity id, such as a candidate. A merged id returns the entity it was merged into, with `redirected_from`.
 
 ## Report
 

@@ -5,6 +5,7 @@ One catalog of skills, built into one marketplace per harness that lists several
 - Edit `catalog/`. Never edit `plugins/`, `catalog/schemas/`, `.claude-plugin/marketplace.json` or `.github/plugin/marketplace.json` by hand: the build writes them.
 - `catalog/skills/<name>/`: a `.j2` file is a Jinja template, every other file is copied as is.
 - `catalog/agents/<name>.md.j2`: a subagent template. The build writes it to each harness's agents directory with that harness's suffix. `models.small`, `models.mid` and `models.top` become the harness's model for each tier.
+- `catalog/partials/`: Jinja text that a skill and a subagent template both include, such as a loop they share. The build writes no file for it.
 - `catalog/plugins/<plugin>.yaml`: one plugin's name, version, description, skills, subagents and the server tool groups it turns on. A plugin without `server` gets no MCP server and no hooks.
 - `catalog/harnesses/<harness>.yaml`: the plugins, plugins directory, manifest path, marketplace path, server hooks and template variables for one harness. The build writes each plugin to `<plugins_dir>/<plugin>/`.
 - `catalog/server/`: the shared MCP server, copied into every plugin that has `server`. `--tool-groups` selects which tools it serves. Features that a harness does not provide go here, not into per-harness code.

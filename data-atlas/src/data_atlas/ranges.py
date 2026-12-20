@@ -1,6 +1,8 @@
 import hashlib
+import math
 import os
 import time
+from datetime import UTC, datetime
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -106,6 +108,7 @@ class Counts(Closed):
     done: int
     files_changed: int
     files_missing: int
+    next_lease_ends: str | None = None
 
 
 class Mention(Closed):
@@ -734,6 +737,29 @@ def file_counts(store: Store, file: str, version: str, done: set[tuple[str, str]
             return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=0, files_missing=0)
 
 
+def lease_end(store: Store, file: str, version: str, now: float) -> float | None:
+    match rows(
+        store.connection,
+        "SELECT min(until) FROM (SELECT max(l.held_until) AS until FROM lease l "
+        "JOIN chunk c ON c.id = l.chunk "
+        "LEFT JOIN stage_commit r ON r.chunk = c.id AND r.stage = 'resolve' "
+        "WHERE c.file = ? AND c.version = ? AND r.stage IS NULL AND l.held_until > ? GROUP BY c.id)",
+        file,
+        version,
+        str(now),
+    ):
+        case [(None,)]:
+            return None
+        case [(until,)] if until is not None:
+            return float(until)
+        case found:
+            raise TypeError(found)
+
+
+def instant(seconds: float) -> str:
+    return datetime.fromtimestamp(math.ceil(seconds), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def status(database: Path) -> Counts:
     size = range_max()
     store = existing(database)
@@ -742,12 +768,28 @@ def status(database: Path) -> Counts:
             prepared(store)
             now = moment()
             done = chunked(store)
-            each = [file_counts(store, file, version, done, size, now) for file, version in inventory_files(store)]
+            each = [
+                (file_counts(store, file, version, done, size, now), file, version)
+                for file, version in inventory_files(store)
+            ]
+            total = {
+                name: sum(getattr(counted, name) for counted, _, _ in each)
+                for name in Counts.model_fields
+                if name != "next_lease_ends"
+            }
+            ends = (
+                [
+                    until
+                    for counted, file, version in each
+                    if counted.held
+                    and (until := lease_end(store, file, version, now)) is not None
+                ]
+                if total["held"] and not total["not_leased"] and not total["waiting_for_resolve"]
+                else []
+            )
     finally:
         store.close()
-    return Counts(
-        **{name: sum(getattr(counted, name) for counted in each) for name in Counts.model_fields},
-    )
+    return Counts(**total, next_lease_ends=instant(min(ends)) if ends else None)
 
 
 def items(database: Path) -> list[Kept]:
