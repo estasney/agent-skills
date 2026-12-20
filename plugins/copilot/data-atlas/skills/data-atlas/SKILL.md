@@ -12,11 +12,11 @@ description: Survey a folder or repository for Data Atlas, mark the names in its
 
 You may start `atlas-worker` subagents with the task tool. Each one runs the steps of Mark and resolve names until no range is left to lease, and its final line gives counts of what it did.
 
-A worker also stops when every range left is held by another lease, and a worker that ends early keeps its lease until the lease ends. When the workers end, call `atlas_status`. While `not_leased` or `waiting_for_resolve` is above zero, start workers again. When only `held` is above zero, `next_lease_ends` gives the time, in UTC, that the next lease ends: call `atlas_status` again at that time.
+A worker also stops when every range left is held by another lease, and a worker that ends early keeps its lease until the lease ends. When the workers end, call `atlas_status`. While `not_leased` or `waiting_for_resolve` is above zero, start workers again. When only `held` is above zero, `retry_after` gives the whole seconds until the next lease ends: call `atlas_status` again after that wait.
 
 ## Mark and resolve names
 
-`atlas_status` () returns counts of work: ranges not leased, held, waiting for resolve and done, and files changed or missing since the survey. A count is a number; it does not list the work. When all the work left is held, it also gives `next_lease_ends`.
+`atlas_status` () returns counts of work: ranges not leased, held, waiting for resolve and done, and files changed or missing since the survey. A count is a number; it does not list the work. When all the work left is held, it also gives `retry_after`.
 
 Repeat these steps until `atlas_lease_range` refuses because no range is left to lease. Then stop.
 

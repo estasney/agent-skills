@@ -2,7 +2,6 @@ import hashlib
 import math
 import os
 import time
-from datetime import UTC, datetime
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -108,7 +107,7 @@ class Counts(Closed):
     done: int
     files_changed: int
     files_missing: int
-    next_lease_ends: str | None = None
+    retry_after: int | None = None
 
 
 class Mention(Closed):
@@ -756,10 +755,6 @@ def lease_end(store: Store, file: str, version: str, now: float) -> float | None
             raise TypeError(found)
 
 
-def instant(seconds: float) -> str:
-    return datetime.fromtimestamp(math.ceil(seconds), UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def status(database: Path) -> Counts:
     size = range_max()
     store = existing(database)
@@ -775,7 +770,7 @@ def status(database: Path) -> Counts:
             total = {
                 name: sum(getattr(counted, name) for counted, _, _ in each)
                 for name in Counts.model_fields
-                if name != "next_lease_ends"
+                if name != "retry_after"
             }
             ends = (
                 [
@@ -789,7 +784,7 @@ def status(database: Path) -> Counts:
             )
     finally:
         store.close()
-    return Counts(**total, next_lease_ends=instant(min(ends)) if ends else None)
+    return Counts(**total, retry_after=math.ceil(min(ends) - now) if ends else None)
 
 
 def items(database: Path) -> list[Kept]:
