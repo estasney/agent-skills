@@ -5,10 +5,76 @@ from urllib.parse import quote
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, PROV, SKOS
 
-from data_atlas.store import DateTimeValue, DecimalValue, EntityValue, Store, StringValue, database_path, opened
+from data_atlas.store import (
+    Closed,
+    DateTimeValue,
+    DecimalValue,
+    EntityId,
+    EntityValue,
+    Store,
+    StringValue,
+    database_path,
+    number,
+    opened,
+    rows,
+    text,
+)
 
 WIKIBASE = Namespace("http://wikiba.se/ontology#")
 SCHEMA = Namespace("http://schema.org/")
+OA = Namespace("http://www.w3.org/ns/oa#")
+
+
+class Mentioned(Closed):
+    annotation: int
+    entity: EntityId
+    file: EntityId
+    start: int
+    end: int
+    exact: str
+
+
+def mentioned(store: Store) -> list[Mentioned]:
+    if not rows(store.connection, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'annotation'"):
+        return []
+    return [
+        Mentioned(
+            annotation=number(annotation),
+            entity=text(entity),
+            file=text(file),
+            start=number(start),
+            end=number(end),
+            exact=text(exact),
+        )
+        for annotation, entity, file, start, end, exact in rows(
+            store.connection,
+            "SELECT m.annotation, m.entity, a.file, a.start, a.stop, a.exact FROM entity_mention m "
+            "JOIN annotation a ON a.id = m.annotation ORDER BY m.annotation",
+        )
+    ]
+
+
+def annotated(graph: Graph, node: Namespace, mention: Mentioned) -> None:
+    annotation = node[f"mention/{mention.annotation}"]
+    target = node[f"mention/{mention.annotation}/target"]
+    position = node[f"mention/{mention.annotation}/position"]
+    quoted = node[f"mention/{mention.annotation}/quote"]
+    for triple in (
+        (annotation, RDF.type, OA.Annotation),
+        (annotation, OA.motivatedBy, OA.identifying),
+        (annotation, OA.hasBody, node[mention.entity]),
+        (annotation, OA.hasTarget, target),
+        (target, RDF.type, OA.SpecificResource),
+        (target, OA.hasSource, node[mention.file]),
+        (target, OA.hasSelector, position),
+        (target, OA.hasSelector, quoted),
+        (position, RDF.type, OA.TextPositionSelector),
+        (position, OA.start, Literal(mention.start, datatype=XSD.nonNegativeInteger)),
+        (position, OA.end, Literal(mention.end, datatype=XSD.nonNegativeInteger)),
+        (quoted, RDF.type, OA.TextQuoteSelector),
+        (quoted, OA.exact, Literal(mention.exact)),
+    ):
+        graph.add(triple)
 
 
 def decimal_text(number: Decimal) -> str:
@@ -39,6 +105,7 @@ def exported(store: Store) -> Graph:
         ("schema", SCHEMA),
         ("skos", SKOS),
         ("owl", OWL),
+        ("oa", OA),
         ("wd", node),
         ("wdt", direct),
         ("p", claim),
@@ -78,6 +145,8 @@ def exported(store: Store) -> Graph:
                 used.add(reference)
     for entity, target in store.redirects():
         graph.add((node[entity], OWL.sameAs, node[target]))
+    for mention in mentioned(store):
+        annotated(graph, node, mention)
     for reference in store.references():
         if reference.id not in used:
             continue

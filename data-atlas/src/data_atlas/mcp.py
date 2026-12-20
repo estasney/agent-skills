@@ -28,21 +28,40 @@ from data_atlas.ranges import (
     BadLimit,
     Committed,
     Counts,
+    Decision,
+    DecisionsRefused,
     FileChanged,
     FileMissing,
     Item,
     Leased,
     LeaseEnded,
     MarkClosed,
+    MarkOpen,
     NothingLeft,
+    RangeDone,
     RangeId,
+    Refusal,
+    Repeated,
+    Resolved,
+    Undecided,
+    UnknownItem,
     UnknownRange,
     commit,
     lease_range,
     mark,
     status,
 )
-from data_atlas.store import BadSetting, EntityId, NoDatabase, UnknownEntity, database_path
+from data_atlas.ranges import resolve as resolve_range
+from data_atlas.store import (
+    BadSetting,
+    BuiltIn,
+    Duplicate,
+    EntityId,
+    NoDatabase,
+    RemovedEntity,
+    UnknownEntity,
+    database_path,
+)
 
 
 class Problem(BaseModel):
@@ -227,6 +246,30 @@ def directive(name: str, sent: str, why: BadDirective | Unmatched | Blank) -> Pr
     return Problem(name=name, sent=shown(sent), wrong=str(why), accepted=accepted)
 
 
+def decision(name: str, sent: object, why: Refusal) -> Problem:
+    match why:
+        case UnknownItem():
+            wrong, accepted = str(why), "an M id of an item of this range, as lease_range or mark gave it"
+        case Repeated():
+            wrong, accepted = str(why), "one decision per item in a call"
+        case UnknownEntity():
+            wrong, accepted = (
+                f"{why.args[0]} is not an entity in the database",
+                "the id of an entity, such as a candidate",
+            )
+        case BuiltIn(entity=entity):
+            wrong, accepted = str(why), f"an entity other than {entity}, which is a built-in class or property"
+        case RemovedEntity(entity=entity):
+            wrong, accepted = str(why), f"an entity other than {entity}, such as a candidate from a new mark or lease"
+        case Duplicate(entity=entity):
+            wrong, accepted = (
+                str(why),
+                f'a match on {entity}, {{"match":{{"item":…,"entity":"{entity}"}}}}, '
+                "or a create whose label or description tells the new entity apart",
+            )
+    return Problem(name=name, sent=shown(sent), wrong=wrong, accepted=accepted)
+
+
 def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
     match error:
         case BadSetting(value=value):
@@ -274,6 +317,14 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             return refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
         case MarkClosed():
             return refusal("range", arguments, error, "a range whose mark stage is not committed")
+        case MarkOpen():
+            return refusal("range", arguments, error, "a range whose mark stage is committed")
+        case RangeDone():
+            return refusal("range", arguments, error, "a range that is not done; lease_range gives new work")
+        case Undecided():
+            return refusal(
+                "range", arguments, error, "a commit after resolve has a decision for every item of the range"
+            )
         case _:
             return None
 
@@ -282,6 +333,9 @@ def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) 
     match error:
         case BadCall(__cause__=ValidationError() as cause):
             return [invalid(each, schema) for each in cause.errors()]
+        case DecisionsRefused(failures=failures):
+            sent = TypeAdapter(list[JsonValue]).validate_python(arguments.get("decisions"))
+            return [decision(f"decisions[{index}]", sent[index], why) for index, why in failures.items()]
         case Refused(failures=failures):
             return [
                 directive(f"directives[{index}]", sent, failures[sent])
@@ -388,6 +442,10 @@ def atlas_commit(range: RangeId) -> Committed:
     return commit(database_path(), range)
 
 
+def atlas_resolve(range: RangeId, decisions: list[Decision]) -> Resolved:
+    return resolve_range(database_path(), range, decisions)
+
+
 def atlas_status() -> Counts:
     return status(database_path())
 
@@ -403,6 +461,7 @@ def server() -> FastMCP:
         ("inventory_tag", inventory_tag),
         ("lease_range", atlas_lease_range),
         ("mark", atlas_mark),
+        ("resolve", atlas_resolve),
         ("commit", atlas_commit),
         ("status", atlas_status),
         ("get_entities", get_entities),

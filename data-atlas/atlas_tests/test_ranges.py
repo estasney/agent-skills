@@ -449,12 +449,11 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
-@pytest.mark.parametrize("call", ["mark", "commit"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
-def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, call: str, directive: str) -> None:
+def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: str) -> None:
     """
     Arrange: a leased range whose mark stage is committed.
-    Act: mark or commit the range again.
+    Act: mark the range again.
     Assert: the call is refused because the mark stage is closed.
     """
     database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
@@ -462,11 +461,7 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, call: str, d
     commit(database, leased.range)
 
     with pytest.raises(MarkClosed):
-        match call:
-            case "mark":
-                mark(database, leased.range, [directive])
-            case _:
-                commit(database, leased.range)
+        mark(database, leased.range, [directive])
 
 
 @pytest.mark.parametrize("text", ["ab\ncd\nef\n"])
