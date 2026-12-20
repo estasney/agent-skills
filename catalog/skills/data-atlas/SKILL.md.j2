@@ -17,12 +17,12 @@ You may start `{{ subagent | replace("{name}", "atlas-worker") }}` subagents wit
 
 Before you start workers, call `atlas_status` and tell the person the work left in plain words, for example: 12 ranges to mark, 3 waiting for resolve, 1 file changed.
 
-When a worker cannot start, ends with an error, or ends without its counts line, tell the person what failed, in one line for each worker. Then continue with the steps below: one failure does not stop the other work.
+When a worker cannot start, ends with an error, or ends without its counts line, tell the person what failed, in one line for each worker. Then continue.
 
-A worker also stops when every range left is held by another lease, and a worker that ends early keeps its lease until the lease ends. When the workers end, call `atlas_status`. While `not_leased` or `waiting_for_resolve` is above zero and the last round of workers committed a stage, start workers again. A round committed a stage only when `waiting_for_resolve` or `done` went up since before that round; a lease taken or lost is not progress. When a round commits nothing, or `atlas_status` itself fails, stop and tell the person which counts are stuck and what failed. When only `held` is above zero, `retry_after` gives the whole seconds until the next lease ends: call `atlas_status` again after that wait. A wait is not a round of workers.
+After the workers end, call `atlas_status` and show the person the work left. Work a worker leaves behind is picked up by a later run.
 
 ## Mark and resolve names
 
-`atlas_status` () returns counts of work: ranges not leased, held, waiting for resolve and done, and files changed or missing since the survey. A count is a number; it does not list the work. When all the work left is held, it also gives `retry_after`.
+`atlas_status` () returns counts of work: ranges not leased, held, waiting for resolve and done, and files changed or missing since the survey. A count is a number; it does not list the work.
 
 {% include "partials/atlas-loop.md.j2" %}
