@@ -151,7 +151,6 @@ def read_settings(path: Path) -> dict[object, object]:
 
 
 def check_settings(path: Path, found: Mapping[object, object], groups: Collection[ToolGroup] | None) -> UserSettings:
-    """Skips the settings of tool groups outside `groups`, which another server checks."""
     known = UserSettings.model_fields
     problems = [
         f"{key} is not a setting. The settings are {', '.join(known)}" for key in found if str(key) not in known
@@ -187,7 +186,6 @@ def save_user_settings(
     remove: Collection[str] = (),
     groups: Collection[ToolGroup] | None = None,
 ) -> Path | None:
-    """Returns where the old file went when it could not be read."""
     try:
         current = read_settings(path)
         broken = None
