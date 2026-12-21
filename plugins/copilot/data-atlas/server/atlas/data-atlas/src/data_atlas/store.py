@@ -781,33 +781,21 @@ class Store:
                         continue
 
     def place(self, entity: str) -> Path | None:
-        seen: list[str] = []
-        at: str | None = entity
-        while at is not None and at not in seen:
-            seen.append(at)
-            held = self.statements(at)
-            located = [
-                each.value.value
-                for each in held
-                if each.property == Start.LOCATION and isinstance(each.value, StringValue)
-            ]
-            if located:
-                base = Path(unquote(urlparse(located[0]).path))
-                paths = [
-                    each.value.value
-                    for each in self.statements(entity)
-                    if each.property == Start.PATH and isinstance(each.value, StringValue)
-                ]
-                return base / paths[0] if paths else base
-            at = next(
-                (
-                    each.value.id
-                    for each in held
-                    if each.property == Start.PART_OF and isinstance(each.value, EntityValue)
-                ),
-                None,
-            )
-        return None
+        match rows(
+            self.connection,
+            "SELECT r.material, CASE c.property WHEN ? THEN c.value ELSE '' END FROM current c "
+            "JOIN current_reference u ON u.statement = c.statement JOIN reference r ON r.id = u.reference "
+            "WHERE c.subject = ? AND c.property IN (?, ?) AND c.value_type = 'string' "
+            "ORDER BY CAST(substr(c.statement, 2) AS INTEGER), CAST(substr(r.id, 2) AS INTEGER) LIMIT 1",
+            Start.PATH.value,
+            entity,
+            Start.PATH.value,
+            Start.LOCATION.value,
+        ):
+            case [(str(survey), str(path))]:
+                return Path(unquote(urlparse(survey).path)) / path
+            case _:
+                return None
 
     def kind(self, entity: str) -> Start:
         return (
