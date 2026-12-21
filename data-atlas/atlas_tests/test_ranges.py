@@ -568,6 +568,38 @@ def test_nested_surveys_count_no_file_as_missing(
 
 
 @pytest.mark.parametrize(
+    ("contents", "added", "limit", "texts"),
+    [
+        pytest.param({"a.txt": b"ab\n"}, {"b.txt": b"cd\nef\n"}, "3", ["cd\n", "ef\n"], id="two-ranges"),
+        pytest.param({"a.txt": b"ab\n"}, {"c/d.txt": b"gh\n", "c/e.bin": b"\xff"}, "9", ["gh\n"], id="new-folder"),
+    ],
+)
+def test_a_second_survey_gives_ranges_to_new_text_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    contents: dict[str, bytes],
+    added: dict[str, bytes],
+    limit: str,
+    texts: list[str],
+) -> None:
+    """
+    Arrange: a surveyed folder whose ranges are all held, that then gets new files.
+    Act: survey it again.
+    Assert: status counts the ranges of the new text files as not leased and the earlier ones as held, and
+    lease_range hands out only the new ones.
+    """
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    database, location = surveyed(tmp_path, contents)
+    before = every_lease(database)
+    placed(location, added)
+
+    survey(database, location)
+
+    assert status(database) == counts(len(texts), len(before), 0, 0, 0)
+    assert [each.text for each in every_lease(database)] == texts
+
+
+@pytest.mark.parametrize(
     ("name", "value"),
     [
         ("DATA_ATLAS_RANGE_MAX", "0"),

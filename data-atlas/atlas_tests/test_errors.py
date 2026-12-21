@@ -151,13 +151,6 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
         ),
         pytest.param(
             "inventory_list",
-            {"location": "<location>"},
-            '- location: sent "<location>". Problem: already surveyed: <location>. '
-            "Accepted: a location that is not surveyed yet.",
-            id="location already surveyed",
-        ),
-        pytest.param(
-            "inventory_list",
             {"location": "<absent>"},
             '- location: sent "<absent>". Problem: <absent>. Accepted: the path of an existing folder or file.',
             id="location does not exist",

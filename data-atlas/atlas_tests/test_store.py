@@ -22,7 +22,7 @@ from rdflib import Literal, URIRef
 from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
 
-from data_atlas.inventory import Reason, Tag, survey, tag
+from data_atlas.inventory import Reason, Row, Tag, survey, tag
 from data_atlas.rdf import WIKIBASE, exported
 from data_atlas.store import (
     Agent,
@@ -47,6 +47,7 @@ from data_atlas.store import (
     Update,
     application_id,
     database_path,
+    in_scope,
     opened,
     server_agent,
 )
@@ -862,32 +863,36 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     assert (len(store.entities()) - len(Start)) % batch == 0
 
 
-def survey_or_refused(database: Path, repo: Path) -> bool:
-    try:
-        survey(database, repo)
-    except FileExistsError:
-        return False
-    return True
-
-
 @pytest.mark.parametrize(
-    ("files", "processes"),
-    [pytest.param({"a.py": "a"}, 4, id="one-file"), pytest.param({"a/b/c.py": "c", "d.md": "d"}, 6, id="nested")],
+    ("surveyed", "added", "processes", "paths"),
+    [
+        pytest.param({}, {"a.py": "a"}, 4, ["", "a.py"], id="first-survey"),
+        pytest.param({"a.py": "a"}, {"b/c.md": "c"}, 2, ["", "a.py", "b", "b/c.md"], id="second-survey-of-two"),
+        pytest.param({"a/b.py": "b"}, {"a/c.md": "c", "d.md": "d"}, 6, ["", "a", "a/b.py", "a/c.md", "d.md"], id="six"),
+    ],
 )
-def test_parallel_surveys_of_one_location_make_one_source(
-    tmp_path: Path, files: dict[str, str], processes: int
+def test_parallel_surveys_of_one_location_make_one_entity_per_path(
+    tmp_path: Path, surveyed: dict[str, str], added: dict[str, str], processes: int, paths: list[str]
 ) -> None:
     """
-    Arrange: several processes that survey the same location at the same time.
-    Act: run them.
-    Assert: one survey lists the location, the others are refused, and the store has one source for it.
+    Arrange: a location, surveyed before in some cases, with new files.
+    Act: survey it from several processes at the same time.
+    Assert: every survey lists every file, and the store has one source and one entity per path.
     """
-    database, repo = repository(tmp_path, files)
+    database, repo = repository(tmp_path, surveyed)
+    if surveyed:
+        survey(database, repo)
+    repository(tmp_path, added)
+
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
-        outcomes = list(workers.map(survey_or_refused, [database] * processes, [repo] * processes))
-    assert sorted(outcomes) == [False] * (processes - 1) + [True]
+        outcomes = list(workers.map(survey, [database] * processes, [repo] * processes))
+
     store = opened(database)
+    assert outcomes == [[Row(entry=entry) for entry in sorted({**surveyed, **added})]] * processes
     assert len(store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
+    assert sorted(
+        label for entity in store.entities() if in_scope(entity) and (label := store.label(entity)) is not None
+    ) == [str(repo.resolve() / path) for path in paths]
 
 
 @pytest.mark.parametrize(
