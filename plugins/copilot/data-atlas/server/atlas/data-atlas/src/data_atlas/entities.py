@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from data_atlas.ranges import prepared
+from data_atlas.ranges import current, line_at, prepared
 from data_atlas.store import Candidate, Closed, EntityId, Hit, Store, existing, number, rows, text
 
 
@@ -74,15 +74,17 @@ def where(store: Store, entity: EntityId) -> tuple[list[Mentioned], list[tuple[E
     places: dict[str, str] = {}
     found: list[Mentioned] = []
     missing: list[tuple[EntityId, str, str]] = []
-    for file, line, quote in rows(
+    for annotation, file, version, start, stored, quote in rows(
         store.connection,
-        "SELECT a.file, a.line, a.exact FROM entity_mention m JOIN annotation a ON a.id = m.annotation "
+        "SELECT a.id, a.file, a.version, a.start, a.line, a.exact FROM entity_mention m "
+        "JOIN annotation a ON a.id = m.annotation "
         "WHERE m.entity = ? ORDER BY CAST(substr(a.file, 2) AS INTEGER), a.start, a.stop",
         target,
     ):
         held = text(file)
         if held not in places:
             places[held] = str(store.place(held) or store.label(held) or held)
+        line = stored if stored is not None else restored(store, number(annotation), held, text(version), number(start))
         if line is None:
             missing.append((entity, places[held], text(quote)))
             continue
@@ -96,6 +98,16 @@ def where(store: Store, entity: EntityId) -> tuple[list[Mentioned], list[tuple[E
             )
         )
     return found, missing
+
+
+def restored(store: Store, annotation: int, file: EntityId, version: str, start: int) -> int | None:
+    match current(store, file, version):
+        case (Path(), str(whole)):
+            line = line_at(whole, start)
+            store.connection.execute("UPDATE annotation SET line = ? WHERE id = ?", (line, annotation))
+            return line
+        case _:
+            return None
 
 
 def mentions(database: Path, entities: list[EntityId]) -> list[Mentioned]:

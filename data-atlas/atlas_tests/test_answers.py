@@ -6,7 +6,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.entities import mentions, search
+from data_atlas.entities import NoLine, mentions, search
 from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft, commit, lease_range, mark, resolve
@@ -426,3 +426,30 @@ def test_database_marked_before_lines_keeps_working_after_a_file_changed(
     assert said in message
     assert str(location / edited[0]) in message
     assert edited[2].removeprefix("text=") in message
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "directive", "description", "line", "added"),
+    [("a.sql", "a\nsee ledger\n", "text=ledger", "a database table", 2, "-- a new comment line\n")],
+)
+def test_mention_without_line_gains_it_when_the_file_is_restored(
+    tmp_path: Path, name: str, content: str, directive: str, description: str, line: int, added: str
+) -> None:
+    """
+    Arrange: a database whose annotations have no line, opened while the file had a new line added, then the file
+    restored to the bytes that were marked.
+    Act: get the mentions of the entity.
+    Assert: the mention has its line, computed from the restored file.
+    """
+    database, location = surveyed(tmp_path, {name: content})
+    resolved(database, [directive], None, description)
+    [entity] = [each.id for each in search(database, directive.removeprefix("text="))]
+    lines_dropped(database)
+    (location / name).write_text(added + content, encoding="utf-8")
+    with pytest.raises(NoLine):
+        mentions(database, [entity])
+    (location / name).write_text(content, encoding="utf-8")
+
+    result = mentions(database, [entity])
+
+    assert [each.line for each in result] == [line]
