@@ -314,6 +314,13 @@ class Candidate(Closed):
     description: str | None
 
 
+class Hit(Closed):
+    id: EntityId
+    label: str | None
+    description: str | None
+    match: str
+
+
 def schema() -> str:
     return """
     CREATE TABLE IF NOT EXISTS setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -385,6 +392,12 @@ def schema() -> str:
     CREATE TABLE IF NOT EXISTS entity_mention (annotation INTEGER PRIMARY KEY, entity TEXT NOT NULL) STRICT;
     CREATE INDEX IF NOT EXISTS entity_mention_entity ON entity_mention (entity);
     CREATE TABLE IF NOT EXISTS term (entity TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (key, entity)) STRICT;
+    CREATE TABLE IF NOT EXISTS term_name (
+        entity TEXT NOT NULL,
+        name TEXT NOT NULL,
+        key TEXT NOT NULL,
+        PRIMARY KEY (key, entity, name)
+    ) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'unicode61 remove_diacritics 2');
     CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
     """
@@ -403,6 +416,7 @@ def projections() -> tuple[str, ...]:
         "redirect",
         "entity_mention",
         "term",
+        "term_name",
         "term_words",
         "term_grams",
     )
@@ -898,13 +912,20 @@ class Store:
             self.index(change.entity)
 
     def index(self, entity: str) -> None:
-        for table in ("term", "term_words", "term_grams"):
+        for table in ("term", "term_name", "term_words", "term_grams"):
             self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
-        label = self.label(entity)
-        names = [*self.aliases(entity), *([label] if label is not None else [])]
+        names = self.names(entity)
         keys = sorted({spelled(name) for name in names if spelled(name)})
         for table in ("term", "term_words", "term_grams"):
             self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])
+        self.connection.executemany(
+            "INSERT OR IGNORE INTO term_name VALUES (?, ?, ?)",
+            [(entity, name, key) for name in names if (key := normalized(name))],
+        )
+
+    def names(self, entity: str) -> list[str]:
+        label = self.label(entity)
+        return [*([label] if label is not None else []), *self.aliases(entity)]
 
     def rebuild(self) -> None:
         with self.transaction():
@@ -1005,26 +1026,52 @@ class Store:
             seen.append(found)
         return seen[-1]
 
-    def candidates(self, name: str, limit: int) -> list[Candidate]:
-        key = spelled(name)
+    def terms(self, name: str) -> dict[EntityId, str]:
         split = words(name)
-        found: list[str] = []
+        found: dict[EntityId, str] = {}
         for query, wanted in (
-            ("SELECT entity FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)", key),
-            ("SELECT entity FROM term_words WHERE term_words MATCH ? ORDER BY rank", any_of(split)),
+            ("SELECT entity, key FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)", spelled(name)),
+            ("SELECT entity, key FROM term_words WHERE term_words MATCH ? ORDER BY rank", any_of(split)),
             (
-                "SELECT entity FROM term_grams WHERE term_grams MATCH ? ORDER BY rank",
+                "SELECT entity, key FROM term_grams WHERE term_grams MATCH ? ORDER BY rank",
                 any_of([word for word in split if len(word) >= 3]),
             ),
         ):
             if not wanted:
                 continue
-            for (entity,) in rows(self.connection, query, wanted):
-                if text(entity).startswith("Q") and not built_in(text(entity)) and text(entity) not in found:
-                    found.append(text(entity))
+            for entity, key in rows(self.connection, query, wanted):
+                if in_scope(text(entity)) and text(entity) not in found:
+                    found[text(entity)] = text(key)
+        return found
+
+    def candidates(self, name: str, limit: int) -> list[Candidate]:
         return [
             Candidate(id=entity, label=self.label(entity), description=self.description(entity))
-            for entity in found[:limit]
+            for entity in list(self.terms(name))[:limit]
+        ]
+
+    def exact(self, name: str) -> dict[EntityId, str]:
+        found: dict[EntityId, str] = {}
+        for entity, held in rows(
+            self.connection,
+            "SELECT entity, name FROM term_name WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
+            normalized(name),
+        ):
+            if in_scope(text(entity)):
+                found.setdefault(text(entity), text(held))
+        return {
+            entity: next(each for each in self.names(entity) if normalized(each) == normalized(held))
+            for entity, held in found.items()
+        }
+
+    def search(self, name: str, limit: int) -> list[Hit]:
+        found = self.exact(name) or {
+            entity: next(each for each in self.names(entity) if spelled(each) == key)
+            for entity, key in self.terms(name).items()
+        }
+        return [
+            Hit(id=entity, label=self.label(entity), description=self.description(entity), match=match)
+            for entity, match in list(found.items())[:limit]
         ]
 
     def removed(self, entity: str) -> bool:
@@ -1226,11 +1273,15 @@ def relative(top: str | None, label: str | int | None, path: str) -> str:
 
 
 def projection_version() -> str:
-    return "terms-2"
+    return "terms-3"
 
 
 def built_in(entity: str) -> bool:
     return entity in {start.value for start in Start}
+
+
+def in_scope(entity: str) -> bool:
+    return entity.startswith("Q") and not built_in(entity)
 
 
 def any_of(words: list[str]) -> str:

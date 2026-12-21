@@ -136,6 +136,7 @@ class Held(Closed):
     chunk: Chunk
     path: Path
     text: str
+    line: int
 
 
 class BadLimit(ValueError):
@@ -218,8 +219,8 @@ def workflow() -> list[str]:
 def data() -> list[str]:
     return [
         "CREATE TABLE IF NOT EXISTS annotation (id INTEGER PRIMARY KEY, file TEXT NOT NULL, version TEXT NOT NULL, "
-        "start INTEGER NOT NULL, stop INTEGER NOT NULL, exact TEXT NOT NULL, UNIQUE (file, version, start, stop)) "
-        "STRICT",
+        "start INTEGER NOT NULL, stop INTEGER NOT NULL, line INTEGER NOT NULL, exact TEXT NOT NULL, "
+        "UNIQUE (file, version, start, stop)) STRICT",
         "CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY AUTOINCREMENT, range INTEGER NOT NULL, "
         "name TEXT NOT NULL, UNIQUE (range, name)) STRICT",
         "CREATE TABLE IF NOT EXISTS mention (item INTEGER NOT NULL REFERENCES item (id), "
@@ -256,6 +257,10 @@ def range_max() -> int:
 
 def lease_seconds() -> float:
     return setting("DATA_ATLAS_LEASE_SECONDS", "600")
+
+
+def line_at(whole: str, offset: int) -> int:
+    return whole.count("\n", 0, offset) + 1
 
 
 def chunks(whole: str, size: int) -> list[tuple[int, int]]:
@@ -348,7 +353,9 @@ def first_held(store: Store, found: list[Chunk]) -> Held | None:
             seen[each.file] = current(store, each.file, each.version)
         match seen[each.file]:
             case (Path() as path, str(whole)):
-                return Held(lease=0, chunk=each, path=path, text=whole[each.start : each.stop])
+                return Held(
+                    lease=0, chunk=each, path=path, text=whole[each.start : each.stop], line=line_at(whole, each.start)
+                )
             case _:
                 continue
     return None
@@ -400,7 +407,13 @@ def first_new(store: Store, size: int) -> Held | None:
                     )
                     for start, stop in chunks(whole, size)
                 ]
-                return Held(lease=0, chunk=made[0], path=path, text=whole[made[0].start : made[0].stop])
+                return Held(
+                    lease=0,
+                    chunk=made[0],
+                    path=path,
+                    text=whole[made[0].start : made[0].stop],
+                    line=line_at(whole, made[0].start),
+                )
             case _:
                 continue
     return None
@@ -452,7 +465,13 @@ def held(store: Store, leased: str, now: float) -> Held:
         raise LeaseEnded(f"the lease on {leased} ended {now - until:.0f} seconds ago")
     match current(store, chunk.file, chunk.version):
         case (Path() as path, str(whole)):
-            return Held(lease=number_of(leased), chunk=chunk, path=path, text=whole[chunk.start : chunk.stop])
+            return Held(
+                lease=number_of(leased),
+                chunk=chunk,
+                path=path,
+                text=whole[chunk.start : chunk.stop],
+                line=line_at(whole, chunk.start),
+            )
         case (path, State.MISSING):
             raise FileMissing(f"{path} is gone since {leased} was leased")
         case (path, _):
@@ -520,9 +539,10 @@ def one_id(store: Store, query: str, *args: str | int) -> int:
 def stored(store: Store, now: Held, start: int, end: int) -> str:
     chunk = now.chunk
     quote = now.text[start - chunk.start : end - chunk.start]
+    line = now.line + now.text.count("\n", 0, start - chunk.start)
     store.connection.execute(
-        "INSERT OR IGNORE INTO annotation (file, version, start, stop, exact) VALUES (?, ?, ?, ?, ?)",
-        (chunk.file, chunk.version, start, end, quote),
+        "INSERT OR IGNORE INTO annotation (file, version, start, stop, line, exact) VALUES (?, ?, ?, ?, ?, ?)",
+        (chunk.file, chunk.version, start, end, line, quote),
     )
     annotation = one_id(
         store,
