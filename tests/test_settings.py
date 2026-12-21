@@ -380,3 +380,47 @@ def test_harness_settings_show_only_the_keys_the_harness_passes(
 
     assert all(line in lines for line in shown)
     assert not any(line.startswith(f"  {name}:") for name in absent for line in lines)
+
+
+@pytest.mark.parametrize(
+    "changes", [{"atlas_database": "mine.sqlite3", "atlas_range_max": 250, "atlas_lease_seconds": 90}]
+)
+def test_update_settings_saves_the_atlas_settings(
+    data_dir: Path, call_tool: ToolCaller, changes: dict[str, object]
+) -> None:
+    """
+    Arrange: a settings file without Data Atlas keys.
+    Act: call update_settings with the three Data Atlas settings.
+    Assert: the file holds each value.
+    """
+    call_tool("update_settings", changes)
+
+    settings = load_user_settings(data_dir / "settings.yaml")
+
+    assert {name: getattr(settings, name) for name in changes} == changes
+
+
+@pytest.mark.parametrize(
+    ("group", "expected"),
+    [
+        pytest.param(ToolGroup.atlas, {"atlas_database", "atlas_range_max", "atlas_lease_seconds"}, id="atlas"),
+        pytest.param(ToolGroup.vexicon, {"lessons_space", "embedding_repo_id", "device", "vexicon"}, id="vexicon"),
+    ],
+)
+@pytest.mark.parametrize("tool", ["update_settings"])
+def test_update_settings_takes_only_the_settings_of_the_groups_served(
+    data_dir: Path, group: ToolGroup, expected: set[str], tool: str
+) -> None:
+    """
+    Arrange: a server that serves one tool group.
+    Act: list its tools.
+    Assert: update_settings takes the settings of that group and no other.
+    """
+
+    async def call() -> set[str]:
+        settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
+        async with Client(build_server(settings)) as client:
+            [found] = [each for each in await client.list_tools() if each.name == tool]
+            return set(found.input_schema["properties"])
+
+    assert asyncio.run(call()) == expected

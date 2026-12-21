@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+from pydantic import ConfigDict, Field, PositiveInt, SerializerFunctionWrapHandler, model_serializer
 
 from agent_skills_mcp.models.base import Model
 
@@ -32,6 +32,18 @@ class UserSettings(Model):
         title="Atlas database",
         description="Data Atlas database file. A relative path is relative to the data directory. "
         "Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
+    )
+    atlas_range_max: PositiveInt = Field(
+        default=500,
+        title="Atlas range size",
+        description="Most code points of file text in one Data Atlas range. A larger range gives larger replies. "
+        "A file already cut into ranges keeps them. Takes effect on restart.",
+    )
+    atlas_lease_seconds: PositiveInt = Field(
+        default=600,
+        title="Atlas lease time",
+        description="Seconds that a Data Atlas range stays held after each successful call on it. "
+        "Takes effect on restart.",
     )
 
 

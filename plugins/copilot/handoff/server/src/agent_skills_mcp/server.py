@@ -5,12 +5,12 @@ from typing import assert_never
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
-from agent_skills_mcp.atlas.proxy import atlas_command, atlas_database, build_atlas_proxy
+from agent_skills_mcp.atlas.provider import build_atlas_provider
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
-from agent_skills_mcp.tools.settings import SETTINGS_FILE_TOOLS, SETTINGS_TOOLS
+from agent_skills_mcp.tools.settings import SETTINGS_TOOLS, settings_file_tools
 from agent_skills_mcp.vexicon import (
     build_vexicon_command,
     build_vexicon_proxy,
@@ -35,16 +35,15 @@ def build_server(settings: ServerSettings) -> FastMCP:
             mcp.add_tool(tool.model_copy(update={"tags": {"agent-skills"}}))
 
     add_tools(SETTINGS_TOOLS)
+    if settings.user_settings is None:
+        add_tools(settings_file_tools(settings.tool_groups))
     for group in sorted(settings.tool_groups):
         match group:
             case ToolGroup.atlas:
-                if (command := atlas_command(settings)) is not None:
-                    mcp.mount(build_atlas_proxy(command, atlas_database(settings, user_settings)), namespace="atlas")
+                mcp.add_provider(build_atlas_provider(settings, user_settings), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
-                if settings.user_settings is None:
-                    add_tools(SETTINGS_FILE_TOOLS)
                 if user_settings.vexicon and settings.vexicon_requirement:
                     command = build_vexicon_command(
                         settings.vexicon_requirement, vexicon_paths(settings), user_settings

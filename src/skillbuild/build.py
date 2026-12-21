@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal, get_args, get_origin
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.models.settings import UserSettings
 from skillbuild.models import Bundle, Harness, Marketplace, McpConfig, Plugin, ServerUse, UserConfig, load_yaml, schemas
@@ -106,18 +106,60 @@ def mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: ServerU
     }
 
 
-def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
-    """Copy each turned-on tool group's bundle, from `[tool.agent-skills-mcp.bundles]`, under `server/<group>/`."""
+def group_bundles(catalog: Path, server: ServerUse) -> dict[str, tuple[Path, Bundle]]:
+    """Each turned-on tool group's bundle, from `[tool.agent-skills-mcp.bundles]`, with the folder it copies."""
     config = tomllib.loads((catalog / "server" / "pyproject.toml").read_text(encoding="utf-8"))
     bundles = TypeAdapter(dict[str, Bundle]).validate_python(
         config.get("tool", {}).get("agent-skills-mcp", {}).get("bundles", {})
     )
-    for group in server.tool_groups:
-        bundle = bundles.get(str(group))
-        origin = (catalog / "server" / bundle.source).resolve() if bundle is not None else None
-        if bundle is None or origin is None or not origin.is_dir():
-            continue
-        target = plugin_root / "server" / str(group) / origin.name
+    return {
+        str(group): (origin, bundle)
+        for group in server.tool_groups
+        if (bundle := bundles.get(str(group))) is not None
+        and (origin := (catalog / "server" / bundle.source).resolve()).is_dir()
+    }
+
+
+def server_projects(catalog: Path, server: ServerUse) -> list[str]:
+    """The folders of a built plugin that `uv sync` installs, relative to the plugin's directory."""
+    return [
+        "server",
+        *(f"server/{group}/{origin.name}" for group, (origin, _) in group_bundles(catalog, server).items()),
+    ]
+
+
+def expand_hook(hook: JsonValue, projects: list[str]) -> list[JsonValue]:
+    """A command hook that names `{project}` becomes one hook per project."""
+    match hook:
+        case {"type": "command"}:
+            text = json.dumps(hook)
+            return [
+                json.loads(text.replace("{project}", project))
+                for project in (projects if "{project}" in text else projects[:1])
+            ]
+        case _:
+            return [expand_hooks(hook, projects)]
+
+
+def expand_hooks(value: JsonValue, projects: list[str]) -> JsonValue:
+    match value:
+        case list():
+            return [hook for each in value for hook in expand_hook(each, projects)]
+        case dict():
+            return {key: expand_hooks(each, projects) for key, each in value.items()}
+        case _:
+            return value
+
+
+def load_hooks(path: Path, projects: list[str]) -> dict[str, object]:
+    hooks = TypeAdapter(JsonValue).validate_json(path.read_bytes())
+    return TypeAdapter(dict[str, object]).validate_python(expand_hooks(hooks, projects))
+
+
+def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
+    """Copy each turned-on tool group's bundle under `server/<group>/`."""
+    for group, (origin, bundle) in group_bundles(catalog, server).items():
+        target = plugin_root / "server" / group / origin.name
         for name in bundle.include:
             if (origin / name).is_dir():
                 shutil.copytree(origin / name, target / name, ignore=shutil.ignore_patterns("__pycache__"))
@@ -140,7 +182,7 @@ def bundle_server(
     if harness.server_hooks is not None:
         write_json(
             plugin_root / "hooks" / "hooks.json",
-            json.loads((catalog / harness.server_hooks.source).read_text(encoding="utf-8")),
+            load_hooks(catalog / harness.server_hooks.source, server_projects(catalog, server)),
         )
         if harness.server_hooks.manifest_field is not None:
             hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"

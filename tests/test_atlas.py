@@ -1,15 +1,21 @@
 import asyncio
+import json
 import sys
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
+from mcp.types import TextContent, ToolListChangedNotification
 
-from agent_skills_mcp.atlas.proxy import atlas_command, atlas_database, build_atlas_proxy
+from agent_skills_mcp.atlas import provider
+from agent_skills_mcp.atlas.provider import AtlasProvider, atlas_tool_names
+from agent_skills_mcp.atlas.proxy import atlas_command, atlas_variables, build_atlas_proxy
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from skillbuild.build import bundle_groups
+from data_atlas import mcp
+from data_atlas.ranges import lease_seconds, range_max
+from skillbuild.build import bundle_groups, load_harnesses, load_hooks, server_projects
 from skillbuild.models import ServerUse
 
 
@@ -31,23 +37,214 @@ def test_other_groups_copy_no_library(repo_root: Path, tmp_path: Path) -> None:
     assert not (tmp_path / "server" / "atlas").exists()
 
 
-def test_atlas_command_needs_a_project(repo_root: Path, tmp_path: Path) -> None:
-    assert atlas_command(ServerSettings(data_dir=tmp_path, atlas_dir=tmp_path)) is None
-    command = atlas_command(ServerSettings(data_dir=tmp_path, atlas_dir=repo_root / "data-atlas"))
-    assert command is not None
-    assert command[0] == "uv"
-    assert "--frozen" in command
-    assert command[-1] == "data-atlas-mcp"
+def test_atlas_command_runs_the_locked_project(repo_root: Path) -> None:
+    """
+    Arrange: the folder of the Data Atlas project.
+    Act: build the command that starts its server.
+    Assert: uv runs data-atlas-mcp in that folder from the lock file.
+    """
+    root = repo_root / "data-atlas"
+
+    command = atlas_command(root)
+
+    assert (command[0], command[-1]) == ("uv", "data-atlas-mcp")
+    assert {"--frozen", str(root)} <= set(command)
 
 
-def test_atlas_group_without_library_mounts_nothing(tmp_path: Path) -> None:
-    settings = ServerSettings(data_dir=tmp_path, atlas_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
+def test_the_stand_in_tools_have_the_names_of_the_data_atlas_tools() -> None:
+    """
+    Arrange: the Data Atlas server in this process.
+    Act: list its tools.
+    Assert: the stand-in names are the same.
+    """
 
     async def listed() -> list[str]:
-        async with Client(build_server(settings)) as client:
+        async with Client(mcp.server()) as client:
             return [tool.name for tool in await client.list_tools()]
 
-    assert [name for name in asyncio.run(listed()) if name.startswith("atlas")] == []
+    assert sorted(asyncio.run(listed())) == sorted(atlas_tool_names())
+
+
+def answer(server: FastMCP, tool: str) -> tuple[list[str], bool, str]:
+    async def call() -> tuple[list[str], bool, str]:
+        async with Client(server) as client:
+            names = [each.name for each in await client.list_tools()]
+            result = await client.call_tool(tool, {}, raise_on_error=False)
+            return names, result.is_error, " ".join(e.text for e in result.content if isinstance(e, TextContent))
+
+    return asyncio.run(call())
+
+
+@pytest.mark.parametrize(("tool", "said"), [("atlas_status", "its files are missing from")])
+def test_missing_files_are_reported_by_every_listed_tool(tmp_path: Path, tool: str, said: str) -> None:
+    """
+    Arrange: a server with the atlas group whose Data Atlas folder has no project.
+    Act: list the tools and call one.
+    Assert: every Data Atlas tool is listed, and the call is an error that says the files are missing.
+    """
+    settings = ServerSettings(data_dir=tmp_path, atlas_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
+
+    names, failed, text = answer(build_server(settings), tool)
+
+    assert {f"atlas_{name}" for name in atlas_tool_names()} <= set(names)
+    assert failed
+    assert said in text
+
+
+@pytest.mark.parametrize(
+    ("project", "started", "failed"),
+    [
+        pytest.param(
+            '[project]\nname = "data-atlas"\nversion = "0"\n',
+            "The install has started",
+            "could not be installed: error: Unable to find lockfile",
+            id="no-lock-file",
+        )
+    ],
+)
+def test_a_failed_install_is_reported_with_its_reason(tmp_path: Path, project: str, started: str, failed: str) -> None:
+    """
+    Arrange: a Data Atlas project that uv cannot install, because it has no lock file.
+    Act: ask for the reason, wait for the install to end, and ask again.
+    Assert: first the install has started, then the reason holds uv's error.
+    """
+    (tmp_path / "pyproject.toml").write_text(project)
+    atlas = AtlasProvider(tmp_path, atlas_command(tmp_path), {}, tmp_path / "data" / "install.log")
+
+    first = atlas.missing()
+    assert atlas.install is not None
+    atlas.install.wait()
+    second = atlas.missing()
+
+    assert first is not None
+    assert second is not None
+    assert started in first
+    assert failed in second
+
+
+def installed(root: Path) -> bool:
+    return root.is_dir()
+
+
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        pytest.param(
+            "import no_such_module",
+            "Data Atlas did not start: ModuleNotFoundError: No module named 'no_such_module'",
+            id="import-error",
+        )
+    ],
+)
+@pytest.mark.parametrize("tool", ["status"])
+def test_a_server_that_does_not_start_is_reported_with_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, said: str, tool: str
+) -> None:
+    """
+    Arrange: an installed Data Atlas whose server ends with a Python error.
+    Act: list the tools and call one.
+    Assert: every tool is listed, and the call is an error that holds the Python error.
+    """
+    (tmp_path / "pyproject.toml").touch()
+    monkeypatch.setattr(provider, "atlas_installed", installed)
+    atlas = AtlasProvider(tmp_path, [sys.executable, "-c", code], {}, tmp_path / "install.log")
+
+    names, failed, text = answer(FastMCP("outer", providers=[atlas]), tool)
+
+    assert sorted(names) == sorted(atlas_tool_names())
+    assert failed
+    assert said in text
+
+
+@pytest.mark.parametrize(
+    ("code", "tool", "said"),
+    [("from data_atlas.mcp import main; main()", "status", "inventory_list has written")],
+)
+def test_the_tools_work_once_the_install_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, tool: str, said: str
+) -> None:
+    """
+    Arrange: a client that listed the stand-in tools while Data Atlas was not installed, and then the install ended.
+    Act: call a tool.
+    Assert: Data Atlas itself answers, and the client is told that the tool list changed.
+    """
+    (tmp_path / "pyproject.toml").touch()
+    ready: list[Path] = []
+    told: list[str] = []
+
+    def in_ready(root: Path) -> bool:
+        return root in ready
+
+    def no_install(root: Path, log: Path) -> None:
+        return None
+
+    async def heard(message: object) -> None:
+        match message:
+            case ToolListChangedNotification():
+                told.append(message.method)
+            case _:
+                pass
+
+    monkeypatch.setattr(provider, "atlas_installed", in_ready)
+    monkeypatch.setattr(provider, "start_atlas_install", no_install)
+    variables = {"DATA_ATLAS_DATABASE": str(tmp_path / "atlas.sqlite3")}
+    atlas = AtlasProvider(tmp_path, [sys.executable, "-c", code], variables, tmp_path / "install.log")
+
+    async def call() -> tuple[str | None, str]:
+        async with Client(FastMCP("outer", providers=[atlas]), message_handler=heard) as client:
+            before = next(each.description for each in await client.list_tools() if each.name == tool)
+            ready.append(tmp_path)
+            result = await client.call_tool(tool, {}, raise_on_error=False)
+            return before, " ".join(e.text for e in result.content if isinstance(e, TextContent))
+
+    before, text = asyncio.run(call())
+
+    assert before is not None
+    assert "not installed yet" in before
+    assert said in text
+    assert told == ["notifications/tools/list_changed"]
+
+
+@pytest.mark.parametrize(
+    ("groups", "projects"),
+    [
+        pytest.param([ToolGroup.atlas], ["server", "server/atlas/data-atlas"], id="atlas"),
+        pytest.param([ToolGroup.handoffs], ["server"], id="handoffs"),
+    ],
+)
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+def test_the_start_hooks_install_every_bundled_project(
+    repo_root: Path, groups: list[ToolGroup], projects: list[str], harness: str
+) -> None:
+    """
+    Arrange: a plugin that turns on one tool group, on one harness.
+    Act: load the harness's start hooks for it.
+    Assert: there is one `uv sync` hook for each project the plugin holds, and no placeholder is left.
+    """
+    catalog = repo_root / "catalog"
+    [source] = [
+        each.server_hooks.source for each in load_harnesses(catalog) if each.name == harness and each.server_hooks
+    ]
+
+    text = json.dumps(load_hooks(catalog / source, server_projects(catalog, ServerUse(tool_groups=groups))))
+
+    assert text.count('"type": "command"') == len(projects)
+    assert [name for name in projects if f"PLUGIN_ROOT/{name}" not in text.replace("}", "")] == []
+    assert "{project}" not in text
+
+
+def test_the_atlas_defaults_agree(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: no range size or lease time in the environment.
+    Act: read the defaults of the Data Atlas server.
+    Assert: they are the defaults of the user settings.
+    """
+    for name in atlas_variables(ServerSettings(), UserSettings()):
+        monkeypatch.delenv(name, raising=False)
+
+    found = (range_max(), lease_seconds())
+
+    assert found == (UserSettings().atlas_range_max, UserSettings().atlas_lease_seconds)
 
 
 def test_atlas_proxy_passes_the_parent_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,7 +267,7 @@ def test_atlas_proxy_passes_the_parent_environment(tmp_path: Path, monkeypatch: 
         monkeypatch.setenv(name, value)
 
     async def seen() -> dict[str, str]:
-        async with Client(build_atlas_proxy([sys.executable, str(script)], tmp_path / "atlas.sqlite3")) as client:
+        async with Client(build_atlas_proxy([sys.executable, str(script)], {})) as client:
             tool = next(tool.name for tool in await client.list_tools() if tool.name.endswith("probe"))
             return {name: str((await client.call_tool(tool, {"name": name})).data) for name in wanted}
 
@@ -114,11 +311,38 @@ def test_atlas_proxy_sets_the_database(
     )
     monkeypatch.setenv(variable, str(tmp_path / "parent.sqlite3"))
     user_settings = UserSettings(atlas_database=None if chosen is None else chosen.format(tmp_path=tmp_path))
-    database = atlas_database(ServerSettings(data_dir=data_dir), user_settings)
+    variables = atlas_variables(ServerSettings(data_dir=data_dir), user_settings)
 
     async def seen() -> str:
-        async with Client(build_atlas_proxy([sys.executable, str(script)], database)) as client:
+        async with Client(build_atlas_proxy([sys.executable, str(script)], variables)) as client:
             tool = next(tool.name for tool in await client.list_tools() if tool.name.endswith("probe"))
             return str((await client.call_tool(tool, {"name": variable})).data)
 
     assert asyncio.run(seen()) == expected.format(tmp_path=tmp_path, data_dir=data_dir)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "atlas_range_max: 250\natlas_lease_seconds: 90\n",
+            {"DATA_ATLAS_RANGE_MAX": "250", "DATA_ATLAS_LEASE_SECONDS": "90"},
+            id="chosen",
+        ),
+        pytest.param("", {"DATA_ATLAS_RANGE_MAX": "500", "DATA_ATLAS_LEASE_SECONDS": "600"}, id="default"),
+    ],
+)
+def test_the_range_size_and_lease_time_come_from_the_settings_file(
+    tmp_path: Path, text: str, expected: dict[str, str]
+) -> None:
+    """
+    Arrange: a settings file with a range size and a lease time, or with neither.
+    Act: build the variables that the atlas server starts with.
+    Assert: both hold the values of the file, or the defaults.
+    """
+    settings = ServerSettings(data_dir=tmp_path)
+    settings.settings_file.write_text(text)
+
+    variables = atlas_variables(settings, settings.current_user_settings())
+
+    assert {name: variables[name] for name in expected} == expected

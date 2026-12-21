@@ -11,7 +11,7 @@
               "sync",
               "--quiet",
               "--project",
-              "${CLAUDE_PLUGIN_ROOT}/server",
+              "${CLAUDE_PLUGIN_ROOT}/{project}",
               "--frozen",
               "--no-dev",
               "--no-python-downloads"
