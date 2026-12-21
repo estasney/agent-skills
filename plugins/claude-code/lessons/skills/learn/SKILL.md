@@ -1,18 +1,24 @@
 ---
 name: learn
-description: Prompt Claude to learn
+description: Store what Claude learned in this session as lessons in the vexicon knowledge store. Use only when the user asks for it.
 argument-hint: [additional context]
 disable-model-invocation: true
 ---
-The user is asking that you learn from the corrections they made in this session. A lesson is a point where your default and the user's norm differed. Draft one entry per lesson, with three fields. A new session reads each entry with no other context.
+The user is asking what you learned in this session. A lesson is something a new session must know to do this kind of work well without being told again. It can be a preference of the user, a convention of the project, a fact about a tool or system, or an approach that worked or failed. A correction from the user is a lesson, and so is a fact that you found yourself.
 
-**Norm**: What the user expects, in words that hold beyond this incident.
-**Default**: What you did before the user corrected it.
-**Context**: The situation, in the words a later search would use.
+Do not store a fact that the repository already records, or a fact that only matters to this session.
 
-Show one draft at a time. On approval, store it with the `vexicon_add_entries` tool, in the space that the `get_settings` tool names as `lessons_space`, unless the user specifies another, then show the next draft. The user may edit sections by name or number, or skip a draft.
+Draft one entry per lesson, with three fields. A new session reads each entry with no other context.
 
-If the space does not exist, download the model that `get_settings` names as `embedding_repo_id` with the `vexicon_download_embedding_model` tool. Then create the space with the `vexicon_create_space` tool, that model as embedding_repo_id, and a readme that describes the lesson format.
+**Lesson**: What to do or know, in words that hold beyond this session.
+**Reason**: What happened in this session that showed it.
+**Context**: The situation where it applies, in the words a later search would use.
+
+Show one draft at a time. On approval, store it with the `vexicon_add_entries` tool, in the `${user_config.lessons_space}` space unless the user specifies another, then show the next draft. The user may edit sections by name or number, or skip a draft.
+
+If the space does not exist, download the `${user_config.embedding_repo_id}` model with the `vexicon_download_embedding_model` tool. Then create the space with the `vexicon_create_space` tool, that model as embedding_repo_id, and a readme that describes the lesson format.
+
+The user sets the default space and model in `/config` or with `/plugin configure`.
 
 Any text below narrows what to learn or names a different space.
 

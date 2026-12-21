@@ -44,7 +44,9 @@ CI bumps a plugin's version when a merged pull request changes its built files u
 
 ## Settings
 
-The MCP server reads `settings.yaml` from the same data directory. Every key is optional:
+In Claude Code, the lessons plugin declares these settings as plugin `userConfig`. Claude Code asks for them when the plugin is enabled, lists them in `/config`, and changes them with `/plugin configure lessons@estasney-skills`. It passes them to the MCP server, which then ignores `settings.yaml`.
+
+Copilot has no plugin configuration. There the MCP server reads `settings.yaml` from the same data directory, and the lessons plugin's `update_settings` tool changes it. Every key is optional:
 
 ```yaml
 lessons_space: lessons
@@ -52,6 +54,6 @@ embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 device: auto  # auto, cpu or cuda
 ```
 
-Both harnesses read the same file. The lessons plugin's server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. In each plugin with a server, a session-start hook installs the server environment with `uv sync`.
+The lessons plugin's server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. In each plugin with a server, a session-start hook installs the server environment with `uv sync`.
 
-Both harnesses read the same file. The `get_settings` tool shows its path and the values in use.
+The `get_settings` tool shows the values in use and, where the server reads it, the file's path.

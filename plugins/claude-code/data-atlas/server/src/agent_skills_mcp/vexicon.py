@@ -1,4 +1,5 @@
 import os
+import subprocess
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -21,8 +22,7 @@ def vexicon_paths(settings: ServerSettings) -> VexiconPaths:
 
 @dataclass(frozen=True)
 class VexiconCommand:
-    command: str
-    args: tuple[str, ...]
+    requirement: str
     env: Mapping[str, str]
 
 
@@ -50,12 +50,42 @@ def build_vexicon_command(requirement: str, paths: VexiconPaths, settings: UserS
     # Without it, vexicon still starts; only its model download fails.
     with suppress(OSError):
         find_hub_cache(env).mkdir(parents=True, exist_ok=True)
-    return VexiconCommand(command="uvx", args=("--from", requirement, "vexicon"), env=env)
+    return VexiconCommand(requirement=requirement, env=env)
+
+
+def vexicon_installed(command: VexiconCommand) -> bool:
+    try:
+        result = subprocess.run(
+            ["uvx", "--offline", "--from", command.requirement, "python", "-c", "pass"],
+            check=False,
+            env=command.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def start_vexicon_install(command: VexiconCommand) -> None:
+    """Runs apart from any request, so a client that cancels a slow `tools/list` does not stop the download."""
+    with suppress(OSError):
+        subprocess.Popen(
+            ["uvx", "--from", command.requirement, "python", "-c", "pass"],
+            env=command.env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
 
 
 def build_vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
     """Starts on first list or call."""
+    args = ["--from", command.requirement, "vexicon"]
     return create_proxy(
-        {"mcpServers": {"vexicon": {"command": command.command, "args": list(command.args), "env": dict(command.env)}}},
+        {"mcpServers": {"vexicon": {"command": "uvx", "args": args, "env": dict(command.env)}}},
         name="vexicon",
     )
