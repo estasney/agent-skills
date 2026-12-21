@@ -504,3 +504,51 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
     assert tool in names
     assert failed
     assert said in text
+
+
+@pytest.mark.parametrize("group", [ToolGroup.atlas, ToolGroup.vexicon])
+@pytest.mark.parametrize("tool", ["update_settings"])
+@pytest.mark.parametrize(
+    ("text", "arguments", "said", "after"),
+    [
+        pytest.param(
+            "device: cpu\natlas_range_max: 5\n",
+            {"remove": ["device"]},
+            "device is a setting",
+            "device: cpu\natlas_range_max: 5\n",
+            id="known-key",
+        ),
+        pytest.param(
+            "device: cpu\nold: 1\n",
+            {"remove": ["old", "atlas_range_max"]},
+            "atlas_range_max is a setting",
+            "device: cpu\nold: 1\n",
+            id="unknown-and-known-key",
+        ),
+        pytest.param("device: cpu\n", {"remove": ["old"]}, "old is not in the file", "device: cpu\n", id="absent-key"),
+        pytest.param(
+            "device: cpu\nold: 1\n", {"remove": ["old"]}, "Removed old from", "device: cpu\n", id="unknown-key"
+        ),
+    ],
+)
+def test_remove_deletes_only_keys_that_are_not_settings(
+    data_dir: Path, group: ToolGroup, tool: str, text: str, arguments: dict[str, object], said: str, after: str
+) -> None:
+    """
+    Arrange: a server of one tool group, and a settings file with settings of either group and unknown keys.
+    Act: call update_settings to remove keys.
+    Assert: a call that names a setting or an absent key is refused and leaves the file as it was; an unknown key goes.
+    """
+    path = data_dir / "settings.yaml"
+    path.write_text(text)
+    settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
+
+    async def call() -> str:
+        async with Client(build_server(settings)) as client:
+            result = await client.call_tool(tool, arguments, raise_on_error=False)
+            return " ".join(getattr(each, "text", "") for each in result.content)
+
+    reply = asyncio.run(call())
+
+    assert said in reply
+    assert path.read_text() == after

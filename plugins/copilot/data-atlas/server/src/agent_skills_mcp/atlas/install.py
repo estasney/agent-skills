@@ -8,11 +8,11 @@ def failure(text: str) -> str | None:
     lines = [
         line.strip() for line in takewhile(lambda line: not line.startswith("hint:"), text.splitlines()) if line.strip()
     ]
-    match [index for index, line in enumerate(lines) if re.match(r"error:|[×x] ", line)]:
+    match [index for index, line in enumerate(lines) if re.match(r"error:|× ", line)]:
         case [*_, start] if lines[start].startswith("error:"):
             return " ".join(lines[start:])
         case [*_, start]:
-            told = [re.sub(r"^(?:x |[×│|├╰`─▶>\s-])+", "", line) for line in (lines[start], lines[-1])]
+            told = [re.sub(r"^[×│|├╰`─▶>\s-]+", "", line) for line in (lines[start], lines[-1])]
             return ": ".join(dict.fromkeys(told))
         case _:
             return lines[-1] if lines else None

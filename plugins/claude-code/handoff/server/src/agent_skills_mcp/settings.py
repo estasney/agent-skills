@@ -111,6 +111,11 @@ class BadSettings(ValueError):
         super().__init__("\n".join([f"The settings file {path} is wrong:", *(f"- {each}" for each in problems)]))
 
 
+class BadRemoval(ValueError):
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("\n".join(["These keys cannot be removed:", *(f"- {each}" for each in problems)]))
+
+
 class BrokenFile(BadSettings):
     pass
 
@@ -189,6 +194,16 @@ def save_user_settings(
     except BrokenFile:
         current = {}
         broken = free_name(path)
+    keys = {str(key) for key in current}
+    if refused := [
+        *(
+            f"{key} is a setting, and remove deletes only keys that are not settings"
+            for key in remove
+            if key in UserSettings.model_fields
+        ),
+        *(f"{key} is not in the file" for key in remove if key not in UserSettings.model_fields and key not in keys),
+    ]:
+        raise BadRemoval(refused)
     merged = {**{key: value for key, value in current.items() if str(key) not in remove}, **changes}
     check_settings(path, merged, groups)
     path.parent.mkdir(parents=True, exist_ok=True)

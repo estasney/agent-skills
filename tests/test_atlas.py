@@ -465,3 +465,15 @@ def test_a_wrong_settings_file_is_reported_and_can_be_repaired(
     assert said in first
     assert said in report
     assert "inventory_list has written" in last
+
+
+@pytest.mark.parametrize(("line", "error"), [("x = load()", "ValueError: no table")])
+def test_a_crash_is_reported_with_its_error_only(line: str, error: str) -> None:
+    """
+    Arrange: a Python traceback that shows a source line.
+    Act: read the failure from it.
+    Assert: it is the error, without the source line.
+    """
+    text = f'Traceback (most recent call last):\n  File "a.py", line 1, in <module>\n    {line}\n{error}\n'
+
+    assert failure(text) == error

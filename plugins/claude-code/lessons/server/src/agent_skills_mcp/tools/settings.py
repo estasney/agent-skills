@@ -10,7 +10,14 @@ from pydantic import Field, PositiveInt
 from agent_skills_mcp.atlas.proxy import atlas_database
 from agent_skills_mcp.deps import GetServerSettingsDep
 from agent_skills_mcp.models.settings import SettingsReport, UsedSettings, UserSettings
-from agent_skills_mcp.settings import BadSettings, ServerSettings, ToolGroup, save_user_settings, setting_group
+from agent_skills_mcp.settings import (
+    BadRemoval,
+    BadSettings,
+    ServerSettings,
+    ToolGroup,
+    save_user_settings,
+    setting_group,
+)
 from agent_skills_mcp.text_tools import plain_tool, record_tool
 from agent_skills_mcp.vexicon import vexicon_paths
 
@@ -70,13 +77,13 @@ async def update_settings(
     ] = None,
     remove: Annotated[
         list[str] | None,
-        Field(description="Keys to delete from the file. A setting without a key uses its default."),
+        Field(description="Keys to delete from the file because they are not settings, such as a misspelled one."),
     ] = None,
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """Change the user's agent-skills settings. Only the settings you pass change. Use only when the user asks.
     A change to vexicon or to Data Atlas takes effect on restart.
-    It also repairs a wrong settings file: pass a correct value, or remove the key. A file that is not valid YAML is
+    It also repairs a wrong settings file: pass a correct value, or remove a key that is not a setting. A file that is not valid YAML is
     kept under another name, and a new file gets only the settings you pass."""
     changes = {
         key: value
@@ -95,11 +102,11 @@ async def update_settings(
         return ToolResult(content="No setting given. Nothing changed.", is_error=True)
     try:
         broken = save_user_settings(settings.settings_file, changes, remove or (), settings.tool_groups)
-    except (OSError, BadSettings) as error:
+    except (OSError, BadRemoval, BadSettings) as error:
         return ToolResult(content=f"Nothing was saved. {error}", is_error=True)
     done = [
         *([f"Saved {', '.join(changes)} to {settings.settings_file}"] if changes else []),
-        *([f"Removed {', '.join(remove)} from {settings.settings_file}"] if remove else []),
+        *([f"Removed {', '.join(dict.fromkeys(remove))} from {settings.settings_file}"] if remove else []),
         *(
             [f"The old file was not valid, so it is now {broken}. Settings not passed use their defaults"]
             if broken
