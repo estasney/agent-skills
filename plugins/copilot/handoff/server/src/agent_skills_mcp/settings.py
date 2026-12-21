@@ -1,11 +1,12 @@
+import json
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from enum import StrEnum
 from pathlib import Path
 
 import yaml
 from platformdirs import user_data_dir
-from pydantic import ConfigDict, Field, PositiveInt
+from pydantic import ConfigDict, Field, PositiveInt, ValidationError
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -102,20 +103,111 @@ class ServerSettings(BaseSettings):
         return self.data_dir / "settings.yaml"
 
     def current_user_settings(self) -> UserSettings:
-        return self.user_settings or load_user_settings(self.settings_file)
+        return self.user_settings or load_user_settings(self.settings_file, self.tool_groups)
 
 
-def load_user_settings(path: Path) -> UserSettings:
-    """Missing or empty files give the defaults."""
+class BadSettings(ValueError):
+    def __init__(self, path: Path, problems: list[str]) -> None:
+        super().__init__("\n".join([f"The settings file {path} is wrong:", *(f"- {each}" for each in problems)]))
+
+
+class BadRemoval(ValueError):
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("\n".join(["These keys cannot be removed:", *(f"- {each}" for each in problems)]))
+
+
+class BrokenFile(BadSettings):
+    pass
+
+
+def setting_group(name: str) -> ToolGroup:
+    match name:
+        case "atlas_database" | "atlas_range_max" | "atlas_lease_seconds":
+            return ToolGroup.atlas
+        case _:
+            return ToolGroup.vexicon
+
+
+def read_settings(path: Path) -> dict[object, object]:
     if not path.is_file():
-        return UserSettings()
-    return UserSettings.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+        return {}
+    try:
+        found: object = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as error:
+        raise BrokenFile(path, [f"it is not UTF-8 text: {error.reason} at byte {error.start}"]) from error
+    except yaml.MarkedYAMLError as error:
+        mark = error.problem_mark or error.context_mark
+        where = f"line {mark.line + 1}" if mark else "the file"
+        raise BrokenFile(path, [f"{where} is not valid YAML: {error.problem or error.context}"]) from error
+    except yaml.YAMLError as error:
+        raise BrokenFile(path, [f"it is not valid YAML: {error}"]) from error
+    match found:
+        case None:
+            return {}
+        case dict():
+            return {**found}
+        case _:
+            raise BrokenFile(path, ["it must hold one `key: value` line for each setting"])
 
 
-def save_user_settings(path: Path, changes: Mapping[str, object]) -> UserSettings:
-    current: dict[str, object] = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else {}
-    merged = {**current, **changes}
-    settings = UserSettings.model_validate(merged)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(merged, sort_keys=False), encoding="utf-8")
+def check_settings(path: Path, found: Mapping[object, object], groups: Collection[ToolGroup] | None) -> UserSettings:
+    """Skips the settings of tool groups outside `groups`, which another server checks."""
+    known = UserSettings.model_fields
+    problems = [
+        f"{key} is not a setting. The settings are {', '.join(known)}" for key in found if str(key) not in known
+    ]
+    served = ToolGroup if groups is None else groups
+    wanted = {str(key): value for key, value in found.items() if key in known and setting_group(str(key)) in served}
+    try:
+        settings = UserSettings.model_validate(wanted)
+    except ValidationError as error:
+        problems += [
+            f"{each['loc'][0]} is {json.dumps(each['input'], ensure_ascii=False, default=str)}: {each['msg']}"
+            for each in error.errors()
+        ]
+        raise BadSettings(path, problems) from error
+    if problems:
+        raise BadSettings(path, problems)
     return settings
+
+
+def load_user_settings(path: Path, groups: Collection[ToolGroup] | None = None) -> UserSettings:
+    """Missing or empty files give the defaults."""
+    return check_settings(path, read_settings(path), groups)
+
+
+def free_name(path: Path) -> Path:
+    names = (path.with_name(f"{path.name}.broken{number or ''}") for number in range(1000))
+    return next(name for name in names if not name.exists())
+
+
+def save_user_settings(
+    path: Path,
+    changes: Mapping[str, object],
+    remove: Collection[str] = (),
+    groups: Collection[ToolGroup] | None = None,
+) -> Path | None:
+    """Returns where the old file went when it could not be read."""
+    try:
+        current = read_settings(path)
+        broken = None
+    except BrokenFile:
+        current = {}
+        broken = free_name(path)
+    keys = {str(key) for key in current}
+    if refused := [
+        *(
+            f"{key} is a setting, and remove deletes only keys that are not settings"
+            for key in remove
+            if key in UserSettings.model_fields
+        ),
+        *(f"{key} is not in the file" for key in remove if key not in UserSettings.model_fields and key not in keys),
+    ]:
+        raise BadRemoval(refused)
+    merged = {**{key: value for key, value in current.items() if str(key) not in remove}, **changes}
+    check_settings(path, merged, groups)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if broken is not None:
+        path.rename(broken)
+    path.write_text(yaml.safe_dump(merged, sort_keys=False), encoding="utf-8")
+    return broken
