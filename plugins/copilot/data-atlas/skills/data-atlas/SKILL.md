@@ -34,7 +34,7 @@ Repeat these steps until `atlas_lease_range` refuses because no range is left to
    ```json
    {"create":{"item":"M42","label":"ledger","description":"database table of postings"}}
    ```
-   Match when a candidate is the thing the text means; read more about a candidate with `atlas_get_entities`. Create when none is: give a label and a one-line description that tells the thing apart from others with the same name. A create with the label and description of an existing entity is refused, and the error gives that entity's id: match it instead. Decide with the evidence you have and ask no one; a wrong match is fixed later. Call it again to decide more items, or to change a decision. The reply lists the items still undecided.
+   Match when a candidate is the thing the text means; read more about a candidate with `atlas_get_entities`. Create when none is: give a label and a description that tells the thing apart from others with the same name. A create with the label and description of an existing entity is refused, and the error gives that entity's id: match it instead. Decide with the evidence you have and ask no one; a wrong match is fixed later. Call it again to decide more items, or to change a decision. The reply lists the items still undecided.
 5. `atlas_commit` (range) closes the resolve stage. It is refused while an item has no decision from this lease. If the lease ends first, the entities and mentions stay, and the next worker decides every item of the range again.
 6. Go to step 1.
 
