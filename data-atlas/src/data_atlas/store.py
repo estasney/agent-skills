@@ -43,15 +43,20 @@ def spelled(name: str) -> str:
     return " ".join(words(name)) or normalized(name)
 
 
-def one_line(text: str) -> str:
-    if text.splitlines() != [text]:
-        raise ValueError("it must be one line")
+def not_blank(text: str) -> str:
     if not normalized(text):
         raise ValueError("it must have a character that is not white space")
     return text
 
 
+def one_line(text: str) -> str:
+    if text.splitlines() != [text]:
+        raise ValueError("it must be one line")
+    return not_blank(text)
+
+
 Line = Annotated[str, AfterValidator(one_line)]
+Text = Annotated[str, AfterValidator(not_blank)]
 
 
 class Closed(BaseModel):
@@ -161,7 +166,7 @@ class Create(Closed):
     kind: Literal["create"] = "create"
     prefix: Literal["P", "Q"] = "Q"
     label: str | None = None
-    description: Line | None = None
+    description: Text | None = None
     aliases: list[Line] = []
     claims: list[Claim] = []
     mentions: list[int] = []
@@ -171,7 +176,7 @@ class Terms(Closed):
     kind: Literal["terms"] = "terms"
     entity: EntityId
     label: Line | None = None
-    description: Line | None = None
+    description: Text | None = None
     add_aliases: list[Line] = []
     remove_aliases: list[str] = []
 
