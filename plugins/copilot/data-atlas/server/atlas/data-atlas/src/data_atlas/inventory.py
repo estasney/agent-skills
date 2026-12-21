@@ -68,10 +68,6 @@ class DatabaseLocation(ValueError):
     pass
 
 
-class AlreadySurveyed(FileExistsError):
-    pass
-
-
 class NotSurveyed(FileNotFoundError):
     pass
 
@@ -248,22 +244,24 @@ def directories(listed: list[str]) -> list[PurePosixPath]:
     )
 
 
+def untagged(store: Store, source: EntityId) -> set[str]:
+    return {entry for _, entry, reason in store.files(source) if reason is None}
+
+
 def survey(database: Path, location: Path) -> list[Row]:
     root = resolved(location)
     listed = entries(root, resolved(database))
     store = opened(database)
     try:
         with store.transaction():
-            if source_of(store, root) is not None:
-                raise AlreadySurveyed(f"already surveyed: {root}")
             run = store.reference(server_agent(), root.as_uri())
-            write(store, root, listed, run)
+            blank = untagged(store, write(store, root, listed, run))
     finally:
         store.close()
-    return [Row(entry=entry) for entry in listed]
+    return [Row(entry=entry) for entry in listed if entry in blank]
 
 
-def write(store: Store, root: Path, listed: list[str], run: str) -> None:
+def write(store: Store, root: Path, listed: list[str], run: str) -> EntityId:
     located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
     read = {entry: content(root / entry) for entry in listed}
     if listed == ["."]:
@@ -271,7 +269,7 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
             store, root, ".", Start.FILE, [*described(entry_claims(".", run, Start.FILE), read["."], run)], [located]
         )
         record_text(store, root, [(file, ".", read["."])])
-        return
+        return file
     source = placed(
         store, root, ".", Start.DIRECTORY, [claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run)], [located]
     )
@@ -304,6 +302,7 @@ def write(store: Store, root: Path, listed: list[str], run: str) -> None:
             for entry in listed
         ],
     )
+    return source
 
 
 def placed(store: Store, root: Path, entry: str, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
@@ -348,9 +347,8 @@ def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
             source = source_of(store, root)
             if source is None:
                 raise NotSurveyed(f"not surveyed: {root}")
-            found = store.files(source)
-            listed = {entry: entity for entity, entry, _ in found}
-            blank = {entry for _, entry, reason in found if reason is None}
+            listed = {entry: entity for entity, entry, _ in store.files(source)}
+            blank = untagged(store, source)
             times = Counter(each.entry for each in tags)
             filled = [each for each in tags if each.entry in blank and times[each.entry] == 1]
             store.apply(

@@ -14,7 +14,6 @@ from data_atlas.directives import BadDirective, Blank, Refused, Unmatched
 from data_atlas.entities import Found, Mentioned, NoLine, lookup, mentions
 from data_atlas.entities import search as find
 from data_atlas.inventory import (
-    AlreadySurveyed,
     Checked,
     DatabaseLocation,
     GitRefused,
@@ -304,8 +303,6 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             return refusal("location", arguments, error, "the path of an existing folder or file")
         case DatabaseLocation():
             return refusal("location", arguments, error, "a folder or file other than the database")
-        case AlreadySurveyed():
-            return refusal("location", arguments, error, "a location that is not surveyed yet")
         case NotSurveyed():
             return refusal("location", arguments, error, "a location that inventory_list has surveyed")
         case GitRefused():
