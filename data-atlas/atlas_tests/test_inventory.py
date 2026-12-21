@@ -722,28 +722,93 @@ def test_locations_sit_side_by_side(
     assert inventory(database, two) == rows(dict(second))
 
 
+def labels(database: Path) -> dict[str, str]:
+    store = opened(database)
+    try:
+        return {entity: label for entity in store.entities() if (label := store.label(entity)) is not None}
+    finally:
+        store.close()
+
+
 @pytest.mark.parametrize(
     ("reasons", "added", "spelling"),
     [
-        pytest.param({"a.py": Reason.SOURCE}, {"b.py": "b"}, ".", id="dot"),
-        pytest.param({"a.py": Reason.SOURCE}, {"c/d.py": "d"}, "c/..", id="parent"),
+        pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.DOC}, ".", id="dot"),
+        pytest.param({"a.py": Reason.SOURCE}, {"c/d.py": Reason.DATA}, "c/..", id="new-folder"),
+        pytest.param({"c/a.py": Reason.SOURCE}, {"c/d/e.py": Reason.DATA}, "c/..", id="new-folder-in-old-folder"),
+        pytest.param({"a.py": Reason.SOURCE, "b.py": Reason.DOC}, {}, ".", id="nothing-new"),
     ],
 )
-def test_resurvey_refused_and_keeps_tags(
-    tmp_path: Path, reasons: dict[str, Reason], added: dict[str, str], spelling: str
+def test_second_survey_lists_new_files_and_keeps_tags(
+    tmp_path: Path, reasons: dict[str, Reason], added: dict[str, Reason], spelling: str
 ) -> None:
     """
     Arrange: a surveyed and tagged directory that then gets new files.
     Act: survey the same location again under a different spelling of its path.
-    Assert: the survey raises FileExistsError, and the stored inventory keeps its earlier files and reasons.
+    Assert: the listing is the new files; the earlier files keep their reasons, and tagging the new ones completes
+    the inventory.
     """
     database, repo = located(tmp_path, contents(reasons))
     survey(database, repo)
     tag(database, repo, tags(reasons))
+    tree(repo, contents(added))
+
+    listed = survey(database, repo / spelling)
+
+    assert listed == rows(dict.fromkeys(added))
+    assert inventory(database, repo) == sorted(rows({**reasons, **dict.fromkeys(added)}), key=lambda row: row.entry)
+    assert tag(database, repo, tags(added)) == Checked(done=True, missing=[], extra=[], repeated=[])
+
+
+@pytest.mark.parametrize(
+    ("files", "tagged"),
+    [pytest.param({"a.py": "a", "b/c.md": "c", "d.csv": "d"}, {"b/c.md": Reason.DOC}, id="one-of-three")],
+)
+def test_second_survey_lists_files_still_without_a_reason(
+    tmp_path: Path, files: dict[str, str], tagged: dict[str, Reason]
+) -> None:
+    """
+    Arrange: a surveyed directory where some files have a reason.
+    Act: survey it again.
+    Assert: the listing is the files that inventory_tag still asks for.
+    """
+    database, repo = located(tmp_path, files)
+    survey(database, repo)
+    checked = tag(database, repo, tags(tagged))
+
+    listed = entries(database, repo)
+
+    assert listed == checked.missing
+
+
+@pytest.mark.parametrize(
+    ("files", "added", "paths"),
+    [
+        pytest.param({"a.py": "a"}, {}, [], id="nothing-new"),
+        pytest.param({"a.py": "a", "b/c.md": "c"}, {"b/d.md": "d"}, ["b/d.md"], id="file-in-old-folder"),
+        pytest.param({"a.py": "a"}, {"e/f/g.md": "g"}, ["e", "e/f", "e/f/g.md"], id="new-folders"),
+    ],
+)
+def test_second_survey_keeps_ids_and_adds_one_entity_per_new_path(
+    tmp_path: Path, files: dict[str, str], added: dict[str, str], paths: list[str]
+) -> None:
+    """
+    Arrange: a surveyed directory that then gets new files.
+    Act: survey it again.
+    Assert: every earlier entity keeps its id and path, and each new file and folder has one new entity.
+    """
+    database, repo = located(tmp_path, files)
+    survey(database, repo)
+    before = labels(database)
     tree(repo, added)
-    with pytest.raises(FileExistsError):
-        survey(database, repo / spelling)
-    assert inventory(database, repo) == rows(dict(reasons))
+
+    survey(database, repo)
+
+    after = labels(database)
+    assert {entity: after.get(entity) for entity in before} == before
+    assert sorted(label for entity, label in after.items() if entity not in before) == [
+        str(repo.resolve() / path) for path in paths
+    ]
 
 
 @pytest.mark.parametrize(

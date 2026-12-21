@@ -5,7 +5,7 @@ description: Survey a folder or repository for Data Atlas, mark the names in its
 
 ## Survey
 
-1. `atlas_inventory_list` (location) lists the files at the location.
+1. `atlas_inventory_list` (location) adds the files at the location to the inventory and lists the ones that have no reason yet. Call it again to pick up new files; the earlier files keep their reasons.
 2. `atlas_inventory_tag` (location, tags) gives each listed entry its reason. Repeat until it returns `done`.
 
 ## Workers
