@@ -5,6 +5,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import mcp.types as mt
+from fastmcp.prompts import Prompt
+from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.server.dependencies import get_context
 from fastmcp.server.providers.proxy import ProxyProvider
 from fastmcp.tools import Tool, ToolResult
@@ -50,8 +52,6 @@ def unavailable(reason: str) -> list[Tool]:
 
 
 class AtlasProvider(ProxyProvider):
-    """Lists stand-in tools that give the reason while the Data Atlas server cannot start."""
-
     def __init__(self, root: Path, command: list[str], variables: dict[str, str], log: Path) -> None:
         super().__init__(build_atlas_proxy(command, variables).client_factory)
         self.root = root
@@ -105,6 +105,15 @@ class AtlasProvider(ProxyProvider):
             self.replaced = False
             await get_context().send_notification(mt.ToolListChangedNotification())
         return tools
+
+    async def _list_resources(self) -> Sequence[Resource]:
+        return []
+
+    async def _list_resource_templates(self) -> Sequence[ResourceTemplate]:
+        return []
+
+    async def _list_prompts(self) -> Sequence[Prompt]:
+        return []
 
 
 def build_atlas_provider(settings: ServerSettings, user_settings: UserSettings) -> AtlasProvider:

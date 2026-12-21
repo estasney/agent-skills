@@ -107,7 +107,6 @@ def mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: ServerU
 
 
 def group_bundles(catalog: Path, server: ServerUse) -> dict[str, tuple[Path, Bundle]]:
-    """Each turned-on tool group's bundle, from `[tool.agent-skills-mcp.bundles]`, with the folder it copies."""
     config = tomllib.loads((catalog / "server" / "pyproject.toml").read_text(encoding="utf-8"))
     bundles = TypeAdapter(dict[str, Bundle]).validate_python(
         config.get("tool", {}).get("agent-skills-mcp", {}).get("bundles", {})
@@ -121,7 +120,6 @@ def group_bundles(catalog: Path, server: ServerUse) -> dict[str, tuple[Path, Bun
 
 
 def server_projects(catalog: Path, server: ServerUse) -> list[str]:
-    """The folders of a built plugin that `uv sync` installs, relative to the plugin's directory."""
     return [
         "server",
         *(f"server/{group}/{origin.name}" for group, (origin, _) in group_bundles(catalog, server).items()),
@@ -129,7 +127,6 @@ def server_projects(catalog: Path, server: ServerUse) -> list[str]:
 
 
 def expand_hook(hook: JsonValue, projects: list[str]) -> list[JsonValue]:
-    """A command hook that names `{project}` becomes one hook per project."""
     match hook:
         case {"type": "command"}:
             text = json.dumps(hook)
@@ -157,7 +154,7 @@ def load_hooks(path: Path, projects: list[str]) -> dict[str, object]:
 
 
 def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
-    """Copy each turned-on tool group's bundle under `server/<group>/`."""
+    """Copy each turned-on tool group's bundle, from `[tool.agent-skills-mcp.bundles]`, under `server/<group>/`."""
     for group, (origin, bundle) in group_bundles(catalog, server).items():
         target = plugin_root / "server" / group / origin.name
         for name in bundle.include:

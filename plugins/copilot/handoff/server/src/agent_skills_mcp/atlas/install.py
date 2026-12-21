@@ -3,7 +3,6 @@ from pathlib import Path
 
 
 def failure(text: str) -> str | None:
-    """uv's error with its causes, else the last line, where Python names the exception."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     starts = [index for index, line in enumerate(lines) if line.startswith("error:")]
     return " ".join(lines[starts[-1] :] if starts else lines[-1:]) or None
