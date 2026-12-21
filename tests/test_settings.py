@@ -326,7 +326,8 @@ def test_get_settings_leaves_out_the_atlas_database_without_the_atlas_group(
     """
     Arrange: a settings file with an atlas_database, and a server that does not serve the atlas group.
     Act: call get_settings.
-    Assert: the record's Data Atlas database is empty, since another server opens it.
+    Assert: the record's Data Atlas database is empty and the settings block leaves the key out, since another server
+    opens it.
     """
     (data_dir / "settings.yaml").write_text(settings_text)
 
@@ -338,3 +339,44 @@ def test_get_settings_leaves_out_the_atlas_database_without_the_atlas_group(
     report = asyncio.run(call())
 
     assert absent in report.splitlines()
+    assert not any(line.startswith("  atlas_database:") for line in report.splitlines())
+
+
+@pytest.mark.parametrize(
+    ("settings_text", "carried", "shown", "absent"),
+    [
+        pytest.param(
+            "vexicon: false\natlas_database: mine.sqlite3\n",
+            {"AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE": "from-harness"},
+            ["  lessons_space: from-harness"],
+            ["atlas_database", "vexicon", "device", "embedding_repo_id"],
+            id="userconfig",
+        )
+    ],
+)
+def test_harness_settings_show_only_the_keys_the_harness_passes(
+    data_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    settings_text: str,
+    carried: dict[str, str],
+    shown: list[str],
+    absent: list[str],
+) -> None:
+    """
+    Arrange: a settings file with an atlas_database, and the harness env that passes only a lessons space.
+    Act: call get_settings.
+    Assert: the settings block shows the lessons space and leaves out every key the harness does not pass.
+    """
+    (data_dir / "settings.yaml").write_text(settings_text)
+    for name, value in carried.items():
+        monkeypatch.setenv(name, value)
+
+    async def call() -> str:
+        async with Client(build_server(ServerSettings(data_dir=data_dir))) as client:
+            result = await client.call_tool("get_settings", {})
+            return " ".join(getattr(each, "text", "") for each in result.content)
+
+    lines = asyncio.run(call()).splitlines()
+
+    assert all(line in lines for line in shown)
+    assert not any(line.startswith(f"  {name}:") for name in absent for line in lines)

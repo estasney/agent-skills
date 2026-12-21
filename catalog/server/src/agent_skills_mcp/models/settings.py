@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 
 from agent_skills_mcp.models.base import Model
 
@@ -35,6 +35,15 @@ class UserSettings(Model):
     )
 
 
+class UsedSettings(UserSettings):
+    """The settings a server uses. Only the fields that were given are shown."""
+
+    @model_serializer(mode="wrap")
+    def given(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        dumped: dict[str, object] = handler(self)
+        return {name: value for name, value in dumped.items() if name in self.model_fields_set}
+
+
 class VexiconPaths(Model):
     requirement: str | None = Field(description="Pinned vexicon release, for `uvx --from` or `uv run --with`.")
     chroma: str
@@ -47,7 +56,10 @@ class SettingsReport(Model):
         "stores the settings."
     )
     data_dir: str
-    settings: UserSettings
+    settings: UsedSettings = Field(
+        description="The user's settings that this server uses: those of the tool groups it serves, and on a harness "
+        "that stores the settings, only those the harness passes."
+    )
     vexicon: VexiconPaths
     atlas_database: str | None = Field(
         description="Data Atlas database file in use. None: this server does not serve Data Atlas."
