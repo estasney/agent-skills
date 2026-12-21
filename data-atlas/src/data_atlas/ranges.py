@@ -10,6 +10,7 @@ from pydantic import StringConstraints
 from data_atlas.directives import positions
 from data_atlas.inventory import decodes, text_table
 from data_atlas.store import (
+    BadSetting,
     BuiltIn,
     Candidate,
     Closed,
@@ -231,6 +232,33 @@ def data() -> list[str]:
 def prepared(store: Store) -> None:
     for table in [*workflow(), *data(), text_table()]:
         store.connection.execute(table)
+    if "line" not in {text(found[1]) for found in rows(store.connection, "PRAGMA table_info(annotation)")}:
+        lined(store)
+
+
+def lined(store: Store) -> None:
+    store.connection.execute("ALTER TABLE annotation ADD COLUMN line INTEGER NOT NULL DEFAULT 0")
+    for file, version in rows(store.connection, "SELECT DISTINCT file, version FROM annotation"):
+        match current(store, text(file), text(version)):
+            case (Path(), str(whole)):
+                store.connection.executemany(
+                    "UPDATE annotation SET line = ? WHERE id = ?",
+                    [
+                        (line_at(whole, number(start)), number(annotation))
+                        for annotation, start in rows(
+                            store.connection,
+                            "SELECT id, start FROM annotation WHERE file = ? AND version = ?",
+                            text(file),
+                            text(version),
+                        )
+                    ],
+                )
+            case (path, _):
+                raise BadSetting(
+                    str(store.path),
+                    f"{store.path} holds marks made before lines were stored, and {path} changed or is gone since "
+                    "then, so their lines cannot be found; survey into a new database",
+                )
 
 
 def moment() -> float:

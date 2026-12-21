@@ -1067,11 +1067,11 @@ class Store:
     def search(self, name: str, limit: int) -> list[Hit]:
         found = self.exact(name) or {
             entity: next(each for each in self.names(entity) if spelled(each) == key)
-            for entity, key in self.terms(name).items()
+            for entity, key in list(self.terms(name).items())[:limit]
         }
         return [
             Hit(id=entity, label=self.label(entity), description=self.description(entity), match=match)
-            for entity, match in list(found.items())[:limit]
+            for entity, match in found.items()
         ]
 
     def removed(self, entity: str) -> bool:

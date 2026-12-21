@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -188,18 +189,40 @@ def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent:
 
 
 @pytest.mark.parametrize(("label", "description", "count", "limit"), [("account", "table number", 4, 2)])
-def test_search_is_limited(tmp_path: Path, label: str, description: str, count: int, limit: int) -> None:
+def test_search_gives_every_exact_match_past_the_limit(
+    tmp_path: Path, label: str, description: str, count: int, limit: int
+) -> None:
     """
     Arrange: more entities with one label than the limit.
     Act: search for the label with the limit.
-    Assert: the lowest ids come back, as many as the limit.
+    Assert: every entity with the label comes back, lowest id first.
     """
     database = fresh(tmp_path)
     ids = [made(database, label, f"{description} {index}", []) for index in range(count)]
 
     result = search(database, label, limit)
 
-    assert [each.id for each in result] == ids[:limit]
+    assert [each.id for each in result] == ids
+
+
+@pytest.mark.parametrize(
+    ("label", "description", "count", "sent", "limit"), [("customer account", "table number", 4, "account", 2)]
+)
+def test_search_fallback_is_limited(
+    tmp_path: Path, label: str, description: str, count: int, sent: str, limit: int
+) -> None:
+    """
+    Arrange: more entities than the limit whose label contains the search as a word but does not equal it.
+    Act: search with the limit.
+    Assert: as many entities as the limit come back.
+    """
+    database = fresh(tmp_path)
+    for index in range(count):
+        made(database, label, f"{description} {index}", [])
+
+    result = search(database, sent, limit)
+
+    assert len(result) == limit
 
 
 @pytest.mark.parametrize(("sent", "said"), [(" ", "- search: sent"), ("a\nb", "- search: sent")])
@@ -316,3 +339,84 @@ def test_get_mentions_unknown_id_refused(
     assert unknown in message
     with pytest.raises(UnknownEntity):
         mentions(database, [unknown])
+
+
+def lines_dropped(database: Path) -> None:
+    with sqlite3.connect(database) as connection:
+        connection.execute("ALTER TABLE annotation DROP COLUMN line")
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    ("contents", "directive", "label", "description", "line"),
+    [({"f.txt": "a\nb\nsee ledger\n"}, "text=ledger", "ledger", "table of postings", 3)],
+)
+def test_database_marked_before_lines_gains_them(
+    tmp_path: Path,
+    contents: dict[str, str],
+    directive: str,
+    label: str,
+    description: str,
+    line: int,
+) -> None:
+    """
+    Arrange: a resolved mention in a database whose annotations have no line, as dev wrote them, and an unchanged
+    file.
+    Act: get the mentions of the entity.
+    Assert: the mention has its line, computed from its position in the file.
+    """
+    database, _ = surveyed(tmp_path, contents)
+    resolved(database, [directive], label, description)
+    [entity] = [each.id for each in search(database, label)]
+    lines_dropped(database)
+
+    result = mentions(database, [entity])
+
+    assert [each.line for each in result] == [line]
+
+
+@pytest.mark.parametrize(
+    ("contents", "directive", "label", "description", "changed", "said"),
+    [
+        (
+            {"f.txt": "see ledger\n"},
+            "text=ledger",
+            "ledger",
+            "table of postings",
+            "other text\n",
+            "- DATA_ATLAS_DATABASE: sent",
+        )
+    ],
+)
+def test_database_marked_before_lines_with_a_changed_file_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    contents: dict[str, str],
+    directive: str,
+    label: str,
+    description: str,
+    changed: str,
+    said: str,
+) -> None:
+    """
+    Arrange: a resolved mention in a database whose annotations have no line, and the file changed since.
+    Act: call get_mentions on the server for the entity.
+    Assert: the call fails with a plain-language line that names the database setting, and the database is not
+    changed.
+    """
+    database, location = surveyed(tmp_path, contents)
+    resolved(database, [directive], label, description)
+    [entity] = [each.id for each in search(database, label)]
+    lines_dropped(database)
+    for name in contents:
+        (location / name).write_text(changed, encoding="utf-8")
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, _, message = called("get_mentions", {"entities": [entity]})
+
+    assert failed
+    assert said in message
+    with sqlite3.connect(database) as connection:
+        columns = [row[1] for row in connection.execute("PRAGMA table_info(annotation)")]
+    connection.close()
+    assert "line" not in columns
