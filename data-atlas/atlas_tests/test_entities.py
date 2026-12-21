@@ -175,14 +175,14 @@ def test_create_with_same_label_and_other_description_accepted(
 @pytest.mark.parametrize(
     "edit",
     [
-        pytest.param({"label": "two\nlines"}, id="label-newline"),
+        pytest.param({"label": "\n"}, id="label-blank"),
         pytest.param({"description": " \t"}, id="description-blank"),
-        pytest.param({"aliases": ["a\rb"]}, id="alias-return"),
+        pytest.param({"add_aliases": ["a", " "]}, id="alias-blank"),
     ],
 )
-def test_terms_on_more_than_one_line_refused(edit: dict[str, str | list[str]]) -> None:
+def test_blank_terms_refused(edit: dict[str, str | list[str]]) -> None:
     """
-    Arrange: terms with a line break, or with only white space.
+    Arrange: a label, a description or an alias with only white space.
     Act: build a terms edit from them.
     Assert: validation refuses it.
     """
@@ -296,6 +296,18 @@ def test_removing_unknown_alias_refused(tmp_path: Path, aliases: list[str], miss
             [],
             id="nothing",
         ),
+        pytest.param(
+            [
+                ("reinvoices", "a tool", list[str]()),
+                ("invoice", "a bill", list[str]()),
+                ("invoices", "table of bills", list[str]()),
+            ],
+            "invoices",
+            [2, 1, 0],
+            id="same-then-stem-then-trigram",
+        ),
+        pytest.param([("order", "a request to buy", list[str]())], "ordering", [0], id="ing"),
+        pytest.param([("order", "a request to buy", list[str]())], "ordered", [0], id="ed"),
         pytest.param(
             [("ledger", "table of postings", list[str]())],
             '" OR NEAR(',
@@ -574,6 +586,33 @@ def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, descript
     again = Store(store.path)
     assert [each.id for each in again.candidates(label, 10)] == [entity]
     assert again.description(entity) == description
+
+
+@pytest.mark.parametrize(
+    ("label", "description", "name", "tokenizer", "version"),
+    [("company", "a business", "companies", "unicode61 remove_diacritics 2", "terms-3")],
+)
+def test_older_full_text_index_rebuilt_on_open(
+    tmp_path: Path, label: str, description: str, name: str, tokenizer: str, version: str
+) -> None:
+    """
+    Arrange: a database whose full-text index has the tokenizer and projection version from before stemming.
+    Act: open it again.
+    Assert: the full-text index stems words, so the plural finds the entity.
+    """
+    store = fresh(tmp_path)
+    entity = made(store, label, description, [])
+    store.connection.execute("DROP TABLE term_words")
+    store.connection.execute(
+        f"CREATE VIRTUAL TABLE term_words USING fts5 (entity UNINDEXED, key, tokenize = '{tokenizer}')"
+    )
+    store.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
+    store.close()
+
+    again = Store(store.path)
+
+    found = again.connection.execute("SELECT entity FROM term_words WHERE term_words MATCH ?", (name,)).fetchall()
+    assert [each for (each,) in found] == [entity]
 
 
 @pytest.mark.parametrize(

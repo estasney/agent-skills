@@ -110,6 +110,19 @@ def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue,
             [{"id": "Q3", "label": "Account", "description": "table of customer accounts", "match": "Account"}],
             id="white-space-and-case",
         ),
+        pytest.param(
+            [("Customer\nAccount", "table of customer accounts", list[str]())],
+            "customer account\n",
+            [
+                {
+                    "id": "Q3",
+                    "label": "Customer\nAccount",
+                    "description": "table of customer accounts",
+                    "match": "Customer\nAccount",
+                }
+            ],
+            id="line-breaks",
+        ),
     ],
 )
 def test_search_returns_every_exact_match_and_nothing_else(
@@ -156,6 +169,22 @@ def test_search_returns_every_exact_match_and_nothing_else(
             "customerAccount",
             [("Q3", "customer_account")],
             id="split-words",
+        ),
+        *(
+            pytest.param(
+                [(label, "a business term", list[str]()), ("ledger", "table of postings", list[str]())],
+                sent,
+                [("Q3", label)],
+                id=f"{sent}-finds-{label}",
+            )
+            for sent, label in [
+                ("invoices", "invoice"),
+                ("invoice", "invoices"),
+                ("companies", "company"),
+                ("invoicing", "invoice"),
+                ("shipped", "shipping"),
+                ("customerInvoices", "invoice"),
+            ]
         ),
     ],
 )
@@ -227,13 +256,11 @@ def test_search_fallback_is_limited(
     assert len(result) == limit
 
 
-@pytest.mark.parametrize(("sent", "said"), [(" ", "- search: sent"), ("a\nb", "- search: sent")])
-def test_search_of_blank_or_several_lines_plain_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: str, said: str
-) -> None:
+@pytest.mark.parametrize(("sent", "said"), [(" ", "- search: sent"), ("\n", "- search: sent")])
+def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: str, said: str) -> None:
     """
     Arrange: a database that DATA_ATLAS_DATABASE names.
-    Act: call search_entities with white space only, or with a line break.
+    Act: call search_entities with white space only.
     Assert: the call fails with a plain-language line that names the search argument.
     """
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(fresh(tmp_path)))

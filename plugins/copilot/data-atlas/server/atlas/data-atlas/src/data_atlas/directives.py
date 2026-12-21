@@ -1,3 +1,5 @@
+import unicodedata
+from collections.abc import Generator
 from urllib.parse import unquote_to_bytes
 
 from data_atlas.store import Closed
@@ -34,7 +36,15 @@ class Refused(ValueError):
 
 
 def must_encode() -> frozenset[str]:
-    return frozenset('"<>`&')
+    return frozenset(' "<>`&')
+
+
+def noncharacter(each: str) -> bool:
+    return "\ufdd0" <= each <= "\ufdef" or ord(each) & 0xFFFE == 0xFFFE
+
+
+def unsendable(each: str) -> bool:
+    return each in must_encode() or unicodedata.category(each) in ("Cc", "Cs") or noncharacter(each)
 
 
 def term(raw: str) -> str:
@@ -52,7 +62,7 @@ def directive(sent: str) -> Directive:
     if not sent.startswith("text="):
         raise BadDirective("it does not start with 'text='")
     value = sent.removeprefix("text=")
-    unencoded = sorted({each for each in value if not "\x20" < each < "\x7f" or each in must_encode()})
+    unencoded = sorted({each for each in value if unsendable(each)})
     if unencoded:
         raise BadDirective(f"these characters must be percent-encoded: {unencoded}")
     tokens = value.split(",")
@@ -85,21 +95,32 @@ def occurrences(text: str, found: str) -> list[int]:
     return seen
 
 
+def stops(text: str, end: str | None, at: int) -> Generator[int]:
+    if end is None:
+        yield at
+        return
+    while (after := text.find(end, at)) >= 0:
+        at = after + len(end)
+        yield at
+
+
 def matches(text: str, wanted: Directive) -> list[Position]:
-    found: list[Position] = []
-    for start in occurrences(text, wanted.start):
-        if wanted.prefix is not None and not text.endswith(wanted.prefix, 0, start):
-            continue
-        stop = start + len(wanted.start)
-        if wanted.end is not None:
-            after = text.find(wanted.end, stop)
-            if after < 0:
-                continue
-            stop = after + len(wanted.end)
-        if wanted.suffix is not None and not text.startswith(wanted.suffix, stop):
-            continue
-        found.append(Position(start=start, end=stop))
-    return found
+    return [
+        Position(start=start, end=stop)
+        for start in occurrences(text, wanted.start)
+        if text.endswith(wanted.prefix or "", 0, start)
+        for stop in [
+            next(
+                (
+                    each
+                    for each in stops(text, wanted.end, start + len(wanted.start))
+                    if text.startswith(wanted.suffix or "", each)
+                ),
+                None,
+            )
+        ]
+        if stop is not None
+    ]
 
 
 def edged(wanted: Directive) -> bool:

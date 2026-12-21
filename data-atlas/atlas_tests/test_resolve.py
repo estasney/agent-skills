@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import JsonValue
 from rdflib import RDF, Literal, URIRef
 
-from data_atlas.entities import lookup
+from data_atlas.entities import candidates, lookup, search
 from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.ranges import (
@@ -199,6 +199,13 @@ def test_resolve_before_the_mark_commit_is_refused(
             ["CUST_ACCT"],
             id="new-spelling-becomes-alias",
         ),
+        pytest.param(
+            "the customer\naccount\n",
+            ["text=customer%0Aaccount"],
+            "client",
+            ["customer\naccount"],
+            id="name-over-two-lines",
+        ),
         pytest.param("ledger ledger\n", ["text=ledger,-%20", "text=%20-,ledger"], "ledger", [], id="label-not-alias"),
     ],
 )
@@ -328,6 +335,243 @@ def test_a_new_decision_is_a_revision(
 
     assert (mentions_of(database, before), mentions_of(database, after)) == ([], [directive.removeprefix("text=")])
     assert (changes_of(database, before), changes_of(database, after)) == (3, 2)
+
+
+def aliased(database: Path, label: str, description: str, aliases: list[str]) -> str:
+    store = Store(database)
+    try:
+        [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
+    finally:
+        store.close()
+    return entity
+
+
+def alias_changes(database: Path, entity: str) -> list[tuple[list[str], list[str]]]:
+    store = Store(database)
+    try:
+        return [
+            (each.body.aliases_added, each.body.aliases_removed)
+            for each in store.log()
+            if each.entity == entity and (each.body.aliases_added or each.body.aliases_removed)
+        ]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("text", "directives", "before", "after", "changes"),
+    [
+        pytest.param(
+            "cust_acct = CUST_ACCT\n",
+            ["text=cust_acct", "text=CUST_ACCT"],
+            [],
+            [],
+            [(["CUST_ACCT", "cust_acct"], list[str]()), (list[str](), ["CUST_ACCT", "cust_acct"])],
+            id="added-by-the-decision",
+        ),
+        pytest.param(
+            "cust_acct = CUST_ACCT\n",
+            ["text=cust_acct", "text=CUST_ACCT"],
+            ["cust_acct"],
+            ["cust_acct"],
+            [(["cust_acct"], list[str]()), (["CUST_ACCT"], list[str]()), (list[str](), ["CUST_ACCT"])],
+            id="alias-from-before-the-decision-stays",
+        ),
+    ],
+)
+@pytest.mark.parametrize(("label", "first", "second"), [("ledger", "table of postings", "book of accounts")])
+@pytest.mark.parametrize("revision", ["match", "create"])
+def test_a_revised_decision_takes_back_the_aliases_it_added(
+    tmp_path: Path,
+    text: str,
+    directives: list[str],
+    before: list[str],
+    after: list[str],
+    changes: list[tuple[list[str], list[str]]],
+    label: str,
+    first: str,
+    second: str,
+    revision: str,
+) -> None:
+    """
+    Arrange: a range at stage resolve whose item is matched to an entity that has some aliases of its own.
+    Act: match the item to another entity, or create one for it.
+    Assert: the first entity has only its own aliases, its change log records the aliases as added and then removed,
+    and the entity of the new decision has the spellings.
+    """
+    database, leased, [item] = marked(tmp_path, text, directives)
+    wrong = aliased(database, label, first, before)
+    resolve(database, leased.range, [matched(item, wrong)])
+    decision = matched(item, made(database, label, second)) if revision == "match" else created(item, label, second)
+
+    [result] = resolve(database, leased.range, [decision]).decided
+
+    assert lookup(database, [wrong])[0].aliases == after
+    assert alias_changes(database, wrong) == changes
+    assert lookup(database, [result.entity])[0].aliases == sorted(each.removeprefix("text=") for each in directives)
+
+
+@pytest.mark.parametrize(
+    ("contents", "directives", "expected"),
+    [
+        pytest.param(["acct a\n", "acct b\n"], ["text=acct", "text=acct"], ["acct"], id="same-spelling"),
+        pytest.param(["acct a\n", "ACCT b\n"], ["text=acct", "text=ACCT"], ["ACCT"], id="other-spelling"),
+    ],
+)
+@pytest.mark.parametrize(("label", "first", "second"), [("ledger", "table of postings", "book of accounts")])
+def test_a_revised_decision_keeps_an_alias_another_mention_spells(
+    tmp_path: Path, contents: list[str], directives: list[str], expected: list[str], label: str, first: str, second: str
+) -> None:
+    """
+    Arrange: two files that name a thing, each with its item matched to the same entity.
+    Act: match the item of the first file to another entity.
+    Assert: the first entity keeps the spelling of the mention it still has, and no other.
+    """
+    database, _ = surveyed(tmp_path, {f"f{index}.txt": each.encode() for index, each in enumerate(contents)})
+    wrong, right = made(database, label, first), made(database, label, second)
+    found: list[tuple[str, str]] = []
+    for directive in directives:
+        leased = lease_range(database)
+        [item] = mark(database, leased.range, [directive])
+        commit(database, leased.range)
+        resolve(database, leased.range, [matched(item.id, wrong)])
+        found.append((leased.range, item.id))
+    (held, moved), _ = found
+
+    resolve(database, held, [matched(moved, right)])
+
+    assert lookup(database, [wrong])[0].aliases == expected
+
+
+@pytest.mark.parametrize(("text", "directive", "spelling"), [("see acct\n", "text=acct", "acct")])
+@pytest.mark.parametrize(
+    ("own", "expected"),
+    [
+        pytest.param(list[str](), ["account"], id="added-by-the-decision"),
+        pytest.param(["acct"], ["account", "acct"], id="alias-from-before-the-decision"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("kept", "gone", "other"),
+    [(("ledger", "table of postings"), ("account", "one posting"), ("journal", "book of accounts"))],
+)
+def test_a_decision_revised_after_a_merge_takes_back_the_aliases_it_added(
+    tmp_path: Path,
+    text: str,
+    directive: str,
+    spelling: str,
+    own: list[str],
+    expected: list[str],
+    kept: tuple[str, str],
+    gone: tuple[str, str],
+    other: tuple[str, str],
+) -> None:
+    """
+    Arrange: an item matched to an entity that then was merged into another one.
+    Act: match the item to a third entity.
+    Assert: the kept entity has the label and the own aliases of the merged one, without the spelling that only the
+    first decision added, and the third entity has the spelling.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    low, high, right = made(database, *kept), aliased(database, *gone, own), made(database, *other)
+    resolve(database, leased.range, [matched(item, high)])
+    store = Store(database)
+    store.write(server_agent(), [Merge(entities=frozenset({low, high}))])
+    store.close()
+
+    resolve(database, leased.range, [matched(item, right)])
+
+    assert lookup(database, [low])[0].aliases == expected
+    assert lookup(database, [right])[0].aliases == [spelling]
+
+
+def found_by(database: Path, name: str) -> tuple[list[str], list[str]]:
+    return [each.id for each in candidates(database, name)], [each.id for each in search(database, name)]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("general ledger", "table of postings", "book of accounts")])
+@pytest.mark.parametrize("name", ["general ledger", "ledgers", "gener"])
+def test_a_created_entity_without_mentions_is_not_found(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str, name: str
+) -> None:
+    """
+    Arrange: an entity created for an item, and another entity with the same label.
+    Act: revise the create to a match on the other entity.
+    Assert: candidates and search give only the other entity, by same name, full text and trigram; the created entity
+    keeps its label and description.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    right = made(database, label, second)
+    [left] = resolve(database, leased.range, [created(item, label, first)]).decided
+
+    resolve(database, leased.range, [matched(item, right)])
+
+    assert found_by(database, name) == ([right], [right])
+    [kept] = lookup(database, [left.entity])
+    assert (kept.label, kept.description) == (label, first)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("general ledger", "table of postings", "book of accounts")])
+def test_a_created_entity_with_a_mention_again_is_found_again(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str
+) -> None:
+    """
+    Arrange: an entity created for an item, whose create was revised to a match on another entity.
+    Act: match the item to the created entity.
+    Assert: candidates and search give both entities.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    right = made(database, label, second)
+    [left] = resolve(database, leased.range, [created(item, label, first)]).decided
+    resolve(database, leased.range, [matched(item, right)])
+
+    resolve(database, leased.range, [matched(item, left.entity)])
+
+    assert found_by(database, label) == ([right, left.entity], [right, left.entity])
+
+
+@pytest.mark.parametrize(("name", "content"), [("db/orders.sql", b"select 1;\n")])
+@pytest.mark.parametrize("sent", ["orders.sql", "db"])
+def test_an_inventory_entity_without_mentions_is_found(tmp_path: Path, name: str, content: bytes, sent: str) -> None:
+    """
+    Arrange: a surveyed folder with a file in a folder, none of them mentioned.
+    Act: look up the name of the file or the folder.
+    Assert: the first candidate and the first search result have its path as label.
+    """
+    database, location = surveyed(tmp_path, {name: content})
+
+    [candidate, *_], [hit, *_] = candidates(database, sent), search(database, sent)
+
+    path = next(each for each in [location / name, (location / name).parent] if each.name == sent)
+    assert (candidate.label, hit.label) == (str(path), str(path))
+
+
+@pytest.mark.parametrize(
+    ("text", "directive"),
+    [
+        pytest.param("two invoices\n", "text=invoices", id="plural"),
+        pytest.param("for invoicing\n", "text=invoicing", id="ing"),
+        pytest.param("was invoiced\n", "text=invoiced", id="ed"),
+    ],
+)
+@pytest.mark.parametrize(("label", "description"), [("invoice", "a request to pay")])
+def test_a_marked_word_form_has_the_base_word_as_candidate(
+    tmp_path: Path, text: str, directive: str, label: str, description: str
+) -> None:
+    """
+    Arrange: a leased range that has a plural, -ing or -ed form of a word, and an entity with the word as label.
+    Act: mark the form.
+    Assert: the entity is a candidate of the item.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    entity = made(database, label, description)
+    leased = lease_range(database)
+
+    [item] = mark(database, leased.range, [directive])
+
+    assert [each.id for each in item.candidates] == [entity]
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
