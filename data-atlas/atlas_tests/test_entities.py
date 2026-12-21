@@ -14,7 +14,7 @@ from rdflib.namespace import OWL, RDFS, SKOS
 from data_atlas.entities import Found, lookup
 from data_atlas.inventory import inventory, survey
 from data_atlas.mcp import server
-from data_atlas.rdf import SCHEMA, exported
+from data_atlas.rdf import exported, schema_org
 from data_atlas.store import (
     Agent,
     BuiltIn,
@@ -26,7 +26,6 @@ from data_atlas.store import (
     Inventoried,
     Merge,
     Redirected,
-    Remove,
     Start,
     Store,
     StringValue,
@@ -158,8 +157,9 @@ def test_create_with_same_label_and_description_refused(
     ("label", "description", "other_description"),
     [pytest.param("ledger", "database table of postings", "paper book of accounts", id="ledgers")],
 )
+@pytest.mark.parametrize("limit", [10])
 def test_create_with_same_label_and_other_description_accepted(
-    tmp_path: Path, label: str, description: str, other_description: str
+    tmp_path: Path, label: str, description: str, other_description: str, limit: int
 ) -> None:
     """
     Arrange: an entity with a label and a description.
@@ -169,7 +169,7 @@ def test_create_with_same_label_and_other_description_accepted(
     store = fresh(tmp_path)
     first = made(store, label, description, [])
     second = made(store, label, other_description, [])
-    assert [each.id for each in store.candidates(label, 10)] == [first, second]
+    assert [each.id for each in store.candidates(label, limit)] == [first, second]
 
 
 @pytest.mark.parametrize(
@@ -180,14 +180,15 @@ def test_create_with_same_label_and_other_description_accepted(
         pytest.param({"add_aliases": ["a", " "]}, id="alias-blank"),
     ],
 )
-def test_blank_terms_refused(edit: dict[str, str | list[str]]) -> None:
+@pytest.mark.parametrize("entity", ["Q3"])
+def test_blank_terms_refused(edit: dict[str, str | list[str]], entity: str) -> None:
     """
     Arrange: a label, a description or an alias with only white space.
     Act: build a terms edit from them.
     Assert: validation refuses it.
     """
     with pytest.raises(ValidationError):
-        Terms.model_validate({"entity": "Q3", **edit})
+        Terms.model_validate({"entity": entity, **edit})
 
 
 @pytest.mark.parametrize(
@@ -230,14 +231,18 @@ def test_rewrite_into_existing_terms_refused(
 
 
 @pytest.mark.parametrize(("aliases", "missing"), [pytest.param(["cust_acct"], "CUST_ACCT", id="case")])
-def test_removing_unknown_alias_refused(tmp_path: Path, aliases: list[str], missing: str) -> None:
+@pytest.mark.parametrize("label", ["customer account"])
+@pytest.mark.parametrize("description", ["table of customer accounts"])
+def test_removing_unknown_alias_refused(
+    tmp_path: Path, aliases: list[str], missing: str, label: str, description: str
+) -> None:
     """
     Arrange: an entity with aliases.
     Act: remove an alias it does not have.
     Assert: the edit is refused, and the aliases are unchanged.
     """
     store = fresh(tmp_path)
-    entity = made(store, "customer account", "table of customer accounts", aliases)
+    entity = made(store, label, description, aliases)
     with pytest.raises(UnknownAlias):
         store.write(person(), [Terms(entity=entity, remove_aliases=[missing])])
     assert store.aliases(entity) == aliases
@@ -316,8 +321,9 @@ def test_removing_unknown_alias_refused(tmp_path: Path, aliases: list[str], miss
         ),
     ],
 )
+@pytest.mark.parametrize("limit", [10])
 def test_candidates_in_tier_order(
-    tmp_path: Path, entities: list[tuple[str, str, list[str]]], name: str, expected: list[int]
+    tmp_path: Path, entities: list[tuple[str, str, list[str]]], name: str, expected: list[int], limit: int
 ) -> None:
     """
     Arrange: entities with labels, descriptions and aliases.
@@ -327,7 +333,7 @@ def test_candidates_in_tier_order(
     """
     store = fresh(tmp_path)
     ids = [made(store, *each) for each in entities]
-    assert store.candidates(name, 10) == [
+    assert store.candidates(name, limit) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
     ]
 
@@ -438,7 +444,8 @@ def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description:
 
 
 @pytest.mark.parametrize("entity", ["Q1", "P1"])
-def test_merge_of_one_id_or_property_refused(entity: str) -> None:
+@pytest.mark.parametrize("prop", ["P2"])
+def test_merge_of_one_id_or_property_refused(entity: str, prop: str) -> None:
     """
     Arrange: a merge that names one id twice, and one that names a property.
     Act: validate it.
@@ -447,7 +454,7 @@ def test_merge_of_one_id_or_property_refused(entity: str) -> None:
     with pytest.raises(ValidationError):
         Merge.model_validate({"entities": [entity, entity]})
     with pytest.raises(ValidationError):
-        Merge.model_validate({"entities": [entity, "P2"]})
+        Merge.model_validate({"entities": [entity, prop]})
 
 
 @pytest.mark.parametrize(("label", "description", "unknown"), [("ledger", "table of postings", "Q999")])
@@ -540,24 +547,9 @@ def test_export_has_terms_and_redirects(
     graph = exported(store)
     subject, redirect = URIRef(f"{store.base}{first}"), URIRef(f"{store.base}{second}")
     assert (subject, RDFS.label, Literal(kept[0])) in graph
-    assert (subject, SCHEMA.description, Literal(kept[1])) in graph
+    assert (subject, schema_org().description, Literal(kept[1])) in graph
     assert set(graph.objects(subject, SKOS.altLabel)) == {Literal(each) for each in [*kept[2], gone[0]]}
     assert list(graph.predicate_objects(redirect)) == [(OWL.sameAs, subject)]
-
-
-@pytest.mark.parametrize(("label", "description", "alias"), [("ledger", "table of postings", "ledger_tbl")])
-def test_removed_entity_has_no_terms(tmp_path: Path, label: str, description: str, alias: str) -> None:
-    """
-    Arrange: an entity with a label, a description and an alias.
-    Act: remove it.
-    Assert: it is removed, has no terms, and no lookup by its label or alias finds it.
-    """
-    store = fresh(tmp_path)
-    entity = made(store, label, description, [alias])
-    store.write(person(), [Remove(entity=entity)])
-    assert store.removed(entity)
-    assert (store.label(entity), store.description(entity), store.aliases(entity)) == (None, None, [])
-    assert store.candidates(label, 10) == store.candidates(alias, 10) == []
 
 
 @pytest.mark.parametrize(
@@ -570,7 +562,10 @@ def test_removed_entity_has_no_terms(tmp_path: Path, label: str, description: st
         )
     ],
 )
-def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, description: str, dropped: list[str]) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_older_database_gains_terms_on_open(
+    tmp_path: Path, label: str, description: str, dropped: list[str], limit: int
+) -> None:
     """
     Arrange: a database with an entity, from which the term tables and the projection version are dropped, as in a
     database made before them.
@@ -584,7 +579,7 @@ def test_older_database_gains_terms_on_open(tmp_path: Path, label: str, descript
     store.connection.execute("DELETE FROM setting WHERE name = 'projection'")
     store.close()
     again = Store(store.path)
-    assert [each.id for each in again.candidates(label, 10)] == [entity]
+    assert [each.id for each in again.candidates(label, limit)] == [entity]
     assert again.description(entity) == description
 
 
@@ -622,7 +617,10 @@ def test_older_full_text_index_rebuilt_on_open(
         pytest.param("instance of", "instance", "one thing of a kind", id="property-label"),
     ],
 )
-def test_built_in_entities_never_candidates(tmp_path: Path, name: str, label: str, description: str) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_built_in_entities_never_candidates(
+    tmp_path: Path, name: str, label: str, description: str, limit: int
+) -> None:
     """
     Arrange: a store with its built-in classes and properties, and one entity a worker created.
     Act: look up candidates for the name of a built-in entity.
@@ -630,7 +628,7 @@ def test_built_in_entities_never_candidates(tmp_path: Path, name: str, label: st
     """
     store = fresh(tmp_path)
     entity = made(store, label, description, [])
-    assert [each.id for each in store.candidates(name, 10)] == [entity]
+    assert [each.id for each in store.candidates(name, limit)] == [entity]
 
 
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
@@ -673,8 +671,9 @@ def test_server_entity_inside_duplicate_check(tmp_path: Path, label: str, descri
         ),
     ],
 )
+@pytest.mark.parametrize("limit", [10])
 def test_inventoried_file_found_by_its_name(
-    tmp_path: Path, files: dict[str, str], name: str, expected: list[str], description: str
+    tmp_path: Path, files: dict[str, str], name: str, expected: list[str], description: str, limit: int
 ) -> None:
     """
     Arrange: a surveyed folder of files.
@@ -689,7 +688,7 @@ def test_inventoried_file_found_by_its_name(
     database = tmp_path / "atlas.sqlite3"
     survey(database, folder)
     store = Store(database)
-    found = store.candidates(name, 10)[: len(expected)]
+    found = store.candidates(name, limit)[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
     assert {each.description for each in found} == {description}
     assert [store.aliases(each.id) for each in found] == [[PurePosixPath(path).name] for path in expected]
@@ -702,6 +701,7 @@ def test_inventoried_file_found_by_its_name(
     ],
 )
 @pytest.mark.parametrize("first", ["inner", "outer"])
+@pytest.mark.parametrize("limit", [10])
 def test_nested_surveys_reuse_one_entity_per_path(
     tmp_path: Path,
     files: dict[str, str],
@@ -710,6 +710,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
     outer_entries: list[str],
     inner_entries: list[str],
     first: str,
+    limit: int,
 ) -> None:
     """
     Arrange: a folder with a subfolder.
@@ -727,7 +728,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
         survey(database, location)
     store = Store(database)
     label = str(folder.resolve() / entry)
-    assert [each.label for each in store.candidates(label, 10)].count(label) == 1
+    assert [each.label for each in store.candidates(label, limit)].count(label) == 1
     assert [row.entry for row in inventory(database, folder)] == outer_entries
     assert [row.entry for row in inventory(database, folder / inner)] == inner_entries
 

@@ -8,7 +8,6 @@ dependencies = ["agent-skills-mcp", "data-atlas", "jinja2>=3.1", "pydantic>=2.10
 [project.scripts]
 skillbuild = "skillbuild.build:main"
 skillbump = "skillbuild.bump:main"
-runcap = "skillbuild.runcap:main"
 
 [dependency-groups]
 dev = [

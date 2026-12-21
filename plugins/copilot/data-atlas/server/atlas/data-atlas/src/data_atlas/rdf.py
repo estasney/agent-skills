@@ -20,9 +20,17 @@ from data_atlas.store import (
     text,
 )
 
-WIKIBASE = Namespace("http://wikiba.se/ontology#")
-SCHEMA = Namespace("http://schema.org/")
-OA = Namespace("http://www.w3.org/ns/oa#")
+
+def wikibase() -> Namespace:
+    return Namespace("http://wikiba.se/ontology#")
+
+
+def schema_org() -> Namespace:
+    return Namespace("http://schema.org/")
+
+
+def web_annotation() -> Namespace:
+    return Namespace("http://www.w3.org/ns/oa#")
 
 
 class Mentioned(Closed):
@@ -55,24 +63,25 @@ def mentioned(store: Store) -> list[Mentioned]:
 
 
 def annotated(graph: Graph, node: Namespace, mention: Mentioned) -> None:
+    oa = web_annotation()
     annotation = node[f"mention/{mention.annotation}"]
     target = node[f"mention/{mention.annotation}/target"]
     position = node[f"mention/{mention.annotation}/position"]
     quoted = node[f"mention/{mention.annotation}/quote"]
     for triple in (
-        (annotation, RDF.type, OA.Annotation),
-        (annotation, OA.motivatedBy, OA.identifying),
-        (annotation, OA.hasBody, node[mention.entity]),
-        (annotation, OA.hasTarget, target),
-        (target, RDF.type, OA.SpecificResource),
-        (target, OA.hasSource, node[mention.file]),
-        (target, OA.hasSelector, position),
-        (target, OA.hasSelector, quoted),
-        (position, RDF.type, OA.TextPositionSelector),
-        (position, OA.start, Literal(mention.start, datatype=XSD.nonNegativeInteger)),
-        (position, OA.end, Literal(mention.end, datatype=XSD.nonNegativeInteger)),
-        (quoted, RDF.type, OA.TextQuoteSelector),
-        (quoted, OA.exact, Literal(mention.exact)),
+        (annotation, RDF.type, oa.Annotation),
+        (annotation, oa.motivatedBy, oa.identifying),
+        (annotation, oa.hasBody, node[mention.entity]),
+        (annotation, oa.hasTarget, target),
+        (target, RDF.type, oa.SpecificResource),
+        (target, oa.hasSource, node[mention.file]),
+        (target, oa.hasSelector, position),
+        (target, oa.hasSelector, quoted),
+        (position, RDF.type, oa.TextPositionSelector),
+        (position, oa.start, Literal(mention.start, datatype=XSD.nonNegativeInteger)),
+        (position, oa.end, Literal(mention.end, datatype=XSD.nonNegativeInteger)),
+        (quoted, RDF.type, oa.TextQuoteSelector),
+        (quoted, oa.exact, Literal(mention.exact)),
     ):
         graph.add(triple)
 
@@ -98,14 +107,16 @@ def exported(store: Store) -> Graph:
     direct = Namespace(f"{base}prop/direct/")
     claim = Namespace(f"{base}prop/")
     simple = Namespace(f"{base}prop/statement/")
+    ontology = wikibase()
+    schema = schema_org()
     graph = Graph()
     for prefix, space in (
-        ("wikibase", WIKIBASE),
+        ("wikibase", ontology),
         ("prov", PROV),
-        ("schema", SCHEMA),
+        ("schema", schema),
         ("skos", SKOS),
         ("owl", OWL),
-        ("oa", OA),
+        ("oa", web_annotation()),
         ("wd", node),
         ("wdt", direct),
         ("p", claim),
@@ -119,26 +130,30 @@ def exported(store: Store) -> Graph:
         subject = node[entity]
         match entity[0]:
             case "P":
-                graph.add((subject, RDF.type, WIKIBASE.Property))
-                graph.add((subject, WIKIBASE.directClaim, direct[entity]))
-                graph.add((subject, WIKIBASE.claim, claim[entity]))
-                graph.add((subject, WIKIBASE.statementProperty, simple[entity]))
+                graph.add((subject, RDF.type, ontology.Property))
+                graph.add((subject, ontology.directClaim, direct[entity]))
+                graph.add((subject, ontology.claim, claim[entity]))
+                graph.add((subject, ontology.statementProperty, simple[entity]))
             case _:
-                graph.add((subject, RDF.type, WIKIBASE.Item))
+                graph.add((subject, RDF.type, ontology.Item))
         label = store.label(entity)
         if label is not None:
             graph.add((subject, RDFS.label, Literal(label)))
         description = store.description(entity)
         if description is not None:
-            graph.add((subject, SCHEMA.description, Literal(description)))
+            graph.add((subject, schema.description, Literal(description)))
         for alias in store.aliases(entity):
             graph.add((subject, SKOS.altLabel, Literal(alias)))
         for statement in store.statements(entity):
-            value = node[statement.value.id] if isinstance(statement.value, EntityValue) else literal(statement.value)
+            match statement.value:
+                case EntityValue(id=pointed):
+                    value = node[pointed]
+                case scalar:
+                    value = literal(scalar)
             statement_node = node[statement.id]
             graph.add((subject, direct[statement.property], value))
             graph.add((subject, claim[statement.property], statement_node))
-            graph.add((statement_node, RDF.type, WIKIBASE.Statement))
+            graph.add((statement_node, RDF.type, ontology.Statement))
             graph.add((statement_node, simple[statement.property], value))
             for reference in statement.references:
                 graph.add((statement_node, PROV.wasDerivedFrom, node[reference]))
@@ -152,7 +167,7 @@ def exported(store: Store) -> Graph:
             continue
         reference_node = node[reference.id]
         agent_node = node[f"agent/{reference.agent.kind}/{quote(reference.agent.name, safe='')}"]
-        graph.add((reference_node, RDF.type, WIKIBASE.Reference))
+        graph.add((reference_node, RDF.type, ontology.Reference))
         graph.add((reference_node, PROV.wasAttributedTo, agent_node))
         graph.add((reference_node, PROV.hadPrimarySource, URIRef(reference.material)))
         graph.add((agent_node, RDF.type, PROV[reference.agent.kind]))

@@ -104,8 +104,9 @@ def annotation_rows(database: Path) -> int:
         pytest.param("short\n", 100, ["short\n"], id="whole-file"),
     ],
 )
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_ranges_end_at_the_last_line_end_within_the_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int, expected: list[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, limit: int, expected: list[str], file: str
 ) -> None:
     """
     Arrange: one surveyed text file and DATA_ATLAS_RANGE_MAX.
@@ -113,7 +114,7 @@ def test_ranges_end_at_the_last_line_end_within_the_limit(
     Assert: each range ends at its last line end within the limit, or at the limit when a line is longer.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(limit))
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
 
     result = [each.text for each in every_lease(database)]
 
@@ -166,8 +167,9 @@ def test_only_text_files_are_leased(tmp_path: Path, contents: dict[str, bytes], 
 
 @pytest.mark.parametrize("text", ["alpha\n"])
 @pytest.mark.parametrize("lease", ["60"])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_a_held_range_is_not_leased_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, lease: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, lease: str, file: str
 ) -> None:
     """
     Arrange: a surveyed file of one range, leased once.
@@ -175,7 +177,7 @@ def test_a_held_range_is_not_leased_again(
     Assert: nothing is left to lease.
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     lease_range(database)
 
     with pytest.raises(NothingLeft):
@@ -184,8 +186,9 @@ def test_a_held_range_is_not_leased_again(
 
 @pytest.mark.parametrize("text", ["alpha\n"])
 @pytest.mark.parametrize(("lease", "later"), [("60", 61.0), ("1", 1.0)])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, lease: str, later: float
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, lease: str, later: float, file: str
 ) -> None:
     """
     Arrange: a surveyed file of one range, leased once, and the clock moved to the end of the lease.
@@ -193,7 +196,7 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
     Assert: the same text comes back in the mark stage under a new R id.
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     first = lease_range(database)
     clock.now += later
 
@@ -207,6 +210,7 @@ def test_a_range_whose_lease_ended_is_leased_again_with_a_new_id(
 @pytest.mark.parametrize(("lease", "later"), [("60", 60.0), ("60", 600.0)])
 @pytest.mark.parametrize("call", ["mark", "commit"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_a_call_with_an_ended_lease_is_refused(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -216,6 +220,7 @@ def test_a_call_with_an_ended_lease_is_refused(
     later: float,
     call: str,
     directive: str,
+    file: str,
 ) -> None:
     """
     Arrange: a leased range and the clock moved to or past the end of its lease.
@@ -223,7 +228,7 @@ def test_a_call_with_an_ended_lease_is_refused(
     Assert: the call is refused because the lease ended, and nothing is stored.
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     clock.now += later
 
@@ -239,8 +244,16 @@ def test_a_call_with_an_ended_lease_is_refused(
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize(("lease", "step"), [("60", 40.0)])
 @pytest.mark.parametrize("directive", ["text=alpha"])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_each_successful_call_renews_the_lease(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, lease: str, step: float, directive: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    text: str,
+    lease: str,
+    step: float,
+    directive: str,
+    file: str,
 ) -> None:
     """
     Arrange: a leased range, marked after part of its lease, with the clock moved past the first lease's end.
@@ -248,7 +261,7 @@ def test_each_successful_call_renews_the_lease(
     Assert: the commit is accepted, because the mark renewed the lease.
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     clock.now += step
     mark(database, leased.range, [directive])
@@ -262,8 +275,16 @@ def test_each_successful_call_renews_the_lease(
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize(("lease", "step"), [("60", 40.0)])
 @pytest.mark.parametrize("directive", ["text=gamma"])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_a_refused_call_does_not_renew_the_lease(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, lease: str, step: float, directive: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    text: str,
+    lease: str,
+    step: float,
+    directive: str,
+    file: str,
 ) -> None:
     """
     Arrange: a leased range, a refused mark after part of its lease, and the clock moved past the lease's end.
@@ -271,7 +292,7 @@ def test_a_refused_call_does_not_renew_the_lease(
     Assert: the commit is refused, because a refused call changes nothing.
     """
     monkeypatch.setenv("DATA_ATLAS_LEASE_SECONDS", lease)
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     clock.now += step
     with pytest.raises(Refused):
@@ -286,17 +307,18 @@ def test_a_refused_call_does_not_renew_the_lease(
 @pytest.mark.parametrize("after", [b"alpha BETA\n", b"alpha beta gamma\n"])
 @pytest.mark.parametrize("call", ["mark", "commit"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_a_call_after_the_file_changed_is_refused(
-    tmp_path: Path, text: str, after: bytes, call: str, directive: str
+    tmp_path: Path, text: str, after: bytes, call: str, directive: str, file: str
 ) -> None:
     """
     Arrange: a leased range whose file is then rewritten with other bytes.
     Act: mark or commit the range.
     Assert: the call is refused because the file changed.
     """
-    database, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, location = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
-    (location / "f.txt").write_bytes(after)
+    (location / file).write_bytes(after)
 
     with pytest.raises(FileChanged):
         match call:
@@ -308,28 +330,31 @@ def test_a_call_after_the_file_changed_is_refused(
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
-def test_a_call_after_the_file_was_removed_is_refused(tmp_path: Path, text: str, directive: str) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_a_call_after_the_file_was_removed_is_refused(tmp_path: Path, text: str, directive: str, file: str) -> None:
     """
     Arrange: a leased range whose file is then removed.
     Act: mark the range.
     Assert: the call is refused because the file is missing.
     """
-    database, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, location = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
-    (location / "f.txt").unlink()
+    (location / file).unlink()
 
     with pytest.raises(FileMissing):
         mark(database, leased.range, [directive])
 
 
 @pytest.mark.parametrize("unknown", ["R1", "R42"])
-def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: str) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+@pytest.mark.parametrize("data", [b"alpha\n"])
+def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: str, file: str, data: bytes) -> None:
     """
     Arrange: a surveyed folder with no lease.
     Act: commit an R id.
     Assert: the call is refused because no lease_range call returned it.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": b"alpha\n"})
+    database, _ = surveyed(tmp_path, {file: data})
 
     with pytest.raises(UnknownRange):
         commit(database, unknown)
@@ -358,15 +383,16 @@ def test_a_range_never_leased_is_refused(tmp_path: Path, unknown: str) -> None:
         ),
     ],
 )
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_mark_replies_one_item_per_name(
-    tmp_path: Path, text: str, directives: list[str], expected: list[list[str]]
+    tmp_path: Path, text: str, directives: list[str], expected: list[list[str]], file: str
 ) -> None:
     """
     Arrange: a leased range.
     Act: mark directives whose quotes share names after normalization.
     Assert: the reply has one M item per normalized name, each with the set of its quotes.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
 
     result = mark(database, leased.range, directives)
@@ -376,14 +402,16 @@ def test_mark_replies_one_item_per_name(
 
 
 @pytest.mark.parametrize(("name", "text"), [("orders.sql", "see orders.sql first\n")])
-def test_mark_gives_candidates_from_the_store(tmp_path: Path, name: str, text: str) -> None:
+@pytest.mark.parametrize("notes", ["notes.txt"])
+@pytest.mark.parametrize("data", [b"select 1\n"])
+def test_mark_gives_candidates_from_the_store(tmp_path: Path, name: str, text: str, notes: str, data: bytes) -> None:
     """
     Arrange: a surveyed folder whose text names one of its own files, and a leased range of that text.
     Act: mark the file name.
     Assert: the item's candidates include the file's entity, by its alias.
     """
-    database, location = surveyed(tmp_path, {"notes.txt": text.encode(), name: b"select 1\n"})
-    leased = next(each for each in every_lease(database) if each.path.endswith("notes.txt"))
+    database, location = surveyed(tmp_path, {notes: text.encode(), name: data})
+    leased = next(each for each in every_lease(database) if each.path.endswith(notes))
 
     [result] = mark(database, leased.range, [f"text={encoded(name)}"])
 
@@ -392,13 +420,14 @@ def test_mark_gives_candidates_from_the_store(tmp_path: Path, name: str, text: s
 
 @pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=beta")])
 @pytest.mark.parametrize("times", [2, 3])
-def test_a_position_is_stored_once(tmp_path: Path, text: str, directive: str, times: int) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_a_position_is_stored_once(tmp_path: Path, text: str, directive: str, times: int, file: str) -> None:
     """
     Arrange: a leased range.
     Act: mark the same directive in several calls.
     Assert: one annotation is stored, and every reply gives the same M item.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
 
     result = {mark(database, leased.range, [directive])[0].id for _ in range(times)}
@@ -408,13 +437,14 @@ def test_a_position_is_stored_once(tmp_path: Path, text: str, directive: str, ti
 
 
 @pytest.mark.parametrize(("text", "directive", "quote"), [("alpha beta\n", "text=beta", "beta")])
-def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive: str, quote: str) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive: str, quote: str, file: str) -> None:
     """
     Arrange: a leased range with one mark, not committed.
     Act: read the items, then commit and read them again.
     Assert: there is no item before the commit, and one item with the quote after it.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     mark(database, leased.range, [directive])
 
@@ -429,15 +459,16 @@ def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive:
 @pytest.mark.parametrize("text", ["alpha beta gamma\n"])
 @pytest.mark.parametrize(("dropped", "redone"), [("text=alpha", "text=gamma")])
 @pytest.mark.parametrize("later", [10_000.0])
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
-    tmp_path: Path, clock: Clock, text: str, dropped: str, redone: str, later: float
+    tmp_path: Path, clock: Clock, text: str, dropped: str, redone: str, later: float, file: str
 ) -> None:
     """
     Arrange: a range marked under a lease that ended, then leased again.
     Act: mark it again under the new lease and commit.
     Assert: the items are the marks of the committing lease only.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     first = lease_range(database)
     mark(database, first.range, [dropped])
     clock.now += later
@@ -451,13 +482,14 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
 @pytest.mark.parametrize("directive", ["text=alpha"])
-def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: str) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: str, file: str) -> None:
     """
     Arrange: a leased range whose mark stage is committed.
     Act: mark the range again.
     Assert: the call is refused because the mark stage is closed.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     commit(database, leased.range)
 
@@ -468,8 +500,19 @@ def test_the_mark_stage_closes_at_commit(tmp_path: Path, text: str, directive: s
 @pytest.mark.parametrize("text", ["ab\ncd\nef\n"])
 @pytest.mark.parametrize("limit", ["3"])
 @pytest.mark.parametrize("later", [10_000.0])
+@pytest.mark.parametrize("file", ["f.txt"])
+@pytest.mark.parametrize(
+    "expected", [[counts(3, 0, 0, 0, 0), counts(2, 1, 0, 0, 0), counts(2, 1, 0, 0, 0), counts(2, 0, 1, 0, 0)]]
+)
 def test_status_counts_ranges_through_the_mark_stage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock, text: str, limit: str, later: float
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    text: str,
+    limit: str,
+    later: float,
+    expected: list[Counts],
+    file: str,
 ) -> None:
     """
     Arrange: a file of three ranges.
@@ -477,7 +520,7 @@ def test_status_counts_ranges_through_the_mark_stage(
     Assert: the counts move from not leased to held to waiting for resolve.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
 
     fresh = status(database)
     leased = lease_range(database)
@@ -487,26 +530,28 @@ def test_status_counts_ranges_through_the_mark_stage(
     clock.now += later
     ended = status(database)
 
-    assert fresh == counts(3, 0, 0, 0, 0)
-    assert holding == counts(2, 1, 0, 0, 0)
-    assert committed == counts(2, 1, 0, 0, 0)
-    assert ended == counts(2, 0, 1, 0, 0)
+    assert [fresh, holding, committed, ended] == expected
 
 
-@pytest.mark.parametrize(("changed", "removed", "kept"), [(b"other\n", "b.txt", "c.txt")])
-def test_status_counts_files_changed_or_missing(tmp_path: Path, changed: bytes, removed: str, kept: str) -> None:
+@pytest.mark.parametrize("contents", [{"a.txt": b"a\n", "b.txt": b"b\n", "c.txt": b"c\n"}])
+@pytest.mark.parametrize(
+    ("rewritten", "data", "removed", "expected"), [("a.txt", b"other\n", "b.txt", counts(1, 0, 0, 1, 1))]
+)
+def test_status_counts_files_changed_or_missing(
+    tmp_path: Path, contents: dict[str, bytes], rewritten: str, data: bytes, removed: str, expected: Counts
+) -> None:
     """
     Arrange: three surveyed text files; one is rewritten and one removed.
     Act: read the status.
     Assert: one file changed, one missing, and only the unchanged file's range counts as not leased.
     """
-    database, location = surveyed(tmp_path, {"a.txt": b"a\n", removed: b"b\n", kept: b"c\n"})
-    (location / "a.txt").write_bytes(changed)
+    database, location = surveyed(tmp_path, contents)
+    (location / rewritten).write_bytes(data)
     (location / removed).unlink()
 
     result = status(database)
 
-    assert result == counts(1, 0, 0, 1, 1)
+    assert result == expected
 
 
 def nested() -> pytest.MarkDecorator:
@@ -608,13 +653,17 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
         ("DATA_ATLAS_LEASE_SECONDS", "-1"),
     ],
 )
-def test_a_bad_limit_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+@pytest.mark.parametrize("data", [b"alpha\n"])
+def test_a_bad_limit_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str, file: str, data: bytes
+) -> None:
     """
     Arrange: a surveyed folder and a setting that is not a number above 0, or not whole for the range size.
     Act: ask for a range.
     Assert: the call is refused and names the setting.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": b"alpha\n"})
+    database, _ = surveyed(tmp_path, {file: data})
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadLimit) as refused:
@@ -664,15 +713,45 @@ def test_parallel_workers_each_take_a_range_once(
 async def mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
     async with Client(server()) as client:
         leased = await client.call_tool("lease_range", {})
-        assert isinstance(leased.structured_content, dict)
-        marked = await client.call_tool("mark", {"range": leased.structured_content["range"], "directives": directives})
+        match leased.structured_content:
+            case {"range": str(bound)}:
+                marked = await client.call_tool("mark", {"range": bound, "directives": directives})
+            case other:
+                pytest.fail(f"unexpected reply {other}")
         counted = await client.call_tool("status", {})
         return leased.structured_content, marked.structured_content, counted.structured_content
 
 
 @pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
+@pytest.mark.parametrize("file", ["f.txt"])
+@pytest.mark.parametrize(
+    ("bound", "stage", "replied", "status_after"),
+    [
+        (
+            "R1",
+            "mark",
+            [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"]}],
+            {
+                "not_leased": 0,
+                "held": 1,
+                "waiting_for_resolve": 0,
+                "done": 0,
+                "files_changed": 0,
+                "files_missing": 0,
+            },
+        )
+    ],
+)
 def test_the_tools_reply_through_the_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, directives: list[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    directives: list[str],
+    file: str,
+    bound: str,
+    stage: str,
+    replied: list[JsonValue],
+    status_after: dict[str, int],
 ) -> None:
     """
     Arrange: a surveyed file and the database setting.
@@ -680,21 +759,14 @@ def test_the_tools_reply_through_the_server(
     Assert: the lease has an R id, stage, path and text; the mark reply has one M item with both quotes; the status
     gives counts only, with the one range held.
     """
-    database, location = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, location = surveyed(tmp_path, {file: text.encode()})
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     leased, marked, counted = asyncio.run(mcp_round(directives))
 
-    assert leased == {"range": "R1", "stage": "mark", "path": str(location / "f.txt"), "text": text}
-    assert marked == {"result": [{"id": "M1", "quotes": ["CUST_ACCT", "cust_acct"]}]}
-    assert counted == {
-        "not_leased": 0,
-        "held": 1,
-        "waiting_for_resolve": 0,
-        "done": 0,
-        "files_changed": 0,
-        "files_missing": 0,
-    }
+    assert leased == {"range": bound, "stage": stage, "path": str(location / file), "text": text}
+    assert marked == {"result": replied}
+    assert counted == status_after
 
 
 @pytest.mark.parametrize(
@@ -718,14 +790,15 @@ def test_a_symbolic_link_is_not_leased(tmp_path: Path, target: str, link: str, d
 
 
 @pytest.mark.parametrize(("words", "threads"), [(12, 8), (30, 4)])
-def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, threads: int) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, threads: int, file: str) -> None:
     """
     Arrange: one leased range of distinct words.
     Act: mark each word in its own call, the calls in parallel threads, then commit.
     Assert: every word is one item with one mention.
     """
     text = " ".join(f"w{word}y" for word in range(words)) + "\n"
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     sent = [f"text=w{word}y" for word in range(words)]
 
@@ -739,13 +812,14 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
 
 
 @pytest.mark.parametrize(("text", "names", "edged"), [("alpha beta alpha\n", ["text=beta"], "text=alpha-,%20beta")])
-def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[str], edged: str) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[str], edged: str, file: str) -> None:
     """
     Arrange: a leased range marked once at a name.
     Act: mark the same occurrence again with a span that begins with white space.
     Assert: the call is refused, and one annotation is stored.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
     mark(database, leased.range, names)
 
@@ -756,13 +830,14 @@ def test_one_occurrence_is_one_mention(tmp_path: Path, text: str, names: list[st
 
 
 @pytest.mark.parametrize(("text", "nested"), [("customer account\n", ["text=customer%20account", "text=account"])])
-def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nested: list[str]) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_a_name_inside_another_is_its_own_mention(tmp_path: Path, text: str, nested: list[str], file: str) -> None:
     """
     Arrange: a leased range with a name that holds another name.
     Act: mark both names.
     Assert: each is its own item.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
+    database, _ = surveyed(tmp_path, {file: text.encode()})
     leased = lease_range(database)
 
     result = mark(database, leased.range, nested)

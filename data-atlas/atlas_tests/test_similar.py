@@ -10,7 +10,6 @@ from data_atlas.store import (
     BadLimit,
     Create,
     Merge,
-    Remove,
     Store,
     Terms,
     grams,
@@ -70,7 +69,8 @@ def test_grams_are_those_of_pg_trgm(key: str, expected: set[str]) -> None:
     ],
 )
 @pytest.mark.parametrize("other", ["ledger"])
-def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: str) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: str, limit: int) -> None:
     """
     Arrange: an entity with a name similar to the search, and one with a name that is not.
     Act: search, and look up candidates.
@@ -80,14 +80,15 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     entity = made(store, [label])
     made(store, [other])
 
-    result = store.search(sent, 10)
+    result = store.search(sent, limit)
 
     assert [(each.id, each.match) for each in result] == [(entity, label)]
-    assert [each.id for each in store.candidates(sent, 10)] == [entity]
+    assert [each.id for each in store.candidates(sent, limit)] == [entity]
 
 
 @pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
-def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sent: str) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sent: str, limit: int) -> None:
     """
     Arrange: an entity whose name shares no trigram with the search and does not contain a word of it of three characters or more.
     Act: search.
@@ -96,7 +97,7 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     store = fresh(tmp_path)
     made(store, [label])
 
-    assert store.search(sent, 10) == []
+    assert store.search(sent, limit) == []
 
 
 @pytest.mark.parametrize(
@@ -108,8 +109,15 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     ],
 )
 @pytest.mark.parametrize(("labels", "sent"), [(["station", "status"], "statuses")])
+@pytest.mark.parametrize("limit", [10])
 def test_the_threshold_decides_what_is_similar(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threshold: str, expected: list[str], labels: list[str], sent: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    threshold: str,
+    expected: list[str],
+    labels: list[str],
+    sent: str,
+    limit: int,
 ) -> None:
     """
     Arrange: names that share 6 of 10 and 4 of 13 trigrams with the search, and a threshold.
@@ -121,7 +129,7 @@ def test_the_threshold_decides_what_is_similar(
     for label in labels:
         made(store, [label])
 
-    result = store.search(sent, 10)
+    result = store.search(sent, limit)
 
     assert [each.label for each in result] == expected
 
@@ -147,7 +155,8 @@ def test_the_threshold_decides_what_is_similar(
         }
     ],
 )
-def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, list[str]]) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, list[str]], limit: int) -> None:
     """
     Arrange: an atlas of joined lowercase names.
     Act: search for each word inside each name.
@@ -161,7 +170,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
         (word, label)
         for label, words in inside.items()
         for word in words
-        if label not in [each.label for each in store.search(word, 10)]
+        if label not in [each.label for each in store.search(word, limit)]
     ]
 
     assert missed == []
@@ -171,8 +180,9 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
     ("labels", "sent", "expected"),
     [(["ordre", "salesorderheader", "purchaseorderdetail"], "order", {"salesorderheader", "purchaseorderdetail"})],
 )
+@pytest.mark.parametrize("limit", [10])
 def test_names_that_contain_the_search_come_before_similar_names(
-    tmp_path: Path, labels: list[str], sent: str, expected: set[str]
+    tmp_path: Path, labels: list[str], sent: str, expected: set[str], limit: int
 ) -> None:
     """
     Arrange: names that contain the search, below the threshold, and a name of a lower id that is more similar to it.
@@ -180,19 +190,19 @@ def test_names_that_contain_the_search_come_before_similar_names(
     Assert: the names that contain the search come first, then the similar name.
     """
     store = fresh(tmp_path)
-    for label in labels:
-        made(store, [label])
+    ids = [made(store, [label]) for label in labels]
 
-    result = [each.label for each in store.search(sent, 10)]
+    result = [each.label for each in store.search(sent, limit)]
 
-    assert store.similar(sent, trigram_threshold()) == [("Q3", labels[0])]
+    assert store.similar(sent, trigram_threshold()) == [(ids[0], labels[0])]
     assert {*result[: len(expected)]} == expected
     assert result[len(expected) :] == [labels[0]]
 
 
 @pytest.mark.parametrize("labels", [["statusx", "statusy"], ["statusy", "statusx"]])
 @pytest.mark.parametrize("sent", ["statuses"])
-def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list[str], sent: str) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list[str], sent: str, limit: int) -> None:
     """
     Arrange: names that are equally similar to the search.
     Act: search.
@@ -201,13 +211,14 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     store = fresh(tmp_path)
     ids = [made(store, [label]) for label in labels]
 
-    assert [each.id for each in store.search(sent, 10)] == ids
+    assert [each.id for each in store.search(sent, limit)] == ids
 
 
 @pytest.mark.parametrize(
     ("names", "sent"), [(["cusp", "stomp", "omen", "merit"], "customer"), (["stomp", "tusk", "uses"], "statuses")]
 )
-def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str], sent: str) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str], sent: str, limit: int) -> None:
     """
     Arrange: an entity whose names together, but none alone, share enough trigrams with the search.
     Act: search.
@@ -219,11 +230,14 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     together = {gram for name in names for gram in grams(name)}
 
     assert len(wanted & together) / len(wanted) >= trigram_threshold()
-    assert store.search(sent, 10) == []
+    assert store.search(sent, limit) == []
 
 
 @pytest.mark.parametrize(("names", "sent"), [(["station", "status"], "statuses")])
-def test_the_most_similar_name_of_an_entity_is_the_match(tmp_path: Path, names: list[str], sent: str) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_the_most_similar_name_of_an_entity_is_the_match(
+    tmp_path: Path, names: list[str], sent: str, limit: int
+) -> None:
     """
     Arrange: an entity with two names similar to the search.
     Act: search.
@@ -232,13 +246,14 @@ def test_the_most_similar_name_of_an_entity_is_the_match(tmp_path: Path, names: 
     store = fresh(tmp_path)
     entity = made(store, names)
 
-    assert [(each.id, each.match) for each in store.search(sent, 10)] == [(entity, names[1])]
+    assert [(each.id, each.match) for each in store.search(sent, limit)] == [(entity, names[1])]
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "1.01", "nan", "some"])
 @pytest.mark.parametrize(("name", "sent"), [("DATA_ATLAS_TRIGRAM_THRESHOLD", "status")])
+@pytest.mark.parametrize("accepted", ["a number above 0 and at most 1"])
 def test_a_bad_threshold_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, name: str, sent: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, name: str, sent: str, accepted: str
 ) -> None:
     """
     Arrange: a threshold that is not a number above 0 and at most 1.
@@ -253,30 +268,27 @@ def test_a_bad_threshold_is_refused(
 
     problem = refused(error.value, {})
     assert problem is not None
-    assert (problem.name, problem.accepted) == (name, "a number above 0 and at most 1")
+    assert (problem.name, problem.accepted) == (name, accepted)
     assert value in problem.sent
 
 
 @pytest.mark.parametrize(
-    ("names", "added", "other", "dropped"),
-    [(["status", "state"], "station", ["ledger", "status"], ["posting", "state"])],
+    ("names", "added", "other"),
+    [(["status", "state"], "station", ["ledger", "status"])],
 )
-def test_the_index_follows_the_change_log(
-    tmp_path: Path, names: list[str], added: str, other: list[str], dropped: list[str]
-) -> None:
+def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], added: str, other: list[str]) -> None:
     """
-    Arrange: entities whose names were added, removed, merged and dropped with the entity.
+    Arrange: entities whose names were added, removed and merged.
     Act: rebuild the projections from the change log.
     Assert: the trigrams are the same as before, and are those of the names that are left.
     """
     store = fresh(tmp_path)
-    kept, gone, removed = made(store, names), made(store, other), made(store, dropped)
+    kept, gone = made(store, names), made(store, other)
     store.write(
         server_agent(),
         [
             Terms(entity=kept, add_aliases=[added], remove_aliases=names[1:]),
             Merge(entities=frozenset({kept, gone})),
-            Remove(entity=removed),
         ],
     )
     before = indexed(store)
@@ -285,14 +297,15 @@ def test_the_index_follows_the_change_log(
 
     assert indexed(store) == before
     left = {names[0], added, *other}
-    assert [row for row in before if row[0] in {kept, gone, removed, None}] == [
+    assert [row for row in before if row[0] in {kept, gone, None}] == [
         (kept, name, len(grams(name)), gram) for name in sorted(left) for gram in sorted(grams(name))
     ]
 
 
 @pytest.mark.parametrize(("label", "sent", "version"), [("status", "statuses", "terms-4")])
+@pytest.mark.parametrize("limit", [10])
 def test_a_database_from_before_similarity_finds_similar_names_on_open(
-    tmp_path: Path, label: str, sent: str, version: str
+    tmp_path: Path, label: str, sent: str, version: str, limit: int
 ) -> None:
     """
     Arrange: a database with the projection version from before similarity and no table for it.
@@ -307,7 +320,7 @@ def test_a_database_from_before_similarity_finds_similar_names_on_open(
 
     again = Store(store.path)
 
-    assert [each.id for each in again.search(sent, 10)] == [entity]
+    assert [each.id for each in again.search(sent, limit)] == [entity]
 
 
 def generated(seed: int, count: int) -> list[str]:
@@ -375,7 +388,8 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> Store:
         pytest.param("zyzzyva", 0, id="nothing-similar"),
     ],
 )
-def test_one_search_of_100_000_terms_is_fast(large: Store, sent: str, count: int, seconds: float) -> None:
+@pytest.mark.parametrize("limit", [10])
+def test_one_search_of_100_000_terms_is_fast(large: Store, sent: str, count: int, seconds: float, limit: int) -> None:
     """
     Arrange: an atlas of 100,000 generated terms, and a name that none of them equals.
     Act: search for the name once.
@@ -383,7 +397,7 @@ def test_one_search_of_100_000_terms_is_fast(large: Store, sent: str, count: int
     """
     began = time.perf_counter()
 
-    result = large.search(sent, 10)
+    result = large.search(sent, limit)
 
     assert time.perf_counter() - began < seconds
     assert len(result) == count

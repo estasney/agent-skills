@@ -172,13 +172,16 @@ def test_correction_replies_with_the_resulting_entity(
         )
     ],
 )
-def test_merge_chain_moves_every_mention_to_the_lowest_id(tmp_path: Path, text: str, names: dict[str, str]) -> None:
+@pytest.mark.parametrize("file", ["f.txt"])
+def test_merge_chain_moves_every_mention_to_the_lowest_id(
+    tmp_path: Path, text: str, names: dict[str, str], file: str
+) -> None:
     """
     Arrange: three entities with a mention each, the highest merged into the middle one.
     Act: merge the middle one into the lowest, named by the id that was merged first.
     Assert: the lowest id has every mention and name, and each merged id leads to it.
     """
-    database, _ = surveyed(tmp_path, "f.txt", text)
+    database, _ = surveyed(tmp_path, file, text)
     lowest, middle, highest = created(database, names)
     merge(database, [highest, middle])
 
@@ -346,8 +349,8 @@ def test_parallel_edits_all_stay(
             {"entities": ["Q4", "Q5"]},
             [
                 '- entities[0]: sent "Q4". Problem: Q4 is a file or directory in the inventory and cannot be merged; '
-                "a merge says two entities are the same thing, and a thing defined in a file is linked to it in a "
-                "later epic. Accepted: the id of an entity that is not a file or directory in the inventory.",
+                "a merge says two entities are the same thing, and a link from a thing to the file that "
+                "defines it is not supported. Accepted: the id of an entity that is not a file or directory in the inventory.",
             ],
             id="merge-inventory-file",
         ),

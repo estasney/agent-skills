@@ -193,11 +193,6 @@ class Update(Closed):
     remove: list[str] = []
 
 
-class Remove(Closed):
-    kind: Literal["remove"] = "remove"
-    entity: EntityId
-
-
 class Mentions(Closed):
     kind: Literal["mentions"] = "mentions"
     entity: EntityId
@@ -206,8 +201,8 @@ class Mentions(Closed):
     add_aliases: list[Text] = []
 
 
-type Edits = Create | Update | Remove | Terms | Merge | Mentions
-Edit = Annotated[Create | Update | Remove | Terms | Merge | Mentions, Field(discriminator="kind")]
+type Edits = Create | Update | Terms | Merge | Mentions
+Edit = Annotated[Create | Update | Terms | Merge | Mentions, Field(discriminator="kind")]
 
 
 class Ref(Closed):
@@ -312,7 +307,7 @@ class Inventoried(ValueError):
     def __init__(self, entity: EntityId) -> None:
         super().__init__(
             f"{entity} is a file or directory in the inventory and cannot be merged; a merge says two entities "
-            "are the same thing, and a thing defined in a file is linked to it in a later epic"
+            "are the same thing, and a link from a thing to the file that defines it is not supported"
         )
         self.entity = entity
 
@@ -625,7 +620,7 @@ class Store:
                     touched.append(entity)
         return touched
 
-    def edited(self, edit: Create | Update | Remove | Terms | Mentions) -> tuple[EntityId, Body]:
+    def edited(self, edit: Create | Update | Terms | Mentions) -> tuple[EntityId, Body]:
         match edit:
             case Create(
                 prefix=prefix, label=label, description=description, aliases=aliases, claims=claims, mentions=mentions
@@ -681,14 +676,6 @@ class Store:
                     set_description=new_description != old_description,
                     aliases_added=sorted({each for each in added if each not in kept and each != new_label}),
                     aliases_removed=sorted(set(dropped)),
-                )
-            case Remove(entity=entity):
-                self.live(entity)
-                return entity, Body(
-                    set_label=self.label(entity) is not None,
-                    set_description=self.description(entity) is not None,
-                    aliases_removed=self.aliases(entity),
-                    removed=[statement.id for statement in self.statements(entity)],
                 )
 
     def merge(self, agent: Agent, at: datetime, edit: Merge) -> EntityId:
@@ -1274,22 +1261,22 @@ class Store:
             )
         ]
 
+    def parent(self, entity: str) -> EntityId | None:
+        for statement in self.statements(entity):
+            match statement:
+                case Statement(property=Start.PART_OF, value=EntityValue(id=found)):
+                    return found
+                case _:
+                    continue
+        return None
+
     def scoped(self, entity: str) -> list[Scoped]:
         self.known(entity)
         seen: list[str] = []
         at: str | None = entity
         while at is not None and at not in seen and not self.removed(at):
             seen.append(at)
-            at = next(
-                (
-                    value.id
-                    for statement in self.statements(at)
-                    if statement.property == Start.PART_OF
-                    for value in [statement.value]
-                    if isinstance(value, EntityValue)
-                ),
-                None,
-            )
+            at = self.parent(at)
         return [
             Scoped(scope=scope, statements=[self.read(statement) for statement in self.statements(scope)])
             for scope in seen
