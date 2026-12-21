@@ -1,6 +1,7 @@
 import asyncio
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from itertools import permutations
 from pathlib import Path
 from urllib.parse import quote
 
@@ -506,6 +507,64 @@ def test_status_counts_files_changed_or_missing(tmp_path: Path, changed: bytes, 
     result = status(database)
 
     assert result == counts(1, 0, 0, 1, 1)
+
+
+def nested() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        "locations",
+        [
+            pytest.param(order, id="-then-".join(order))
+            for order in [*permutations(["r", "r/b"]), *permutations(["r", "r/b", "r/b/c"])]
+        ],
+    )
+
+
+@nested()
+@pytest.mark.parametrize("contents", [{"r/b/x.txt": b"ab\ncd\n", "r/b/c/y.txt": b"ef\ngh\n"}])
+@pytest.mark.parametrize("limit", ["3"])
+def test_nested_surveys_lease_every_range(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    locations: tuple[str, ...],
+    contents: dict[str, bytes],
+    limit: str,
+) -> None:
+    """
+    Arrange: nested folders with files of two ranges each, every folder surveyed, in each order.
+    Act: lease until nothing is left.
+    Assert: every range of every file is handed out once, with the file's absolute path.
+    """
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    database = tmp_path / "atlas.sqlite3"
+    root = placed(tmp_path, contents)
+    for location in locations:
+        survey(database, root / location)
+
+    leases = every_lease(database)
+
+    assert sorted((each.path, each.text) for each in leases) == sorted(
+        (str(root / name), line) for name, data in contents.items() for line in data.decode().splitlines(keepends=True)
+    )
+
+
+@nested()
+@pytest.mark.parametrize("contents", [{"r/b/x.txt": b"ab\n", "r/b/c/y.txt": b"ef\n"}])
+def test_nested_surveys_count_no_file_as_missing(
+    tmp_path: Path, locations: tuple[str, ...], contents: dict[str, bytes]
+) -> None:
+    """
+    Arrange: nested folders with files of one range each, every folder surveyed, in each order.
+    Act: read the status.
+    Assert: each file's range counts as not leased, and no file as changed or missing.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    root = placed(tmp_path, contents)
+    for location in locations:
+        survey(database, root / location)
+
+    result = status(database)
+
+    assert result == counts(len(contents), 0, 0, 0, 0)
 
 
 @pytest.mark.parametrize(

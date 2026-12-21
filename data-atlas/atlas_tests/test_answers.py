@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -294,6 +295,49 @@ def test_get_mentions_gives_absolute_file_line_and_quote(
     assert result == [
         {"entity": entity, "file": str(location / file), "line": line, "quote": quote} for file, line, quote in expected
     ]
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [
+        pytest.param(order, id="-then-".join(order))
+        for order in [*permutations(["r", "r/b"]), *permutations(["r", "r/b", "r/b/c"])]
+    ],
+)
+@pytest.mark.parametrize(
+    ("contents", "directive", "label", "description"),
+    [({"r/b/x.txt": "ledger\n", "r/b/c/y.txt": "ledger\n"}, "text=ledger", "ledger", "table of postings")],
+)
+def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    locations: tuple[str, ...],
+    contents: dict[str, str],
+    directive: str,
+    label: str,
+    description: str,
+) -> None:
+    """
+    Arrange: nested folders, every folder surveyed, in each order, with one name in each file resolved to one entity.
+    Act: call get_mentions on the server for the entity.
+    Assert: each file is cited by its absolute path.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    for name, data in contents.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(data, encoding="utf-8")
+    for location in locations:
+        survey(database, tmp_path / location)
+    resolved(database, [directive], label, description)
+    [entity] = [each.id for each in search(database, label)]
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, result, _ = called("get_mentions", {"entities": [entity]})
+
+    assert not failed
+    assert sorted(
+        str(row["file"]) for row in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)
+    ) == sorted(str(tmp_path / name) for name in contents)
 
 
 @pytest.mark.parametrize(
