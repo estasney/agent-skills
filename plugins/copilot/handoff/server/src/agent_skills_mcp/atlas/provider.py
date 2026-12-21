@@ -28,6 +28,8 @@ def atlas_tool_names() -> list[str]:
         "get_entities",
         "search_entities",
         "get_mentions",
+        "merge_entities",
+        "edit_entity",
     ]
 
 

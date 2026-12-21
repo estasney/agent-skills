@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from typing import Annotated
 
 import mcp.types as mt
 from fastmcp import FastMCP
@@ -7,11 +8,23 @@ from fastmcp.exceptions import ToolError
 from fastmcp.exceptions import ValidationError as BadCall
 from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import FunctionTool, ToolResult
-from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
 from data_atlas.directives import BadDirective, Blank, Refused, Unmatched
-from data_atlas.entities import Found, Mentioned, NoLine, lookup, mentions
+from data_atlas.entities import (
+    Barred,
+    Found,
+    Mentioned,
+    MergeRefused,
+    NoLine,
+    NothingToEdit,
+    SameEntity,
+    edit,
+    lookup,
+    mentions,
+    merge,
+)
 from data_atlas.entities import search as find
 from data_atlas.inventory import (
     Checked,
@@ -58,7 +71,10 @@ from data_atlas.store import (
     Duplicate,
     EntityId,
     Hit,
+    Inventoried,
+    ItemId,
     NoDatabase,
+    PathNamed,
     RemovedEntity,
     Text,
     UnknownEntity,
@@ -289,6 +305,53 @@ def decision(name: str, sent: object, why: Refusal) -> Problem:
     return Problem(name=name, sent=shown(sent), wrong=wrong, accepted=accepted)
 
 
+def barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
+    match why:
+        case UnknownEntity():
+            wrong, accepted = (
+                f"{why.args[0]} is not an entity in the database",
+                "the id of an entity, such as a result of search_entities",
+            )
+        case PathNamed():
+            wrong, accepted = str(why), "new aliases for this entity, or the id of another entity"
+        case Inventoried():
+            wrong, accepted = (
+                str(why),
+                "the id of an entity that is not a file or directory in the inventory",
+            )
+        case BuiltIn() | RemovedEntity():
+            wrong, accepted = str(why), "the id of an entity that is not built-in or removed"
+    return Problem(name=name, sent=shown(sent), wrong=wrong, accepted=accepted)
+
+
+def duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
+    entity = why.entity
+    terms = f"{entity} already has the label {shown(why.label)} and the description {shown(why.description)}"
+    if "location" in arguments:
+        return Problem(
+            name="location",
+            sent=shown(arguments["location"]),
+            wrong=f"{terms}, which the inventory gives to that path",
+            accepted=f"this location after edit_entity gives {entity} another label or description, "
+            "or a location without that path",
+        )
+    if "entities" in arguments:
+        return Problem(
+            name="entities",
+            sent=shown(arguments["entities"]),
+            wrong=f"{terms}, which the merged entity would get",
+            accepted=f"these entities after edit_entity gives {entity} another label or description",
+        )
+    sent = {name: arguments[name] for name in ("label", "description") if arguments.get(name) is not None}
+    return Problem(
+        name=" and ".join(sent),
+        sent=", ".join(shown(value) for value in sent.values()),
+        wrong=str(why),
+        accepted=f"a label or description that tells the entity apart from {entity}, "
+        f"or merge_entities with {entity} when the two are the same thing",
+    )
+
+
 def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
     match error:
         case BadSetting(value=value):
@@ -298,6 +361,19 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
                 wrong=str(error),
                 accepted="the path of a Data Atlas database file, or of one that does not exist yet",
             )
+        case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
+            return barred("entity", arguments["entity"], error)
+        case Duplicate():
+            return duplicate(arguments, error)
+        case NothingToEdit():
+            return Problem(
+                name="arguments",
+                sent=shown(arguments),
+                wrong=str(error),
+                accepted="at least one of label, description and aliases",
+            )
+        case SameEntity():
+            return refusal("entities", arguments, error, "ids of two different entities")
         case UnknownEntity():
             return refusal("entities", arguments, error, "ids of entities in the database, such as Q12")
         case NoLine():
@@ -360,6 +436,9 @@ def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) 
         case DecisionsRefused(failures=failures):
             sent = TypeAdapter(list[JsonValue]).validate_python(arguments.get("decisions"))
             return [decision(f"decisions[{index}]", sent[index], why) for index, why in failures.items()]
+        case MergeRefused(failures=failures):
+            entities = TypeAdapter(list[str]).validate_python(arguments.get("entities"))
+            return [barred(f"entities[{index}]", entities[index], why) for index, why in failures.items()]
         case Refused(failures=failures):
             return [
                 directive(f"directives[{index}]", sent, failures[sent])
@@ -486,6 +565,16 @@ def get_mentions(entities: list[EntityId]) -> list[Mentioned]:
     return mentions(database_path(), entities)
 
 
+def merge_entities(entities: Annotated[list[ItemId], Field(min_length=2, max_length=2)]) -> Found:
+    return merge(database_path(), entities)
+
+
+def edit_entity(
+    entity: ItemId, label: Text | None = None, description: Text | None = None, aliases: list[Text] | None = None
+) -> Found:
+    return edit(database_path(), entity, label, description, aliases)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     for name, tool in (
@@ -499,6 +588,8 @@ def server() -> FastMCP:
         ("get_entities", get_entities),
         ("search_entities", search_entities),
         ("get_mentions", get_mentions),
+        ("merge_entities", merge_entities),
+        ("edit_entity", edit_entity),
     ):
         made = AtlasTool.from_function(tool, name=name, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(

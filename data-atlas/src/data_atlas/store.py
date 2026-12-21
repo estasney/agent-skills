@@ -273,9 +273,11 @@ class UnknownAlias(KeyError):
 
 
 class Duplicate(ValueError):
-    def __init__(self, entity: EntityId) -> None:
+    def __init__(self, entity: EntityId, label: str, description: str) -> None:
         super().__init__(f"{entity} already has this label and description")
         self.entity = entity
+        self.label = label
+        self.description = description
 
 
 class Redirected(KeyError):
@@ -287,7 +289,7 @@ class Redirected(KeyError):
 
 class BuiltIn(ValueError):
     def __init__(self, entity: EntityId) -> None:
-        super().__init__(f"{entity} is a built-in class or property; it cannot be matched or merged")
+        super().__init__(f"{entity} is a built-in class or property; it cannot be matched, merged or edited")
         self.entity = entity
 
 
@@ -300,9 +302,18 @@ class Inventoried(ValueError):
         self.entity = entity
 
 
+class PathNamed(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(
+            f"{entity} is a file or directory in the inventory; its label is its path, so its label and "
+            "description cannot be edited"
+        )
+        self.entity = entity
+
+
 class RemovedEntity(ValueError):
     def __init__(self, entity: EntityId) -> None:
-        super().__init__(f"{entity} is removed; it has no label or description to match")
+        super().__init__(f"{entity} is removed; it has no label or description")
         self.entity = entity
 
 
@@ -675,6 +686,7 @@ class Store:
         ]
         kept_names = {*self.aliases(kept), new_label}
         gone_mentions = self.mentions(gone)
+        descriptions = self.descriptions(gone)
         names = {*self.aliases(gone), *([gone_label] if gone_label is not None else [])}
         self.record(
             agent,
@@ -701,7 +713,24 @@ class Store:
         )
         if changed(body):
             self.record(agent, at, kept, body)
+        known = self.descriptions(kept)
+        if carried := [each for each in descriptions if each not in known]:
+            for each in [*carried, new_description]:
+                self.record(agent, at, kept, Body(description=each, set_description=True))
         return kept
+
+    def descriptions(self, entity: EntityId) -> list[str]:
+        return list(
+            dict.fromkeys(
+                text(found)
+                for (found,) in rows(
+                    self.connection,
+                    "SELECT description FROM description_history WHERE entity = ? AND description IS NOT NULL "
+                    "ORDER BY from_seq",
+                    entity,
+                )
+            )
+        )
 
     def unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
         if label is None or description is None:
@@ -715,7 +744,7 @@ class Store:
             normalized(description),
         ):
             if text(entity) not in besides and not built_in(text(entity)) and normalized(text(found)) == key:
-                raise Duplicate(text(entity))
+                raise Duplicate(text(entity), label, description)
 
     def merged(self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]) -> Body:
         dropped = set(removed)
