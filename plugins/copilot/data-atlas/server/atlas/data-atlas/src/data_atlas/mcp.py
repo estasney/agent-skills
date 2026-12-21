@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationEr
 from pydantic_core import ErrorDetails
 
 from data_atlas.directives import BadDirective, Blank, Refused, Unmatched
-from data_atlas.entities import Found, lookup
+from data_atlas.entities import Found, Mentioned, NoLine, lookup, mentions
+from data_atlas.entities import search as find
 from data_atlas.inventory import (
     AlreadySurveyed,
     Checked,
@@ -57,6 +58,8 @@ from data_atlas.store import (
     BuiltIn,
     Duplicate,
     EntityId,
+    Hit,
+    Line,
     NoDatabase,
     RemovedEntity,
     UnknownEntity,
@@ -281,6 +284,13 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             )
         case UnknownEntity():
             return refusal("entities", arguments, error, "ids of entities in the database, such as Q12")
+        case NoLine():
+            return refusal(
+                "entities",
+                arguments,
+                error,
+                "ids of entities whose mentions all have a line",
+            )
         case NoDatabase(path=path):
             return Problem(
                 name="DATA_ATLAS_DATABASE",
@@ -454,6 +464,14 @@ def get_entities(entities: list[EntityId]) -> list[Found]:
     return lookup(database_path(), entities)
 
 
+def search_entities(search: Line) -> list[Hit]:
+    return find(database_path(), search)
+
+
+def get_mentions(entities: list[EntityId]) -> list[Mentioned]:
+    return mentions(database_path(), entities)
+
+
 def server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     for name, tool in (
@@ -465,6 +483,8 @@ def server() -> FastMCP:
         ("commit", atlas_commit),
         ("status", atlas_status),
         ("get_entities", get_entities),
+        ("search_entities", search_entities),
+        ("get_mentions", get_mentions),
     ):
         made = AtlasTool.from_function(tool, name=name, output_schema=None)
         made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(

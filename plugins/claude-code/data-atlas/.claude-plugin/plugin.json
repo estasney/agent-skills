@@ -1,7 +1,7 @@
 {
   "name": "data-atlas",
   "version": "0.1.0",
-  "description": "List the files at a location and tag each one in the Data Atlas database.",
+  "description": "Survey a location into the Data Atlas database, and answer what a name means and where it is used.",
   "author": {
     "name": "estasney",
     "email": "estasney@users.noreply.github.com"

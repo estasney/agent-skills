@@ -1,0 +1,455 @@
+import asyncio
+import sqlite3
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+from pydantic import JsonValue, TypeAdapter
+
+from data_atlas.entities import NoLine, mentions, search
+from data_atlas.inventory import survey
+from data_atlas.mcp import server
+from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft, commit, lease_range, mark, resolve
+from data_atlas.store import Create, Merge, Store, UnknownEntity, server_agent
+
+
+def fresh(folder: Path) -> Path:
+    database = folder / "atlas.sqlite3"
+    Store(database, base="urn:test:").close()
+    return database
+
+
+def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
+    store = Store(database)
+    try:
+        [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
+    finally:
+        store.close()
+    return entity
+
+
+def merged(database: Path, kept: str, gone: str) -> None:
+    store = Store(database)
+    try:
+        store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
+    finally:
+        store.close()
+
+
+def surveyed(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
+    database = tmp_path / "atlas.sqlite3"
+    location = tmp_path / "repo"
+    for name, data in contents.items():
+        (location / name).parent.mkdir(parents=True, exist_ok=True)
+        (location / name).write_text(data, encoding="utf-8")
+    survey(database, location)
+    return database, location
+
+
+def every_lease(database: Path) -> list[Leased]:
+    found: list[Leased] = []
+    while True:
+        try:
+            found.append(lease_range(database))
+        except NothingLeft:
+            return found
+
+
+def resolved(database: Path, directives: list[str], label: str | None, description: str) -> None:
+    for leased in every_lease(database):
+        found = mark(database, leased.range, [each for each in directives if each.split("=")[1] in leased.text])
+        commit(database, leased.range)
+        decisions: list[Matched | Created] = []
+        for item in found:
+            name = label or item.quotes[0]
+            match [each.id for each in item.candidates if each.label == name]:
+                case [entity]:
+                    decisions.append(Matched(match=Match(item=item.id, entity=entity)))
+                case _:
+                    decisions.append(Created(create=New(item=item.id, label=name, description=description)))
+        resolve(database, leased.range, decisions)
+        commit(database, leased.range)
+
+
+def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
+    async def run() -> tuple[bool, JsonValue, str]:
+        async with Client(server()) as client:
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+            said = " ".join(getattr(each, "text", "") for each in result.content)
+            return result.is_error, (result.structured_content or {}).get("result"), said
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("entities", "sent", "expected"),
+    [
+        pytest.param(
+            [
+                ("account", "table of customer accounts", list[str]()),
+                ("account", "login account of a user", list[str]()),
+                ("customer account", "a person who buys", list[str]()),
+            ],
+            "account",
+            [
+                {"id": "Q3", "label": "account", "description": "table of customer accounts", "match": "account"},
+                {"id": "Q4", "label": "account", "description": "login account of a user", "match": "account"},
+            ],
+            id="spec-shape-shared-label",
+        ),
+        pytest.param(
+            [("ledger", "database table of postings", ["ledger_tbl"])],
+            "LEDGER_TBL",
+            [{"id": "Q3", "label": "ledger", "description": "database table of postings", "match": "ledger_tbl"}],
+            id="alias-after-normalization",
+        ),
+        pytest.param(
+            [("Account", "table of customer accounts", list[str]())],
+            "  account\t",
+            [{"id": "Q3", "label": "Account", "description": "table of customer accounts", "match": "Account"}],
+            id="white-space-and-case",
+        ),
+    ],
+)
+def test_search_returns_every_exact_match_and_nothing_else(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    entities: list[tuple[str, str, list[str]]],
+    sent: str,
+    expected: list[dict[str, str]],
+) -> None:
+    """
+    Arrange: entities, some of which share a label or alias with the search after name normalization.
+    Act: call search_entities on the server.
+    Assert: the reply is the specification's shape and lists every exact match, each with the name it matched, and
+    no entity that matches only by full text.
+    """
+    database = fresh(tmp_path)
+    for each in entities:
+        made(database, *each)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, result, _ = called("search_entities", {"search": sent})
+
+    assert not failed
+    assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("entities", "sent", "expected"),
+    [
+        pytest.param(
+            [("customer account", "a person who buys", list[str]()), ("ledger", "table of postings", list[str]())],
+            "account",
+            [("Q3", "customer account")],
+            id="full-text",
+        ),
+        pytest.param(
+            [("ledger", "table of postings", list[str]())],
+            "ledg",
+            [("Q3", "ledger")],
+            id="trigram",
+        ),
+        pytest.param(
+            [("customer_account", "table of customer accounts", list[str]())],
+            "customerAccount",
+            [("Q3", "customer_account")],
+            id="split-words",
+        ),
+    ],
+)
+def test_search_falls_back_when_nothing_matches_exactly(
+    tmp_path: Path, entities: list[tuple[str, str, list[str]]], sent: str, expected: list[tuple[str, str]]
+) -> None:
+    """
+    Arrange: entities none of whose labels or aliases equal the search after name normalization.
+    Act: search.
+    Assert: the fallback finds the entity and match names the label or alias that was found.
+    """
+    database = fresh(tmp_path)
+    for each in entities:
+        made(database, *each)
+
+    result = search(database, sent)
+
+    assert [(each.id, each.match) for each in result] == expected
+
+
+@pytest.mark.parametrize("sent", ["file", "directory", "instance of", "path"])
+def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent: str) -> None:
+    """
+    Arrange: a new database, which holds only the built-in classes and properties.
+    Act: search for the label of one of them.
+    Assert: nothing is found.
+    """
+    database = fresh(tmp_path)
+
+    result = search(database, sent)
+
+    assert result == []
+
+
+@pytest.mark.parametrize(("label", "description", "count", "limit"), [("account", "table number", 4, 2)])
+def test_search_gives_every_exact_match_past_the_limit(
+    tmp_path: Path, label: str, description: str, count: int, limit: int
+) -> None:
+    """
+    Arrange: more entities with one label than the limit.
+    Act: search for the label with the limit.
+    Assert: every entity with the label comes back, lowest id first.
+    """
+    database = fresh(tmp_path)
+    ids = [made(database, label, f"{description} {index}", []) for index in range(count)]
+
+    result = search(database, label, limit)
+
+    assert [each.id for each in result] == ids
+
+
+@pytest.mark.parametrize(
+    ("label", "description", "count", "sent", "limit"), [("customer account", "table number", 4, "account", 2)]
+)
+def test_search_fallback_is_limited(
+    tmp_path: Path, label: str, description: str, count: int, sent: str, limit: int
+) -> None:
+    """
+    Arrange: more entities than the limit whose label contains the search as a word but does not equal it.
+    Act: search with the limit.
+    Assert: as many entities as the limit come back.
+    """
+    database = fresh(tmp_path)
+    for index in range(count):
+        made(database, label, f"{description} {index}", [])
+
+    result = search(database, sent, limit)
+
+    assert len(result) == limit
+
+
+@pytest.mark.parametrize(("sent", "said"), [(" ", "- search: sent"), ("a\nb", "- search: sent")])
+def test_search_of_blank_or_several_lines_plain_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: str, said: str
+) -> None:
+    """
+    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Act: call search_entities with white space only, or with a line break.
+    Assert: the call fails with a plain-language line that names the search argument.
+    """
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(fresh(tmp_path)))
+
+    failed, _, message = called("search_entities", {"search": sent})
+
+    assert failed
+    assert said in message
+
+
+@pytest.mark.parametrize(
+    ("contents", "directives", "limit", "label", "description", "expected"),
+    [
+        pytest.param(
+            {"db/orders.sql": "-- orders\nselect cust_acct\nfrom t;\n\njoin CUST_ACCT\n"},
+            ["text=cust_acct", "text=CUST_ACCT"],
+            "20",
+            "customer account",
+            "table of customer accounts",
+            [("db/orders.sql", 2, "cust_acct"), ("db/orders.sql", 5, "CUST_ACCT")],
+            id="lines-across-ranges",
+        ),
+        pytest.param(
+            {"docs/login.md": "# Login\n\nan account\n"},
+            ["text=account"],
+            "1000",
+            "account",
+            "login account of a user",
+            [("docs/login.md", 3, "account")],
+            id="one-range",
+        ),
+    ],
+)
+def test_get_mentions_gives_absolute_file_line_and_quote(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    contents: dict[str, str],
+    directives: list[str],
+    limit: str,
+    label: str,
+    description: str,
+    expected: list[tuple[str, int, str]],
+) -> None:
+    """
+    Arrange: a surveyed file whose ranges are marked and resolved to one entity, with ranges smaller than the file.
+    Act: call get_mentions on the server for the entity.
+    Assert: each mention is one row in the specification's shape: entity, the absolute path, the line in the file
+    and the exact quote.
+    """
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    database, location = surveyed(tmp_path, contents)
+    resolved(database, directives, label, description)
+    [entity] = [each.id for each in search(database, label)]
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, result, _ = called("get_mentions", {"entities": [entity]})
+
+    assert not failed
+    assert result == [
+        {"entity": entity, "file": str(location / file), "line": line, "quote": quote} for file, line, quote in expected
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "directive", "label", "descriptions"),
+    [("see ledger\n", "text=ledger", "ledger", ["table of postings", "list of postings"])],
+)
+def test_get_mentions_follows_a_merge(
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+) -> None:
+    """
+    Arrange: a mention resolved to one entity, and a second entity merged into the first.
+    Act: get the mentions of the merged id.
+    Assert: the row names the kept id and says which id was sent.
+    """
+    database, _ = surveyed(tmp_path, {"f.txt": text})
+    resolved(database, [directive], label, descriptions[0])
+    kept = made(database, label, descriptions[1], [])
+    [first] = [each.id for each in search(database, label) if each.description == descriptions[0]]
+    merged(database, first, kept)
+
+    result = mentions(database, [kept])
+
+    assert [(each.entity, each.redirected_from, each.quote) for each in result] == [
+        (first, kept, directive.removeprefix("text="))
+    ]
+
+
+@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities: sent")])
+def test_get_mentions_unknown_id_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
+) -> None:
+    """
+    Arrange: a database that DATA_ATLAS_DATABASE names.
+    Act: call get_mentions with an id the database does not hold.
+    Assert: the call fails with one plain-language line that names the entities argument and the id.
+    """
+    database = fresh(tmp_path)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, _, message = called("get_mentions", {"entities": [unknown]})
+
+    assert failed
+    assert said in message
+    assert unknown in message
+    with pytest.raises(UnknownEntity):
+        mentions(database, [unknown])
+
+
+def lines_dropped(database: Path) -> None:
+    with sqlite3.connect(database) as connection:
+        connection.execute("ALTER TABLE annotation DROP COLUMN line")
+    connection.close()
+
+
+@pytest.mark.parametrize(
+    ("contents", "directive", "label", "description", "line"),
+    [({"f.txt": "a\nb\nsee ledger\n"}, "text=ledger", "ledger", "table of postings", 3)],
+)
+def test_database_marked_before_lines_gains_them(
+    tmp_path: Path,
+    contents: dict[str, str],
+    directive: str,
+    label: str,
+    description: str,
+    line: int,
+) -> None:
+    """
+    Arrange: a resolved mention in a database whose annotations have no line, as dev wrote them, and an unchanged
+    file.
+    Act: get the mentions of the entity.
+    Assert: the mention has its line, computed from its position in the file.
+    """
+    database, _ = surveyed(tmp_path, contents)
+    resolved(database, [directive], label, description)
+    [entity] = [each.id for each in search(database, label)]
+    lines_dropped(database)
+
+    result = mentions(database, [entity])
+
+    assert [each.line for each in result] == [line]
+
+
+@pytest.mark.parametrize(
+    ("kept", "edited", "labels", "description", "line", "added", "said"),
+    [
+        (
+            ("b.sql", "a\nsee ledger\n", "text=ledger"),
+            ("a.sql", "see orders\n", "text=orders"),
+            ("ledger", "orders"),
+            "a database table",
+            2,
+            "-- a new comment line\n",
+            "- entities: sent",
+        )
+    ],
+)
+def test_database_marked_before_lines_keeps_working_after_a_file_changed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: tuple[str, str, str],
+    edited: tuple[str, str, str],
+    labels: tuple[str, str],
+    description: str,
+    line: int,
+    added: str,
+    said: str,
+) -> None:
+    """
+    Arrange: a database whose annotations have no line, with a resolved mention in each of two files; one file has a
+    new line added since.
+    Act: call status, then get_mentions for the entity of each file.
+    Assert: status answers; the mention in the unchanged file has its line; the call for the changed file fails with a
+    plain-language line that names its file and quote.
+    """
+    database, location = surveyed(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
+    resolved(database, [kept[2], edited[2]], None, description)
+    first, second = (next(each.id for each in search(database, label)) for label in labels)
+    lines_dropped(database)
+    (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    counted, _, _ = called("status", {})
+    found, result, _ = called("get_mentions", {"entities": [first]})
+    failed, _, message = called("get_mentions", {"entities": [second]})
+
+    assert not counted
+    assert not found
+    assert [each["line"] for each in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)] == [line]
+    assert failed
+    assert said in message
+    assert str(location / edited[0]) in message
+    assert edited[2].removeprefix("text=") in message
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "directive", "description", "line", "added"),
+    [("a.sql", "a\nsee ledger\n", "text=ledger", "a database table", 2, "-- a new comment line\n")],
+)
+def test_mention_without_line_gains_it_when_the_file_is_restored(
+    tmp_path: Path, name: str, content: str, directive: str, description: str, line: int, added: str
+) -> None:
+    """
+    Arrange: a database whose annotations have no line, opened while the file had a new line added, then the file
+    restored to the bytes that were marked.
+    Act: get the mentions of the entity.
+    Assert: the mention has its line, computed from the restored file.
+    """
+    database, location = surveyed(tmp_path, {name: content})
+    resolved(database, [directive], None, description)
+    [entity] = [each.id for each in search(database, directive.removeprefix("text="))]
+    lines_dropped(database)
+    (location / name).write_text(added + content, encoding="utf-8")
+    with pytest.raises(NoLine):
+        mentions(database, [entity])
+    (location / name).write_text(content, encoding="utf-8")
+
+    result = mentions(database, [entity])
+
+    assert [each.line for each in result] == [line]
