@@ -9,8 +9,8 @@ from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings
 
 
-def bundled() -> Path:
-    return Path(__file__).resolve().parents[3] / "atlas" / "data-atlas"
+def atlas_root(settings: ServerSettings) -> Path:
+    return settings.atlas_dir or Path(__file__).resolve().parents[3] / "atlas" / "data-atlas"
 
 
 def atlas_database(settings: ServerSettings, user_settings: UserSettings) -> Path:
@@ -21,32 +21,32 @@ def atlas_database(settings: ServerSettings, user_settings: UserSettings) -> Pat
             return settings.data_dir / "data-atlas.sqlite3"
 
 
-def atlas_command(settings: ServerSettings) -> list[str] | None:
-    match settings.atlas_dir or bundled():
-        case Path() as root if (root / "pyproject.toml").is_file():
-            return [
-                "uv",
-                "run",
-                "--directory",
-                str(root),
-                "--frozen",
-                "--no-dev",
-                "--no-python-downloads",
-                "data-atlas-mcp",
-            ]
-        case _:
-            return None
+def atlas_variables(settings: ServerSettings, user_settings: UserSettings) -> dict[str, str]:
+    return {
+        "DATA_ATLAS_DATABASE": str(atlas_database(settings, user_settings)),
+        "DATA_ATLAS_RANGE_MAX": str(user_settings.atlas_range_max),
+        "DATA_ATLAS_LEASE_SECONDS": str(user_settings.atlas_lease_seconds),
+    }
 
 
-def atlas_config(command: list[str], database: Path) -> MCPConfig:
+def atlas_command(root: Path) -> list[str]:
+    return [
+        "uv",
+        "run",
+        "--directory",
+        str(root),
+        "--frozen",
+        "--no-dev",
+        "--no-python-downloads",
+        "data-atlas-mcp",
+    ]
+
+
+def atlas_config(command: list[str], variables: dict[str, str]) -> MCPConfig:
     return MCPConfig(
-        mcpServers={
-            "atlas": StdioMCPServer(
-                command=command[0], args=command[1:], env={**os.environ, "DATA_ATLAS_DATABASE": str(database)}
-            )
-        }
+        mcpServers={"atlas": StdioMCPServer(command=command[0], args=command[1:], env={**os.environ, **variables})}
     )
 
 
-def build_atlas_proxy(command: list[str], database: Path) -> FastMCPProxy:
-    return create_proxy(atlas_config(command, database), name="atlas")
+def build_atlas_proxy(command: list[str], variables: dict[str, str]) -> FastMCPProxy:
+    return create_proxy(atlas_config(command, variables), name="atlas")

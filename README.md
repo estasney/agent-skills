@@ -54,6 +54,16 @@ embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 device: auto  # auto, cpu or cuda
 ```
 
-The lessons plugin's server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. In each plugin with a server, a session-start hook installs the server environment with `uv sync`.
+The lessons plugin's server mounts the [vexicon](https://pypi.org/project/vexicon/) knowledge store, with its databases in `vexicon/` in the same data directory, unless `vexicon: false`. The server starts the pinned vexicon release with `uvx`. The first start downloads it, and later starts use the uv cache. In each plugin with a server, a session-start hook installs the server environment with `uv sync`. In the data-atlas plugin it also installs the Data Atlas environment. When Data Atlas cannot start, its tools stay listed and each call says why.
+
+The data-atlas plugin reads `settings.yaml` in both harnesses, and its own `update_settings` tool changes these keys. Every key is optional and takes effect on restart:
+
+```yaml
+atlas_database: data-atlas.sqlite3  # relative to the data directory
+atlas_range_max: 20000  # most code points of file text in one range
+atlas_lease_seconds: 600  # how long a range stays held after each successful call
+```
+
+When `settings.yaml` holds a wrong value, an unknown key or invalid YAML, the server still starts and lists its tools. Each call that needs a setting names the wrong key or line, and `update_settings` repairs the file: pass a correct value, or name a key that is not a setting in `remove`. A server checks only the settings of the tool groups it serves.
 
 The `get_settings` tool shows the values in use and, where the server reads it, the file's path.
