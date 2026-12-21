@@ -24,31 +24,38 @@ def directive(prefix: str, start: str, end: str, suffix: str) -> str:
 
 @st.composite
 def spans(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
-    text: str = draw(st.text(st.sampled_from("ab -,&%\n\u00e9\u2603"), min_size=1, max_size=30))
+    text: str = draw(st.text(st.sampled_from("aab -%\n\u00e9"), min_size=1, max_size=30))
     start: int = draw(st.integers(0, len(text) - 1))
     end: int = draw(st.integers(start + 1, len(text)))
-    before: int = draw(st.integers(0, start))
-    after: int = draw(st.integers(end, len(text)))
-    cut: int = draw(st.integers(start + 1, end))
-    return text, (text[before:start], text[start:cut], text[cut:end], text[end:after])
+    before: int = draw(st.integers(max(0, start - 2), start))
+    after: int = draw(st.integers(end, min(len(text), end + 2)))
+    if draw(st.booleans()):
+        return text, (text[before:start], text[start:end], "", text[end:after])
+    first: int = draw(st.integers(start + 1, min(start + 2, end)))
+    last: int = draw(st.integers(max(first, end - 2), end))
+    return text, (text[before:start], text[start:first], text[last:end], text[end:after])
 
 
 @settings(max_examples=300, deadline=None)
 @given(case=spans())
-def test_a_resolved_directive_has_its_terms_in_place(case: tuple[str, tuple[str, str, str, str]]) -> None:
+def test_generated_directives_resolve_as_a_regular_expression_finds_them(
+    case: tuple[str, tuple[str, str, str, str]],
+) -> None:
     """
     Arrange: generated text over a small alphabet that forces repeats, and a directive for a span in it, with the
-    text just before as prefix, the text just after as suffix, and the span split into start and end terms, each
-    optional term present or empty.
+    text just before as prefix, the text just after as suffix, and the whole span as start term or its first and
+    last characters as start and end terms, each optional term present or empty.
     Act: resolve the directive in the text.
-    Assert: a span is refused as white space exactly when it begins or ends with it; a resolved span begins with the
-    start term, ends with the end term and lies between the prefix and the suffix; without an end term, the directive
-    resolves exactly when a regular expression for prefix, start and suffix has one match.
+    Assert: a span that begins or ends with white space is refused as such; otherwise the directive resolves to the
+    one match of a regular expression for its terms, or is refused as unmatched when there are none or several.
     """
     text, terms = case
-    prefix, start, end, suffix = terms
+    _, start, end, _ = terms
+    before, first, last, after = (re.escape(each) for each in terms)
+    through = f"(?:(?:(?!{last}).)*{last})+?" if end else ""
+    found = re.finditer(f"(?<={before})(?=({first}{through}){after})", text, re.DOTALL)
+    expected = [each.span(1) for each in found]
     edged = start[0].isspace() or (end or start)[-1].isspace()
-    exact = re.findall(f"(?<={re.escape(prefix)})(?={re.escape(start + suffix)})", text)
 
     try:
         result = position(text, directive(*terms))
@@ -57,17 +64,11 @@ def test_a_resolved_directive_has_its_terms_in_place(case: tuple[str, tuple[str,
         return
     except Unmatched:
         assert not edged, f"{terms} in {text!r} unmatched with white space at an edge"
-        assert end or len(exact) != 1, f"{terms} in {text!r} unmatched but has one match"
+        assert len(expected) != 1, f"{terms} in {text!r} unmatched but has {expected}"
         return
 
-    quote = text[result.start : result.end]
     assert not edged, f"{terms} in {text!r} resolved with white space at an edge"
-    assert quote.startswith(start)
-    assert quote.endswith(end or start)
-    assert len(quote) >= len(start + end)
-    assert text[: result.start].endswith(prefix)
-    assert text[result.end :].startswith(suffix)
-    assert end or len(exact) == 1, f"{terms} in {text!r} resolved but has {len(exact)} matches"
+    assert [(result.start, result.end)] == expected
 
 
 @pytest.mark.parametrize(

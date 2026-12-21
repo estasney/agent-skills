@@ -1043,6 +1043,15 @@ class Store:
             seen.append(found)
         return seen[-1]
 
+    def findable(self, entity: str) -> bool:
+        return in_scope(entity) and not rows(
+            self.connection,
+            "SELECT 1 FROM change WHERE entity = ? AND seq = 1 AND agent = ? "
+            "AND NOT EXISTS (SELECT 1 FROM entity_mention m WHERE m.entity = change.entity)",
+            entity,
+            worker_agent().model_dump_json(),
+        )
+
     def terms(self, name: str) -> dict[EntityId, str]:
         split = words(name)
         found: dict[EntityId, str] = {}
@@ -1057,7 +1066,7 @@ class Store:
             if not wanted:
                 continue
             for entity, key in rows(self.connection, query, wanted):
-                if in_scope(text(entity)) and text(entity) not in found:
+                if text(entity) not in found and self.findable(text(entity)):
                     found[text(entity)] = text(key)
         return found
 
@@ -1074,7 +1083,7 @@ class Store:
             "SELECT entity, name FROM term_name WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
             normalized(name),
         ):
-            if in_scope(text(entity)):
+            if self.findable(text(entity)):
                 found.setdefault(text(entity), text(held))
         return {
             entity: next(each for each in self.names(entity) if normalized(each) == normalized(held))

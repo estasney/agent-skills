@@ -1,4 +1,6 @@
 import asyncio
+import re
+import string
 import sys
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from agent_skills_mcp.atlas.proxy import atlas_command, atlas_database, build_at
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from data_atlas.directives import BadDirective, Directive, directive
 from skillbuild.build import bundle_groups
 from skillbuild.models import ServerUse
 
@@ -122,3 +125,33 @@ def test_atlas_proxy_sets_the_database(
             return str((await client.call_tool(tool, {"name": variable})).data)
 
     assert asyncio.run(seen()) == expected.format(tmp_path=tmp_path, data_dir=data_dir)
+
+
+def kept_raw(text: str) -> bool:
+    try:
+        return directive(f"text={text}") == Directive(prefix=None, start=text, end=None, suffix=None)
+    except BadDirective:
+        return False
+
+
+@pytest.mark.parametrize(
+    ("instruction", "white_space", "around"),
+    [(r"percent-encoded \(encode (.+?); a letter", "white space", "a{}41")],
+)
+def test_worker_instruction_lists_the_characters_to_percent_encode(
+    repo_root: Path, instruction: str, white_space: str, around: str
+) -> None:
+    """
+    Arrange: the worker instruction's list of characters to percent-encode, and each printable ASCII character and
+    white space character raw between two hexadecimal digits, so that a raw percent sign changes the text.
+    Act: parse a Text Directive that has each text raw as its start term.
+    Assert: the characters whose text is refused or read as another text are the ones the instruction lists.
+    """
+    loop = (repo_root / "catalog" / "partials" / "atlas-loop.md.j2").read_text(encoding="utf-8")
+    [listed] = re.findall(instruction, loop)
+    named = {one or other for one, other in re.findall(r"`` (`) ``|`([^`])`", listed)}
+
+    refused = {each for each in string.printable if not kept_raw(around.format(each))}
+
+    assert white_space in listed
+    assert refused == named | set(string.whitespace)

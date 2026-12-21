@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import JsonValue
 from rdflib import RDF, Literal, URIRef
 
-from data_atlas.entities import lookup
+from data_atlas.entities import candidates, lookup, search
 from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.ranges import (
@@ -483,6 +483,69 @@ def test_a_decision_revised_after_a_merge_takes_back_the_aliases_it_added(
 
     assert lookup(database, [low])[0].aliases == expected
     assert lookup(database, [right])[0].aliases == [spelling]
+
+
+def found_by(database: Path, name: str) -> tuple[list[str], list[str]]:
+    return [each.id for each in candidates(database, name)], [each.id for each in search(database, name)]
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("general ledger", "table of postings", "book of accounts")])
+@pytest.mark.parametrize("name", ["general ledger", "ledgers", "gener"])
+def test_a_created_entity_without_mentions_is_not_found(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str, name: str
+) -> None:
+    """
+    Arrange: an entity created for an item, and another entity with the same label.
+    Act: revise the create to a match on the other entity.
+    Assert: candidates and search give only the other entity, by same name, full text and trigram; the created entity
+    keeps its label and description.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    right = made(database, label, second)
+    [left] = resolve(database, leased.range, [created(item, label, first)]).decided
+
+    resolve(database, leased.range, [matched(item, right)])
+
+    assert found_by(database, name) == ([right], [right])
+    [kept] = lookup(database, [left.entity])
+    assert (kept.label, kept.description) == (label, first)
+
+
+@pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
+@pytest.mark.parametrize(("label", "first", "second"), [("general ledger", "table of postings", "book of accounts")])
+def test_a_created_entity_with_a_mention_again_is_found_again(
+    tmp_path: Path, text: str, directive: str, label: str, first: str, second: str
+) -> None:
+    """
+    Arrange: an entity created for an item, whose create was revised to a match on another entity.
+    Act: match the item to the created entity.
+    Assert: candidates and search give both entities.
+    """
+    database, leased, [item] = marked(tmp_path, text, [directive])
+    right = made(database, label, second)
+    [left] = resolve(database, leased.range, [created(item, label, first)]).decided
+    resolve(database, leased.range, [matched(item, right)])
+
+    resolve(database, leased.range, [matched(item, left.entity)])
+
+    assert found_by(database, label) == ([right, left.entity], [right, left.entity])
+
+
+@pytest.mark.parametrize(("name", "content"), [("db/orders.sql", b"select 1;\n")])
+@pytest.mark.parametrize("sent", ["orders.sql", "db"])
+def test_an_inventory_entity_without_mentions_is_found(tmp_path: Path, name: str, content: bytes, sent: str) -> None:
+    """
+    Arrange: a surveyed folder with a file in a folder, none of them mentioned.
+    Act: look up the name of the file or the folder.
+    Assert: the first candidate and the first search result have its path as label.
+    """
+    database, location = surveyed(tmp_path, {name: content})
+
+    [candidate, *_], [hit, *_] = candidates(database, sent), search(database, sent)
+
+    path = next(each for each in [location / name, (location / name).parent] if each.name == sent)
+    assert (candidate.label, hit.label) == (str(path), str(path))
 
 
 @pytest.mark.parametrize(
