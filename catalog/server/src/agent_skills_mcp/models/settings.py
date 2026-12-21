@@ -49,4 +49,6 @@ class SettingsReport(Model):
     data_dir: str
     settings: UserSettings
     vexicon: VexiconPaths
-    atlas_database: str = Field(description="Data Atlas database file in use.")
+    atlas_database: str | None = Field(
+        description="Data Atlas database file in use. None: this server does not serve Data Atlas."
+    )

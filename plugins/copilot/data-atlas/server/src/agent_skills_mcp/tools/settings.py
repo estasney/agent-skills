@@ -7,7 +7,7 @@ from pydantic import Field, ValidationError
 from agent_skills_mcp.atlas.proxy import atlas_database
 from agent_skills_mcp.deps import GetServerSettingsDep
 from agent_skills_mcp.models.settings import SettingsReport
-from agent_skills_mcp.settings import ServerSettings, save_user_settings
+from agent_skills_mcp.settings import ServerSettings, ToolGroup, save_user_settings
 from agent_skills_mcp.text_tools import plain_tool, record_tool
 from agent_skills_mcp.vexicon import vexicon_paths
 
@@ -18,7 +18,9 @@ def settings_report(settings: ServerSettings) -> SettingsReport:
         data_dir=str(settings.data_dir),
         settings=settings.current_user_settings(),
         vexicon=vexicon_paths(settings),
-        atlas_database=str(atlas_database(settings, settings.current_user_settings())),
+        atlas_database=str(atlas_database(settings, settings.current_user_settings()))
+        if ToolGroup.atlas in settings.tool_groups
+        else None,
     )
 
 

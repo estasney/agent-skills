@@ -314,3 +314,27 @@ def test_get_settings_reports_the_atlas_database(
     report = call_tool("get_settings", {})
 
     assert expected.format(data_dir=data_dir) in report.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("settings_text", "groups", "absent"),
+    [pytest.param("vexicon: false\natlas_database: chosen.db\n", frozenset({ToolGroup.vexicon}), "atlas_database: -")],
+)
+def test_get_settings_leaves_out_the_atlas_database_without_the_atlas_group(
+    data_dir: Path, settings_text: str, groups: frozenset[ToolGroup], absent: str
+) -> None:
+    """
+    Arrange: a settings file with an atlas_database, and a server that does not serve the atlas group.
+    Act: call get_settings.
+    Assert: the record's Data Atlas database is empty, since another server opens it.
+    """
+    (data_dir / "settings.yaml").write_text(settings_text)
+
+    async def call() -> str:
+        async with Client(build_server(ServerSettings(data_dir=data_dir, tool_groups=groups))) as client:
+            result = await client.call_tool("get_settings", {})
+            return " ".join(getattr(each, "text", "") for each in result.content)
+
+    report = asyncio.run(call())
+
+    assert absent in report.splitlines()
