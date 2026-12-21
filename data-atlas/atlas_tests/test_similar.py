@@ -65,6 +65,8 @@ def test_grams_are_those_of_pg_trgm(key: str, expected: set[str]) -> None:
         ("analyses", "analysis"),
         ("custmoer", "customer"),
         ("orderStatuses", "OrderStatus"),
+        ("Kunden", "Kunde"),
+        ("заказы", "заказ"),
     ],
 )
 @pytest.mark.parametrize("other", ["ledger"])
@@ -84,10 +86,10 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     assert [each.id for each in store.candidates(sent, 10)] == [entity]
 
 
-@pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "tat")])
+@pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
 def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sent: str) -> None:
     """
-    Arrange: an entity whose name shares no trigram with the search, or only one from inside a word.
+    Arrange: an entity whose name shares no trigram with the search and does not contain a word of it of three characters or more.
     Act: search.
     Assert: nothing is found.
     """
@@ -122,6 +124,70 @@ def test_the_threshold_decides_what_is_similar(
     result = store.search(sent, 10)
 
     assert [each.label for each in result] == expected
+
+
+@pytest.mark.parametrize(
+    "inside",
+    [
+        {
+            "salesorderheader": ["sales", "order", "header"],
+            "purchaseorderdetail": ["purchase", "order", "detail"],
+            "orderstatuscode": ["order", "status", "code"],
+            "customeraddresstype": ["customer", "address", "type"],
+            "productcategoryid": ["product", "category"],
+            "productsubcategory": ["product", "sub", "category"],
+            "employeedepartmenthistory": ["employee", "department", "history"],
+            "billofmaterials": ["bill", "materials"],
+            "shipmethodrate": ["ship", "method", "rate"],
+            "currencyexchangerate": ["currency", "exchange", "rate"],
+            "workorderrouting": ["work", "order", "routing"],
+            "creditcardnumber": ["credit", "card", "number"],
+            "lastmodifieddate": ["last", "modified", "date"],
+            "transactionhistoryarchive": ["transaction", "history", "archive"],
+        }
+    ],
+)
+def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, list[str]]) -> None:
+    """
+    Arrange: an atlas of joined lowercase names.
+    Act: search for each word inside each name.
+    Assert: every search finds the name.
+    """
+    store = fresh(tmp_path)
+    for label in inside:
+        made(store, [label])
+
+    missed = [
+        (word, label)
+        for label, words in inside.items()
+        for word in words
+        if label not in [each.label for each in store.search(word, 10)]
+    ]
+
+    assert missed == []
+
+
+@pytest.mark.parametrize(
+    ("labels", "sent", "expected"),
+    [(["ordre", "salesorderheader", "purchaseorderdetail"], "order", {"salesorderheader", "purchaseorderdetail"})],
+)
+def test_names_that_contain_the_search_come_before_similar_names(
+    tmp_path: Path, labels: list[str], sent: str, expected: set[str]
+) -> None:
+    """
+    Arrange: names that contain the search, below the threshold, and a name of a lower id that is more similar to it.
+    Act: search.
+    Assert: the names that contain the search come first, then the similar name.
+    """
+    store = fresh(tmp_path)
+    for label in labels:
+        made(store, [label])
+
+    result = [each.label for each in store.search(sent, 10)]
+
+    assert store.similar(sent, trigram_threshold()) == [("Q3", labels[0])]
+    assert {*result[: len(expected)]} == expected
+    assert result[len(expected) :] == [labels[0]]
 
 
 @pytest.mark.parametrize("labels", [["statusx", "statusy"], ["statusy", "statusx"]])
@@ -225,28 +291,23 @@ def test_the_index_follows_the_change_log(
 
 
 @pytest.mark.parametrize(("label", "sent", "version"), [("status", "statuses", "terms-4")])
-def test_a_database_with_the_substring_index_finds_similar_names_on_open(
+def test_a_database_from_before_similarity_finds_similar_names_on_open(
     tmp_path: Path, label: str, sent: str, version: str
 ) -> None:
     """
-    Arrange: a database with the substring index and projection version from before similarity, and no trigram table.
+    Arrange: a database with the projection version from before similarity and no table for it.
     Act: open it again.
-    Assert: the similar name is found, and the substring index is gone.
+    Assert: the similar name is found.
     """
     store = fresh(tmp_path)
     entity = made(store, [label])
-    store.connection.executescript(
-        "DROP TABLE trigram; DROP TABLE trigram_name;"
-        "CREATE VIRTUAL TABLE term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');"
-    )
-    store.connection.execute("INSERT INTO term_grams VALUES (?, ?)", (entity, label))
+    store.connection.executescript("DROP TABLE trigram; DROP TABLE trigram_name;")
     store.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
     store.close()
 
     again = Store(store.path)
 
     assert [each.id for each in again.search(sent, 10)] == [entity]
-    assert rows(again.connection, "SELECT name FROM sqlite_master WHERE name LIKE 'term_grams%'") == []
 
 
 def generated(seed: int, count: int) -> list[str]:
@@ -310,6 +371,7 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> Store:
         pytest.param("custmoer_acount", 10, id="misspelled"),
         pytest.param("paymentledgerposting", 10, id="joined-words"),
         pytest.param("customer_account_statuses_identifier", 10, id="long"),
+        pytest.param("ustome", 10, id="inside-many-names"),
         pytest.param("zyzzyva", 0, id="nothing-similar"),
     ],
 )

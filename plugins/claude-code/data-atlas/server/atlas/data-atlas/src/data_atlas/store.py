@@ -423,6 +423,7 @@ def schema() -> str:
         PRIMARY KEY (key, entity, name)
     ) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'porter unicode61 remove_diacritics 2');
+    CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
     CREATE TABLE IF NOT EXISTS trigram_name (
         id INTEGER PRIMARY KEY,
         entity TEXT NOT NULL,
@@ -449,6 +450,7 @@ def projections() -> tuple[str, ...]:
         "term",
         "term_name",
         "term_words",
+        "term_grams",
         "trigram_name",
         "trigram",
     )
@@ -547,8 +549,7 @@ class Store:
     def upgrade(self) -> None:
         stale = self.setting("projection") != projection_version()
         if stale:
-            for table in ("term_words", "term_grams"):
-                self.connection.execute(f"DROP TABLE IF EXISTS {table}")
+            self.connection.execute("DROP TABLE IF EXISTS term_words")
         for part in schema().split(";\n"):
             if part.strip():
                 self.connection.execute(part)
@@ -959,11 +960,11 @@ class Store:
                 "DELETE FROM trigram WHERE gram = ? AND name = ?",
                 [(gram, number(name)) for name, key in held for gram in grams(text(key))],
             )
-            for table in ("term", "term_name", "term_words", "trigram_name"):
+            for table in ("term", "term_name", "term_words", "term_grams", "trigram_name"):
                 self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
         names = self.names(entity)
         keys = sorted({spelled(name) for name in names if spelled(name)})
-        for table in ("term", "term_words"):
+        for table in ("term", "term_words", "term_grams"):
             self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])
         self.connection.executemany(
             "INSERT OR IGNORE INTO term_name VALUES (?, ?, ?)",
@@ -1110,7 +1111,19 @@ class Store:
             else []
         )
         found = self.first([*same, *worded], {}, limit)
-        return found if len(found) == limit else self.first(self.similar(key, threshold), found, limit)
+        return (
+            found
+            if len(found) == limit
+            else self.first([*self.containing(split), *self.similar(key, threshold)], found, limit)
+        )
+
+    def containing(self, split: list[str]) -> list[tuple[str | int | None, ...]]:
+        wanted = any_of([word for word in split if len(word) >= 3])
+        return (
+            rows(self.connection, "SELECT entity, key FROM term_grams WHERE term_grams MATCH ? ORDER BY rank", wanted)
+            if wanted
+            else []
+        )
 
     def first(
         self, found: Sequence[tuple[str | int | None, ...]], earlier: dict[EntityId, str], limit: int
