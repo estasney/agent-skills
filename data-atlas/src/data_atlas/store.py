@@ -197,7 +197,6 @@ class Mentions(Closed):
     add: list[int] = []
     remove: list[int] = []
     add_aliases: list[Text] = []
-    remove_aliases: list[str] = []
 
 
 type Edits = Create | Update | Remove | Terms | Merge | Mentions
@@ -620,14 +619,12 @@ class Store:
                         "mentions_added": sorted(set(mentions)),
                     }
                 )
-            case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings, remove_aliases=withdrawn):
+            case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings):
                 self.live(entity)
                 held = set(self.mentions(entity))
-                aliases = set(self.aliases(entity))
-                names = {*aliases, self.label(entity)}
+                names = {*self.aliases(entity), self.label(entity)}
                 return entity, Body(
                     aliases_added=sorted({each for each in spellings if each not in names}),
-                    aliases_removed=sorted(aliases & set(withdrawn)),
                     mentions_added=sorted(set(added) - held),
                     mentions_removed=sorted(set(dropped) & held),
                 )
@@ -1017,31 +1014,6 @@ class Store:
                 self.connection, "SELECT annotation FROM entity_mention WHERE entity = ? ORDER BY annotation", entity
             )
         ]
-
-    def alias_from_mention(self, entity: str, alias: str) -> bool:
-        for found, body in rows(
-            self.connection, "SELECT number, body FROM change WHERE entity = ? ORDER BY number DESC", entity
-        ):
-            change = Body.model_validate_json(text(body))
-            if alias not in change.aliases_added:
-                continue
-            match self.merged_by(number(found), entity, change.mentions_added):
-                case None:
-                    return bool(change.mentions_added)
-                case gone:
-                    return self.alias_from_mention(gone, alias)
-        return False
-
-    def merged_by(self, change: int, kept: str, moved: list[int]) -> EntityId | None:
-        match rows(self.connection, "SELECT entity, body FROM change WHERE number = ?", change - 1):
-            case [(str(gone), str(body))]:
-                match Body.model_validate_json(body):
-                    case Body(redirect=target, mentions_removed=left) if target == kept and left == moved:
-                        return gone
-                    case _:
-                        return None
-            case _:
-                return None
 
     def holders(self, annotations: list[int]) -> dict[EntityId, list[int]]:
         held: dict[EntityId, list[int]] = {}
