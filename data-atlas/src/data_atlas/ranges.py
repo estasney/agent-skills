@@ -664,25 +664,6 @@ def commit(database: Path, leased: str) -> Committed:
     return Committed(range=leased, stage=after)
 
 
-def quotes_of(store: Store, annotations: list[int]) -> set[str]:
-    return {
-        text(quote)
-        for annotation in annotations
-        for (quote,) in rows(store.connection, "SELECT exact FROM annotation WHERE id = ?", annotation)
-    }
-
-
-def withdrawn(store: Store, holder: EntityId, moved: list[int]) -> Mentions:
-    kept = quotes_of(store, [each for each in store.mentions(holder) if each not in moved])
-    return Mentions(
-        entity=holder,
-        remove=moved,
-        remove_aliases=[
-            each for each in sorted(quotes_of(store, moved) - kept) if store.alias_from_mention(holder, each)
-        ],
-    )
-
-
 def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Decided:
     holders = store.holders(marked.annotations)
     match decision:
@@ -696,7 +677,7 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
             store.apply(
                 worker_agent(),
                 [
-                    *(withdrawn(store, holder, held) for holder, held in holders.items() if holder != target),
+                    *(Mentions(entity=holder, remove=held) for holder, held in holders.items() if holder != target),
                     Mentions(entity=target, add=marked.annotations, add_aliases=marked.quotes),
                 ],
             )
@@ -707,7 +688,7 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
             touched = store.apply(
                 worker_agent(),
                 [
-                    *(withdrawn(store, holder, held) for holder, held in holders.items()),
+                    *(Mentions(entity=holder, remove=held) for holder, held in holders.items()),
                     Create(
                         label=label,
                         description=description,
