@@ -385,14 +385,22 @@ def test_harness_settings_show_only_the_keys_the_harness_passes(
 
 
 @pytest.mark.parametrize(
-    "changes", [{"atlas_database": "mine.sqlite3", "atlas_range_max": 250, "atlas_lease_seconds": 90}]
+    "changes",
+    [
+        {
+            "atlas_database": "mine.sqlite3",
+            "atlas_range_max": 250,
+            "atlas_lease_seconds": 90,
+            "atlas_trigram_threshold": 0.5,
+        }
+    ],
 )
 def test_update_settings_saves_the_atlas_settings(
     data_dir: Path, call_tool: ToolCaller, changes: dict[str, object]
 ) -> None:
     """
     Arrange: a settings file without Data Atlas keys.
-    Act: call update_settings with the three Data Atlas settings.
+    Act: call update_settings with the four Data Atlas settings.
     Assert: the file holds each value.
     """
     call_tool("update_settings", changes)
@@ -406,7 +414,9 @@ def test_update_settings_saves_the_atlas_settings(
     ("group", "expected"),
     [
         pytest.param(
-            ToolGroup.atlas, {"atlas_database", "atlas_range_max", "atlas_lease_seconds", "remove"}, id="atlas"
+            ToolGroup.atlas,
+            {"atlas_database", "atlas_range_max", "atlas_lease_seconds", "atlas_trigram_threshold", "remove"},
+            id="atlas",
         ),
         pytest.param(
             ToolGroup.vexicon, {"lessons_space", "embedding_repo_id", "device", "vexicon", "remove"}, id="vexicon"

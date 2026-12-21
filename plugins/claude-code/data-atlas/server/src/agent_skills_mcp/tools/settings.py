@@ -75,6 +75,15 @@ async def update_settings(
         PositiveInt | None,
         Field(description="Seconds that a Data Atlas range stays held after each successful call on it."),
     ] = None,
+    atlas_trigram_threshold: Annotated[
+        float | None,
+        Field(
+            gt=0,
+            le=1,
+            description="Lowest trigram similarity at which Data Atlas search gives a similar name. "
+            "A higher value gives fewer names.",
+        ),
+    ] = None,
     remove: Annotated[
         list[str] | None,
         Field(description="Keys to delete from the file because they are not settings, such as a misspelled one."),
@@ -95,6 +104,7 @@ async def update_settings(
             "atlas_database": atlas_database,
             "atlas_range_max": atlas_range_max,
             "atlas_lease_seconds": atlas_lease_seconds,
+            "atlas_trigram_threshold": atlas_trigram_threshold,
         }.items()
         if value is not None
     }

@@ -1,0 +1,327 @@
+import random
+import time
+from pathlib import Path
+
+import pytest
+
+from data_atlas.entities import search
+from data_atlas.mcp import refused
+from data_atlas.store import (
+    BadLimit,
+    Create,
+    Merge,
+    Remove,
+    Store,
+    Terms,
+    grams,
+    rows,
+    server_agent,
+    trigram_threshold,
+)
+
+
+def fresh(folder: Path) -> Store:
+    return Store(folder / "atlas.sqlite3", base="urn:test:")
+
+
+def made(store: Store, names: list[str]) -> str:
+    [entity] = store.write(server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])])
+    return entity
+
+
+def indexed(store: Store) -> list[tuple[str | int | None, ...]]:
+    return rows(
+        store.connection,
+        "SELECT n.entity, n.key, n.size, t.gram FROM trigram t LEFT JOIN trigram_name n ON n.id = t.name "
+        "ORDER BY n.entity, n.key, t.gram",
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        pytest.param("cat", {"  c", " ca", "cat", "at "}, id="word"),
+        pytest.param("foo bar", {"  f", " fo", "foo", "oo ", "  b", " ba", "bar", "ar "}, id="two-words"),
+        pytest.param("foo|bar", {"  f", " fo", "foo", "oo ", "  b", " ba", "bar", "ar "}, id="other-separator"),
+        pytest.param("a", {"  a", " a "}, id="one-letter"),
+        pytest.param("cat cat", {"  c", " ca", "cat", "at "}, id="repeated-word"),
+        pytest.param("--", set[str](), id="no-word"),
+    ],
+)
+def test_grams_are_those_of_pg_trgm(key: str, expected: set[str]) -> None:
+    """
+    Arrange: a normalized name.
+    Act: take its trigrams.
+    Assert: they are the set that show_trgm of PostgreSQL's pg_trgm gives.
+    """
+    assert grams(key) == expected
+
+
+@pytest.mark.parametrize(
+    ("sent", "label"),
+    [
+        ("statuses", "status"),
+        ("buses", "bus"),
+        ("analyses", "analysis"),
+        ("custmoer", "customer"),
+        ("orderStatuses", "OrderStatus"),
+    ],
+)
+@pytest.mark.parametrize("other", ["ledger"])
+def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: str) -> None:
+    """
+    Arrange: an entity with a name similar to the search, and one with a name that is not.
+    Act: search, and look up candidates.
+    Assert: both give only the entity with the similar name.
+    """
+    store = fresh(tmp_path)
+    entity = made(store, [label])
+    made(store, [other])
+
+    result = store.search(sent, 10)
+
+    assert [(each.id, each.match) for each in result] == [(entity, label)]
+    assert [each.id for each in store.candidates(sent, 10)] == [entity]
+
+
+@pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "tat")])
+def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sent: str) -> None:
+    """
+    Arrange: an entity whose name shares no trigram with the search, or only one from inside a word.
+    Act: search.
+    Assert: nothing is found.
+    """
+    store = fresh(tmp_path)
+    made(store, [label])
+
+    assert store.search(sent, 10) == []
+
+
+@pytest.mark.parametrize(
+    ("threshold", "expected"),
+    [
+        pytest.param("0.3", ["status", "station"], id="default"),
+        pytest.param("0.6", ["status"], id="equal-to-the-similarity"),
+        pytest.param("0.61", list[str](), id="above-every-similarity"),
+    ],
+)
+@pytest.mark.parametrize(("labels", "sent"), [(["station", "status"], "statuses")])
+def test_the_threshold_decides_what_is_similar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, threshold: str, expected: list[str], labels: list[str], sent: str
+) -> None:
+    """
+    Arrange: names that share 6 of 10 and 4 of 13 trigrams with the search, and a threshold.
+    Act: search.
+    Assert: the names whose similarity is at least the threshold come back, most similar first.
+    """
+    monkeypatch.setenv("DATA_ATLAS_TRIGRAM_THRESHOLD", threshold)
+    store = fresh(tmp_path)
+    for label in labels:
+        made(store, [label])
+
+    result = store.search(sent, 10)
+
+    assert [each.label for each in result] == expected
+
+
+@pytest.mark.parametrize("labels", [["statusx", "statusy"], ["statusy", "statusx"]])
+@pytest.mark.parametrize("sent", ["statuses"])
+def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list[str], sent: str) -> None:
+    """
+    Arrange: names that are equally similar to the search.
+    Act: search.
+    Assert: they come back lowest id first.
+    """
+    store = fresh(tmp_path)
+    ids = [made(store, [label]) for label in labels]
+
+    assert [each.id for each in store.search(sent, 10)] == ids
+
+
+@pytest.mark.parametrize(
+    ("names", "sent"), [(["cusp", "stomp", "omen", "merit"], "customer"), (["stomp", "tusk", "uses"], "statuses")]
+)
+def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str], sent: str) -> None:
+    """
+    Arrange: an entity whose names together, but none alone, share enough trigrams with the search.
+    Act: search.
+    Assert: the entity is not found.
+    """
+    store = fresh(tmp_path)
+    made(store, names)
+    wanted = grams(sent)
+    together = {gram for name in names for gram in grams(name)}
+
+    assert len(wanted & together) / len(wanted) >= trigram_threshold()
+    assert store.search(sent, 10) == []
+
+
+@pytest.mark.parametrize(("names", "sent"), [(["station", "status"], "statuses")])
+def test_the_most_similar_name_of_an_entity_is_the_match(tmp_path: Path, names: list[str], sent: str) -> None:
+    """
+    Arrange: an entity with two names similar to the search.
+    Act: search.
+    Assert: the entity comes back once, with the more similar name.
+    """
+    store = fresh(tmp_path)
+    entity = made(store, names)
+
+    assert [(each.id, each.match) for each in store.search(sent, 10)] == [(entity, names[1])]
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.01", "nan", "some"])
+@pytest.mark.parametrize(("name", "sent"), [("DATA_ATLAS_TRIGRAM_THRESHOLD", "status")])
+def test_a_bad_threshold_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, name: str, sent: str
+) -> None:
+    """
+    Arrange: a threshold that is not a number above 0 and at most 1.
+    Act: search.
+    Assert: the call is refused, and the plain-language line names the setting, the value and what is accepted.
+    """
+    store = fresh(tmp_path)
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(BadLimit) as error:
+        search(store.path, sent)
+
+    problem = refused(error.value, {})
+    assert problem is not None
+    assert (problem.name, problem.accepted) == (name, "a number above 0 and at most 1")
+    assert value in problem.sent
+
+
+@pytest.mark.parametrize(
+    ("names", "added", "other", "dropped"),
+    [(["status", "state"], "station", ["ledger", "status"], ["posting", "state"])],
+)
+def test_the_index_follows_the_change_log(
+    tmp_path: Path, names: list[str], added: str, other: list[str], dropped: list[str]
+) -> None:
+    """
+    Arrange: entities whose names were added, removed, merged and dropped with the entity.
+    Act: rebuild the projections from the change log.
+    Assert: the trigrams are the same as before, and are those of the names that are left.
+    """
+    store = fresh(tmp_path)
+    kept, gone, removed = made(store, names), made(store, other), made(store, dropped)
+    store.write(
+        server_agent(),
+        [
+            Terms(entity=kept, add_aliases=[added], remove_aliases=names[1:]),
+            Merge(entities=frozenset({kept, gone})),
+            Remove(entity=removed),
+        ],
+    )
+    before = indexed(store)
+
+    store.rebuild()
+
+    assert indexed(store) == before
+    left = {names[0], added, *other}
+    assert [row for row in before if row[0] in {kept, gone, removed, None}] == [
+        (kept, name, len(grams(name)), gram) for name in sorted(left) for gram in sorted(grams(name))
+    ]
+
+
+@pytest.mark.parametrize(("label", "sent", "version"), [("status", "statuses", "terms-4")])
+def test_a_database_with_the_substring_index_finds_similar_names_on_open(
+    tmp_path: Path, label: str, sent: str, version: str
+) -> None:
+    """
+    Arrange: a database with the substring index and projection version from before similarity, and no trigram table.
+    Act: open it again.
+    Assert: the similar name is found, and the substring index is gone.
+    """
+    store = fresh(tmp_path)
+    entity = made(store, [label])
+    store.connection.executescript(
+        "DROP TABLE trigram; DROP TABLE trigram_name;"
+        "CREATE VIRTUAL TABLE term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');"
+    )
+    store.connection.execute("INSERT INTO term_grams VALUES (?, ?)", (entity, label))
+    store.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
+    store.close()
+
+    again = Store(store.path)
+
+    assert [each.id for each in again.search(sent, 10)] == [entity]
+    assert rows(again.connection, "SELECT name FROM sqlite_master WHERE name LIKE 'term_grams%'") == []
+
+
+def generated(seed: int, count: int) -> list[str]:
+    source = random.Random(seed)
+    words = [
+        "customer",
+        "account",
+        "order",
+        "invoice",
+        "payment",
+        "ledger",
+        "posting",
+        "product",
+        "shipment",
+        "address",
+        "region",
+        "currency",
+        "supplier",
+        "contract",
+        "status",
+        "analysis",
+    ]
+    ends = [
+        "id",
+        "name",
+        "code",
+        "type",
+        "date",
+        "amount",
+        "total",
+        "count",
+        "flag",
+        "key",
+        "hash",
+        "source",
+        "target",
+        "version",
+        "owner",
+    ]
+    return ["_".join([*source.sample(words, 2), source.choice(ends), str(number)]) for number in range(count)]
+
+
+@pytest.fixture(scope="module")
+def large(tmp_path_factory: pytest.TempPathFactory) -> Store:
+    store = fresh(tmp_path_factory.mktemp("large"))
+    names = generated(7, 100_000)
+    store.write(
+        server_agent(),
+        [
+            Create(label=names[at], description=names[at], aliases=names[at + 1 : at + 10])
+            for at in range(0, len(names), 10)
+        ],
+    )
+    return store
+
+
+@pytest.mark.parametrize("seconds", [1.0])
+@pytest.mark.parametrize(
+    ("sent", "count"),
+    [
+        pytest.param("custmoer_acount", 10, id="misspelled"),
+        pytest.param("paymentledgerposting", 10, id="joined-words"),
+        pytest.param("customer_account_statuses_identifier", 10, id="long"),
+        pytest.param("zyzzyva", 0, id="nothing-similar"),
+    ],
+)
+def test_one_search_of_100_000_terms_is_fast(large: Store, sent: str, count: int, seconds: float) -> None:
+    """
+    Arrange: an atlas of 100,000 generated terms, and a name that none of them equals.
+    Act: search for the name once.
+    Assert: the search ends within the time, with as many entities as the limit or none.
+    """
+    began = time.perf_counter()
+
+    result = large.search(sent, 10)
+
+    assert time.perf_counter() - began < seconds
+    assert len(result) == count

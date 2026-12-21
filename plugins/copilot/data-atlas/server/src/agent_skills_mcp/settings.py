@@ -122,7 +122,7 @@ class BrokenFile(BadSettings):
 
 def setting_group(name: str) -> ToolGroup:
     match name:
-        case "atlas_database" | "atlas_range_max" | "atlas_lease_seconds":
+        case "atlas_database" | "atlas_range_max" | "atlas_lease_seconds" | "atlas_trigram_threshold":
             return ToolGroup.atlas
         case _:
             return ToolGroup.vexicon

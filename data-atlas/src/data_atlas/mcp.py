@@ -38,7 +38,6 @@ from data_atlas.inventory import (
     tag,
 )
 from data_atlas.ranges import (
-    BadLimit,
     Committed,
     Counts,
     Decision,
@@ -66,6 +65,7 @@ from data_atlas.ranges import (
 )
 from data_atlas.ranges import resolve as resolve_range
 from data_atlas.store import (
+    BadLimit,
     BadSetting,
     BuiltIn,
     Duplicate,
@@ -390,8 +390,8 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
                 wrong=str(error),
                 accepted="a database that inventory_list has written",
             )
-        case BadLimit(name=name, value=value):
-            return Problem(name=name, sent=shown(value), wrong=str(error), accepted="a number above 0")
+        case BadLimit(name=name, value=value, accepted=accepted):
+            return Problem(name=name, sent=shown(value), wrong=str(error), accepted=accepted)
         case NoLocation():
             return refusal("location", arguments, error, "the path of an existing folder or file")
         case DatabaseLocation():

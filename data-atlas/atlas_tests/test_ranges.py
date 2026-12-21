@@ -15,7 +15,6 @@ from data_atlas.directives import Refused
 from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.ranges import (
-    BadLimit,
     Counts,
     FileChanged,
     FileMissing,
@@ -31,6 +30,7 @@ from data_atlas.ranges import (
     mark,
     status,
 )
+from data_atlas.store import BadLimit
 
 
 class Clock:

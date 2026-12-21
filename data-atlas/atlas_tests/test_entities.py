@@ -248,7 +248,7 @@ def test_removing_unknown_alias_refused(tmp_path: Path, aliases: list[str], miss
     [
         pytest.param(
             [
-                ("customer", "a person who buys", list[str]()),
+                ("custacct", "a customer record", list[str]()),
                 ("customer account", "table of customer accounts", ["cust_acct"]),
                 ("account", "bookkeeping record", list[str]()),
             ],
@@ -566,7 +566,7 @@ def test_removed_entity_has_no_terms(tmp_path: Path, label: str, description: st
         (
             "ledger",
             "table of postings",
-            ["term", "term_words", "term_grams", "description", "alias", "redirect"],
+            ["term", "term_words", "trigram_name", "trigram", "description", "alias", "redirect"],
         )
     ],
 )
