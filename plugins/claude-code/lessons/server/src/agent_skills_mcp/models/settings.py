@@ -56,8 +56,6 @@ class UserSettings(Model):
 
 
 class UsedSettings(UserSettings):
-    """The settings a server uses. Only the fields that were given are shown."""
-
     @model_serializer(mode="wrap")
     def given(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         dumped: dict[str, object] = handler(self)

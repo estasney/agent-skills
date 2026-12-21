@@ -154,7 +154,6 @@ def load_hooks(path: Path, projects: list[str]) -> dict[str, object]:
 
 
 def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
-    """Copy each turned-on tool group's bundle, from `[tool.agent-skills-mcp.bundles]`, under `server/<group>/`."""
     for group, (origin, bundle) in group_bundles(catalog, server).items():
         target = plugin_root / "server" / group / origin.name
         for name in bundle.include:

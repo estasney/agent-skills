@@ -102,7 +102,7 @@ class RefuseCalls(Middleware):
 
 
 def build_vexicon_proxy(command: VexiconCommand, problem: str | None = None) -> FastMCPProxy:
-    """Starts on first list or call. With a `problem`, it lists its tools and refuses each call."""
+    """Starts on first list or call."""
     args = ["--from", command.requirement, "vexicon"]
     return create_proxy(
         {"mcpServers": {"vexicon": {"command": "uvx", "args": args, "env": dict(command.env)}}},

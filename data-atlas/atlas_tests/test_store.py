@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import typing
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -23,7 +24,7 @@ from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
 
 from data_atlas.inventory import Reason, Row, Tag, survey, tag
-from data_atlas.rdf import WIKIBASE, exported
+from data_atlas.rdf import exported, wikibase
 from data_atlas.store import (
     Agent,
     Change,
@@ -36,7 +37,6 @@ from data_atlas.store import (
     EntityValue,
     ForeignDatabase,
     Ref,
-    Remove,
     Start,
     Statement,
     Step,
@@ -82,6 +82,10 @@ def reference_for(store: Store, material: str) -> frozenset[str]:
 
 def claim(prop: str, value: Value, references: frozenset[str]) -> Claim:
     return Claim(property=prop, value=value, references=references)
+
+
+def emptied(store: Store, entity: str) -> None:
+    store.write(person(), [Update(entity=entity, remove=[each.id for each in store.statements(entity)])])
 
 
 def repository(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
@@ -298,7 +302,7 @@ def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], pref
 def test_later_changes_keep_earlier_history(tmp_path: Path, label: str | None, value: str, material: str) -> None:
     """
     Arrange: an entity with a statement.
-    Act: remove its statement, add it back, and remove the entity.
+    Act: remove its statement, and add it back.
     Assert: each history step read after a change is still the same after every later change, and the log only grows.
     """
     store = fresh(tmp_path)
@@ -308,7 +312,7 @@ def test_later_changes_keep_earlier_history(tmp_path: Path, label: str | None, v
     seen = [store.history(thing)]
     log = [store.log()]
     [statement] = store.statements(thing)
-    for edit in (Update(entity=thing, remove=[statement.id]), Update(entity=thing, add=[stated]), Remove(entity=thing)):
+    for edit in (Update(entity=thing, remove=[statement.id]), Update(entity=thing, add=[stated])):
         store.write(person(), [edit])
         seen.append(store.history(thing))
         log.append(store.log())
@@ -336,26 +340,30 @@ def test_one_reference_per_agent_and_material(tmp_path: Path, material: str, oth
 
 
 @pytest.mark.parametrize(
-    ("target_label", "holder_label", "material"),
+    ("target_path", "holder_label", "material"),
     [("target", "holder", "file:///notes.md"), ("same", "same", "file:///a/b.py")],
 )
 @pytest.mark.parametrize("prop", [Start.PART_OF, Start.INSTANCE_OF])
 def test_removal_not_blocked_and_marked_on_read(
-    tmp_path: Path, target_label: str, holder_label: str, material: str, prop: Start
+    tmp_path: Path, target_path: str, holder_label: str, material: str, prop: Start
 ) -> None:
     """
-    Arrange: an entity with a statement whose value is a second entity.
-    Act: remove the second entity.
-    Assert: the removal succeeds, the statement stays, and a read marks its value as removed.
+    Arrange: an entity with a statement whose value is a second entity, which has no label and one statement.
+    Act: remove the statement of the second entity.
+    Assert: the second entity is removed, the statement stays, and a read marks its value as removed.
     """
     store = fresh(tmp_path)
     with store.transaction():
-        [target, holder] = store.apply(person(), [Create(label=target_label), Create(label=holder_label)])
-        store.apply(
+        references = reference_for(store, material)
+        [target, holder] = store.apply(
             person(),
-            [Update(entity=holder, add=[claim(prop, EntityValue(id=target), reference_for(store, material))])],
+            [
+                Create(claims=[claim(Start.PATH, StringValue(value=target_path), references)]),
+                Create(label=holder_label),
+            ],
         )
-    store.write(person(), [Remove(entity=target)])
+        store.apply(person(), [Update(entity=holder, add=[claim(prop, EntityValue(id=target), references)])])
+    emptied(store, target)
     [read] = store.entity(holder).statements
     assert read.value == Ref(id=target, removed=True)
     assert store.entity(target).removed
@@ -363,28 +371,29 @@ def test_removal_not_blocked_and_marked_on_read(
 
 
 @pytest.mark.parametrize(
-    ("new_property", "thing_label", "value", "material"),
-    [
-        (Create(prefix="P", label="colour"), "thing", "red", "file:///notes.md"),
-        (Create(prefix="Q", label="not a property"), "box", "large", "file:///b.md"),
-    ],
+    ("prefix", "property_path", "thing_label", "value", "material"),
+    [("P", "colour", "thing", "red", "file:///notes.md"), ("Q", "not a property", "box", "large", "file:///b.md")],
 )
 def test_removed_property_marked_on_read(
-    tmp_path: Path, new_property: Create, thing_label: str, value: str, material: str
+    tmp_path: Path, prefix: typing.Literal["P", "Q"], property_path: str, thing_label: str, value: str, material: str
 ) -> None:
     """
-    Arrange: an entity with a statement that uses a property, which is then removed.
+    Arrange: an entity with a statement that uses a property with no label, whose one statement is then removed.
     Act: read the entity.
     Assert: the statement stays, and its property is marked as removed.
     """
     store = fresh(tmp_path)
     with store.transaction():
-        [prop, thing] = store.apply(person(), [new_property, Create(label=thing_label)])
-        store.apply(
+        references = reference_for(store, material)
+        [prop, thing] = store.apply(
             person(),
-            [Update(entity=thing, add=[claim(prop, StringValue(value=value), reference_for(store, material))])],
+            [
+                Create(prefix=prefix, claims=[claim(Start.PATH, StringValue(value=property_path), references)]),
+                Create(label=thing_label),
+            ],
         )
-    store.write(person(), [Remove(entity=prop)])
+        store.apply(person(), [Update(entity=thing, add=[claim(prop, StringValue(value=value), references)])])
+    emptied(store, prop)
     [read] = store.entity(thing).statements
     assert read.property == Ref(id=prop, removed=True)
 
@@ -407,12 +416,11 @@ def test_empty_entity_refused(tmp_path: Path, edit: Create) -> None:
     [
         pytest.param(Update(entity="Q999"), UnknownEntity, id="unknown-entity"),
         pytest.param(Update(entity=Start.FILE.value, remove=["S999"]), UnknownStatement, id="unknown-statement"),
-        pytest.param(Remove(entity="P999"), UnknownEntity, id="remove-unknown"),
     ],
 )
 @pytest.mark.parametrize("label", ["created first", "path"])
 def test_unknown_entity_and_statement_refused_and_nothing_written(
-    tmp_path: Path, bad: Update | Remove, error: type[Exception], label: str
+    tmp_path: Path, bad: Update, error: type[Exception], label: str
 ) -> None:
     """
     Arrange: a write that creates an entity and then names an unknown entity or an unknown statement.
@@ -512,15 +520,18 @@ def remove_statement(
             store.apply(person(), [Update(entity=target, remove=[held[other % len(held)].id])])
 
 
-def remove_entity(store: Store, made: list[str], pick: int, other: int, word: str, references: frozenset[str]) -> None:
+def remove_statements(
+    store: Store, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
+) -> None:
     if made:
-        store.apply(person(), [Remove(entity=made[pick % len(made)])])
+        target = made[pick % len(made)]
+        store.apply(person(), [Update(entity=target, remove=[each.id for each in store.statements(target)])])
 
 
 def operations() -> st.SearchStrategy[list[tuple[Operation, int, int, str]]]:
     return st.lists(
         st.tuples(
-            st.sampled_from([create, add, remove_statement, remove_entity]),
+            st.sampled_from([create, add, remove_statement, remove_statements]),
             st.integers(0, 50),
             st.integers(0, 50),
             st.text(alphabet="abc", min_size=1, max_size=1),
@@ -535,7 +546,7 @@ def test_projections_equal_replay_of_log(
     tmp_path_factory: pytest.TempPathFactory, ops: list[tuple[Operation, int, int, str]]
 ) -> None:
     """
-    Arrange: generated sequences of creates, statement adds, statement removals and entity removals.
+    Arrange: generated sequences of creates, statement adds, and removals of one or all statements of an entity.
     Act: apply them, then rebuild the projections from the change log.
     Assert: the current state and each history step equal a replay of the log, the rebuild equals what was stored,
     ids are unique, well formed and in order, and sequence numbers per entity count up from 1.
@@ -565,17 +576,18 @@ def test_projections_equal_replay_of_log(
     )
 
 
-@pytest.mark.parametrize(("first_label", "second_label"), [("a", "b"), ("same", "same")])
-def test_ids_never_reused_after_removal(tmp_path: Path, first_label: str, second_label: str) -> None:
+@pytest.mark.parametrize(("first_path", "second_path"), [("a", "b"), ("same", "same")])
+def test_ids_never_reused_after_removal(tmp_path: Path, first_path: str, second_path: str) -> None:
     """
-    Arrange: an entity that is created and removed.
-    Act: create another entity, with the same or a different label.
+    Arrange: an entity that is created with one statement, which is then removed.
+    Act: create another entity, with the same or a different statement.
     Assert: the new id is different and higher.
     """
     store = fresh(tmp_path)
-    [first] = store.write(person(), [Create(label=first_label)])
-    store.write(person(), [Remove(entity=first)])
-    [second] = store.write(person(), [Create(label=second_label)])
+    references = reference_for(store, store.base)
+    [first] = store.write(person(), [Create(claims=[claim(Start.PATH, StringValue(value=first_path), references)])])
+    emptied(store, first)
+    [second] = store.write(person(), [Create(claims=[claim(Start.PATH, StringValue(value=second_path), references)])])
     assert int(second[1:]) > int(first[1:])
 
 
@@ -605,7 +617,9 @@ def test_scope_gives_ancestor_facts_until_a_removed_entity(
                 parent_of[index] = pick % index
                 claims.append(claim(Start.PART_OF, EntityValue(id=nodes[pick % index]), references))
             nodes += store.apply(person(), [Create(claims=claims)])
-        store.apply(person(), [Remove(entity=nodes[index]) for index in gone if index < len(nodes)])
+    for index in gone:
+        if index < len(nodes):
+            emptied(store, nodes[index])
     for index, node in enumerate(nodes):
         expected: list[int] = []
         at: int | None = index
@@ -672,17 +686,18 @@ def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPath
             pass
     graph = exported(store)
     [literal] = list(graph.objects(*direct(store.base, thing, Start.PATH)))
-    assert isinstance(literal, Literal)
-    match value:
-        case StringValue(value=text):
+    match literal, value:
+        case Literal(), StringValue(value=text):
             assert (literal.datatype, str(literal)) == (rdflib.XSD.string, text)
-        case DecimalValue(value=number):
+        case Literal(), DecimalValue(value=number):
             assert literal.datatype == rdflib.XSD.decimal
             assert Decimal(str(literal)) == number
-        case DateTimeValue(value=moment):
+        case Literal(), DateTimeValue(value=moment):
             assert literal.datatype == rdflib.XSD.dateTime
             assert datetime.fromisoformat(str(literal)) == moment
             assert datetime.fromisoformat(str(literal)).utcoffset() == moment.utcoffset()
+        case _:
+            pytest.fail(f"{literal!r} is not a literal")
 
 
 @pytest.mark.parametrize(
@@ -711,29 +726,29 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
 
     for start, label in ((Start.PART_OF, store.label(Start.PART_OF)), (Start.FILE, store.label(Start.FILE))):
         assert (node(start.value), RDFS.label, Literal(label)) in graph
-    assert (node(Start.PART_OF.value), RDF.type, WIKIBASE.Property) in graph
+    assert (node(Start.PART_OF.value), RDF.type, wikibase().Property) in graph
     [file] = store.with_value(Start.INSTANCE_OF, EntityValue(id=Start.FILE))
     assert (*direct(base, file, Start.INSTANCE_OF), node(Start.FILE.value)) in graph
     [statement] = list(graph.objects(node(file), claim_predicate(base, Start.INVENTORY_REASON)))
-    assert (statement, RDF.type, WIKIBASE.Statement) in graph
+    assert (statement, RDF.type, wikibase().Statement) in graph
     assert (
         statement,
         statement_predicate(base, Start.INVENTORY_REASON),
         Literal(reason.value, datatype=rdflib.XSD.string),
     ) in graph
     [reference] = list(graph.objects(statement, PROV.wasDerivedFrom))
-    assert (reference, RDF.type, WIKIBASE.Reference) in graph
+    assert (reference, RDF.type, wikibase().Reference) in graph
     assert (reference, PROV.hadPrimarySource, URIRef((repo / entry).resolve().as_uri())) in graph
     [agent] = list(graph.objects(reference, PROV.wasAttributedTo))
     assert (agent, RDF.type, PROV.SoftwareAgent) in graph
     assert (agent, RDFS.label, Literal(model_name)) in graph
-    assert not list(graph.subject_objects(WIKIBASE.rank))
+    assert not list(graph.subject_objects(wikibase().rank))
 
 
-@pytest.mark.parametrize(("label", "material"), [("thing", "file:///notes.md"), (None, "file:///a/b.py")])
-def test_removed_entity_not_exported(tmp_path: Path, label: str | None, material: str) -> None:
+@pytest.mark.parametrize("material", ["file:///notes.md", "file:///a/b.py"])
+def test_removed_entity_not_exported(tmp_path: Path, material: str) -> None:
     """
-    Arrange: an entity, with or without a label, that is created and removed.
+    Arrange: an entity that is created with one statement and no label, and whose statement is then removed.
     Act: export the store to RDF.
     Assert: the export has no triples about that entity.
     """
@@ -741,14 +756,18 @@ def test_removed_entity_not_exported(tmp_path: Path, label: str | None, material
     with store.transaction():
         [thing] = store.apply(
             person(),
-            [
-                Create(
-                    label=label, claims=[claim(Start.PATH, StringValue(value=material), reference_for(store, material))]
-                )
-            ],
+            [Create(claims=[claim(Start.PATH, StringValue(value=material), reference_for(store, material))])],
         )
-    store.write(person(), [Remove(entity=thing)])
+    emptied(store, thing)
     assert not list(exported(store).predicate_objects(URIRef(f"{store.base}{thing}")))
+
+
+def string(value: Value) -> str:
+    match value:
+        case StringValue(value=text):
+            return text
+        case other:
+            pytest.fail(f"{other} is not a string")
 
 
 def entries() -> st.SearchStrategy[str]:
@@ -780,12 +799,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
     def values(entity: str, prop: Start) -> list[Value]:
         return [each.value for each in store.statements(entity) if each.property == prop]
 
-    paths = {
-        path.value: entity
-        for entity in store.inside(source)
-        for path in values(entity, Start.PATH)
-        if isinstance(path, StringValue)
-    }
+    paths = {string(path): entity for entity in store.inside(source) for path in values(entity, Start.PATH)}
     top = PurePosixPath()
     folders = {str(parent) for name in written for parent in PurePosixPath(name).parents if parent != top}
     assert set(paths) == set(written) | folders

@@ -371,15 +371,16 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
     ("text", "directive", "label", "descriptions"),
     [("see ledger\n", "text=ledger", "ledger", ["table of postings", "list of postings"])],
 )
+@pytest.mark.parametrize("file", ["f.txt"])
 def test_get_mentions_follows_a_merge(
-    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str]
+    tmp_path: Path, text: str, directive: str, label: str, descriptions: list[str], file: str
 ) -> None:
     """
     Arrange: a mention resolved to one entity, and a second entity merged into the first.
     Act: get the mentions of the merged id.
     Assert: the row names the kept id and says which id was sent.
     """
-    database, _ = surveyed(tmp_path, {"f.txt": text})
+    database, _ = surveyed(tmp_path, {file: text})
     resolved(database, [directive], label, descriptions[0])
     kept = made(database, label, descriptions[1], [])
     [first] = [each.id for each in search(database, label) if each.description == descriptions[0]]
