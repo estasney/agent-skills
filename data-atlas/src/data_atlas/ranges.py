@@ -5,7 +5,7 @@ from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import StringConstraints
+from pydantic import Discriminator, JsonValue, StringConstraints, Tag
 
 from data_atlas.directives import positions
 from data_atlas.inventory import decodes, text_table
@@ -16,7 +16,6 @@ from data_atlas.store import (
     Create,
     Duplicate,
     EntityId,
-    Line,
     Mentions,
     RemovedEntity,
     Start,
@@ -69,7 +68,7 @@ class Match(Closed):
 
 class New(Closed):
     item: ItemRef
-    label: Line
+    label: Text
     description: Text
 
 
@@ -81,7 +80,30 @@ class Created(Closed):
     create: New
 
 
-type Decision = Matched | Created
+def decision_tag(sent: Matched | Created | JsonValue) -> str | None:
+    match sent:
+        case Matched():
+            return "Matched"
+        case Created():
+            return "Created"
+        case {"match": _, "create": _}:
+            return None
+        case {"match": _}:
+            return "Matched"
+        case {"create": _}:
+            return "Created"
+        case _:
+            return None
+
+
+type Decision = Annotated[
+    Annotated[Matched, Tag("Matched")] | Annotated[Created, Tag("Created")],
+    Discriminator(
+        decision_tag,
+        custom_error_type="decision_key",
+        custom_error_message="A decision has either the key match or the key create",
+    ),
+]
 
 
 class Decided(Closed):
@@ -642,8 +664,23 @@ def commit(database: Path, leased: str) -> Committed:
     return Committed(range=leased, stage=after)
 
 
-def spellings(quotes: list[str]) -> list[str]:
-    return [each for each in quotes if each.splitlines() == [each]]
+def quotes_of(store: Store, annotations: list[int]) -> set[str]:
+    return {
+        text(quote)
+        for annotation in annotations
+        for (quote,) in rows(store.connection, "SELECT exact FROM annotation WHERE id = ?", annotation)
+    }
+
+
+def withdrawn(store: Store, holder: EntityId, moved: list[int]) -> Mentions:
+    kept = quotes_of(store, [each for each in store.mentions(holder) if each not in moved])
+    return Mentions(
+        entity=holder,
+        remove=moved,
+        remove_aliases=[
+            each for each in sorted(quotes_of(store, moved) - kept) if store.alias_from_mention(holder, each)
+        ],
+    )
 
 
 def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Decided:
@@ -659,8 +696,8 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
             store.apply(
                 worker_agent(),
                 [
-                    *(Mentions(entity=holder, remove=held) for holder, held in holders.items() if holder != target),
-                    Mentions(entity=target, add=marked.annotations, add_aliases=spellings(marked.quotes)),
+                    *(withdrawn(store, holder, held) for holder, held in holders.items() if holder != target),
+                    Mentions(entity=target, add=marked.annotations, add_aliases=marked.quotes),
                 ],
             )
             made = Decided(
@@ -670,11 +707,11 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
             touched = store.apply(
                 worker_agent(),
                 [
-                    *(Mentions(entity=holder, remove=held) for holder, held in holders.items()),
+                    *(withdrawn(store, holder, held) for holder, held in holders.items()),
                     Create(
                         label=label,
                         description=description,
-                        aliases=[each for each in spellings(marked.quotes) if each != label],
+                        aliases=[each for each in marked.quotes if each != label],
                         mentions=marked.annotations,
                     ),
                 ],

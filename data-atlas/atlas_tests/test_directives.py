@@ -1,10 +1,11 @@
+import re
 from urllib.parse import quote
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from data_atlas.directives import Blank, Position, Unmatched, position
+from data_atlas.directives import BadDirective, Blank, Position, Unmatched, position
 
 
 def encoded(term: str) -> str:
@@ -32,37 +33,22 @@ def spans(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
     return text, (text[before:start], text[start:cut], text[cut:end], text[end:after])
 
 
-def by_rule_m(text: str, prefix: str, start: str, end: str, suffix: str) -> list[tuple[int, int]]:
-    found: list[tuple[int, int]] = []
-    for at in range(len(text)):
-        if not text.startswith(start, at) or not text[:at].endswith(prefix):
-            continue
-        stop: int = at + len(start)
-        if end:
-            later: int = text.find(end, stop)
-            if later < 0:
-                continue
-            stop = later + len(end)
-        if text.startswith(suffix, stop):
-            found.append((at, stop))
-    return found
-
-
 @settings(max_examples=300, deadline=None)
 @given(case=spans())
-def test_generated_directives_resolve_by_rule_m(case: tuple[str, tuple[str, str, str, str]]) -> None:
+def test_a_resolved_directive_has_its_terms_in_place(case: tuple[str, tuple[str, str, str, str]]) -> None:
     """
     Arrange: generated text over a small alphabet that forces repeats, and a directive for a span in it, with the
     text just before as prefix, the text just after as suffix, and the span split into start and end terms, each
     optional term present or empty.
     Act: resolve the directive in the text.
-    Assert: a span that begins or ends with white space is refused as such; otherwise the directive resolves to
-    its one position by rule M, or is refused as unmatched when rule M gives none or several.
+    Assert: a span is refused as white space exactly when it begins or ends with it; a resolved span begins with the
+    start term, ends with the end term and lies between the prefix and the suffix; without an end term, the directive
+    resolves exactly when a regular expression for prefix, start and suffix has one match.
     """
     text, terms = case
-    _, start, end, _ = terms
-    expected = by_rule_m(text, *terms)
+    prefix, start, end, suffix = terms
     edged = start[0].isspace() or (end or start)[-1].isspace()
+    exact = re.findall(f"(?<={re.escape(prefix)})(?={re.escape(start + suffix)})", text)
 
     try:
         result = position(text, directive(*terms))
@@ -70,11 +56,113 @@ def test_generated_directives_resolve_by_rule_m(case: tuple[str, tuple[str, str,
         assert edged, f"{terms} in {text!r} refused as white space"
         return
     except Unmatched:
-        assert not edged and len(expected) != 1, f"{terms} in {text!r} unmatched but has {expected}"
+        assert not edged, f"{terms} in {text!r} unmatched with white space at an edge"
+        assert end or len(exact) != 1, f"{terms} in {text!r} unmatched but has one match"
         return
 
+    quote = text[result.start : result.end]
     assert not edged, f"{terms} in {text!r} resolved with white space at an edge"
-    assert [(result.start, result.end)] == expected
+    assert quote.startswith(start)
+    assert quote.endswith(end or start)
+    assert len(quote) >= len(start + end)
+    assert text[: result.start].endswith(prefix)
+    assert text[result.end :].startswith(suffix)
+    assert end or len(exact) == 1, f"{terms} in {text!r} resolved but has {len(exact)} matches"
+
+
+@pytest.mark.parametrize(
+    ("text", "sent", "quote"),
+    [
+        pytest.param(
+            "match suffix2 prefix match suffix3 matchEnd suffix4 matchEnd suffix5",
+            "text=prefix%20-,match,matchEnd,-%20suffix5",
+            "match suffix3 matchEnd suffix4 matchEnd",
+            id="range-end-matches-correct-suffix",
+        ),
+        pytest.param(
+            "match suffix2 prefix match suffix3 matchEnd suffix4 matchEnd suffix5",
+            "text=prefix%20-,match,matchEnd,-%20suffix4",
+            "match suffix3 matchEnd",
+            id="first-end-with-the-suffix",
+        ),
+        pytest.param(
+            "an example of one text fragment and another text fragment",
+            "text=an%20example,text%20fragment",
+            "an example of one text fragment",
+            id="first-end-without-a-suffix",
+        ),
+        pytest.param(
+            "this is an example text fragment, here is an example text",
+            "text=this%20is%20-,an%20example,-%20text%20fragment",
+            "an example",
+            id="prefix-and-suffix",
+        ),
+        pytest.param("foo foo foo bar bar bar", "text=foo%20foo,-%20bar", "foo foo", id="overlapping-exact-matches"),
+        pytest.param("The quick brown fox jumped", "text=quick,bro,-wn", "quick bro", id="suffix-inside-a-word"),
+    ],
+)
+def test_examples_of_the_text_fragments_algorithm(text: str, sent: str, quote: str) -> None:
+    """
+    Arrange: a text and a directive from the examples of the WICG text fragments specification and its web platform
+    tests, with the white space next to a prefix or suffix written out, because matching here is exact.
+    Act: resolve the directive.
+    Assert: it resolves to the passage the example gives.
+    """
+    result = position(text, sent)
+
+    assert text[result.start : result.end] == quote
+
+
+@pytest.mark.parametrize(
+    ("text", "sent"),
+    [
+        pytest.param("The quick brown fox jumped", "text=quick,jumped,-%20fox", id="suffix-precedes-the-end"),
+        pytest.param("The quick brown fox jumped", "text=The%20-,quick,fox,-%20brown", id="suffix-before-the-end"),
+        pytest.param("The quick brown fox jumped", "text=brown,quick", id="inverted-range"),
+        pytest.param("The quick brown fox jumped", "text=quick,null", id="end-not-in-the-text"),
+    ],
+)
+def test_examples_the_text_fragments_algorithm_does_not_match(text: str, sent: str) -> None:
+    """
+    Arrange: a text and a directive that the web platform tests for text fragments expect not to match.
+    Act: resolve the directive.
+    Assert: it is refused as unmatched.
+    """
+    with pytest.raises(Unmatched):
+        position(text, sent)
+
+
+@pytest.mark.parametrize(
+    ("text", "sent", "quote"),
+    [
+        pytest.param("na S\u00e3o Paulo", "text=S\u00e3o%20Paulo", "S\u00e3o Paulo", id="start"),
+        pytest.param("de \u00e3 a \u00e9 fim", "text=\u00e3,\u00e9,-%20fim", "\u00e3 a \u00e9", id="start-and-end"),
+        pytest.param("\u00e3b \u00e9b", "text=\u00e9-,b", "b", id="prefix"),
+        pytest.param("\u30a6\u30a3\u30ad", "text=\u30a3", "\u30a3", id="katakana"),
+        pytest.param("a \U0001f600 b", "text=\U0001f600", "\U0001f600", id="outside-the-basic-plane"),
+        pytest.param("S\u00e3o", "text=S%C3%A3o", "S\u00e3o", id="percent-encoded"),
+    ],
+)
+def test_a_non_ascii_character_may_be_sent_as_it_is(text: str, sent: str, quote: str) -> None:
+    """
+    Arrange: a text with characters outside ASCII and a directive that has them raw or percent-encoded.
+    Act: resolve the directive.
+    Assert: it resolves to the text it names.
+    """
+    result = position(text, sent)
+
+    assert text[result.start : result.end] == quote
+
+
+@pytest.mark.parametrize("each", [" ", '"', "<", ">", "`", "&", "\n", "\x7f", "\x85", "\ud800", "\ufdd0", "\uffff"])
+def test_a_character_the_standard_does_not_allow_must_be_percent_encoded(each: str) -> None:
+    """
+    Arrange: a directive with a raw character that is not a URL code point, or that separates directives.
+    Act: resolve the directive.
+    Assert: it is refused, and the refusal names the character.
+    """
+    with pytest.raises(BadDirective, match=re.escape(repr(each))):
+        position(f"a{each}b", f"text=a{each}b")
 
 
 @pytest.mark.parametrize(

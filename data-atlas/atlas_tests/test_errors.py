@@ -129,6 +129,39 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
             id="directive marks white space",
         ),
         pytest.param(
+            "resolve",
+            {"range": "<range>", "decisions": [{"match": {"item": "M1", "entity": "ledger"}}]},
+            '- decisions[0].match.entity: sent "ledger". Problem: String should match pattern '
+            "'^[PQ][1-9][0-9]*$'. Accepted: a string, matching ^[PQ][1-9][0-9]*$.",
+            id="match with a bad entity",
+        ),
+        pytest.param(
+            "resolve",
+            {"range": "<range>", "decisions": [{"create": {"item": "M1", "label": "ledger"}}]},
+            "- decisions[0].create.description: sent nothing. Problem: Field required. Accepted: a string.",
+            id="create without a description",
+        ),
+        pytest.param(
+            "resolve",
+            {"range": "<range>", "decisions": [{"match": {"item": "M1", "entity": "Q3"}, "why": "x"}]},
+            '- decisions[0].why: sent "x". Problem: Extra inputs are not permitted. Accepted: only match.',
+            id="match with an extra key",
+        ),
+        *(
+            pytest.param(
+                "resolve",
+                {"range": "<range>", "decisions": [sent]},
+                f"- decisions[0]: sent {json.dumps(sent)}. Problem: A decision has either the key match or the key "
+                "create. Accepted: an object with match (required) or an object with create (required).",
+                id=f"decision with {name}",
+            )
+            for name, sent in [
+                ("an unknown key", {"link": {"item": "M1"}}),
+                ("both keys", {"match": {"item": "M1"}, "create": {"item": "M1"}}),
+                ("no key", {}),
+            ]
+        ),
+        pytest.param(
             "commit",
             {"range": "R99"},
             '- range: sent "R99". Problem: R99 is not a range that lease_range returned. '
@@ -232,6 +265,24 @@ def test_each_kind_of_error_is_one_plain_line(
                 "Accepted: a text directive that matches exactly one place in the range.",
             ],
             id="mark call with a bad directive sent twice",
+        ),
+        pytest.param(
+            "resolve",
+            {
+                "range": "<range>",
+                "decisions": [
+                    {"match": {"item": "M1", "entity": "Q3"}},
+                    {"match": {"item": "beta", "entity": "Q3"}},
+                    {"create": {"item": "M1", "label": " ", "description": "a letter"}},
+                ],
+            },
+            [
+                "- decisions[1].match.item: sent \"beta\". Problem: String should match pattern '^M[1-9][0-9]*$'. "
+                "Accepted: a string, matching ^M[1-9][0-9]*$.",
+                '- decisions[2].create.label: sent " ". Problem: Value error, it must have a character that is not '
+                "white space. Accepted: a string.",
+            ],
+            id="resolve call with two bad decisions",
         ),
     ],
 )

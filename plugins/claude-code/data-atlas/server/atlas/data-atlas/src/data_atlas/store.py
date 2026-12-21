@@ -49,13 +49,6 @@ def not_blank(text: str) -> str:
     return text
 
 
-def one_line(text: str) -> str:
-    if text.splitlines() != [text]:
-        raise ValueError("it must be one line")
-    return not_blank(text)
-
-
-Line = Annotated[str, AfterValidator(one_line)]
 Text = Annotated[str, AfterValidator(not_blank)]
 
 
@@ -167,7 +160,7 @@ class Create(Closed):
     prefix: Literal["P", "Q"] = "Q"
     label: str | None = None
     description: Text | None = None
-    aliases: list[Line] = []
+    aliases: list[Text] = []
     claims: list[Claim] = []
     mentions: list[int] = []
 
@@ -175,9 +168,9 @@ class Create(Closed):
 class Terms(Closed):
     kind: Literal["terms"] = "terms"
     entity: EntityId
-    label: Line | None = None
+    label: Text | None = None
     description: Text | None = None
-    add_aliases: list[Line] = []
+    add_aliases: list[Text] = []
     remove_aliases: list[str] = []
 
 
@@ -203,7 +196,8 @@ class Mentions(Closed):
     entity: EntityId
     add: list[int] = []
     remove: list[int] = []
-    add_aliases: list[Line] = []
+    add_aliases: list[Text] = []
+    remove_aliases: list[str] = []
 
 
 type Edits = Create | Update | Remove | Terms | Merge | Mentions
@@ -403,7 +397,7 @@ def schema() -> str:
         key TEXT NOT NULL,
         PRIMARY KEY (key, entity, name)
     ) STRICT;
-    CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'unicode61 remove_diacritics 2');
+    CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'porter unicode61 remove_diacritics 2');
     CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
     """
 
@@ -518,10 +512,13 @@ class Store:
                 self.upgrade()
 
     def upgrade(self) -> None:
+        stale = self.setting("projection") != projection_version()
+        if stale:
+            self.connection.execute("DROP TABLE IF EXISTS term_words")
         for part in schema().split(";\n"):
             if part.strip():
                 self.connection.execute(part)
-        if self.setting("projection") != projection_version():
+        if stale:
             self.replay()
             self.name_inventory()
         self.connection.execute("INSERT OR REPLACE INTO setting VALUES ('projection', ?)", (projection_version(),))
@@ -614,12 +611,14 @@ class Store:
                         "mentions_added": sorted(set(mentions)),
                     }
                 )
-            case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings):
+            case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings, remove_aliases=withdrawn):
                 self.live(entity)
                 held = set(self.mentions(entity))
-                names = {*self.aliases(entity), self.label(entity)}
+                aliases = set(self.aliases(entity))
+                names = {*aliases, self.label(entity)}
                 return entity, Body(
                     aliases_added=sorted({each for each in spellings if each not in names}),
+                    aliases_removed=sorted(aliases & set(withdrawn)),
                     mentions_added=sorted(set(added) - held),
                     mentions_removed=sorted(set(dropped) & held),
                 )
@@ -992,6 +991,31 @@ class Store:
             )
         ]
 
+    def alias_from_mention(self, entity: str, alias: str) -> bool:
+        for found, body in rows(
+            self.connection, "SELECT number, body FROM change WHERE entity = ? ORDER BY number DESC", entity
+        ):
+            change = Body.model_validate_json(text(body))
+            if alias not in change.aliases_added:
+                continue
+            match self.merged_by(number(found), entity, change.mentions_added):
+                case None:
+                    return bool(change.mentions_added)
+                case gone:
+                    return self.alias_from_mention(gone, alias)
+        return False
+
+    def merged_by(self, change: int, kept: str, moved: list[int]) -> EntityId | None:
+        match rows(self.connection, "SELECT entity, body FROM change WHERE number = ?", change - 1):
+            case [(str(gone), str(body))]:
+                match Body.model_validate_json(body):
+                    case Body(redirect=target, mentions_removed=left) if target == kept and left == moved:
+                        return gone
+                    case _:
+                        return None
+            case _:
+                return None
+
     def holders(self, annotations: list[int]) -> dict[EntityId, list[int]]:
         held: dict[EntityId, list[int]] = {}
         for annotation in annotations:
@@ -1253,7 +1277,7 @@ def inventory_terms(path: Path, start: Start) -> InventoryTerms:
     return InventoryTerms(
         label=str(path),
         description="file in the inventory" if start == Start.FILE else "directory in the inventory",
-        add_aliases=[name] if name.splitlines() == [name] and name.strip() != "" else [],
+        add_aliases=[name] if normalized(name) else [],
     )
 
 
@@ -1266,7 +1290,7 @@ def relative(top: str | None, label: str | int | None, path: str) -> str:
 
 
 def projection_version() -> str:
-    return "terms-3"
+    return "terms-4"
 
 
 def built_in(entity: str) -> bool:
