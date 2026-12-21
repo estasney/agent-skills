@@ -45,6 +45,14 @@ class UserSettings(Model):
         description="Seconds that a Data Atlas range stays held after each successful call on it. "
         "Takes effect on restart.",
     )
+    atlas_trigram_threshold: float = Field(
+        default=0.3,
+        gt=0,
+        le=1,
+        title="Atlas trigram threshold",
+        description="Lowest trigram similarity, above 0 and at most 1, at which Data Atlas search gives a similar "
+        "name. A higher value gives fewer names. Takes effect on restart.",
+    )
 
 
 class UsedSettings(UserSettings):

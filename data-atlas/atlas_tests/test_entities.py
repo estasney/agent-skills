@@ -566,7 +566,7 @@ def test_removed_entity_has_no_terms(tmp_path: Path, label: str, description: st
         (
             "ledger",
             "table of postings",
-            ["term", "term_words", "term_grams", "description", "alias", "redirect"],
+            ["term", "term_words", "term_grams", "trigram_name", "trigram", "description", "alias", "redirect"],
         )
     ],
 )

@@ -10,6 +10,7 @@ from pydantic import Discriminator, JsonValue, StringConstraints, Tag
 from data_atlas.directives import positions
 from data_atlas.inventory import decodes, text_table
 from data_atlas.store import (
+    BadLimit,
     BuiltIn,
     Candidate,
     Closed,
@@ -27,6 +28,7 @@ from data_atlas.store import (
     normalized,
     number,
     rows,
+    setting,
     text,
     worker_agent,
 )
@@ -162,13 +164,6 @@ class Held(Closed):
     line: int
 
 
-class BadLimit(ValueError):
-    def __init__(self, name: str, value: str, reason: str) -> None:
-        self.name = name
-        self.value = value
-        super().__init__(reason)
-
-
 class NothingLeft(LookupError):
     pass
 
@@ -281,17 +276,6 @@ def lined(store: Store) -> None:
 
 def moment() -> float:
     return time.time()
-
-
-def setting(name: str, default: str) -> float:
-    raw = os.environ.get(name, default)
-    try:
-        value = float(raw)
-    except ValueError:
-        raise BadLimit(name, raw, f"{name} is {raw!r}, which is not a number") from None
-    if not value > 0:
-        raise BadLimit(name, raw, f"{name} is {raw!r}, which is not above 0")
-    return value
 
 
 def range_max() -> int:

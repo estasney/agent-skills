@@ -1,3 +1,5 @@
+import json
+import math
 import os
 import re
 import sqlite3
@@ -41,6 +43,11 @@ def words(name: str) -> list[str]:
 
 def spelled(name: str) -> str:
     return " ".join(words(name)) or normalized(name)
+
+
+def grams(key: str) -> set[str]:
+    padded = [f"  {word} " for word in re.findall(r"[^\W_]+", key)]
+    return {word[at : at + 3] for word in padded for at in range(len(word) - 2)}
 
 
 def not_blank(text: str) -> str:
@@ -252,6 +259,14 @@ class ForeignDatabase(BadSetting):
     pass
 
 
+class BadLimit(ValueError):
+    def __init__(self, name: str, value: str, reason: str, accepted: str = "a number above 0") -> None:
+        self.name = name
+        self.value = value
+        self.accepted = accepted
+        super().__init__(reason)
+
+
 class EmptyEntity(ValueError):
     pass
 
@@ -409,6 +424,14 @@ def schema() -> str:
     ) STRICT;
     CREATE VIRTUAL TABLE IF NOT EXISTS term_words USING fts5 (entity UNINDEXED, key, tokenize = 'porter unicode61 remove_diacritics 2');
     CREATE VIRTUAL TABLE IF NOT EXISTS term_grams USING fts5 (entity UNINDEXED, key, tokenize = 'trigram');
+    CREATE TABLE IF NOT EXISTS trigram_name (
+        id INTEGER PRIMARY KEY,
+        entity TEXT NOT NULL,
+        key TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        UNIQUE (entity, key)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS trigram (gram TEXT NOT NULL, name INTEGER NOT NULL, PRIMARY KEY (gram, name)) STRICT, WITHOUT ROWID;
     """
 
 
@@ -428,6 +451,8 @@ def projections() -> tuple[str, ...]:
         "term_name",
         "term_words",
         "term_grams",
+        "trigram_name",
+        "trigram",
     )
 
 
@@ -471,7 +496,7 @@ def decoded(kind: str, text: str) -> EntityValue | StringValue | DecimalValue | 
             return DateTimeValue(value=datetime.fromisoformat(text))
 
 
-def rows(connection: sqlite3.Connection, query: str, *args: str | int | None) -> list[tuple[str | int | None, ...]]:
+def rows(connection: sqlite3.Connection, query: str, *args: str | float | None) -> list[tuple[str | int | None, ...]]:
     return [tuple(row) for row in connection.execute(query, args).fetchall()]
 
 
@@ -930,8 +955,13 @@ class Store:
             self.index(change.entity)
 
     def index(self, entity: str) -> None:
-        for table in ("term", "term_name", "term_words", "term_grams"):
-            self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
+        if held := rows(self.connection, "SELECT id, key FROM trigram_name WHERE entity = ?", entity):
+            self.connection.executemany(
+                "DELETE FROM trigram WHERE gram = ? AND name = ?",
+                [(gram, number(name)) for name, key in held for gram in grams(text(key))],
+            )
+            for table in ("term", "term_name", "term_words", "term_grams", "trigram_name"):
+                self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
         names = self.names(entity)
         keys = sorted({spelled(name) for name in names if spelled(name)})
         for table in ("term", "term_words", "term_grams"):
@@ -940,6 +970,16 @@ class Store:
             "INSERT OR IGNORE INTO term_name VALUES (?, ?, ?)",
             [(entity, name, key) for name in names if (key := normalized(name))],
         )
+        for key in keys:
+            pieces = grams(key)
+            [(name,)] = rows(
+                self.connection,
+                "INSERT INTO trigram_name (entity, key, size) VALUES (?, ?, ?) RETURNING id",
+                entity,
+                key,
+                len(pieces),
+            )
+            self.connection.executemany("INSERT INTO trigram VALUES (?, ?)", [(gram, name) for gram in pieces])
 
     def names(self, entity: str) -> list[str]:
         label = self.label(entity)
@@ -1053,28 +1093,70 @@ class Store:
             worker_agent().model_dump_json(),
         )
 
-    def terms(self, name: str) -> dict[EntityId, str]:
-        split = words(name)
-        found: dict[EntityId, str] = {}
-        for query, wanted in (
-            ("SELECT entity, key FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)", spelled(name)),
-            ("SELECT entity, key FROM term_words WHERE term_words MATCH ? ORDER BY rank", any_of(split)),
-            (
-                "SELECT entity, key FROM term_grams WHERE term_grams MATCH ? ORDER BY rank",
-                any_of([word for word in split if len(word) >= 3]),
-            ),
-        ):
-            if not wanted:
-                continue
-            for entity, key in rows(self.connection, query, wanted):
-                if text(entity) not in found and self.findable(text(entity)):
-                    found[text(entity)] = text(key)
-        return found
+    def terms(self, name: str, limit: int) -> dict[EntityId, str]:
+        threshold = trigram_threshold()
+        key, split = spelled(name), words(name)
+        same = rows(
+            self.connection,
+            "SELECT entity, key FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
+            key,
+        )
+        worded = (
+            rows(
+                self.connection,
+                "SELECT entity, key FROM term_words WHERE term_words MATCH ? ORDER BY rank",
+                any_of(split),
+            )
+            if split
+            else []
+        )
+        found = self.first([*same, *worded], {}, limit)
+        return (
+            found
+            if len(found) == limit
+            else self.first([*self.containing(split), *self.similar(key, threshold)], found, limit)
+        )
+
+    def containing(self, split: list[str]) -> list[tuple[str | int | None, ...]]:
+        wanted = any_of([word for word in split if len(word) >= 3])
+        return (
+            rows(self.connection, "SELECT entity, key FROM term_grams WHERE term_grams MATCH ? ORDER BY rank", wanted)
+            if wanted
+            else []
+        )
+
+    def first(
+        self, found: Sequence[tuple[str | int | None, ...]], earlier: dict[EntityId, str], limit: int
+    ) -> dict[EntityId, str]:
+        kept = {**earlier}
+        for entity, key in found:
+            if len(kept) == limit:
+                break
+            if text(entity) not in kept and self.findable(text(entity)):
+                kept[text(entity)] = text(key)
+        return kept
+
+    def similar(self, key: str, threshold: float) -> list[tuple[str | int | None, ...]]:
+        pieces = grams(key)
+        return rows(
+            self.connection,
+            "WITH near AS MATERIALIZED ("
+            "SELECT t.name, COUNT(*) AS shared FROM json_each(?1) g CROSS JOIN trigram t ON t.gram = g.value "
+            "GROUP BY t.name HAVING CAST(COUNT(*) AS REAL) / ?2 >= ?3"
+            "), scored AS ("
+            "SELECT n.entity, n.key, CAST(near.shared AS REAL) / (?2 + n.size - near.shared) AS similarity "
+            "FROM near JOIN trigram_name n ON n.id = near.name"
+            ") SELECT entity, key FROM scored WHERE similarity >= ?3 "
+            "ORDER BY similarity DESC, CAST(substr(entity, 2) AS INTEGER), key",
+            json.dumps(sorted(pieces)),
+            len(pieces),
+            threshold,
+        )
 
     def candidates(self, name: str, limit: int) -> list[Candidate]:
         return [
             Candidate(id=entity, label=self.label(entity), description=self.description(entity))
-            for entity in list(self.terms(name))[:limit]
+            for entity in self.terms(name, limit)
         ]
 
     def exact(self, name: str) -> dict[EntityId, str]:
@@ -1094,7 +1176,7 @@ class Store:
     def search(self, name: str, limit: int) -> list[Hit]:
         found = self.exact(name) or {
             entity: next(each for each in self.names(entity) if spelled(each) == key)
-            for entity, key in list(self.terms(name).items())[:limit]
+            for entity, key in self.terms(name, limit).items()
         }
         return [
             Hit(id=entity, label=self.label(entity), description=self.description(entity), match=match)
@@ -1300,7 +1382,23 @@ def relative(top: str | None, label: str | int | None, path: str) -> str:
 
 
 def projection_version() -> str:
-    return "terms-4"
+    return "terms-5"
+
+
+def setting(name: str, default: str, most: float = math.inf) -> float:
+    accepted = "a number above 0" if most == math.inf else f"a number above 0 and at most {most:g}"
+    raw = os.environ.get(name, default)
+    try:
+        value = float(raw)
+    except ValueError:
+        raise BadLimit(name, raw, f"{name} is {raw!r}, which is not a number", accepted) from None
+    if not 0 < value <= most:
+        raise BadLimit(name, raw, f"{name} is {raw!r}, which is not {accepted.removeprefix('a number ')}", accepted)
+    return value
+
+
+def trigram_threshold() -> float:
+    return setting("DATA_ATLAS_TRIGRAM_THRESHOLD", "0.3", 1)
 
 
 def built_in(entity: str) -> bool:

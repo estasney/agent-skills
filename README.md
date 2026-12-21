@@ -62,6 +62,7 @@ The data-atlas plugin reads `settings.yaml` in both harnesses, and its own `upda
 atlas_database: data-atlas.sqlite3  # relative to the data directory
 atlas_range_max: 20000  # most code points of file text in one range
 atlas_lease_seconds: 600  # how long a range stays held after each successful call
+atlas_trigram_threshold: 0.3  # lowest trigram similarity, above 0 and at most 1, for a similar name in search
 ```
 
 When `settings.yaml` holds a wrong value, an unknown key or invalid YAML, the server still starts and lists its tools. Each call that needs a setting names the wrong key or line, and `update_settings` repairs the file: pass a correct value, or name a key that is not a setting in `remove`. A server checks only the settings of the tool groups it serves.

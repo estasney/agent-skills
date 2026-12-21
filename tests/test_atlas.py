@@ -19,6 +19,7 @@ from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from data_atlas import mcp
 from data_atlas.directives import BadDirective, Directive, directive
 from data_atlas.ranges import lease_seconds, range_max
+from data_atlas.store import trigram_threshold
 from skillbuild.build import bundle_groups, load_harnesses, load_hooks, server_projects
 from skillbuild.models import ServerUse
 
@@ -243,16 +244,20 @@ def test_the_start_hooks_install_every_bundled_project(
 
 def test_the_atlas_defaults_agree(monkeypatch: pytest.MonkeyPatch) -> None:
     """
-    Arrange: no range size or lease time in the environment.
+    Arrange: no range size, lease time or trigram threshold in the environment.
     Act: read the defaults of the Data Atlas server.
     Assert: they are the defaults of the user settings.
     """
     for name in atlas_variables(ServerSettings(), UserSettings()):
         monkeypatch.delenv(name, raising=False)
 
-    found = (range_max(), lease_seconds())
+    found = (range_max(), lease_seconds(), trigram_threshold())
 
-    assert found == (UserSettings().atlas_range_max, UserSettings().atlas_lease_seconds)
+    assert found == (
+        UserSettings().atlas_range_max,
+        UserSettings().atlas_lease_seconds,
+        UserSettings().atlas_trigram_threshold,
+    )
 
 
 def test_atlas_proxy_passes_the_parent_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -333,20 +338,22 @@ def test_atlas_proxy_sets_the_database(
     ("text", "expected"),
     [
         pytest.param(
-            "atlas_range_max: 250\natlas_lease_seconds: 90\n",
-            {"DATA_ATLAS_RANGE_MAX": "250", "DATA_ATLAS_LEASE_SECONDS": "90"},
+            "atlas_range_max: 250\natlas_lease_seconds: 90\natlas_trigram_threshold: 0.5\n",
+            {"DATA_ATLAS_RANGE_MAX": "250", "DATA_ATLAS_LEASE_SECONDS": "90", "DATA_ATLAS_TRIGRAM_THRESHOLD": "0.5"},
             id="chosen",
         ),
-        pytest.param("", {"DATA_ATLAS_RANGE_MAX": "20000", "DATA_ATLAS_LEASE_SECONDS": "600"}, id="default"),
+        pytest.param(
+            "",
+            {"DATA_ATLAS_RANGE_MAX": "20000", "DATA_ATLAS_LEASE_SECONDS": "600", "DATA_ATLAS_TRIGRAM_THRESHOLD": "0.3"},
+            id="default",
+        ),
     ],
 )
-def test_the_range_size_and_lease_time_come_from_the_settings_file(
-    tmp_path: Path, text: str, expected: dict[str, str]
-) -> None:
+def test_the_atlas_limits_come_from_the_settings_file(tmp_path: Path, text: str, expected: dict[str, str]) -> None:
     """
-    Arrange: a settings file with a range size and a lease time, or with neither.
+    Arrange: a settings file with a range size, a lease time and a trigram threshold, or with none of them.
     Act: build the variables that the atlas server starts with.
-    Assert: both hold the values of the file, or the defaults.
+    Assert: they hold the values of the file, or the defaults.
     """
     settings = ServerSettings(data_dir=tmp_path)
     settings.settings_file.write_text(text)

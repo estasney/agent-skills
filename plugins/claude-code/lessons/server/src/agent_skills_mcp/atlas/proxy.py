@@ -26,6 +26,7 @@ def atlas_variables(settings: ServerSettings, user_settings: UserSettings) -> di
         "DATA_ATLAS_DATABASE": str(atlas_database(settings, user_settings)),
         "DATA_ATLAS_RANGE_MAX": str(user_settings.atlas_range_max),
         "DATA_ATLAS_LEASE_SECONDS": str(user_settings.atlas_lease_seconds),
+        "DATA_ATLAS_TRIGRAM_THRESHOLD": str(user_settings.atlas_trigram_threshold),
     }
 
 
