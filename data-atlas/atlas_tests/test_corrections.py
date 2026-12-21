@@ -8,7 +8,7 @@ from pydantic import JsonValue
 
 from data_atlas.entities import edit, lookup, mentions, merge, search
 from data_atlas.inventory import survey
-from data_atlas.mcp import server
+from data_atlas.mcp import server, shown
 from data_atlas.ranges import Created, New, commit, lease_range, mark, resolve
 from data_atlas.store import Change, Create, Start, Store, StringValue, server_agent, worker_agent
 
@@ -476,3 +476,73 @@ def test_merge_of_a_merged_pair_refused(
 
     assert failed
     assert said in message
+
+
+@pytest.mark.parametrize(("name", "text", "description"), [("orders.sql", "select 1;\n", "file in the inventory")])
+@pytest.mark.parametrize("rewrite", ["script that reads orders"])
+def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str, description: str, rewrite: str
+) -> None:
+    """
+    Arrange: a folder with one file, and an entity that has the file's path and the inventory's description.
+    Act: call inventory_list on the folder, then edit the entity as the error says and call it again.
+    Assert: the first call names the location, the entity and the path, and stores nothing; the second succeeds.
+    """
+    database, location = fresh(tmp_path), tmp_path / "repo"
+    location.mkdir()
+    (location / name).write_text(text, encoding="utf-8")
+    label = str(location / name)
+    entity = made(database, label, description, [])
+    before = log(database)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, _, message = called("inventory_list", {"location": str(location)})
+    unchanged = log(database)
+    edit(database, entity, description=rewrite)
+    failed_again, _, _ = called("inventory_list", {"location": str(location)})
+
+    assert failed
+    assert message.splitlines()[1:] == [
+        f"- location: sent {shown(str(location))}. Problem: {entity} already has the label {shown(label)} and the "
+        f'description "{description}", which the inventory gives to that path. Accepted: this location after '
+        f"edit_entity gives {entity} another label or description, or a location without that path."
+    ]
+    assert unchanged == before
+    assert not failed_again
+
+
+@pytest.mark.parametrize(
+    ("label", "description", "alias"),
+    [("ledger", "table of postings", "gl")],
+)
+def test_merge_into_the_terms_of_a_third_entity_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, description: str, alias: str
+) -> None:
+    """
+    Arrange: an entity with a label only, one with a description only, and a third with that label and description.
+    Act: merge the first two on the server.
+    Assert: the error names the entities sent and the third entity, and nothing is stored.
+    """
+    database = fresh(tmp_path)
+    store = Store(database)
+    first, second, third = store.write(
+        server_agent(),
+        [
+            Create(label=label),
+            Create(description=description, aliases=[alias]),
+            Create(label=label, description=description),
+        ],
+    )
+    store.close()
+    before = log(database)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    failed, _, message = called("merge_entities", {"entities": [first, second]})
+
+    assert failed
+    assert message.splitlines()[1:] == [
+        f'- entities: sent ["{first}", "{second}"]. Problem: {third} already has the label "{label}" and the '
+        f'description "{description}", which the merged entity would get. Accepted: these entities after '
+        f"edit_entity gives {third} another label or description."
+    ]
+    assert log(database) == before

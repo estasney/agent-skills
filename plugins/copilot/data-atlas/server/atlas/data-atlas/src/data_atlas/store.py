@@ -273,9 +273,11 @@ class UnknownAlias(KeyError):
 
 
 class Duplicate(ValueError):
-    def __init__(self, entity: EntityId) -> None:
+    def __init__(self, entity: EntityId, label: str, description: str) -> None:
         super().__init__(f"{entity} already has this label and description")
         self.entity = entity
+        self.label = label
+        self.description = description
 
 
 class Redirected(KeyError):
@@ -742,7 +744,7 @@ class Store:
             normalized(description),
         ):
             if text(entity) not in besides and not built_in(text(entity)) and normalized(text(found)) == key:
-                raise Duplicate(text(entity))
+                raise Duplicate(text(entity), label, description)
 
     def merged(self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]) -> Body:
         dropped = set(removed)

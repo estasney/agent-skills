@@ -324,7 +324,24 @@ def barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
     return Problem(name=name, sent=shown(sent), wrong=wrong, accepted=accepted)
 
 
-def duplicate(arguments: dict[str, object], entity: EntityId, why: Duplicate) -> Problem:
+def duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
+    entity = why.entity
+    terms = f"{entity} already has the label {shown(why.label)} and the description {shown(why.description)}"
+    if "location" in arguments:
+        return Problem(
+            name="location",
+            sent=shown(arguments["location"]),
+            wrong=f"{terms}, which the inventory gives to that path",
+            accepted=f"this location after edit_entity gives {entity} another label or description, "
+            "or a location without that path",
+        )
+    if "entities" in arguments:
+        return Problem(
+            name="entities",
+            sent=shown(arguments["entities"]),
+            wrong=f"{terms}, which the merged entity would get",
+            accepted=f"these entities after edit_entity gives {entity} another label or description",
+        )
     sent = {name: arguments[name] for name in ("label", "description") if arguments.get(name) is not None}
     return Problem(
         name=" and ".join(sent),
@@ -346,8 +363,8 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             )
         case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
             return barred("entity", arguments["entity"], error)
-        case Duplicate(entity=entity):
-            return duplicate(arguments, entity, error)
+        case Duplicate():
+            return duplicate(arguments, error)
         case NothingToEdit():
             return Problem(
                 name="arguments",
