@@ -5,8 +5,11 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+import mcp.types as mt
 from fastmcp.server import create_proxy
+from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.providers.proxy import FastMCPProxy
+from fastmcp.tools import ToolResult
 
 from agent_skills_mcp.models.settings import UserSettings, VexiconPaths
 from agent_skills_mcp.settings import ServerSettings
@@ -82,10 +85,27 @@ def start_vexicon_install(command: VexiconCommand) -> None:
         )
 
 
-def build_vexicon_proxy(command: VexiconCommand) -> FastMCPProxy:
-    """Starts on first list or call."""
+class RefuseCalls(Middleware):
+    def __init__(self, problem: str) -> None:
+        self.problem = problem
+
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        return ToolResult(
+            content=f"Vexicon has no settings to run with. When this server started: {self.problem}\n"
+            "Correct the file with update_settings, then restart the session.",
+            is_error=True,
+        )
+
+
+def build_vexicon_proxy(command: VexiconCommand, problem: str | None = None) -> FastMCPProxy:
+    """Starts on first list or call. With a `problem`, it lists its tools and refuses each call."""
     args = ["--from", command.requirement, "vexicon"]
     return create_proxy(
         {"mcpServers": {"vexicon": {"command": "uvx", "args": args, "env": dict(command.env)}}},
         name="vexicon",
+        middleware=[] if problem is None else [RefuseCalls(problem)],
     )

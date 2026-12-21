@@ -58,9 +58,9 @@ from data_atlas.store import (
     Duplicate,
     EntityId,
     Hit,
-    Line,
     NoDatabase,
     RemovedEntity,
+    Text,
     UnknownEntity,
     database_path,
 )
@@ -132,6 +132,17 @@ def branches(schema: JsonValue, root: JsonValue) -> list[JsonValue]:
             return [other]
 
 
+def tagged(schema: JsonValue, tag: int | str, root: JsonValue) -> JsonValue:
+    match resolve(schema, root):
+        case {"oneOf": list(options)}:
+            return next(
+                (each for each in options if each == {"$ref": f"#/$defs/{tag}"}),
+                None,
+            )
+        case _:
+            return None
+
+
 def child(branch: JsonValue, part: int | str) -> JsonValue:
     match branch, part:
         case {"items": items}, int():
@@ -143,6 +154,8 @@ def child(branch: JsonValue, part: int | str) -> JsonValue:
 
 
 def step(schema: JsonValue, part: int | str, root: JsonValue) -> JsonValue:
+    if (branch := tagged(schema, part, root)) is not None:
+        return branch
     found = [each for branch in branches(schema, root) if (each := child(branch, part)) is not None]
     return found[0] if found else schema
 
@@ -152,6 +165,10 @@ def walked(schema: JsonValue, loc: tuple[int | str, ...]) -> JsonValue:
     for part in loc:
         here = step(here, part, schema)
     return resolve(here, schema)
+
+
+def untagged(schema: JsonValue, loc: tuple[int | str, ...]) -> tuple[int | str, ...]:
+    return tuple(part for index, part in enumerate(loc) if tagged(walked(schema, loc[:index]), part, schema) is None)
 
 
 def bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:
@@ -225,7 +242,7 @@ def invalid(error: ErrorDetails, schema: JsonValue) -> Problem:
             sent, accepted = shown(error["input"]), field_names(walked(schema, loc[:-1]))
         case _:
             sent, accepted = shown(error["input"]), described(walked(schema, loc), schema)
-    return Problem(name=located(loc), sent=sent, wrong=error["msg"], accepted=accepted)
+    return Problem(name=located(untagged(schema, loc)), sent=sent, wrong=error["msg"], accepted=accepted)
 
 
 def refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted: str) -> Problem:
@@ -461,7 +478,7 @@ def get_entities(entities: list[EntityId]) -> list[Found]:
     return lookup(database_path(), entities)
 
 
-def search_entities(search: Line) -> list[Hit]:
+def search_entities(search: Text) -> list[Hit]:
     return find(database_path(), search)
 
 

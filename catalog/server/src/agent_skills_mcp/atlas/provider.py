@@ -1,7 +1,7 @@
 import asyncio
 import os
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import mcp.types as mt
@@ -13,8 +13,7 @@ from fastmcp.tools import Tool, ToolResult
 
 from agent_skills_mcp.atlas.install import atlas_installed, failure, start_atlas_install, start_problem
 from agent_skills_mcp.atlas.proxy import atlas_command, atlas_root, atlas_variables, build_atlas_proxy
-from agent_skills_mcp.models.settings import UserSettings
-from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.settings import BadSettings, ServerSettings
 
 
 def atlas_tool_names() -> list[str]:
@@ -52,11 +51,12 @@ def unavailable(reason: str) -> list[Tool]:
 
 
 class AtlasProvider(ProxyProvider):
-    def __init__(self, root: Path, command: list[str], variables: dict[str, str], log: Path) -> None:
-        super().__init__(build_atlas_proxy(command, variables).client_factory)
+    def __init__(self, root: Path, command: list[str], variables: Callable[[], dict[str, str]], log: Path) -> None:
+        super().__init__(build_atlas_proxy(command, {}).client_factory)
         self.root = root
         self.command = command
-        self.variables = variables
+        self.read_variables = variables
+        self.variables: dict[str, str] = {}
         self.log = log
         self.installed = False
         self.replaced = False
@@ -66,6 +66,10 @@ class AtlasProvider(ProxyProvider):
     def missing(self) -> str | None:
         if not (self.root / "pyproject.toml").is_file():
             return f"Data Atlas cannot start: its files are missing from {self.root}. Install the plugin again."
+        try:
+            variables = self.read_variables()
+        except (OSError, BadSettings) as error:
+            return f"Data Atlas has no settings to run with. {error}\nCorrect the file with update_settings, then call again."
         match self.install, self.install and self.install.poll():
             case subprocess.Popen(), None:
                 return "Data Atlas is being installed. Call the tool again in a minute."
@@ -79,6 +83,8 @@ class AtlasProvider(ProxyProvider):
             case _:
                 pass
         if atlas_installed(self.root):
+            self.variables = variables
+            self.client_factory = build_atlas_proxy(self.command, variables).client_factory
             self.installed = True
             return None
         try:
@@ -116,11 +122,11 @@ class AtlasProvider(ProxyProvider):
         return []
 
 
-def build_atlas_provider(settings: ServerSettings, user_settings: UserSettings) -> AtlasProvider:
+def build_atlas_provider(settings: ServerSettings) -> AtlasProvider:
     root = atlas_root(settings)
     return AtlasProvider(
         root,
         atlas_command(root),
-        atlas_variables(settings, user_settings),
+        lambda: atlas_variables(settings, settings.current_user_settings()),
         settings.data_dir / "data-atlas-install.log",
     )

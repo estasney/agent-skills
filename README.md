@@ -64,4 +64,6 @@ atlas_range_max: 20000  # most code points of file text in one range
 atlas_lease_seconds: 600  # how long a range stays held after each successful call
 ```
 
+When `settings.yaml` holds a wrong value, an unknown key or invalid YAML, the server still starts and lists its tools. Each call that needs a setting names the wrong key or line, and `update_settings` repairs the file: pass a correct value, or name the key in `remove`. A server checks only the settings of the tool groups it serves.
+
 The `get_settings` tool shows the values in use and, where the server reads it, the file's path.

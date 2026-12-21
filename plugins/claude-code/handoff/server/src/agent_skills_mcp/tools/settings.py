@@ -1,25 +1,18 @@
 from collections.abc import Collection
 from typing import Annotated, Literal
 
+from fastmcp.exceptions import ToolError
 from fastmcp.server.context import Context
 from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.tool_transform import ArgTransform
-from pydantic import Field, PositiveInt, ValidationError
+from pydantic import Field, PositiveInt
 
 from agent_skills_mcp.atlas.proxy import atlas_database
 from agent_skills_mcp.deps import GetServerSettingsDep
 from agent_skills_mcp.models.settings import SettingsReport, UsedSettings, UserSettings
-from agent_skills_mcp.settings import ServerSettings, ToolGroup, save_user_settings
+from agent_skills_mcp.settings import BadSettings, ServerSettings, ToolGroup, save_user_settings, setting_group
 from agent_skills_mcp.text_tools import plain_tool, record_tool
 from agent_skills_mcp.vexicon import vexicon_paths
-
-
-def setting_group(name: str) -> ToolGroup:
-    match name:
-        case "atlas_database" | "atlas_range_max" | "atlas_lease_seconds":
-            return ToolGroup.atlas
-        case _:
-            return ToolGroup.vexicon
 
 
 def used_settings(settings: ServerSettings) -> UsedSettings:
@@ -51,7 +44,10 @@ async def get_settings(
     settings: ServerSettings = GetServerSettingsDep,
 ) -> SettingsReport:
     """Return the user's agent-skills settings, the file that holds them, the vexicon paths and the Data Atlas database."""
-    return settings_report(settings)
+    try:
+        return settings_report(settings)
+    except (OSError, BadSettings) as error:
+        raise ToolError(str(error)) from error
 
 
 @plain_tool
@@ -72,10 +68,16 @@ async def update_settings(
         PositiveInt | None,
         Field(description="Seconds that a Data Atlas range stays held after each successful call on it."),
     ] = None,
+    remove: Annotated[
+        list[str] | None,
+        Field(description="Keys to delete from the file. A setting without a key uses its default."),
+    ] = None,
     settings: ServerSettings = GetServerSettingsDep,
 ) -> ToolResult:
     """Change the user's agent-skills settings. Only the settings you pass change. Use only when the user asks.
-    A change to vexicon or to Data Atlas takes effect on restart."""
+    A change to vexicon or to Data Atlas takes effect on restart.
+    It also repairs a wrong settings file: pass a correct value, or remove the key. A file that is not valid YAML is
+    kept under another name, and a new file gets only the settings you pass."""
     changes = {
         key: value
         for key, value in {
@@ -89,14 +91,22 @@ async def update_settings(
         }.items()
         if value is not None
     }
-    if not changes:
+    if not changes and not remove:
         return ToolResult(content="No setting given. Nothing changed.", is_error=True)
     try:
-        save_user_settings(settings.settings_file, changes)
-    except (OSError, ValidationError) as error:
-        return ToolResult(content=f"Could not save the settings: {error}", is_error=True)
-    names = ", ".join(changes)
-    return ToolResult(content=f"Saved {names} to {settings.settings_file}")
+        broken = save_user_settings(settings.settings_file, changes, remove or (), settings.tool_groups)
+    except (OSError, BadSettings) as error:
+        return ToolResult(content=f"Nothing was saved. {error}", is_error=True)
+    done = [
+        *([f"Saved {', '.join(changes)} to {settings.settings_file}"] if changes else []),
+        *([f"Removed {', '.join(remove)} from {settings.settings_file}"] if remove else []),
+        *(
+            [f"The old file was not valid, so it is now {broken}. Settings not passed use their defaults"]
+            if broken
+            else []
+        ),
+    ]
+    return ToolResult(content=". ".join(done))
 
 
 SETTINGS_TOOLS = [get_settings]

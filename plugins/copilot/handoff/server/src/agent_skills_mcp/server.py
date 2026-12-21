@@ -8,7 +8,8 @@ from fastmcp.tools import Tool
 from agent_skills_mcp.atlas.provider import build_atlas_provider
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
-from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.settings import BadSettings, ServerSettings, ToolGroup
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_TOOLS, settings_file_tools
 from agent_skills_mcp.vexicon import (
@@ -20,9 +21,16 @@ from agent_skills_mcp.vexicon import (
 )
 
 
+def read_user_settings(settings: ServerSettings) -> tuple[UserSettings, str | None]:
+    try:
+        return settings.current_user_settings(), None
+    except (OSError, BadSettings) as error:
+        return UserSettings(), str(error)
+
+
 def build_server(settings: ServerSettings) -> FastMCP:
     store = HandoffStore(settings.data_dir / "handoffs")
-    user_settings = settings.current_user_settings()
+    user_settings, problem = read_user_settings(settings)
     mcp = FastMCP(
         "agent-skills",
         # TODO: write server instructions.
@@ -40,7 +48,7 @@ def build_server(settings: ServerSettings) -> FastMCP:
     for group in sorted(settings.tool_groups):
         match group:
             case ToolGroup.atlas:
-                mcp.add_provider(build_atlas_provider(settings, user_settings), namespace="atlas")
+                mcp.add_provider(build_atlas_provider(settings), namespace="atlas")
             case ToolGroup.handoffs:
                 add_tools(HANDOFF_TOOLS)
             case ToolGroup.vexicon:
@@ -49,7 +57,7 @@ def build_server(settings: ServerSettings) -> FastMCP:
                         settings.vexicon_requirement, vexicon_paths(settings), user_settings
                     )
                     if vexicon_installed(command):
-                        mcp.mount(build_vexicon_proxy(command), namespace="vexicon")
+                        mcp.mount(build_vexicon_proxy(command, problem), namespace="vexicon")
                     else:
                         start_vexicon_install(command)
             case _:

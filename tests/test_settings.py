@@ -3,15 +3,17 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server import create_proxy
+from fastmcp.server.middleware import Middleware
+from fastmcp.server.providers.proxy import FastMCPProxy
 from mcp.types import TextContent
-from pydantic import ValidationError
 
-from agent_skills_mcp import server
+from agent_skills_mcp import server, vexicon
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings, save_user_settings
+from agent_skills_mcp.settings import BadSettings, ServerSettings, ToolGroup, load_user_settings, save_user_settings
 from agent_skills_mcp.vexicon import VexiconCommand, build_vexicon_command, vexicon_paths
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
@@ -52,7 +54,7 @@ def test_unknown_key_or_value_fails(tmp_path: Path, text: str) -> None:
     path = tmp_path / "settings.yaml"
     path.write_text(text)
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(BadSettings):
         load_user_settings(path)
 
 
@@ -127,7 +129,7 @@ def test_save_keeps_an_invalid_file(tmp_path: Path) -> None:
     path = tmp_path / "settings.yaml"
     path.write_text("devise: cpu\n")
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(BadSettings):
         save_user_settings(path, {"lessons_space": "notes"})
 
     assert path.read_text() == "devise: cpu\n"
@@ -403,8 +405,12 @@ def test_update_settings_saves_the_atlas_settings(
 @pytest.mark.parametrize(
     ("group", "expected"),
     [
-        pytest.param(ToolGroup.atlas, {"atlas_database", "atlas_range_max", "atlas_lease_seconds"}, id="atlas"),
-        pytest.param(ToolGroup.vexicon, {"lessons_space", "embedding_repo_id", "device", "vexicon"}, id="vexicon"),
+        pytest.param(
+            ToolGroup.atlas, {"atlas_database", "atlas_range_max", "atlas_lease_seconds", "remove"}, id="atlas"
+        ),
+        pytest.param(
+            ToolGroup.vexicon, {"lessons_space", "embedding_repo_id", "device", "vexicon", "remove"}, id="vexicon"
+        ),
     ],
 )
 @pytest.mark.parametrize("tool", ["update_settings"])
@@ -414,7 +420,7 @@ def test_update_settings_takes_only_the_settings_of_the_groups_served(
     """
     Arrange: a server that serves one tool group.
     Act: list its tools.
-    Assert: update_settings takes the settings of that group and no other.
+    Assert: update_settings takes the settings of that group, the keys to remove, and no other.
     """
 
     async def call() -> set[str]:
@@ -424,3 +430,77 @@ def test_update_settings_takes_only_the_settings_of_the_groups_served(
             return set(found.input_schema["properties"])
 
     assert asyncio.run(call()) == expected
+
+
+@pytest.mark.parametrize(("wrong", "changes"), [("device: [cpu\n", {"lessons_space": "notes"})])
+def test_a_repair_keeps_the_file_that_is_not_yaml(tmp_path: Path, wrong: str, changes: dict[str, object]) -> None:
+    """
+    Arrange: a settings file that is not valid YAML.
+    Act: save a setting.
+    Assert: the old text is kept in another file, and the settings file holds the saved setting.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text(wrong)
+
+    kept = save_user_settings(path, changes)
+
+    assert kept is not None
+    assert kept.read_text() == wrong
+    assert load_user_settings(path) == UserSettings.model_validate(changes)
+
+
+@pytest.mark.parametrize(
+    ("wrong", "group"),
+    [("device: tpu\n", ToolGroup.atlas), ("atlas_range_max: 0\n", ToolGroup.vexicon)],
+)
+def test_a_wrong_setting_of_another_group_is_not_read(tmp_path: Path, wrong: str, group: ToolGroup) -> None:
+    """
+    Arrange: a settings file with a wrong value for a tool group that the server does not serve.
+    Act: load the settings of the group that it serves.
+    Assert: they load, with the defaults.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text(wrong)
+
+    assert load_user_settings(path, {group}) == UserSettings()
+
+
+@pytest.mark.parametrize(("wrong", "tool", "said"), [("device: tpu\n", "vexicon_probe", 'device is "tpu"')])
+def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, wrong: str, tool: str, said: str
+) -> None:
+    """
+    Arrange: a settings file with a wrong device, and an installed vexicon that has one tool.
+    Act: list the tools and call the vexicon tool.
+    Assert: it is listed, and the call is an error that names the setting.
+    """
+    (data_dir / "settings.yaml").write_text(wrong)
+    probe = FastMCP("vexicon")
+
+    @probe.tool(name="probe")
+    def answer() -> str:
+        return "ran"
+
+    def is_installed(command: VexiconCommand) -> bool:
+        return True
+
+    def local(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
+        return create_proxy(probe, name=name, middleware=middleware)
+
+    monkeypatch.setattr(server, "vexicon_installed", is_installed)
+    monkeypatch.setattr(vexicon, "create_proxy", local)
+    settings = ServerSettings(
+        data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", tool_groups=frozenset({ToolGroup.vexicon})
+    )
+
+    async def call() -> tuple[list[str], bool, str]:
+        async with Client(build_server(settings)) as client:
+            names = [each.name for each in await client.list_tools()]
+            result = await client.call_tool(tool, {}, raise_on_error=False)
+            return names, result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
+
+    names, failed, text = asyncio.run(call())
+
+    assert tool in names
+    assert failed
+    assert said in text

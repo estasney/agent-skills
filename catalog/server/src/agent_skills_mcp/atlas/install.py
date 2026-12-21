@@ -1,11 +1,21 @@
+import re
 import subprocess
+from itertools import takewhile
 from pathlib import Path
 
 
 def failure(text: str) -> str | None:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    starts = [index for index, line in enumerate(lines) if line.startswith("error:")]
-    return " ".join(lines[starts[-1] :] if starts else lines[-1:]) or None
+    lines = [
+        line.strip() for line in takewhile(lambda line: not line.startswith("hint:"), text.splitlines()) if line.strip()
+    ]
+    match [index for index, line in enumerate(lines) if re.match(r"error:|[×x] ", line)]:
+        case [*_, start] if lines[start].startswith("error:"):
+            return " ".join(lines[start:])
+        case [*_, start]:
+            told = [re.sub(r"^(?:x |[×│|├╰`─▶>\s-])+", "", line) for line in (lines[start], lines[-1])]
+            return ": ".join(dict.fromkeys(told))
+        case _:
+            return lines[-1] if lines else None
 
 
 def atlas_installed(root: Path) -> bool:
