@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.entities import mentions, search
 from data_atlas.inventory import survey
@@ -55,17 +55,18 @@ def every_lease(database: Path) -> list[Leased]:
             return found
 
 
-def resolved(database: Path, directives: list[str], label: str, description: str) -> None:
+def resolved(database: Path, directives: list[str], label: str | None, description: str) -> None:
     for leased in every_lease(database):
         found = mark(database, leased.range, [each for each in directives if each.split("=")[1] in leased.text])
         commit(database, leased.range)
         decisions: list[Matched | Created] = []
         for item in found:
-            match [each.id for each in item.candidates if each.label == label]:
+            name = label or item.quotes[0]
+            match [each.id for each in item.candidates if each.label == name]:
                 case [entity]:
                     decisions.append(Matched(match=Match(item=item.id, entity=entity)))
                 case _:
-                    decisions.append(Created(create=New(item=item.id, label=label, description=description)))
+                    decisions.append(Created(create=New(item=item.id, label=name, description=description)))
         resolve(database, leased.range, decisions)
         commit(database, leased.range)
 
@@ -376,47 +377,52 @@ def test_database_marked_before_lines_gains_them(
 
 
 @pytest.mark.parametrize(
-    ("contents", "directive", "label", "description", "changed", "said"),
+    ("kept", "edited", "labels", "description", "line", "added", "said"),
     [
         (
-            {"f.txt": "see ledger\n"},
-            "text=ledger",
-            "ledger",
-            "table of postings",
-            "other text\n",
-            "- DATA_ATLAS_DATABASE: sent",
+            ("b.sql", "a\nsee ledger\n", "text=ledger"),
+            ("a.sql", "see orders\n", "text=orders"),
+            ("ledger", "orders"),
+            "a database table",
+            2,
+            "-- a new comment line\n",
+            "- entities: sent",
         )
     ],
 )
-def test_database_marked_before_lines_with_a_changed_file_refused(
+def test_database_marked_before_lines_keeps_working_after_a_file_changed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    contents: dict[str, str],
-    directive: str,
-    label: str,
+    kept: tuple[str, str, str],
+    edited: tuple[str, str, str],
+    labels: tuple[str, str],
     description: str,
-    changed: str,
+    line: int,
+    added: str,
     said: str,
 ) -> None:
     """
-    Arrange: a resolved mention in a database whose annotations have no line, and the file changed since.
-    Act: call get_mentions on the server for the entity.
-    Assert: the call fails with a plain-language line that names the database setting, and the database is not
-    changed.
+    Arrange: a database whose annotations have no line, with a resolved mention in each of two files; one file has a
+    new line added since.
+    Act: call status, then get_mentions for the entity of each file.
+    Assert: status answers; the mention in the unchanged file has its line; the call for the changed file fails with a
+    plain-language line that names its file and quote.
     """
-    database, location = surveyed(tmp_path, contents)
-    resolved(database, [directive], label, description)
-    [entity] = [each.id for each in search(database, label)]
+    database, location = surveyed(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
+    resolved(database, [kept[2], edited[2]], None, description)
+    first, second = (next(each.id for each in search(database, label)) for label in labels)
     lines_dropped(database)
-    for name in contents:
-        (location / name).write_text(changed, encoding="utf-8")
+    (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = called("get_mentions", {"entities": [entity]})
+    counted, _, _ = called("status", {})
+    found, result, _ = called("get_mentions", {"entities": [first]})
+    failed, _, message = called("get_mentions", {"entities": [second]})
 
+    assert not counted
+    assert not found
+    assert [each["line"] for each in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)] == [line]
     assert failed
     assert said in message
-    with sqlite3.connect(database) as connection:
-        columns = [row[1] for row in connection.execute("PRAGMA table_info(annotation)")]
-    connection.close()
-    assert "line" not in columns
+    assert str(location / edited[0]) in message
+    assert edited[2].removeprefix("text=") in message

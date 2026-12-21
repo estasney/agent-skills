@@ -12,6 +12,18 @@ class Found(Closed):
     aliases: list[str]
 
 
+class NoLine(LookupError):
+    def __init__(self, missing: list[tuple[EntityId, str, str]]) -> None:
+        super().__init__(
+            "; ".join(
+                f"{entity} is mentioned as {quote!r} in {file}, which changed or is gone since it was marked "
+                "before lines were stored, so its line is not known"
+                for entity, file, quote in missing
+            )
+        )
+        self.missing = missing
+
+
 class Mentioned(Closed):
     entity: EntityId
     redirected_from: EntityId | None = None
@@ -56,11 +68,12 @@ def search(database: Path, name: str, limit: int = 10) -> list[Hit]:
         store.close()
 
 
-def where(store: Store, entity: EntityId) -> list[Mentioned]:
+def where(store: Store, entity: EntityId) -> tuple[list[Mentioned], list[tuple[EntityId, str, str]]]:
     store.known(entity)
     target = store.target(entity)
     places: dict[str, str] = {}
     found: list[Mentioned] = []
+    missing: list[tuple[EntityId, str, str]] = []
     for file, line, quote in rows(
         store.connection,
         "SELECT a.file, a.line, a.exact FROM entity_mention m JOIN annotation a ON a.id = m.annotation "
@@ -70,6 +83,9 @@ def where(store: Store, entity: EntityId) -> list[Mentioned]:
         held = text(file)
         if held not in places:
             places[held] = str(store.place(held) or store.label(held) or held)
+        if line is None:
+            missing.append((entity, places[held], text(quote)))
+            continue
         found.append(
             Mentioned(
                 entity=target,
@@ -79,7 +95,7 @@ def where(store: Store, entity: EntityId) -> list[Mentioned]:
                 quote=text(quote),
             )
         )
-    return found
+    return found, missing
 
 
 def mentions(database: Path, entities: list[EntityId]) -> list[Mentioned]:
@@ -87,6 +103,9 @@ def mentions(database: Path, entities: list[EntityId]) -> list[Mentioned]:
     try:
         with store.transaction():
             prepared(store)
-            return [each for entity in dict.fromkeys(entities) for each in where(store, entity)]
+            found = [where(store, entity) for entity in dict.fromkeys(entities)]
     finally:
         store.close()
+    if missing := [each for _, lost in found for each in lost]:
+        raise NoLine(missing)
+    return [each for rows_of, _ in found for each in rows_of]

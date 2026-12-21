@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter, ValidationEr
 from pydantic_core import ErrorDetails
 
 from data_atlas.directives import BadDirective, Blank, Refused, Unmatched
-from data_atlas.entities import Found, Mentioned, lookup, mentions
+from data_atlas.entities import Found, Mentioned, NoLine, lookup, mentions
 from data_atlas.entities import search as find
 from data_atlas.inventory import (
     AlreadySurveyed,
@@ -284,6 +284,13 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             )
         case UnknownEntity():
             return refusal("entities", arguments, error, "ids of entities in the database, such as Q12")
+        case NoLine():
+            return refusal(
+                "entities",
+                arguments,
+                error,
+                "ids of entities whose mentions all have a line",
+            )
         case NoDatabase(path=path):
             return Problem(
                 name="DATA_ATLAS_DATABASE",
