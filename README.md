@@ -60,7 +60,7 @@ The data-atlas plugin reads `settings.yaml` in both harnesses, and its own `upda
 
 ```yaml
 atlas_database: data-atlas.sqlite3  # relative to the data directory
-atlas_range_max: 500  # most code points of file text in one range
+atlas_range_max: 20000  # most code points of file text in one range
 atlas_lease_seconds: 600  # how long a range stays held after each successful call
 ```
 

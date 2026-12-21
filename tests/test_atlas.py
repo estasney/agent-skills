@@ -329,7 +329,7 @@ def test_atlas_proxy_sets_the_database(
             {"DATA_ATLAS_RANGE_MAX": "250", "DATA_ATLAS_LEASE_SECONDS": "90"},
             id="chosen",
         ),
-        pytest.param("", {"DATA_ATLAS_RANGE_MAX": "500", "DATA_ATLAS_LEASE_SECONDS": "600"}, id="default"),
+        pytest.param("", {"DATA_ATLAS_RANGE_MAX": "20000", "DATA_ATLAS_LEASE_SECONDS": "600"}, id="default"),
     ],
 )
 def test_the_range_size_and_lease_time_come_from_the_settings_file(

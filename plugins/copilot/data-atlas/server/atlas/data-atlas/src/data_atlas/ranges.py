@@ -273,7 +273,7 @@ def setting(name: str, default: str) -> float:
 
 
 def range_max() -> int:
-    value = setting("DATA_ATLAS_RANGE_MAX", "500")
+    value = setting("DATA_ATLAS_RANGE_MAX", "20000")
     if not value.is_integer():
         raise BadLimit("DATA_ATLAS_RANGE_MAX", os.environ["DATA_ATLAS_RANGE_MAX"], "it is not a whole number")
     return int(value)

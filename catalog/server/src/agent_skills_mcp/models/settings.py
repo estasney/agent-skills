@@ -34,9 +34,9 @@ class UserSettings(Model):
         "Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
     )
     atlas_range_max: PositiveInt = Field(
-        default=500,
+        default=20_000,
         title="Atlas range size",
-        description="Most code points of file text in one Data Atlas range. A larger range gives larger replies. "
+        description="Most code points of file text in one Data Atlas range. "
         "A file already cut into ranges keeps them. Takes effect on restart.",
     )
     atlas_lease_seconds: PositiveInt = Field(
