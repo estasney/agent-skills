@@ -8,6 +8,8 @@ tools:
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities
+  - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities
+  - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
 ---
 
 You mark and resolve the names in Data Atlas ranges. Do not write a file. Do not ask anyone a question.
@@ -33,6 +35,10 @@ Repeat these steps until `atlas_lease_range` refuses because no range is left to
 When a call on a range is refused because the lease ended or the file changed or is gone, go to step 1: `atlas_lease_range` gives another range.
 
 `atlas_get_entities` (entities) returns the label, description and aliases of each entity id, such as a candidate. A merged id returns the entity it was merged into, with `redirected_from`.
+
+When two entities are the same thing, merge them: `atlas_merge_entities` (entities) takes the two ids, such as `{"entities":["Q7","Q9"]}`. The lower id is kept, and the other id leads to it.
+
+When a label or a description is wrong, or an alias is missing, edit the entity: `atlas_edit_entity` (entity, label, description, aliases) changes only the fields you send, such as `{"entity":"Q7","description":"table of customer accounts in billing"}`. The aliases you send are added to the ones it has, and a replaced label becomes an alias.
 
 ## Report
 

@@ -863,6 +863,8 @@ async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
                 "get_entities",
                 "search_entities",
                 "get_mentions",
+                "merge_entities",
+                "edit_entity",
             },
             "inventory_tag",
             '"additionalProperties": false',

@@ -1,7 +1,28 @@
 from pathlib import Path
 
 from data_atlas.ranges import current, line_at, prepared
-from data_atlas.store import Candidate, Closed, EntityId, Hit, Store, existing, number, rows, text
+from data_atlas.store import (
+    BuiltIn,
+    Candidate,
+    Closed,
+    EntityId,
+    Hit,
+    Inventoried,
+    ItemId,
+    Merge,
+    PathNamed,
+    RemovedEntity,
+    Store,
+    Terms,
+    Text,
+    UnknownEntity,
+    built_in,
+    existing,
+    number,
+    rows,
+    text,
+    worker_agent,
+)
 
 
 class Found(Closed):
@@ -22,6 +43,24 @@ class NoLine(LookupError):
             )
         )
         self.missing = missing
+
+
+type Barred = UnknownEntity | BuiltIn | RemovedEntity | Inventoried
+
+
+class MergeRefused(ValueError):
+    def __init__(self, failures: dict[int, Barred]) -> None:
+        self.failures = failures
+        super().__init__("; ".join(f"entities[{index}]: {why}" for index, why in failures.items()))
+
+
+class SameEntity(ValueError):
+    def __init__(self, entity: EntityId) -> None:
+        super().__init__(f"the two ids are one entity, {entity}")
+
+
+class NothingToEdit(ValueError):
+    pass
 
 
 class Mentioned(Closed):
@@ -121,3 +160,70 @@ def mentions(database: Path, entities: list[EntityId]) -> list[Mentioned]:
     if missing := [each for _, lost in found for each in lost]:
         raise NoLine(missing)
     return [each for rows_of, _ in found for each in rows_of]
+
+
+def changeable(store: Store, entity: ItemId) -> EntityId:
+    store.known(entity)
+    target = store.target(entity)
+    if built_in(target):
+        raise BuiltIn(target)
+    if store.removed(target):
+        raise RemovedEntity(target)
+    return target
+
+
+def mergeable(store: Store, entity: ItemId) -> EntityId:
+    target = changeable(store, entity)
+    if store.inventoried(target):
+        raise Inventoried(target)
+    return target
+
+
+def merge(database: Path, entities: list[ItemId]) -> Found:
+    store = existing(database)
+    try:
+        with store.transaction():
+            targets: list[EntityId] = []
+            failures: dict[int, Barred] = {}
+            for index, entity in enumerate(entities):
+                try:
+                    targets.append(mergeable(store, entity))
+                except (UnknownEntity, BuiltIn, RemovedEntity, Inventoried) as why:
+                    failures[index] = why
+            if failures:
+                raise MergeRefused(failures)
+            if len(set(targets)) == 1:
+                raise SameEntity(targets[0])
+            [kept] = store.apply(worker_agent(), [Merge(entities=frozenset(targets))])
+            return found(store, kept)
+    finally:
+        store.close()
+
+
+def revised(
+    store: Store, entity: EntityId, label: Text | None, description: Text | None, aliases: list[Text] | None
+) -> Terms:
+    before = store.label(entity)
+    outdated = [before] if before is not None and label is not None and label != before else []
+    return Terms(entity=entity, label=label, description=description, add_aliases=[*(aliases or []), *outdated])
+
+
+def edit(
+    database: Path,
+    entity: ItemId,
+    label: Text | None = None,
+    description: Text | None = None,
+    aliases: list[Text] | None = None,
+) -> Found:
+    if label is None and description is None and not aliases:
+        raise NothingToEdit("an edit needs a label, a description or aliases")
+    store = existing(database)
+    try:
+        with store.transaction():
+            target = changeable(store, entity)
+            if store.inventoried(target) and not (label is None and description is None):
+                raise PathNamed(target)
+            store.apply(worker_agent(), [revised(store, target, label, description, aliases)])
+            return found(store, entity)
+    finally:
+        store.close()
