@@ -485,14 +485,21 @@ def test_a_decision_revised_after_a_merge_takes_back_the_aliases_it_added(
     assert lookup(database, [right])[0].aliases == [spelling]
 
 
-@pytest.mark.parametrize(("text", "directive"), [("two invoices\n", "text=invoices")])
+@pytest.mark.parametrize(
+    ("text", "directive"),
+    [
+        pytest.param("two invoices\n", "text=invoices", id="plural"),
+        pytest.param("for invoicing\n", "text=invoicing", id="ing"),
+        pytest.param("was invoiced\n", "text=invoiced", id="ed"),
+    ],
+)
 @pytest.mark.parametrize(("label", "description"), [("invoice", "a request to pay")])
-def test_a_marked_plural_has_the_singular_as_candidate(
+def test_a_marked_word_form_has_the_base_word_as_candidate(
     tmp_path: Path, text: str, directive: str, label: str, description: str
 ) -> None:
     """
-    Arrange: a leased range that names a thing in the plural, and an entity with the singular as label.
-    Act: mark the plural.
+    Arrange: a leased range that has a plural, -ing or -ed form of a word, and an entity with the word as label.
+    Act: mark the form.
     Assert: the entity is a candidate of the item.
     """
     database, _ = surveyed(tmp_path, {"f.txt": text.encode()})
