@@ -176,7 +176,6 @@ def test_create_with_same_label_and_other_description_accepted(
     "edit",
     [
         pytest.param({"label": "two\nlines"}, id="label-newline"),
-        pytest.param({"description": "one\u2028two"}, id="description-line-separator"),
         pytest.param({"description": " \t"}, id="description-blank"),
         pytest.param({"aliases": ["a\rb"]}, id="alias-return"),
     ],

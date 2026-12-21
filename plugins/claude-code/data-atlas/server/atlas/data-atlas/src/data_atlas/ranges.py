@@ -21,6 +21,7 @@ from data_atlas.store import (
     RemovedEntity,
     Start,
     Store,
+    Text,
     UnknownEntity,
     built_in,
     existing,
@@ -69,7 +70,7 @@ class Match(Closed):
 class New(Closed):
     item: ItemRef
     label: Line
-    description: Line
+    description: Text
 
 
 class Matched(Closed):
