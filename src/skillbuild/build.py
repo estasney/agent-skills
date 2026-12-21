@@ -6,11 +6,13 @@ import tempfile
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal, get_args, get_origin
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import TypeAdapter
 
-from skillbuild.models import Bundle, Harness, Marketplace, McpConfig, Plugin, ServerUse, load_yaml, schemas
+from agent_skills_mcp.models.settings import UserSettings
+from skillbuild.models import Bundle, Harness, Marketplace, McpConfig, Plugin, ServerUse, UserConfig, load_yaml, schemas
 
 
 def load_plugin(catalog: Path, name: str) -> Plugin:
@@ -71,11 +73,34 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
     dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
 
 
-def mcp_servers(catalog: Path, harness: Harness, server: ServerUse, plugin: str) -> dict[str, object]:
-    config = load_yaml(McpConfig, catalog / "mcp.yaml")
+def user_config_option(key: str) -> dict[str, object]:
+    field = UserSettings.model_fields[key]
+    match field.annotation, get_origin(field.annotation):
+        case (annotation, _) if annotation is bool:
+            kind_fields: dict[str, object] = {"type": "boolean"}
+        case (annotation, origin) if origin is Literal:
+            kind_fields = {"type": "string", "options": list(get_args(annotation))}
+        case _:
+            kind_fields = {"type": "string"}
     return {
-        name.replace("{plugin}", plugin): entry.build_manifest_entry(
-            harness.variables.plugin_root, server.tool_groups, harness.result_limits
+        **kind_fields,
+        "title": field.title,
+        "description": field.description,
+        "required": True,
+        "default": field.default,
+    }
+
+
+def user_settings_env(user_config: UserConfig, keys: list[str]) -> dict[str, str]:
+    return {f"AGENT_SKILLS_USER_SETTINGS__{key.upper()}": user_config.reference.replace("{key}", key) for key in keys}
+
+
+def mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse) -> dict[str, object]:
+    config = load_yaml(McpConfig, catalog / "mcp.yaml")
+    extra_env = {} if harness.user_config is None else user_settings_env(harness.user_config, plugin.user_settings)
+    return {
+        name.replace("{plugin}", plugin.name): entry.build_manifest_entry(
+            harness.variables.plugin_root, server.tool_groups, harness.result_limits, extra_env
         )
         for name, entry in config.servers.items()
     }
@@ -102,7 +127,7 @@ def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
 
 
 def bundle_server(
-    catalog: Path, harness: Harness, server: ServerUse, plugin_root: Path, plugin: str
+    catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse, plugin_root: Path
 ) -> dict[str, object]:
     """Copy the server and its hooks into the plugin and return the manifest fields that start it."""
     shutil.copytree(
@@ -119,7 +144,12 @@ def bundle_server(
         )
         if harness.server_hooks.manifest_field is not None:
             hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"
-    return {**hook_fields, "mcpServers": mcp_servers(catalog, harness, server, plugin)}
+    user_config_fields = (
+        {harness.user_config.manifest_field: {key: user_config_option(key) for key in plugin.user_settings}}
+        if harness.user_config is not None and plugin.user_settings
+        else {}
+    )
+    return {**hook_fields, **user_config_fields, "mcpServers": mcp_servers(catalog, harness, plugin, server)}
 
 
 def build_plugin(
@@ -139,9 +169,7 @@ def build_plugin(
         render_agent(
             env, catalog, name, plugin_root / harness.agents.directory / f"{name}{harness.agents.suffix}", context
         )
-    server_fields = (
-        {} if plugin.server is None else bundle_server(catalog, harness, plugin.server, plugin_root, plugin.name)
-    )
+    server_fields = {} if plugin.server is None else bundle_server(catalog, harness, plugin, plugin.server, plugin_root)
     write_json(
         plugin_root / harness.manifest,
         {

@@ -4,12 +4,15 @@ from pathlib import Path
 
 import pytest
 from fastmcp import Client
+from fastmcp.exceptions import ToolError
+from mcp.types import TextContent
 from pydantic import ValidationError
 
+from agent_skills_mcp import server
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings
-from agent_skills_mcp.vexicon import build_vexicon_command, vexicon_paths
+from agent_skills_mcp.settings import ServerSettings, ToolGroup, load_user_settings, save_user_settings
+from agent_skills_mcp.vexicon import VexiconCommand, build_vexicon_command, vexicon_paths
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -83,6 +86,94 @@ def test_get_settings_tool_reports_file_and_values(data_dir: Path, call_tool: To
     assert "  lessons_space: notes" in report.splitlines()
 
 
+def test_update_settings_changes_only_the_keys_given(data_dir: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a settings file that turns vexicon off.
+    Act: call update_settings with a lessons space and an embedding model.
+    Assert: the file keeps vexicon off and holds the new values, and the device keeps its default.
+    """
+    call_tool("update_settings", {"lessons_space": "notes", "embedding_repo_id": "org/model"})
+
+    settings = load_user_settings(data_dir / "settings.yaml")
+
+    assert (settings.vexicon, settings.lessons_space, settings.embedding_repo_id, settings.device) == (
+        False,
+        "notes",
+        "org/model",
+        "auto",
+    )
+
+
+def test_update_settings_without_values_changes_nothing(data_dir: Path, call_tool: ToolCaller) -> None:
+    """
+    Arrange: a settings file that turns vexicon off.
+    Act: call update_settings with no values.
+    Assert: the tool fails, and the file is the same.
+    """
+    before = (data_dir / "settings.yaml").read_text()
+
+    with pytest.raises(ToolError, match="No setting given"):
+        call_tool("update_settings", {})
+
+    assert (data_dir / "settings.yaml").read_text() == before
+
+
+def test_save_keeps_an_invalid_file(tmp_path: Path) -> None:
+    """
+    Arrange: a settings file with a misspelled key.
+    Act: save a lessons space.
+    Assert: validation fails and the file is the same.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text("devise: cpu\n")
+
+    with pytest.raises(ValidationError):
+        save_user_settings(path, {"lessons_space": "notes"})
+
+    assert path.read_text() == "devise: cpu\n"
+
+
+def test_harness_settings_replace_the_file(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Arrange: a settings file with one lessons space, and the harness env with another.
+    Act: list the tools and call get_settings.
+    Assert: the harness's space wins, no settings file is shown, and update_settings is absent.
+    """
+    (data_dir / "settings.yaml").write_text("vexicon: false\nlessons_space: from-file\n")
+    monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE", "from-harness")
+    monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__VEXICON", "false")
+
+    async def call() -> tuple[list[str], str]:
+        async with Client(build_server(ServerSettings(data_dir=data_dir))) as client:
+            names = sorted(tool.name for tool in await client.list_tools())
+            result = await client.call_tool("get_settings", {})
+            match result.content[0]:
+                case TextContent(text=text):
+                    return names, text
+                case other:
+                    raise TypeError(f"expected text content, got {type(other).__name__}")
+
+    names, report = asyncio.run(call())
+
+    assert "update_settings" not in names
+    assert "  lessons_space: from-harness" in report.splitlines()
+    assert not any(line.startswith(f"settings_file: {data_dir}") for line in report.splitlines())
+
+
+def test_empty_harness_value_keeps_the_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """
+    Arrange: the harness passes a lessons space and an empty device.
+    Act: read the server settings.
+    Assert: the space comes from the harness and the device keeps its default.
+    """
+    monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE", "notes")
+    monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__DEVICE", "")
+
+    settings = ServerSettings(data_dir=tmp_path).current_user_settings()
+
+    assert (settings.lessons_space, settings.device) == ("notes", "auto")
+
+
 def tool_names(data_dir: Path, vexicon_requirement: str, tool_groups: frozenset[ToolGroup]) -> list[str]:
     async def call() -> list[str]:
         settings = ServerSettings(data_dir=data_dir, vexicon_requirement=vexicon_requirement, tool_groups=tool_groups)
@@ -100,7 +191,7 @@ def test_vexicon_setting_off_mounts_nothing(data_dir: Path) -> None:
     """
     names = tool_names(data_dir, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
 
-    assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
+    assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff", "update_settings"]
 
 
 def test_vexicon_that_cannot_start_leaves_other_tools(tmp_path: Path) -> None:
@@ -111,8 +202,33 @@ def test_vexicon_that_cannot_start_leaves_other_tools(tmp_path: Path) -> None:
     """
     names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
 
-    assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
+    assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff", "update_settings"]
     assert (tmp_path / "vexicon").is_dir()
+
+
+def test_vexicon_not_installed_starts_the_install_and_mounts_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """
+    Arrange: vexicon not in the uv cache, and the install recorded instead of run.
+    Act: list the server's tools.
+    Assert: the install starts once for the pinned release, and only the server's own tools are listed.
+    """
+    started: list[str] = []
+
+    def not_installed(command: VexiconCommand) -> bool:
+        return False
+
+    def record(command: VexiconCommand) -> None:
+        started.append(command.requirement)
+
+    monkeypatch.setattr(server, "vexicon_installed", not_installed)
+    monkeypatch.setattr(server, "start_vexicon_install", record)
+
+    names = tool_names(tmp_path, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.vexicon}))
+
+    assert started == ["vexicon[mcp]==0.0.0"]
+    assert names == ["get_settings", "update_settings"]
 
 
 def test_tool_groups_select_the_tools(tmp_path: Path) -> None:
@@ -123,7 +239,7 @@ def test_tool_groups_select_the_tools(tmp_path: Path) -> None:
     """
     names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.vexicon}))
 
-    assert names == ["get_settings"]
+    assert names == ["get_settings", "update_settings"]
     assert (tmp_path / "vexicon").is_dir()
 
 
@@ -131,7 +247,7 @@ def test_handoffs_group_alone_does_not_start_vexicon(tmp_path: Path) -> None:
     """
     Arrange: a data directory with vexicon on in the settings, and only the handoffs group turned on.
     Act: list the server's tools.
-    Assert: the handoff tools are listed, and no vexicon data directory is created.
+    Assert: the handoff tools are listed without update_settings, and no vexicon data directory is created.
     """
     names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs}))
 
