@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import subprocess
 import tempfile
@@ -6,20 +7,25 @@ from collections import Counter
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from data_atlas.store import (
     Claim,
     Create,
+    Edits,
     EntityId,
     EntityValue,
     Start,
+    Statement,
     Store,
     StringValue,
+    Terms,
     Update,
     inventory_terms,
     opened,
+    rows,
     server_agent,
+    text,
     worker_agent,
 )
 
@@ -201,6 +207,26 @@ def record_text(store: Store, root: Path, files: list[tuple[EntityId, str, bytes
     )
 
 
+def listing_table() -> str:
+    return "CREATE TABLE IF NOT EXISTS latest_listing (location TEXT PRIMARY KEY, entries TEXT NOT NULL) STRICT"
+
+
+def record_listing(store: Store, root: Path, listed: list[str]) -> None:
+    store.connection.execute(listing_table())
+    store.connection.execute(
+        "INSERT OR REPLACE INTO latest_listing VALUES (?, ?)", (root.as_uri(), json.dumps(listed, ensure_ascii=False))
+    )
+
+
+def latest_listing(store: Store, root: Path) -> set[str] | None:
+    store.connection.execute(listing_table())
+    match rows(store.connection, "SELECT entries FROM latest_listing WHERE location = ?", root.as_uri()):
+        case [(found,)]:
+            return set(TypeAdapter(list[str]).validate_json(text(found)))
+        case _:
+            return None
+
+
 def source_of(store: Store, root: Path) -> EntityId | None:
     found = [
         entity
@@ -250,12 +276,16 @@ def untagged(store: Store, source: EntityId) -> set[str]:
 
 def survey(database: Path, location: Path) -> list[Row]:
     root = resolved(location)
-    listed = entries(root, resolved(database))
+    own = resolved(database)
+    if not own.exists():
+        entries(root, own)
     store = opened(database)
     try:
         with store.transaction():
+            listed = entries(root, own)
             run = store.reference(server_agent(), root.as_uri())
             blank = untagged(store, write(store, root, listed, run))
+            record_listing(store, root, listed)
     finally:
         store.close()
     return [Row(entry=entry) for entry in listed if entry in blank]
@@ -322,13 +352,36 @@ def placed(store: Store, root: Path, entry: str, start: Start, made: list[Claim]
             )
             return entity
         case found:
-            store.apply(server_agent(), [Update(entity=found, add=always), *reread(store, found, start, made)])
+            store.apply(server_agent(), seen_again(store, found, root / entry, start, made, always))
             return found
 
 
-def reread(store: Store, entity: EntityId, start: Start, made: list[Claim]) -> list[Update]:
-    if start != Start.FILE or store.kind(entity) != Start.FILE:
-        return []
+def seen_again(
+    store: Store, entity: EntityId, path: Path, start: Start, made: list[Claim], always: list[Claim]
+) -> list[Edits]:
+    if store.kind(entity) == start:
+        return [Update(entity=entity, add=always), *reread(store, entity, made)]
+    return [
+        Update(
+            entity=entity,
+            add=[*made, *always],
+            remove=[each.id for each in store.statements(entity) if of_kind(each)],
+        ),
+        Terms(entity=entity, description=inventory_terms(path, start)["description"]),
+    ]
+
+
+def of_kind(statement: Statement) -> bool:
+    match statement:
+        case Statement(property=Start.INSTANCE_OF, value=EntityValue(id=Start.FILE | Start.DIRECTORY)):
+            return True
+        case Statement(property=Start.CONTENT_HASH):
+            return True
+        case _:
+            return False
+
+
+def reread(store: Store, entity: EntityId, made: list[Claim]) -> list[Update]:
     new = [each for each in made if each.property == Start.CONTENT_HASH]
     held = [each for each in store.statements(entity) if each.property == Start.CONTENT_HASH]
     if [each.value for each in held] == [each.value for each in new]:
@@ -377,7 +430,9 @@ def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
                     for each in filled
                 ],
             )
-            missing = sorted(blank - {each.entry for each in filled})
+            left = blank - {each.entry for each in filled}
+            latest = latest_listing(store, root)
+            missing = sorted(left if latest is None else left & latest)
     finally:
         store.close()
     return Checked(

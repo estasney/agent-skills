@@ -6,7 +6,7 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_inventory_l
 
 ## Survey
 
-1. `atlas_inventory_list` (location) adds the files at the location to the inventory and lists the ones that have no reason yet. Call it again to pick up new and changed files; the earlier files keep their reasons, and a changed file gets new ranges to mark while its old mentions stay.
+1. `atlas_inventory_list` (location) adds the files at the location to the inventory and lists the ones that have no reason yet. Call it again to pick up new and changed files; the earlier files keep their reasons, and a changed file gets new ranges to mark while its old mentions stay. A file that is gone or ignored keeps its records and is no longer asked for.
 2. `atlas_inventory_tag` (location, tags) gives each listed entry its reason. Repeat until it returns `done`.
 
 ## Workers
