@@ -24,7 +24,7 @@ from data_atlas.ranges import (
     revise,
     status,
 )
-from data_atlas.store import Create, Start, Store, StringValue, server_agent
+from data_atlas.store import Create, Start, Store, StringValue, Value, server_agent
 
 
 def surveyed(tmp_path: Path, name: str, data: bytes) -> tuple[Path, Path]:
@@ -95,23 +95,27 @@ def lines(found: list[Mentioned]) -> list[int]:
     return [each.line for each in found]
 
 
+def string(value: Value) -> str:
+    match value:
+        case StringValue(value=text):
+            return text
+        case other:
+            pytest.fail(f"{other} is not a string")
+
+
 def hashes(database: Path, file: Path) -> tuple[list[str], list[str]]:
     store = Store(database)
     try:
         entity = store.inventoried_at(str(file.resolve()))
         assert entity is not None
         logged = [
-            each.value.value
+            string(each.value)
             for change in store.log()
             if change.entity == entity
             for each in change.body.added
-            if each.property == Start.CONTENT_HASH and isinstance(each.value, StringValue)
+            if each.property == Start.CONTENT_HASH
         ]
-        held = [
-            each.value.value
-            for each in store.statements(entity)
-            if each.property == Start.CONTENT_HASH and isinstance(each.value, StringValue)
-        ]
+        held = [string(each.value) for each in store.statements(entity) if each.property == Start.CONTENT_HASH]
         return held, logged
     finally:
         store.close()
