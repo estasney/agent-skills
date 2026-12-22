@@ -859,6 +859,7 @@ async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
                 "mark",
                 "resolve",
                 "commit",
+                "revise",
                 "status",
                 "get_entities",
                 "search_entities",

@@ -1,6 +1,7 @@
 import hashlib
 import os
 import time
+from collections.abc import Callable
 from enum import Enum, StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -210,7 +211,21 @@ class Repeated(ValueError):
     pass
 
 
-type Refusal = UnknownItem | Repeated | UnknownEntity | BuiltIn | RemovedEntity | Duplicate
+class NoItem(LookupError):
+    pass
+
+
+class NotCommitted(ValueError):
+    pass
+
+
+class NotFinished(ValueError):
+    pass
+
+
+type Refusal = (
+    UnknownItem | NoItem | NotCommitted | NotFinished | Repeated | UnknownEntity | BuiltIn | RemovedEntity | Duplicate
+)
 
 
 class DecisionsRefused(ValueError):
@@ -648,7 +663,7 @@ def commit(database: Path, leased: str) -> Committed:
     return Committed(range=leased, stage=after)
 
 
-def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Decided:
+def decided(store: Store, marked: Marked, decision: Decision) -> Decided:
     holders = store.holders(marked.annotations)
     match decision:
         case Matched(match=Match(entity=entity)):
@@ -665,7 +680,7 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
                     Mentions(entity=target, add=marked.annotations, add_aliases=marked.quotes),
                 ],
             )
-            made = Decided(
+            return Decided(
                 item=f"M{marked.number}", entity=target, redirected_from=None if target == entity else entity
             )
         case Created(create=New(label=label, description=description)):
@@ -681,11 +696,7 @@ def decided(store: Store, now: Held, marked: Marked, decision: Decision) -> Deci
                     ),
                 ],
             )
-            made = Decided(item=f"M{marked.number}", entity=touched[-1])
-    store.connection.execute(
-        "INSERT OR REPLACE INTO decision VALUES (?, ?, ?)", (now.lease, marked.number, made.entity)
-    )
-    return made
+            return Decided(item=f"M{marked.number}", entity=touched[-1])
 
 
 def item_of(decision: Decision) -> str:
@@ -694,12 +705,74 @@ def item_of(decision: Decision) -> str:
             return item
 
 
-def chosen(known: dict[str, Marked], sent: list[str], index: int, leased: str) -> Marked:
-    if sent.count(sent[index]) > 1:
-        raise Repeated(f"{sent[index]} has more than one decision in this call")
-    if sent[index] not in known:
-        raise UnknownItem(f"{sent[index]} is not an item of {leased}")
-    return known[sent[index]]
+def once(sent: list[str], name: str) -> str:
+    if sent.count(name) > 1:
+        raise Repeated(f"{name} has more than one decision in this call")
+    return name
+
+
+def all_decided(store: Store, decisions: list[Decision], marked: Callable[[str], Marked]) -> list[Decided]:
+    sent = [item_of(each) for each in decisions]
+    failures: dict[int, Refusal] = {}
+    made: list[Decided] = []
+    for index, (name, decision) in enumerate(zip(sent, decisions, strict=True)):
+        store.connection.execute("SAVEPOINT decision")
+        try:
+            made.append(decided(store, marked(once(sent, name)), decision))
+        except (
+            UnknownItem,
+            NoItem,
+            NotCommitted,
+            NotFinished,
+            Repeated,
+            UnknownEntity,
+            BuiltIn,
+            RemovedEntity,
+            Duplicate,
+        ) as why:
+            failures[index] = why
+            store.connection.execute("ROLLBACK TO decision")
+        store.connection.execute("RELEASE decision")
+    if failures:
+        raise DecisionsRefused(failures)
+    return made
+
+
+def chosen(known: dict[str, Marked], name: str, leased: str) -> Marked:
+    if name not in known:
+        raise UnknownItem(f"{name} is not an item of {leased}")
+    return known[name]
+
+
+def finished(store: Store, name: str) -> Marked:
+    match rows(
+        store.connection,
+        "SELECT i.id, i.name, m.chunk, r.chunk FROM item i JOIN lease l ON l.id = i.range "
+        "LEFT JOIN stage_commit m ON m.chunk = l.chunk AND m.stage = 'mark' AND m.lease = l.id "
+        "LEFT JOIN stage_commit r ON r.chunk = l.chunk AND r.stage = 'resolve' WHERE i.id = ?",
+        name.removeprefix("M"),
+    ):
+        case []:
+            raise NoItem(f"{name} is not an item in the database")
+        case [(_, _, None, _)]:
+            raise NotCommitted(f"{name} comes from a mark stage that was not committed")
+        case [(_, _, _, None)]:
+            raise NotFinished(f"the range of {name} is not finished; {name} is decided with resolve under its lease")
+        case [(int(item_number), str(spelled), _, _)]:
+            found = rows(
+                store.connection,
+                "SELECT a.id, a.exact FROM mention m JOIN annotation a ON a.id = m.annotation "
+                "WHERE m.item = ? ORDER BY a.start, a.stop",
+                item_number,
+            )
+            return Marked(
+                number=item_number,
+                name=spelled,
+                annotations=[number(annotation) for annotation, _ in found],
+                quotes=sorted({text(quote) for _, quote in found}),
+            )
+        case other:
+            raise TypeError(other)
 
 
 def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
@@ -715,21 +788,23 @@ def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
             if not mark_committed(store, found.chunk):
                 raise MarkOpen(f"the mark stage of {leased} is not committed; commit it before resolve")
             known = {f"M{each.number}": each for each in chunk_items(store, found.chunk)}
-            sent = [item_of(each) for each in decisions]
-            failures: dict[int, Refusal] = {}
-            made: list[Decided] = []
-            for index, decision in enumerate(decisions):
-                store.connection.execute("SAVEPOINT decision")
-                try:
-                    made.append(decided(store, found, chosen(known, sent, index, leased), decision))
-                except (UnknownItem, Repeated, UnknownEntity, BuiltIn, RemovedEntity, Duplicate) as why:
-                    failures[index] = why
-                    store.connection.execute("ROLLBACK TO decision")
-                store.connection.execute("RELEASE decision")
-            if failures:
-                raise DecisionsRefused(failures)
+            made = all_decided(store, decisions, lambda name: chosen(known, name, leased))
+            store.connection.executemany(
+                "INSERT OR REPLACE INTO decision VALUES (?, ?, ?)",
+                [(found.lease, known[each.item].number, each.entity) for each in made],
+            )
             renewed(store, found.lease, now, seconds)
             return Resolved(decided=made, undecided=undecided(store, found))
+    finally:
+        store.close()
+
+
+def revise(database: Path, decisions: list[Decision]) -> list[Decided]:
+    store = existing(database)
+    try:
+        with store.transaction():
+            prepared(store)
+            return all_decided(store, decisions, lambda name: finished(store, name))
     finally:
         store.close()
 

@@ -2,7 +2,7 @@
 name: data-atlas
 description: Survey a folder or repository for Data Atlas, mark the names in its text files, and resolve each name to the thing it means. Use when the user asks to survey a location for Data Atlas, or to find which things its files mention.
 {% if harness == "claude-code" %}
-allowed-tools: {{ tool_prefix }}atlas_inventory_list, {{ tool_prefix }}atlas_inventory_tag, {{ tool_prefix }}atlas_lease_range, {{ tool_prefix }}atlas_mark, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_status, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
+allowed-tools: {{ tool_prefix }}atlas_inventory_list, {{ tool_prefix }}atlas_inventory_tag, {{ tool_prefix }}atlas_lease_range, {{ tool_prefix }}atlas_mark, {{ tool_prefix }}atlas_resolve, {{ tool_prefix }}atlas_commit, {{ tool_prefix }}atlas_revise, {{ tool_prefix }}atlas_status, {{ tool_prefix }}atlas_get_entities, {{ tool_prefix }}atlas_merge_entities, {{ tool_prefix }}atlas_edit_entity
 {% endif %}
 ---
 

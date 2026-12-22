@@ -16,6 +16,8 @@ Repeat these steps until `atlas_lease_range` refuses because no range is left to
 
 When a call on a range is refused because the lease ended or the file changed or is gone, go to step 1: `atlas_lease_range` gives another range.
 
+When a finished item's match is wrong, correct it with `atlas_revise`.
+
 `atlas_get_entities` (entities) returns the label, description and aliases of each entity id, such as a candidate. A merged id returns the entity it was merged into, with `redirected_from`.
 
 When two entities are the same thing, merge them: `atlas_merge_entities` (entities) takes the two ids, such as `{"entities":["Q7","Q9"]}`. The lower id is kept, and the other id leads to it.

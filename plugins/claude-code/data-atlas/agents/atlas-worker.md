@@ -7,6 +7,7 @@ tools:
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_mark
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_commit
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_resolve
+  - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_revise
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_get_entities
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_merge_entities
   - mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_edit_entity
@@ -33,6 +34,8 @@ Repeat these steps until `atlas_lease_range` refuses because no range is left to
 6. Go to step 1.
 
 When a call on a range is refused because the lease ended or the file changed or is gone, go to step 1: `atlas_lease_range` gives another range.
+
+When a finished item's match is wrong, correct it with `atlas_revise`.
 
 `atlas_get_entities` (entities) returns the label, description and aliases of each entity id, such as a candidate. A merged id returns the entity it was merged into, with `redirected_from`.
 
