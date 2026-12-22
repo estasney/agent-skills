@@ -1,6 +1,6 @@
 ---
 name: data-atlas
-description: Survey a folder or repository for Data Atlas, mark the names in its text files, and resolve each name to the thing it means. Use when the user asks to survey a location for Data Atlas, or to find which things its files mention.
+description: Extract RDF data from documents into Data Atlas. Use when the user asks to survey a folder or repository for Data Atlas or to find which things its files mention.
 ---
 
 ## Survey
