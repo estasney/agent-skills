@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from data_atlas.ranges import current, line_at, prepared
+from data_atlas.ranges import ItemRef, current, line_at, prepared
 from data_atlas.store import (
     BuiltIn,
     Candidate,
@@ -66,6 +66,7 @@ class NothingToEdit(ValueError):
 class Mentioned(Closed):
     entity: EntityId
     redirected_from: EntityId | None = None
+    item: ItemRef
     file: str
     line: int
     quote: str
@@ -113,9 +114,11 @@ def where(store: Store, entity: EntityId) -> tuple[list[Mentioned], list[tuple[E
     places: dict[str, str] = {}
     found: list[Mentioned] = []
     missing: list[tuple[EntityId, str, str]] = []
-    for annotation, file, version, start, stored, quote in rows(
+    for annotation, item, file, version, start, stored, quote in rows(
         store.connection,
-        "SELECT a.id, a.file, a.version, a.start, a.line, a.exact FROM entity_mention m "
+        "SELECT a.id, (SELECT i.id FROM mention n JOIN item i ON i.id = n.item JOIN lease l ON l.id = i.range "
+        "JOIN stage_commit s ON s.chunk = l.chunk AND s.stage = 'mark' AND s.lease = l.id WHERE n.annotation = a.id), "
+        "a.file, a.version, a.start, a.line, a.exact FROM entity_mention m "
         "JOIN annotation a ON a.id = m.annotation "
         "WHERE m.entity = ? ORDER BY CAST(substr(a.file, 2) AS INTEGER), a.start, a.stop",
         target,
@@ -131,6 +134,7 @@ def where(store: Store, entity: EntityId) -> tuple[list[Mentioned], list[tuple[E
             Mentioned(
                 entity=target,
                 redirected_from=None if target == entity else entity,
+                item=f"M{number(item)}",
                 file=places[held],
                 line=number(line),
                 quote=text(quote),

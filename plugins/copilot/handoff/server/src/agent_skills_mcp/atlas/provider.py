@@ -24,6 +24,7 @@ def atlas_tool_names() -> list[str]:
         "mark",
         "resolve",
         "commit",
+        "revise",
         "status",
         "get_entities",
         "search_entities",

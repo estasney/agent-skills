@@ -40,6 +40,8 @@ from data_atlas.inventory import (
 from data_atlas.ranges import (
     Committed,
     Counts,
+    CreatedInCall,
+    Decided,
     Decision,
     DecisionsRefused,
     FileChanged,
@@ -49,6 +51,9 @@ from data_atlas.ranges import (
     LeaseEnded,
     MarkClosed,
     MarkOpen,
+    NoItem,
+    NotCommitted,
+    NotFinished,
     NothingLeft,
     RangeDone,
     RangeId,
@@ -61,6 +66,7 @@ from data_atlas.ranges import (
     commit,
     lease_range,
     mark,
+    revise,
     status,
 )
 from data_atlas.ranges import resolve as resolve_range
@@ -285,8 +291,18 @@ def decision(name: str, sent: object, why: Refusal) -> Problem:
     match why:
         case UnknownItem():
             wrong, accepted = str(why), "an M id of an item of this range, as lease_range or mark gave it"
+        case NoItem() | NotCommitted():
+            wrong, accepted = str(why), "an M id of an item of a finished range"
+        case NotFinished():
+            wrong, accepted = str(why), "an M id of an item of a finished range, or this decision in a call to resolve"
         case Repeated():
             wrong, accepted = str(why), "one decision per item in a call"
+        case CreatedInCall():
+            wrong, accepted = (
+                str(why),
+                "one create for that entity in this call, then a match on the id from its reply in a later call; "
+                "or a create whose label or description tells the new entity apart",
+            )
         case UnknownEntity():
             wrong, accepted = (
                 f"{why.args[0]} is not an entity in the database",
@@ -549,6 +565,10 @@ def atlas_resolve(range: RangeId, decisions: list[Decision]) -> Resolved:
     return resolve_range(database_path(), range, decisions)
 
 
+def atlas_revise(decisions: list[Decision]) -> list[Decided]:
+    return revise(database_path(), decisions)
+
+
 def atlas_status() -> Counts:
     return status(database_path())
 
@@ -584,6 +604,7 @@ def server() -> FastMCP:
         ("mark", atlas_mark),
         ("resolve", atlas_resolve),
         ("commit", atlas_commit),
+        ("revise", atlas_revise),
         ("status", atlas_status),
         ("get_entities", get_entities),
         ("search_entities", search_entities),
