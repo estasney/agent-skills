@@ -30,6 +30,10 @@ class Marketplace(Strict):
 class Bundle(Strict):
     source: str = Field(description="Folder to copy, relative to `catalog/server`")
     include: list[str] = Field(min_length=1, description="Files and folders of `source` to copy")
+    shared: dict[str, str] = Field(
+        default_factory=dict,
+        description="Files of `catalog/server` that the build first copies into `source`, each with its path there",
+    )
 
 
 class ServerUse(Strict):

@@ -8,7 +8,8 @@ from pydantic import JsonValue
 
 from data_atlas.entities import edit, lookup, mentions, merge, search
 from data_atlas.inventory import survey
-from data_atlas.mcp import server, shown
+from data_atlas.mcp import server
+from data_atlas.problems import shown
 from data_atlas.ranges import Created, New, commit, lease_range, mark, resolve
 from data_atlas.store import Change, Create, Start, Store, StringValue, server_agent, worker_agent
 

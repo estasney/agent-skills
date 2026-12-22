@@ -475,7 +475,7 @@ def test_a_wrong_setting_of_another_group_is_not_read(tmp_path: Path, wrong: str
     assert load_user_settings(path, {group}) == UserSettings()
 
 
-@pytest.mark.parametrize(("wrong", "tool", "said"), [("device: tpu\n", "vexicon_probe", 'device is "tpu"')])
+@pytest.mark.parametrize(("wrong", "tool", "said"), [("device: tpu\n", "vexicon_probe", 'device: holds "tpu"')])
 def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, wrong: str, tool: str, said: str
 ) -> None:
@@ -562,3 +562,96 @@ def test_remove_deletes_only_keys_that_are_not_settings(
 
     assert said in reply
     assert path.read_text() == after
+
+
+@pytest.mark.parametrize(
+    ("group", "tool", "arguments", "expected"),
+    [
+        pytest.param(
+            ToolGroup.atlas,
+            "update_settings",
+            {"atlas_range_max": 0, "atlas_trigram_threshold": 7},
+            [
+                "- atlas_range_max: sent 0. Problem: Input should be greater than 0. Accepted: an integer, above 0.",
+                "- atlas_trigram_threshold: sent 7. Problem: Input should be less than or equal to 1. "
+                "Accepted: a number, above 0, at most 1.",
+            ],
+            id="two-values",
+        ),
+        pytest.param(
+            ToolGroup.vexicon,
+            "update_settings",
+            {"device": "tpu"},
+            [
+                "- device: sent \"tpu\". Problem: Input should be 'auto', 'cpu' or 'cuda'. "
+                'Accepted: one of "auto", "cpu", "cuda".'
+            ],
+            id="choice",
+        ),
+        pytest.param(
+            ToolGroup.vexicon,
+            "update_settings",
+            {"atlas_range_max": 5},
+            [
+                "- atlas_range_max: sent 5. Problem: Unexpected argument. "
+                "Accepted: only lessons_space, embedding_repo_id, device, vexicon, remove."
+            ],
+            id="setting-of-another-group",
+        ),
+        pytest.param(
+            ToolGroup.vexicon,
+            "get_settings",
+            {"name": "x"},
+            ['- name: sent "x". Problem: Unexpected keyword argument. Accepted: no fields.'],
+            id="no-arguments",
+        ),
+        pytest.param(
+            ToolGroup.handoffs,
+            "list_handoffs",
+            {},
+            ["- project_dir: sent nothing. Problem: Missing required argument. Accepted: a string."],
+            id="missing",
+        ),
+        pytest.param(
+            ToolGroup.handoffs,
+            "save_handoff",
+            {"project_dir": "/repo", "slug": "!!", "content": 3},
+            [
+                '- slug: sent "!!". Problem: must hold at least one letter or digit. Accepted: a string.',
+                "- content: sent 3. Problem: Input should be a valid string. Accepted: a string.",
+            ],
+            id="save-handoff",
+        ),
+        pytest.param(
+            ToolGroup.handoffs,
+            "read_handoff",
+            {"project_dir": "/repo", "name": "x"},
+            [
+                '- name: sent "x". Problem: must be a handoff name such as 20261201T093000-fix-the-build. '
+                "Accepted: a string."
+            ],
+            id="read-handoff",
+        ),
+    ],
+)
+def test_a_bad_argument_is_one_plain_line_for_each_problem(
+    data_dir: Path, group: ToolGroup, tool: str, arguments: dict[str, object], expected: list[str]
+) -> None:
+    """
+    Arrange: a server that serves one tool group.
+    Act: call one of its tools with arguments that it does not accept.
+    Assert: the call is an error with one line for each problem: what was sent, what is wrong, what is accepted.
+    """
+    before = (data_dir / "settings.yaml").read_text()
+    settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
+
+    async def call() -> tuple[bool, str]:
+        async with Client(build_server(settings)) as client:
+            result = await client.call_tool(tool, arguments, raise_on_error=False)
+            return result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
+
+    failed, text = asyncio.run(call())
+
+    assert failed
+    assert text.splitlines()[1:] == expected
+    assert (data_dir / "settings.yaml").read_text() == before

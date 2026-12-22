@@ -9,6 +9,7 @@ from agent_skills_mcp.atlas.provider import build_atlas_provider
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.plain_errors import PlainErrors
 from agent_skills_mcp.settings import BadSettings, ServerSettings, ToolGroup
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
 from agent_skills_mcp.tools.settings import SETTINGS_TOOLS, settings_file_tools
@@ -36,6 +37,7 @@ def build_server(settings: ServerSettings) -> FastMCP:
         # TODO: write server instructions.
         instructions="",
         lifespan=build_server_lifespan(settings, store),
+        middleware=[PlainErrors()],
     )
 
     def add_tools(tools: Sequence[Tool]) -> None:

@@ -9,7 +9,8 @@ from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.entities import lookup, mentions, merge
 from data_atlas.inventory import survey
-from data_atlas.mcp import server, shown
+from data_atlas.mcp import server
+from data_atlas.problems import shown
 from data_atlas.ranges import (
     Created,
     Decided,

@@ -1,4 +1,3 @@
-import json
 import os
 from collections.abc import Collection, Mapping
 from enum import StrEnum
@@ -6,7 +5,7 @@ from pathlib import Path
 
 import yaml
 from platformdirs import user_data_dir
-from pydantic import ConfigDict, Field, PositiveInt, ValidationError
+from pydantic import ConfigDict, Field, JsonValue, PositiveInt, TypeAdapter, ValidationError
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -16,6 +15,7 @@ from pydantic_settings import (
 
 from agent_skills_mcp.models.base import Model
 from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.problems import Problem, compact, field_names, invalid, shown
 
 
 def default_data_dir() -> Path:
@@ -108,7 +108,7 @@ class ServerSettings(BaseSettings):
 
 class BadSettings(ValueError):
     def __init__(self, path: Path, problems: list[str]) -> None:
-        super().__init__("\n".join([f"The settings file {path} is wrong:", *(f"- {each}" for each in problems)]))
+        super().__init__("\n".join([f"The settings file {path} is wrong:", *problems]))
 
 
 class BadRemoval(ValueError):
@@ -134,39 +134,39 @@ def read_settings(path: Path) -> dict[object, object]:
     try:
         found: object = yaml.safe_load(path.read_text(encoding="utf-8"))
     except UnicodeDecodeError as error:
-        raise BrokenFile(path, [f"it is not UTF-8 text: {error.reason} at byte {error.start}"]) from error
+        raise BrokenFile(path, [f"- it is not UTF-8 text: {error.reason} at byte {error.start}"]) from error
     except yaml.MarkedYAMLError as error:
         mark = error.problem_mark or error.context_mark
         where = f"line {mark.line + 1}" if mark else "the file"
-        raise BrokenFile(path, [f"{where} is not valid YAML: {error.problem or error.context}"]) from error
+        raise BrokenFile(path, [f"- {where} is not valid YAML: {error.problem or error.context}"]) from error
     except yaml.YAMLError as error:
-        raise BrokenFile(path, [f"it is not valid YAML: {error}"]) from error
+        raise BrokenFile(path, [f"- it is not valid YAML: {error}"]) from error
     match found:
         case None:
             return {}
         case dict():
             return {**found}
         case _:
-            raise BrokenFile(path, ["it must hold one `key: value` line for each setting"])
+            raise BrokenFile(path, ["- it must hold one `key: value` line for each setting"])
 
 
 def check_settings(path: Path, found: Mapping[object, object], groups: Collection[ToolGroup] | None) -> UserSettings:
     known = UserSettings.model_fields
+    schema = compact(TypeAdapter(JsonValue).validate_python(UserSettings.model_json_schema()))
     problems = [
-        f"{key} is not a setting. The settings are {', '.join(known)}" for key in found if str(key) not in known
+        Problem(name=str(key), sent=shown(value), wrong="This is not a setting", accepted=field_names(schema))
+        for key, value in found.items()
+        if str(key) not in known
     ]
     served = ToolGroup if groups is None else groups
     wanted = {str(key): value for key, value in found.items() if key in known and setting_group(str(key)) in served}
     try:
         settings = UserSettings.model_validate(wanted)
     except ValidationError as error:
-        problems += [
-            f"{each['loc'][0]} is {json.dumps(each['input'], ensure_ascii=False, default=str)}: {each['msg']}"
-            for each in error.errors()
-        ]
-        raise BadSettings(path, problems) from error
+        problems += [invalid(each, schema) for each in error.errors()]
+        raise BadSettings(path, [each.line("holds") for each in problems]) from error
     if problems:
-        raise BadSettings(path, problems)
+        raise BadSettings(path, [each.line("holds") for each in problems])
     return settings
 
 

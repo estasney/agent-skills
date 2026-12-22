@@ -146,7 +146,12 @@ def test_unknown_subagent_fails_the_build(catalog_with_agent: Path) -> None:
 @pytest.mark.parametrize(
     ("harness_name", "plugin", "agent", "tool"),
     [
-        ("claude-code", "data-atlas", "atlas-worker", "mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range"),
+        (
+            "claude-code",
+            "data-atlas",
+            "atlas-worker",
+            "mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_lease_range",
+        ),
         ("copilot", "data-atlas", "atlas-worker", "agent-skills-data-atlas/atlas_lease_range"),
     ],
 )
@@ -358,3 +363,21 @@ def test_plugin_user_settings_must_be_server_settings(
 
     with pytest.raises(ValidationError, match=message):
         build(tmp_path, tmp_path / "out")
+
+
+@pytest.mark.parametrize(("copy", "addition"), [("data-atlas/src/data_atlas/problems.py", "# edited by hand\n")])
+def test_check_names_an_edited_copy_of_a_shared_file(repo_root: Path, tmp_path: Path, copy: str, addition: str) -> None:
+    """
+    Arrange: a built repository, and an edit to the build's copy of a file that two servers share.
+    Act: check it.
+    Assert: the copy is listed as out of date.
+    """
+    ignored = shutil.ignore_patterns(".venv", "__pycache__")
+    for folder in ("catalog", "data-atlas"):
+        shutil.copytree(repo_root / folder, tmp_path / folder, ignore=ignored)
+    build(tmp_path, tmp_path)
+    (tmp_path / copy).write_text((tmp_path / copy).read_text() + addition)
+
+    stale = check(tmp_path)
+
+    assert copy in stale
