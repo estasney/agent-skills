@@ -4,7 +4,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Literal, get_args, get_origin
 
@@ -12,6 +12,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.settings import ToolGroup
 from skillbuild.models import Bundle, Harness, Marketplace, McpConfig, Plugin, ServerUse, UserConfig, load_yaml, schemas
 
 
@@ -116,6 +117,15 @@ def group_bundles(catalog: Path, server: ServerUse) -> dict[str, tuple[Path, Bun
         for group in server.tool_groups
         if (bundle := bundles.get(str(group))) is not None
         and (origin := (catalog / "server" / bundle.source).resolve()).is_dir()
+    }
+
+
+def shared_files(root: Path) -> dict[Path, Path]:
+    catalog = root / "catalog"
+    return {
+        (origin / target).relative_to(root.resolve()): catalog / "server" / source
+        for origin, bundle in group_bundles(catalog, ServerUse(tool_groups=list(ToolGroup))).values()
+        for source, target in bundle.shared.items()
     }
 
 
@@ -255,6 +265,9 @@ def build(root: Path, out: Path) -> list[Harness]:
         lstrip_blocks=True,
     )
     write_schemas(out / "catalog")
+    for target, source in shared_files(root).items():
+        (out / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, out / target)
     marketplace = load_yaml(Marketplace, catalog / "marketplace.yaml")
     harnesses = load_harnesses(catalog)
     for harness in harnesses:
@@ -262,7 +275,7 @@ def build(root: Path, out: Path) -> list[Harness]:
     return harnesses
 
 
-def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
+def generated_files(base: Path, harnesses: list[Harness], shared: Collection[Path]) -> dict[Path, bytes]:
     plugin_files = {
         path.relative_to(base): path.read_bytes()
         for harness in harnesses
@@ -280,15 +293,17 @@ def generated_files(base: Path, harnesses: list[Harness]) -> dict[Path, bytes]:
         for name in schemas()
         if (base / "catalog/schemas" / name).is_file()
     }
-    return plugin_files | marketplace_files | schema_files
+    copies = {path: (base / path).read_bytes() for path in shared if (base / path).is_file()}
+    return plugin_files | marketplace_files | schema_files | copies
 
 
 def check(root: Path) -> list[str]:
     """Build into a temporary directory and list the paths that differ from the committed output."""
+    shared = shared_files(root).keys()
     with tempfile.TemporaryDirectory() as tmp:
         harnesses = build(root, Path(tmp))
-        expected = generated_files(Path(tmp), harnesses)
-    actual = generated_files(root, harnesses)
+        expected = generated_files(Path(tmp), harnesses, shared)
+    actual = generated_files(root, harnesses, shared)
     return sorted(str(path) for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
 
 

@@ -272,7 +272,7 @@ def test_each_kind_of_error_is_one_plain_line(
             [
                 "- decisions[1].match.item: sent \"beta\". Problem: String should match pattern '^M[1-9][0-9]*$'. "
                 "Accepted: a string, matching ^M[1-9][0-9]*$.",
-                '- decisions[2].create.label: sent " ". Problem: Value error, it must have a character that is not '
+                '- decisions[2].create.label: sent " ". Problem: it must have a character that is not '
                 "white space. Accepted: a string.",
             ],
             id="resolve call with two bad decisions",
