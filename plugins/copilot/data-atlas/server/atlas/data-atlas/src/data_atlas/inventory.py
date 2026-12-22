@@ -196,7 +196,7 @@ def is_text(path: Path, data: bytes) -> bool:
 def record_text(store: Store, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
     store.connection.execute(text_table())
     store.connection.executemany(
-        "INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)",
+        "INSERT OR REPLACE INTO listed_text VALUES (?, ?, ?)",
         [(entity, hashlib.sha256(data).hexdigest(), int(is_text(root / entry, data))) for entity, entry, data in files],
     )
 
@@ -322,8 +322,18 @@ def placed(store: Store, root: Path, entry: str, start: Start, made: list[Claim]
             )
             return entity
         case found:
-            store.apply(server_agent(), [Update(entity=found, add=always)])
+            store.apply(server_agent(), [Update(entity=found, add=always), *reread(store, found, start, made)])
             return found
+
+
+def reread(store: Store, entity: EntityId, start: Start, made: list[Claim]) -> list[Update]:
+    if start != Start.FILE or store.kind(entity) != Start.FILE:
+        return []
+    new = [each for each in made if each.property == Start.CONTENT_HASH]
+    held = [each for each in store.statements(entity) if each.property == Start.CONTENT_HASH]
+    if [each.value for each in held] == [each.value for each in new]:
+        return []
+    return [Update(entity=entity, add=new, remove=[each.id for each in held])]
 
 
 def part_of(parent: EntityId, run: str) -> Claim:

@@ -120,7 +120,7 @@ def where(store: Store, entity: EntityId) -> tuple[list[Mentioned], list[tuple[E
         "JOIN stage_commit s ON s.chunk = l.chunk AND s.stage = 'mark' AND s.lease = l.id WHERE n.annotation = a.id), "
         "a.file, a.version, a.start, a.line, a.exact FROM entity_mention m "
         "JOIN annotation a ON a.id = m.annotation "
-        "WHERE m.entity = ? ORDER BY CAST(substr(a.file, 2) AS INTEGER), a.start, a.stop",
+        "WHERE m.entity = ? ORDER BY CAST(substr(a.file, 2) AS INTEGER), a.start, a.stop, a.id",
         target,
     ):
         held = text(file)

@@ -339,9 +339,9 @@ def chunks(whole: str, size: int) -> list[tuple[int, int]]:
 def inventory_files(store: Store) -> list[tuple[EntityId, str]]:
     return [
         (text(file), text(version))
-        for file, version in rows(
+        for file, version, _ in rows(
             store.connection,
-            "SELECT k.subject, min(h.value) FROM current k JOIN current h ON h.subject = k.subject "
+            "SELECT k.subject, h.value, max(CAST(substr(h.statement, 2) AS INTEGER)) FROM current k JOIN current h ON h.subject = k.subject "
             "AND h.property = ? AND h.value_type = 'string' "
             "WHERE k.property = ? AND k.value_type = 'entity' AND k.value = ? "
             "GROUP BY k.subject ORDER BY CAST(substr(k.subject, 2) AS INTEGER)",
@@ -406,8 +406,11 @@ def resolve_chunks(store: Store, now: float) -> list[Chunk]:
 
 
 def first_held(store: Store, found: list[Chunk]) -> Held | None:
+    versions = dict(inventory_files(store))
     seen: dict[str, tuple[Path | None, str | State]] = {}
     for each in found:
+        if versions.get(each.file) != each.version:
+            continue
         if each.file not in seen:
             seen[each.file] = current(store, each.file, each.version)
         match seen[each.file]:
