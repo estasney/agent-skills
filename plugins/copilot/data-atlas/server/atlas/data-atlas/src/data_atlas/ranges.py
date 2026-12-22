@@ -223,8 +223,21 @@ class NotFinished(ValueError):
     pass
 
 
+class CreatedInCall(ValueError):
+    pass
+
+
 type Refusal = (
-    UnknownItem | NoItem | NotCommitted | NotFinished | Repeated | UnknownEntity | BuiltIn | RemovedEntity | Duplicate
+    UnknownItem
+    | NoItem
+    | NotCommitted
+    | NotFinished
+    | Repeated
+    | CreatedInCall
+    | UnknownEntity
+    | BuiltIn
+    | RemovedEntity
+    | Duplicate
 )
 
 
@@ -258,6 +271,7 @@ def data() -> list[str]:
         "name TEXT NOT NULL, UNIQUE (range, name)) STRICT",
         "CREATE TABLE IF NOT EXISTS mention (item INTEGER NOT NULL REFERENCES item (id), "
         "annotation INTEGER NOT NULL REFERENCES annotation (id), PRIMARY KEY (item, annotation)) STRICT",
+        "CREATE INDEX IF NOT EXISTS mention_annotation ON mention (annotation)",
     ]
 
 
@@ -711,14 +725,31 @@ def once(sent: list[str], name: str) -> str:
     return name
 
 
+def explained(why: Refusal, creators: dict[EntityId, int]) -> Refusal:
+    match why:
+        case Duplicate(entity=entity) if entity in creators:
+            return CreatedInCall(
+                f"decisions[{creators[entity]}] in this call creates an entity with this label and description"
+            )
+        case _:
+            return why
+
+
 def all_decided(store: Store, decisions: list[Decision], marked: Callable[[str], Marked]) -> list[Decided]:
     sent = [item_of(each) for each in decisions]
     failures: dict[int, Refusal] = {}
     made: list[Decided] = []
+    creators: dict[EntityId, int] = {}
     for index, (name, decision) in enumerate(zip(sent, decisions, strict=True)):
         store.connection.execute("SAVEPOINT decision")
         try:
-            made.append(decided(store, marked(once(sent, name)), decision))
+            done = decided(store, marked(once(sent, name)), decision)
+            made.append(done)
+            match decision:
+                case Created():
+                    creators[done.entity] = index
+                case Matched():
+                    pass
         except (
             UnknownItem,
             NoItem,
@@ -730,7 +761,7 @@ def all_decided(store: Store, decisions: list[Decision], marked: Callable[[str],
             RemovedEntity,
             Duplicate,
         ) as why:
-            failures[index] = why
+            failures[index] = explained(why, creators)
             store.connection.execute("ROLLBACK TO decision")
         store.connection.execute("RELEASE decision")
     if failures:

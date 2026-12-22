@@ -280,7 +280,7 @@ def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
             "20",
             "customer account",
             "table of customer accounts",
-            [("db/orders.sql", 2, "cust_acct"), ("db/orders.sql", 5, "CUST_ACCT")],
+            [("M1", "db/orders.sql", 2, "cust_acct"), ("M2", "db/orders.sql", 5, "CUST_ACCT")],
             id="lines-across-ranges",
         ),
         pytest.param(
@@ -289,12 +289,12 @@ def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
             "1000",
             "account",
             "login account of a user",
-            [("docs/login.md", 3, "account")],
+            [("M1", "docs/login.md", 3, "account")],
             id="one-range",
         ),
     ],
 )
-def test_get_mentions_gives_absolute_file_line_and_quote(
+def test_get_mentions_gives_item_absolute_file_line_and_quote(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     contents: dict[str, str],
@@ -302,13 +302,13 @@ def test_get_mentions_gives_absolute_file_line_and_quote(
     limit: str,
     label: str,
     description: str,
-    expected: list[tuple[str, int, str]],
+    expected: list[tuple[str, str, int, str]],
 ) -> None:
     """
     Arrange: a surveyed file whose ranges are marked and resolved to one entity, with ranges smaller than the file.
     Act: call get_mentions on the server for the entity.
-    Assert: each mention is one row in the specification's shape: entity, the absolute path, the line in the file
-    and the exact quote.
+    Assert: each mention is one row in the specification's shape: entity, item, the absolute path, the line in
+    the file and the exact quote.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, location = surveyed(tmp_path, contents)
@@ -320,7 +320,8 @@ def test_get_mentions_gives_absolute_file_line_and_quote(
 
     assert not failed
     assert result == [
-        {"entity": entity, "file": str(location / file), "line": line, "quote": quote} for file, line, quote in expected
+        {"entity": entity, "item": item, "file": str(location / file), "line": line, "quote": quote}
+        for item, file, line, quote in expected
     ]
 
 

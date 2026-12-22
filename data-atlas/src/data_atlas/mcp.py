@@ -40,6 +40,7 @@ from data_atlas.inventory import (
 from data_atlas.ranges import (
     Committed,
     Counts,
+    CreatedInCall,
     Decided,
     Decision,
     DecisionsRefused,
@@ -296,6 +297,12 @@ def decision(name: str, sent: object, why: Refusal) -> Problem:
             wrong, accepted = str(why), "an M id of an item of a finished range, or this decision in a call to resolve"
         case Repeated():
             wrong, accepted = str(why), "one decision per item in a call"
+        case CreatedInCall():
+            wrong, accepted = (
+                str(why),
+                "one create for that entity in this call, then a match on the id from its reply in a later call; "
+                "or a create whose label or description tells the new entity apart",
+            )
         case UnknownEntity():
             wrong, accepted = (
                 f"{why.args[0]} is not an entity in the database",

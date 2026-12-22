@@ -1,14 +1,15 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.entities import lookup, mentions, merge
 from data_atlas.inventory import survey
-from data_atlas.mcp import server
+from data_atlas.mcp import server, shown
 from data_atlas.ranges import (
     Created,
     Decided,
@@ -220,6 +221,42 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
     }
 
 
+@pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
+@pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("account", "table of accounts")]])
+@pytest.mark.parametrize("abandoned", [0, 2])
+@pytest.mark.parametrize("later", [10_000.0])
+def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    name: str,
+    terms: list[tuple[str, str]],
+    abandoned: int,
+    later: float,
+) -> None:
+    """
+    Arrange: a finished item matched to the wrong entity, in a range that earlier leases marked and did not commit.
+    Act: get the mentions of the wrong entity from the server, and send the item of the row to revise.
+    Assert: the row has the item of the committed mark stage, and get_mentions gives the same row on the right entity.
+    """
+    database = surveyed(tmp_path, text)
+    wrong, right = made(database, terms)
+    for lease in range(abandoned):
+        monkeypatch.setattr("data_atlas.ranges.moment", partial(float, lease * later))
+        mark(database, lease_range(database).range, [f"text={name}"])
+    monkeypatch.setattr("data_atlas.ranges.moment", partial(float, abandoned * later))
+    item = finished(database, [name], wrong)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+
+    before = called("get_mentions", {"entities": [wrong]})[1]
+    [row] = TypeAdapter(dict[str, list[dict[str, JsonValue]]]).validate_python(before)["result"]
+    failed, _, _ = called("revise", {"decisions": [{"match": {"item": row["item"], "entity": right}}]})
+
+    assert not failed
+    assert row["item"] == item
+    assert called("get_mentions", {"entities": [right]})[1] == {"result": [{**row, "entity": right}]}
+
+
 @pytest.mark.parametrize(("text", "limit"), [("ledger\npostings\njournal\n", "9")])
 @pytest.mark.parametrize(("done", "waiting", "open_mark"), [("ledger", "postings", "journal")])
 @pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("ledger", "paper book")]])
@@ -315,3 +352,48 @@ def test_refused_revision_says_why_and_changes_nothing(
     assert failed
     assert message.splitlines()[1:] == lines
     assert (log(database), status(database)) == before
+
+
+@pytest.mark.parametrize(("text", "names"), [("ledger ledgers\n", ["ledger,-%20", "ledgers"])])
+@pytest.mark.parametrize("terms", [[("journal", "book of entries")]])
+@pytest.mark.parametrize(("label", "description"), [("general ledger", "table of postings")])
+@pytest.mark.parametrize("tool", ["resolve", "revise"])
+def test_one_entity_created_twice_in_a_call_names_the_other_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    names: list[str],
+    terms: list[tuple[str, str]],
+    label: str,
+    description: str,
+    tool: str,
+) -> None:
+    """
+    Arrange: a range with two items, at stage resolve for resolve and finished for revise.
+    Act: create an entity with the same label and description for both items in one call.
+    Assert: the error names the decision that creates the entity and gives no entity id, and nothing is stored.
+    """
+    database = surveyed(tmp_path, text)
+    [entity] = made(database, terms)
+    leased = lease_range(database)
+    items = [each.id for each in mark(database, leased.range, [f"text={name}" for name in names])]
+    commit(database, leased.range)
+    if tool == "revise":
+        resolve(database, leased.range, [matched(item, entity) for item in items])
+        commit(database, leased.range)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+    decisions: list[JsonValue] = [
+        {"create": {"item": item, "label": label, "description": description}} for item in items
+    ]
+    held: dict[str, JsonValue] = {"range": leased.range} if tool == "resolve" else {}
+    before = log(database)
+
+    failed, _, message = called(tool, {**held, "decisions": decisions})
+
+    assert failed
+    assert message.splitlines()[1:] == [
+        f"- decisions[1]: sent {shown(decisions[1])}. Problem: decisions[0] in this call creates an entity with this "
+        "label and description. Accepted: one create for that entity in this call, then a match on the id from its "
+        "reply in a later call; or a create whose label or description tells the new entity apart."
+    ]
+    assert log(database) == before
