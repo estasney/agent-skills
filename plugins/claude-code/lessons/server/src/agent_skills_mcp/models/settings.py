@@ -62,6 +62,4 @@ class AtlasSettings(Model):
 
 
 class UserSettings(AtlasSettings, VexiconSettings):
-    """`settings.yaml` in the data directory. Every harness reads the same file."""
-
     model_config = ConfigDict(extra="forbid", frozen=True)

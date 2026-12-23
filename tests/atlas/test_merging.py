@@ -84,22 +84,26 @@ def call_merge(entities: list[str]) -> tuple[bool, str]:
     return asyncio.run(run())
 
 
-@pytest.mark.parametrize(
-    ("names", "description", "picked"),
-    [
-        pytest.param(["ledger", "journal", "postings"], "book named", [2, 0, 1], id="three"),
-        pytest.param(["ledger", "journal", "postings", "gl", "book"], "book named", [4, 1, 3, 0, 2], id="five"),
-        pytest.param(["ledger", "journal", "postings"], "book named", [1, 2, 1, 0, 1], id="repeated-id"),
-    ],
-)
+def parametrize_picks() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("names", "description", "picked"),
+        [
+            pytest.param(["ledger", "journal", "postings"], "book named", [2, 0, 1], id="three"),
+            pytest.param(["ledger", "journal", "postings", "gl", "book"], "book named", [4, 1, 3, 0, 2], id="five"),
+            pytest.param(["ledger", "journal", "postings"], "book named", [1, 2, 1, 0, 1], id="repeated-id"),
+        ],
+    )
+
+
+@parametrize_picks()
 def test_merge_moves_everything_to_the_lowest_id(
     tmp_path: Path, names: list[str], description: str, picked: list[int]
 ) -> None:
     """
     Arrange: a finished file with an entity and a mention for each name.
     Act: merge all the entities in one call, in any order and with an id repeated.
-    Assert: the lowest id has every name, mention and description, its own label and description stay current, every
-    other id leads to it, and a rebuild from the change log gives the same tables.
+    Assert: the lowest id has every name, mention and description, its own label and description stay current, and
+    every other id leads to it.
     """
     database, ids = create_mentioned_entities(tmp_path, names, description)
 
@@ -111,11 +115,25 @@ def test_merge_moves_everything_to_the_lowest_id(
     assert [(each.id, each.redirected_from) for each in run_tool(database, get_entities, ids[1:])] == [
         (ids[0], each) for each in ids[1:]
     ]
-    store = open_store(database)
-    history = [step.description for step in call_store(store, read_history, ids[0])]
+    history = [step.description for step in call_store(open_store(database), read_history, ids[0])]
     assert set(history) == {f"{description} {name}" for name in names}
+
+
+@parametrize_picks()
+def test_a_rebuild_after_a_merge_of_many_gives_the_same_tables(
+    tmp_path: Path, names: list[str], description: str, picked: list[int]
+) -> None:
+    """
+    Arrange: a finished file with an entity and a mention for each name, and all the entities merged in one call.
+    Act: rebuild the tables from the change log.
+    Assert: every table is as before.
+    """
+    database, ids = create_mentioned_entities(tmp_path, names, description)
+    run_tool(database, merge_entities, [ids[index] for index in picked])
     before = dump_tables(database)
+
     rebuild_tables(database)
+
     assert dump_tables(database) == before
 
 

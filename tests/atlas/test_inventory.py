@@ -690,24 +690,47 @@ def test_missing_git_fails_in_repository(
 
 
 @pytest.mark.parametrize(
+    ("files", "location"),
+    [
+        pytest.param({".gitignore": "a.py\n", "a.py": "a"}, "a.py", id="ignored-file"),
+        pytest.param({"d/notes.md": "n"}, "d/notes.md", id="nested-file"),
+    ],
+)
+def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location: str) -> None:
+    """
+    Arrange: a location that is a regular file, in some cases one that a .gitignore next to it would exclude.
+    Act: survey the file.
+    Assert: the listing is the file itself as entry ".", it has no reason yet, and no ignore rule applies.
+    """
+    database, repo = create_location(tmp_path, files)
+
+    [row] = run_tool(database, list_inventory, str(repo / location)).result
+
+    assert row == Row(entry=Path(location).relative_to(location).as_posix())
+
+
+@pytest.mark.parametrize(
     ("files", "location", "reason"),
     [
         pytest.param({".gitignore": "a.py\n", "a.py": "a"}, "a.py", Reason.SOURCE, id="ignored-file"),
         pytest.param({"d/notes.md": "n"}, "d/notes.md", Reason.DOC, id="nested-file"),
     ],
 )
-def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location: str, reason: Reason) -> None:
+def test_a_file_as_the_location_can_be_tagged(
+    tmp_path: Path, files: dict[str, str], location: str, reason: Reason
+) -> None:
     """
-    Arrange: a location that is a regular file, in some cases one that a .gitignore next to it would exclude.
-    Act: survey the file, tag it, and read the inventory.
-    Assert: the listing is the file itself as entry ".", the tag lands, and no ignore rule applies.
+    Arrange: a surveyed location that is a regular file.
+    Act: tag the entry of the survey.
+    Assert: the call reports done, and the file has its reason.
     """
     database, repo = create_location(tmp_path, files)
     [row] = run_tool(database, list_inventory, str(repo / location)).result
-    assert row.reason is None
-    assert run_tool(database, tag_inventory, str(repo / location), [Tag(entry=row.entry, reason=reason)]).done
+
+    checked = run_tool(database, tag_inventory, str(repo / location), [Tag(entry=row.entry, reason=reason)])
+
+    assert checked.done
     assert read_inventory(database, repo / location) == [Row(entry=row.entry, reason=reason)]
-    assert row.entry == Path(location).relative_to(location).as_posix()
 
 
 @pytest.mark.parametrize(("files", "missing"), [pytest.param({"a.py": "a"}, "gone"), pytest.param({}, "a/b")])
@@ -738,9 +761,10 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     """
     database, repo = create_location(tmp_path, build_contents(reasons))
     run_tool(database, list_inventory, str(repo))
-    assert run_tool(database, tag_inventory, str(repo), build_tags(reasons)) == Checked(
-        done=True, missing=[], extra=[], repeated=[], unopened=[]
-    )
+
+    checked = run_tool(database, tag_inventory, str(repo), build_tags(reasons))
+
+    assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[])
     store = open_store(database)
     source = call_store(store, find_source, repo.resolve())
     assert source is not None
@@ -750,27 +774,49 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     assert read_inventory(database, repo) == sorted(build_rows(dict(reasons)), key=lambda row: row.entry)
 
 
-@pytest.mark.parametrize(
-    ("first", "rest"),
-    [
-        pytest.param({"a.py": Reason.SOURCE}, {"b.md": Reason.DOC, "c.csv": Reason.DATA}, id="one-then-two"),
-        pytest.param({"a.py": Reason.SOURCE, "b.md": Reason.DOC}, {"c.csv": Reason.DATA}, id="two-then-one"),
-    ],
-)
-def test_missing_named_then_asked_again(tmp_path: Path, first: dict[str, Reason], rest: dict[str, Reason]) -> None:
+def parametrize_two_replies() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("first", "rest"),
+        [
+            pytest.param({"a.py": Reason.SOURCE}, {"b.md": Reason.DOC, "c.csv": Reason.DATA}, id="one-then-two"),
+            pytest.param({"a.py": Reason.SOURCE, "b.md": Reason.DOC}, {"c.csv": Reason.DATA}, id="two-then-one"),
+        ],
+    )
+
+
+@parametrize_two_replies()
+def test_a_partial_reply_names_the_missing_files(
+    tmp_path: Path, first: dict[str, Reason], rest: dict[str, Reason]
+) -> None:
     """
     Arrange: a surveyed directory.
-    Act: tag some files, then tag the rest.
-    Assert: the first call names the untagged files as missing, and the second call completes the inventory.
+    Act: tag some files.
+    Assert: the call names the untagged files as missing.
     """
     database, repo = create_location(tmp_path, build_contents([*first, *rest]))
     run_tool(database, list_inventory, str(repo))
-    assert run_tool(database, tag_inventory, str(repo), build_tags(first)) == Checked(
-        done=False, missing=sorted(rest), extra=[], repeated=[], unopened=[]
-    )
-    assert run_tool(database, tag_inventory, str(repo), build_tags(rest)) == Checked(
-        done=True, missing=[], extra=[], repeated=[], unopened=[]
-    )
+
+    checked = run_tool(database, tag_inventory, str(repo), build_tags(first))
+
+    assert checked == Checked(done=False, missing=sorted(rest), extra=[], repeated=[], unopened=[])
+
+
+@parametrize_two_replies()
+def test_a_second_reply_with_the_missing_files_completes_the_inventory(
+    tmp_path: Path, first: dict[str, Reason], rest: dict[str, Reason]
+) -> None:
+    """
+    Arrange: a surveyed directory with some files tagged.
+    Act: tag the rest.
+    Assert: the call reports done, and every file has its reason.
+    """
+    database, repo = create_location(tmp_path, build_contents([*first, *rest]))
+    run_tool(database, list_inventory, str(repo))
+    run_tool(database, tag_inventory, str(repo), build_tags(first))
+
+    checked = run_tool(database, tag_inventory, str(repo), build_tags(rest))
+
+    assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[])
     assert read_inventory(database, repo) == sorted(build_rows({**first, **rest}), key=lambda row: row.entry)
 
 
@@ -886,28 +932,36 @@ def read_labels(database: Path) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize(
-    ("reasons", "added", "spelling"),
-    [
-        pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.DOC}, ".", id="dot"),
-        pytest.param({"a.py": Reason.SOURCE}, {"c/d.py": Reason.DATA}, "c/..", id="new-folder"),
-        pytest.param({"c/a.py": Reason.SOURCE}, {"c/d/e.py": Reason.DATA}, "c/..", id="new-folder-in-old-folder"),
-        pytest.param({"a.py": Reason.SOURCE, "b.py": Reason.DOC}, {}, ".", id="nothing-new"),
-    ],
-)
+def parametrize_second_surveys() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("reasons", "added", "spelling"),
+        [
+            pytest.param({"a.py": Reason.SOURCE}, {"b.py": Reason.DOC}, ".", id="dot"),
+            pytest.param({"a.py": Reason.SOURCE}, {"c/d.py": Reason.DATA}, "c/..", id="new-folder"),
+            pytest.param({"c/a.py": Reason.SOURCE}, {"c/d/e.py": Reason.DATA}, "c/..", id="new-folder-in-old-folder"),
+            pytest.param({"a.py": Reason.SOURCE, "b.py": Reason.DOC}, {}, ".", id="nothing-new"),
+        ],
+    )
+
+
+def create_grown_location(folder: Path, reasons: dict[str, Reason], added: dict[str, Reason]) -> tuple[Path, Path]:
+    database, repo = create_location(folder, build_contents(reasons))
+    run_tool(database, list_inventory, str(repo))
+    run_tool(database, tag_inventory, str(repo), build_tags(reasons))
+    write_files(repo, build_contents(added))
+    return database, repo
+
+
+@parametrize_second_surveys()
 def test_second_survey_lists_new_files_and_keeps_tags(
     tmp_path: Path, reasons: dict[str, Reason], added: dict[str, Reason], spelling: str
 ) -> None:
     """
     Arrange: a surveyed and tagged directory that then gets new files.
     Act: survey the same location again under a different spelling of its path.
-    Assert: the listing is the new files. The earlier files keep their reasons. Tagging the new ones completes the
-    inventory.
+    Assert: the listing is the new files. The earlier files keep their reasons.
     """
-    database, repo = create_location(tmp_path, build_contents(reasons))
-    run_tool(database, list_inventory, str(repo))
-    run_tool(database, tag_inventory, str(repo), build_tags(reasons))
-    write_files(repo, build_contents(added))
+    database, repo = create_grown_location(tmp_path, reasons, added)
 
     listed = run_tool(database, list_inventory, str(repo / spelling)).result
 
@@ -915,9 +969,23 @@ def test_second_survey_lists_new_files_and_keeps_tags(
     assert read_inventory(database, repo) == sorted(
         build_rows({**reasons, **dict.fromkeys(added)}), key=lambda row: row.entry
     )
-    assert run_tool(database, tag_inventory, str(repo), build_tags(added)) == Checked(
-        done=True, missing=[], extra=[], repeated=[], unopened=[]
-    )
+
+
+@parametrize_second_surveys()
+def test_tags_for_the_new_files_of_a_second_survey_complete_the_inventory(
+    tmp_path: Path, reasons: dict[str, Reason], added: dict[str, Reason], spelling: str
+) -> None:
+    """
+    Arrange: a tagged directory that got new files and was surveyed again under a different spelling of its path.
+    Act: tag the new files.
+    Assert: the call reports done.
+    """
+    database, repo = create_grown_location(tmp_path, reasons, added)
+    run_tool(database, list_inventory, str(repo / spelling))
+
+    checked = run_tool(database, tag_inventory, str(repo), build_tags(added))
+
+    assert checked == Checked(done=True, missing=[], extra=[], repeated=[], unopened=[])
 
 
 @pytest.mark.parametrize(

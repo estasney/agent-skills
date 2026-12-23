@@ -410,7 +410,7 @@ def test_get_mentions_unknown_id_refused(
 ) -> None:
     """
     Arrange: a database that DATA_ATLAS_DATABASE names.
-    Act: call get_mentions with an id the database does not hold.
+    Act: call get_mentions through the server with an id the database does not hold.
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
     database = create_database(tmp_path)
@@ -421,6 +421,17 @@ def test_get_mentions_unknown_id_refused(
     assert failed
     assert said in message
     assert unknown in message
+
+
+@pytest.mark.parametrize("unknown", ["Q999"])
+def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: str) -> None:
+    """
+    Arrange: a new database.
+    Act: get the mentions of an id the database does not hold.
+    Assert: the error is the one for an unknown entity.
+    """
+    database = create_database(tmp_path)
+
     with pytest.raises(UnknownEntity):
         run_tool(database, get_mentions, [unknown])
 

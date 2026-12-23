@@ -295,62 +295,98 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
     assert refused == named | set(string.whitespace)
 
 
-@pytest.mark.parametrize(("tool", "answered"), [("atlas_status", "inventory_list has written")])
+def write_wrong_settings(folder: Path, wrong: str) -> ServerSettings:
+    settings = ServerSettings(data_dir=folder, tool_groups=frozenset({ToolGroup.atlas}))
+    find_settings_file(settings).write_text(wrong)
+    return settings
+
+
 @pytest.mark.parametrize(
-    ("wrong", "said", "repair"),
+    "wrong",
     [
-        pytest.param(
-            "atlas_range_max: 20,000\n", 'atlas_range_max is "20,000"', {"atlas_range_max": 20000}, id="comma"
-        ),
-        pytest.param("atlas_range_max: 0\n", "atlas_range_max is 0", {"atlas_range_max": 20000}, id="zero"),
-        pytest.param(
-            "atlas_rage_max: 5\n",
-            "atlas_rage_max is 5. This is not a setting",
-            {"remove": ["atlas_rage_max"]},
-            id="key",
-        ),
-        pytest.param("a: 1\nb: [\n", "Line 3 is not valid YAML", {"atlas_range_max": 20000}, id="yaml"),
-        pytest.param("- a\n", "one `key: value` line", {"atlas_range_max": 20000}, id="list"),
+        pytest.param("atlas_range_max: 20,000\n", id="comma"),
+        pytest.param("atlas_range_max: 0\n", id="zero"),
+        pytest.param("atlas_rage_max: 5\n", id="key"),
+        pytest.param("a: 1\nb: [\n", id="yaml"),
+        pytest.param("- a\n", id="list"),
     ],
 )
-def test_a_wrong_settings_file_is_reported_and_can_be_repaired(
-    tmp_path: Path, tool: str, answered: str, wrong: str, said: str, repair: dict[str, object]
-) -> None:
+def test_a_wrong_settings_file_leaves_every_tool_listed(tmp_path: Path, wrong: str) -> None:
     """
     Arrange: a settings file with a wrong value, key or line.
-    Act: start the server, call a Data Atlas tool and get_settings, repair the file with update_settings, and call the
-    Data Atlas tool again.
-    Assert: every Data Atlas tool is listed with its description, both calls are errors that name the wrong key or
-    line, and after the repair Data Atlas answers.
+    Act: start the server and list its tools.
+    Assert: every Data Atlas tool is listed with its description.
     """
-    settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
-    find_settings_file(settings).write_text(wrong)
+    settings = write_wrong_settings(tmp_path, wrong)
 
-    async def call() -> tuple[dict[str, str | None], list[tuple[bool, str]]]:
+    async def list_descriptions() -> dict[str, str | None]:
         async with Client(build_server(settings)) as client:
+            return {each.name: each.description for each in await client.list_tools()}
 
-            async def read_reply(name: str, arguments: dict[str, object]) -> tuple[bool, str]:
-                result = await client.call_tool(name, arguments, raise_on_error=False)
-                return result.is_error, join_text(result.content)
-
-            listed = {each.name: each.description for each in await client.list_tools()}
-            return listed, [
-                await read_reply(tool, {}),
-                await read_reply("get_settings", {}),
-                await read_reply("update_settings", repair),
-                await read_reply(tool, {}),
-            ]
-
-    listed, [(failed, first), (report_failed, report), _, (_, last)] = asyncio.run(call())
+    listed = asyncio.run(list_descriptions())
 
     assert {f"atlas_{name}": text.description for name, text in read_tool_texts().tools.items()}.items() <= (
         listed.items()
     )
+
+
+@pytest.mark.parametrize("tool", ["atlas_status", "get_settings"])
+@pytest.mark.parametrize(
+    ("wrong", "said"),
+    [
+        pytest.param("atlas_range_max: 20,000\n", 'atlas_range_max is "20,000"', id="comma"),
+        pytest.param("atlas_range_max: 0\n", "atlas_range_max is 0", id="zero"),
+        pytest.param("atlas_rage_max: 5\n", "atlas_rage_max is 5. This is not a setting", id="key"),
+        pytest.param("a: 1\nb: [\n", "Line 3 is not valid YAML", id="yaml"),
+        pytest.param("- a\n", "one `key: value` line", id="list"),
+    ],
+)
+def test_a_wrong_settings_file_is_reported(tmp_path: Path, tool: str, wrong: str, said: str) -> None:
+    """
+    Arrange: a settings file with a wrong value, key or line.
+    Act: call a Data Atlas tool or get_settings.
+    Assert: the reply is an error that names the wrong key or line.
+    """
+    settings = write_wrong_settings(tmp_path, wrong)
+
+    failed, lines = asyncio.run(call_tool(settings, tool))
+
     assert failed
-    assert report_failed
-    assert said in first
-    assert said in report
-    assert answered in last
+    assert said in "\n".join(lines)
+
+
+@pytest.mark.parametrize(("tool", "answered"), [("atlas_status", "inventory_list has written")])
+@pytest.mark.parametrize(
+    ("wrong", "repair"),
+    [
+        pytest.param("atlas_range_max: 20,000\n", {"atlas_range_max": 20000}, id="comma"),
+        pytest.param("atlas_range_max: 0\n", {"atlas_range_max": 20000}, id="zero"),
+        pytest.param("atlas_rage_max: 5\n", {"remove": ["atlas_rage_max"]}, id="key"),
+        pytest.param("a: 1\nb: [\n", {"atlas_range_max": 20000}, id="yaml"),
+        pytest.param("- a\n", {"atlas_range_max": 20000}, id="list"),
+    ],
+)
+def test_a_wrong_settings_file_can_be_repaired(
+    tmp_path: Path, tool: str, answered: str, wrong: str, repair: dict[str, object]
+) -> None:
+    """
+    Arrange: a running server that refused a Data Atlas call because of a wrong value, key or line in its settings file.
+    Act: repair the file with update_settings, and call the Data Atlas tool again.
+    Assert: Data Atlas answers.
+    """
+    settings = write_wrong_settings(tmp_path, wrong)
+
+    async def repair_settings() -> tuple[bool, str]:
+        async with Client(build_server(settings)) as client:
+            refused = await client.call_tool(tool, {}, raise_on_error=False)
+            await client.call_tool("update_settings", repair)
+            result = await client.call_tool(tool, {}, raise_on_error=False)
+            return refused.is_error, join_text(result.content)
+
+    refused, reply = asyncio.run(repair_settings())
+
+    assert refused
+    assert answered in reply
 
 
 def list_commands(hook: JsonValue) -> list[list[str]]:

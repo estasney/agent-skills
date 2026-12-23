@@ -240,11 +240,56 @@ def test_a_path_that_changes_kind_keeps_its_entity_and_history(
     assert {len(filter_statements(step, Start.PART_OF)) for step in history} == {parents}
 
 
-@pytest.mark.parametrize(
-    ("name", "folder", "limit", "text", "directive", "rest"),
-    [("thing", {"b.py": ""}, "5", "acct\nmore\n", "text=acct", "more\n")],
-)
-@pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
+def parametrize_replaced_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("name", "folder", "limit", "text", "directive", "label", "description"),
+        [("thing", {"b.py": ""}, "5", "acct\nmore\n", "text=acct", "ledger", "table of postings")],
+    )
+
+
+def create_half_finished_file(
+    base: Path, name: str, folder: dict[str, str], text: str, directive: str, label: str, description: str
+) -> tuple[Path, Path, str]:
+    database, repo = survey_files(base, {f"{name}/{each}": found for each, found in folder.items()})
+    replace_path(repo / name, text)
+    run_tool(database, list_inventory, str(repo))
+    entity = create_entity(database, label, description)
+    finish_range(database, directive, entity)
+    return database, repo, entity
+
+
+@parametrize_replaced_files()
+def test_a_half_finished_file_that_turns_into_a_folder_keeps_its_mention_and_leases_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    folder: dict[str, str],
+    limit: str,
+    text: str,
+    directive: str,
+    label: str,
+    description: str,
+) -> None:
+    """
+    Arrange: a folder replaced by a file of two ranges, the first of them finished with a mention.
+    Act: replace the file with the folder and survey.
+    Assert: the mention stays, and nothing is left to lease.
+    """
+    monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
+    database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
+    before = run_tool(database, get_mentions, [entity])
+
+    replace_path(repo / name, folder)
+    run_tool(database, list_inventory, str(repo))
+
+    assert before
+    assert run_tool(database, get_mentions, [entity]) == before
+    with pytest.raises(NothingLeft):
+        run_tool(database, lease_range)
+
+
+@parametrize_replaced_files()
+@pytest.mark.parametrize("rest", ["more\n"])
 def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -253,67 +298,83 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     limit: str,
     text: str,
     directive: str,
-    rest: str,
     label: str,
     description: str,
+    rest: str,
 ) -> None:
     """
-    Arrange: a folder replaced by a file of two ranges, the first of them finished with a mention.
-    Act: replace the file with the folder and survey, then bring the same file back, survey and lease.
-    Assert: the mention stays through both, the folder has nothing to lease, and only the second range is handed out.
+    Arrange: a file of two ranges, the first of them finished with a mention, surveyed while a folder was in its place.
+    Act: bring the same file back, survey and lease.
+    Assert: the mention stays, and only the second range is handed out.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
-    database, repo = survey_files(tmp_path, {f"{name}/{each}": found for each, found in folder.items()})
-    replace_path(repo / name, text)
-    run_tool(database, list_inventory, str(repo))
-    entity = create_entity(database, label, description)
-    finish_range(database, directive, entity)
+    database, repo, entity = create_half_finished_file(tmp_path, name, folder, text, directive, label, description)
     before = run_tool(database, get_mentions, [entity])
-
     replace_path(repo / name, folder)
     run_tool(database, list_inventory, str(repo))
-    as_folder = run_tool(database, get_mentions, [entity])
-    with pytest.raises(NothingLeft):
-        run_tool(database, lease_range)
+
     replace_path(repo / name, text)
     run_tool(database, list_inventory, str(repo))
     leased = run_tool(database, lease_range)
 
     assert before
-    assert (as_folder, run_tool(database, get_mentions, [entity])) == (before, before)
+    assert run_tool(database, get_mentions, [entity]) == before
     assert (leased.stage, leased.text) == (Stage.MARK, rest)
     with pytest.raises(NothingLeft):
         run_tool(database, lease_range)
 
 
-@pytest.mark.parametrize(
-    ("first", "second", "listed"),
-    [
-        pytest.param({"a.py": "a", "b/c.py": "c"}, "text", ["."], id="folder-to-file"),
-        pytest.param("text", {"a.py": "a", "b/c.py": "c"}, ["a.py", "b/c.py"], id="file-to-folder"),
-    ],
-)
-@pytest.mark.parametrize("reason", [Reason.SOURCE])
-def test_a_location_that_changes_kind_asks_only_for_what_is_there(
-    tmp_path: Path, first: Content, second: Content, listed: list[str], reason: Reason
-) -> None:
-    """
-    Arrange: a surveyed location that is then replaced by the other kind.
-    Act: survey it again, and tag what the survey lists.
-    Assert: the survey and inventory_tag ask for the new entries only, and tagging those completes the inventory.
-    """
-    database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
+def parametrize_kind_changes() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("first", "second", "listed"),
+        [
+            pytest.param({"a.py": "a", "b/c.py": "c"}, "text", ["."], id="folder-to-file"),
+            pytest.param("text", {"a.py": "a", "b/c.py": "c"}, ["a.py", "b/c.py"], id="file-to-folder"),
+        ],
+    )
+
+
+def replace_surveyed_location(folder: Path, first: Content, second: Content) -> tuple[Path, Path]:
+    database, location = folder / "atlas.sqlite3", folder / "repo"
     replace_path(location, first)
     run_tool(database, list_inventory, str(location))
     replace_path(location, second)
+    return database, location
+
+
+@parametrize_kind_changes()
+def test_a_location_that_changes_kind_asks_only_for_what_is_there(
+    tmp_path: Path, first: Content, second: Content, listed: list[str]
+) -> None:
+    """
+    Arrange: a surveyed location that is then replaced by the other kind.
+    Act: survey it again.
+    Assert: the survey and inventory_tag ask for the new entries only.
+    """
+    database, location = replace_surveyed_location(tmp_path, first, second)
 
     rows = run_tool(database, list_inventory, str(location)).result
 
     assert rows == [Row(entry=entry) for entry in listed]
     assert run_tool(database, tag_inventory, str(location), []) == build_reply(listed)
-    assert run_tool(
-        database, tag_inventory, str(location), [Tag(entry=entry, reason=reason) for entry in listed]
-    ) == build_reply([])
+
+
+@parametrize_kind_changes()
+@pytest.mark.parametrize("reason", [Reason.SOURCE])
+def test_tags_for_a_location_that_changed_kind_complete_the_inventory(
+    tmp_path: Path, first: Content, second: Content, listed: list[str], reason: Reason
+) -> None:
+    """
+    Arrange: a surveyed location that is replaced by the other kind and surveyed again.
+    Act: tag what the last survey lists.
+    Assert: nothing more is asked for.
+    """
+    database, location = replace_surveyed_location(tmp_path, first, second)
+    run_tool(database, list_inventory, str(location))
+
+    reply = run_tool(database, tag_inventory, str(location), [Tag(entry=entry, reason=reason) for entry in listed])
+
+    assert reply == build_reply([])
 
 
 @pytest.mark.parametrize(("name", "text", "directive"), [("gone.txt", "acct\n", "text=acct")])
@@ -383,28 +444,65 @@ def test_a_file_that_comes_back_is_asked_for_again_or_keeps_its_reason(
     assert asks == [[Row(entry=gone)], []]
 
 
-@pytest.mark.parametrize(("files", "gone", "reason"), [({"a.py": "a", "b.py": "b"}, "b.py", Reason.SOURCE)])
-def test_a_database_without_a_listing_answers_for_every_file_until_the_next_survey(
-    tmp_path: Path, files: dict[str, str], gone: str, reason: Reason
+def parametrize_deleted_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(("files", "gone"), [({"a.py": "a", "b.py": "b"}, "b.py")])
+
+
+def delete_unlisted_file(folder: Path, files: dict[str, str], gone: str) -> tuple[Path, Path]:
+    database, repo = survey_files(folder, files)
+    drop_listings(database)
+    (repo / gone).unlink()
+    return database, repo
+
+
+@parametrize_deleted_files()
+def test_a_database_without_a_listing_asks_for_every_file(tmp_path: Path, files: dict[str, str], gone: str) -> None:
+    """
+    Arrange: a database from before listings were stored, and a surveyed file that is deleted since.
+    Act: ask with inventory_tag.
+    Assert: the answer names every untagged file.
+    """
+    database, repo = delete_unlisted_file(tmp_path, files, gone)
+
+    reply = run_tool(database, tag_inventory, str(repo), [])
+
+    assert reply == build_reply(sorted(files))
+
+
+@parametrize_deleted_files()
+def test_a_database_without_a_listing_gets_one_from_the_next_survey(
+    tmp_path: Path, files: dict[str, str], gone: str
 ) -> None:
     """
     Arrange: a database from before listings were stored, and a surveyed file that is deleted since.
-    Act: ask with inventory_tag, survey again, and ask again.
-    Assert: the first answer names every untagged file, the second only those of the new listing.
+    Act: survey again.
+    Assert: inventory_tag names only the untagged files of the new listing.
     """
-    database, repo = survey_files(tmp_path, files)
-    drop_listings(database)
-    (repo / gone).unlink()
+    database, repo = delete_unlisted_file(tmp_path, files, gone)
 
-    before = run_tool(database, tag_inventory, str(repo), [])
     run_tool(database, list_inventory, str(repo))
-    after = run_tool(database, tag_inventory, str(repo), [])
 
-    assert before == build_reply(sorted(files))
-    assert after == build_reply(sorted(set(files) - {gone}))
-    assert run_tool(
-        database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in after.missing]
-    ) == build_reply([])
+    assert run_tool(database, tag_inventory, str(repo), []) == build_reply(sorted(set(files) - {gone}))
+
+
+@parametrize_deleted_files()
+@pytest.mark.parametrize("reason", [Reason.SOURCE])
+def test_tags_for_the_first_listing_of_an_older_database_complete_the_inventory(
+    tmp_path: Path, files: dict[str, str], gone: str, reason: Reason
+) -> None:
+    """
+    Arrange: a database from before listings were stored, surveyed again after a file was deleted.
+    Act: tag the files that are left.
+    Assert: nothing more is asked for.
+    """
+    database, repo = delete_unlisted_file(tmp_path, files, gone)
+    run_tool(database, list_inventory, str(repo))
+
+    reply = run_tool(
+        database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone]
+    )
+
+    assert reply == build_reply([])
 
 
 @pytest.mark.parametrize(("files", "reason"), [({"a.py": "a", "b/c.py": "c"}, Reason.SOURCE)])
@@ -422,48 +520,99 @@ def test_a_tagged_database_without_a_listing_is_done(tmp_path: Path, files: dict
     ) == build_reply([])
 
 
-@pytest.mark.parametrize(("files", "inner", "gone"), [({"a.py": "a", "sub/b.py": "b", "sub/c.py": "c"}, "sub", "c.py")])
-def test_each_location_keeps_its_own_listing(tmp_path: Path, files: dict[str, str], inner: str, gone: str) -> None:
-    """
-    Arrange: a folder and a folder in it, both surveyed, and a file in the inner one that is deleted.
-    Act: survey the outer folder, then the inner one, and ask for the inner one after each.
-    Assert: only the survey of the inner folder changes what it asks for.
-    """
-    database, repo = survey_files(tmp_path, files)
-    first = [row.entry for row in run_tool(database, list_inventory, str(repo / inner)).result]
-    (repo / inner / gone).unlink()
-
-    run_tool(database, list_inventory, str(repo))
-    outer = run_tool(database, tag_inventory, str(repo / inner), [])
-    run_tool(database, list_inventory, str(repo / inner))
-
-    assert outer == build_reply(first)
-    assert run_tool(database, tag_inventory, str(repo / inner), []) == build_reply(
-        [entry for entry in first if entry != gone]
+def parametrize_inner_folders() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("files", "inner", "gone"), [({"a.py": "a", "sub/b.py": "b", "sub/c.py": "c"}, "sub", "c.py")]
     )
 
 
-@pytest.mark.parametrize(("name", "text", "folder", "directive"), [("thing", "acct\n", {"b.py": ""}, "text=acct")])
-def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_is_back(
+def delete_from_inner_folder(
+    folder: Path, files: dict[str, str], inner: str, gone: str
+) -> tuple[Path, Path, list[str]]:
+    database, repo = survey_files(folder, files)
+    listed = [row.entry for row in run_tool(database, list_inventory, str(repo / inner)).result]
+    (repo / inner / gone).unlink()
+    return database, repo, listed
+
+
+@parametrize_inner_folders()
+def test_a_survey_of_the_outer_folder_leaves_the_listing_of_the_inner_one(
+    tmp_path: Path, files: dict[str, str], inner: str, gone: str
+) -> None:
+    """
+    Arrange: a folder and a folder in it, both surveyed, and a file in the inner one that is deleted.
+    Act: survey the outer folder.
+    Assert: the inner folder still asks for the deleted file.
+    """
+    database, repo, listed = delete_from_inner_folder(tmp_path, files, inner, gone)
+
+    run_tool(database, list_inventory, str(repo))
+
+    assert run_tool(database, tag_inventory, str(repo / inner), []) == build_reply(listed)
+
+
+@parametrize_inner_folders()
+def test_a_survey_of_the_inner_folder_replaces_its_listing(
+    tmp_path: Path, files: dict[str, str], inner: str, gone: str
+) -> None:
+    """
+    Arrange: a folder and a folder in it, both surveyed, and a file in the inner one that is deleted.
+    Act: survey the inner folder.
+    Assert: the inner folder no longer asks for the deleted file.
+    """
+    database, repo, listed = delete_from_inner_folder(tmp_path, files, inner, gone)
+
+    run_tool(database, list_inventory, str(repo / inner))
+
+    assert run_tool(database, tag_inventory, str(repo / inner), []) == build_reply(
+        [entry for entry in listed if entry != gone]
+    )
+
+
+def parametrize_held_files() -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        ("name", "text", "folder", "directive"), [("thing", "acct\n", {"b.py": ""}, "text=acct")]
+    )
+
+
+def replace_held_file(base: Path, name: str, text: str, folder: dict[str, str]) -> tuple[Path, Path, str]:
+    database, repo = survey_files(base, {name: text})
+    leased = run_tool(database, lease_range)
+    replace_path(repo / name, folder)
+    run_tool(database, list_inventory, str(repo))
+    return database, repo, leased.range
+
+
+@parametrize_held_files()
+def test_a_mark_is_refused_while_a_folder_is_in_the_place_of_the_file(
     tmp_path: Path, name: str, text: str, folder: dict[str, str], directive: str
 ) -> None:
     """
     Arrange: a leased range of a file that is then replaced by a folder and surveyed.
-    Act: mark under the lease, then bring the file back, survey, and mark under the same lease.
-    Assert: the first mark is refused because the file changed, and the second one is stored.
+    Act: mark under the lease.
+    Assert: the mark is refused because the file changed.
     """
-    database, repo = survey_files(tmp_path, {name: text})
-    leased = run_tool(database, lease_range)
-    replace_path(repo / name, folder)
-    run_tool(database, list_inventory, str(repo))
+    database, _, held = replace_held_file(tmp_path, name, text, folder)
 
     with pytest.raises(FileChanged):
-        run_tool(database, mark_range, leased.range, [directive])
+        run_tool(database, mark_range, held, [directive])
+
+
+@parametrize_held_files()
+def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_is_back(
+    tmp_path: Path, name: str, text: str, folder: dict[str, str], directive: str
+) -> None:
+    """
+    Arrange: a leased range of a file that was replaced by a folder and surveyed, then brought back and surveyed.
+    Act: mark under the same lease.
+    Assert: the mark is stored.
+    """
+    database, repo, held = replace_held_file(tmp_path, name, text, folder)
     replace_path(repo / name, text)
     run_tool(database, list_inventory, str(repo))
-    [item] = run_tool(database, mark_range, leased.range, [directive])
 
-    assert leased.text == text
+    [item] = run_tool(database, mark_range, held, [directive])
+
     assert "".join(item.quotes) in directive
 
 
