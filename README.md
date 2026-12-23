@@ -30,7 +30,7 @@ copilot plugin marketplace add estasney/agent-skills
 
 A plugin with an MCP server has its own copy of the shared server. The copy serves only that plugin's tools. Every copy reads the same data directory and settings file.
 
-The data-atlas plugin extracts RDF data from your documents. Its [README](data-atlas/README.md) says how it works.
+The data-atlas plugin extracts RDF data from your documents. Its [README](catalog/server/src/agent_skills_mcp/atlas/README.md) says how it works.
 
 The handoff plugin stores handoffs in one directory that both harnesses share. The directory is `$AGENT_SKILLS_DATA_DIR/handoffs`. Without that variable it is in the platform's user data directory.
 
@@ -39,8 +39,6 @@ The lessons plugin mounts the [vexicon](https://pypi.org/project/vexicon/) knowl
 ## First start
 
 A plugin with an MCP server installs what it needs when a session starts. The first start downloads the packages. Later starts use the uv cache.
-
-The tools of Data Atlas stay listed when it cannot start. Each call then says why.
 
 ## Settings
 
@@ -56,7 +54,7 @@ embedding_repo_id: sentence-transformers/multi-qa-MiniLM-L6-cos-v1
 device: auto  # auto, cpu or cuda
 ```
 
-The data-atlas plugin reads `settings.yaml` in both harnesses. Its own `update_settings` tool changes these keys. A change takes effect on restart.
+The data-atlas plugin reads `settings.yaml` in both harnesses. Its own `update_settings` tool changes these keys. The next call uses the change.
 
 - `atlas_database` is the database file. A relative path starts at the data directory.
 - `atlas_range_max` is the most code points of file text in one range.

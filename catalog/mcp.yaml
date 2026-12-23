@@ -12,8 +12,5 @@ servers:
       - --no-python-downloads
       - agent-skills-mcp
       - '--tool-groups={tool_groups}'
-    group_args:
-      atlas:
-        - '--atlas-dir={plugin_root}/{bundle}'
     env:
       AGENT_SKILLS_RESULT_LIMITS: '{result_limits}'

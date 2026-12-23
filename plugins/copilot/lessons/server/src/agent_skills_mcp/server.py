@@ -1,12 +1,10 @@
 import argparse
 from collections.abc import Sequence
-from pathlib import Path
 from typing import assert_never
 
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
-from agent_skills_mcp.atlas.build import build_atlas_provider
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.settings import UserSettings
@@ -35,7 +33,9 @@ def add_tools(mcp: FastMCP, tools: Sequence[Tool]) -> None:
 def add_tool_group(mcp: FastMCP, group: ToolGroup, settings: ServerSettings) -> None:
     match group:
         case ToolGroup.atlas:
-            mcp.add_provider(build_atlas_provider(settings), namespace="atlas")
+            from agent_skills_mcp.atlas.mount import mount_atlas
+
+            mount_atlas(mcp, settings)
         case ToolGroup.handoffs:
             add_tools(mcp, HANDOFF_TOOLS)
         case ToolGroup.vexicon:
@@ -72,10 +72,9 @@ def parse_arguments() -> dict[str, object]:
     parser = argparse.ArgumentParser(
         description="MCP server for the agent-skills plugins.", argument_default=argparse.SUPPRESS
     )
-    for name, parse in (("tool_groups", parse_tool_groups), ("atlas_dir", Path)):
-        parser.add_argument(
-            f"--{name.replace('_', '-')}", type=parse, help=ServerSettings.model_fields[name].description
-        )
+    parser.add_argument(
+        "--tool-groups", type=parse_tool_groups, help=ServerSettings.model_fields["tool_groups"].description
+    )
     return vars(parser.parse_args())
 
 

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from jinja2 import Environment
 
-from skillbuild.bundles import copy_bundles, find_bundle_folders, list_server_projects
+from skillbuild.group_files import list_unused_folders
 from skillbuild.models import Harness, McpConfig, Plugin, ServerUse, load_yaml
 from skillbuild.output import write_json
 from skillbuild.render import render_hooks
@@ -19,7 +19,6 @@ def build_mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: S
         name.replace("{plugin}", plugin.name): entry.build_manifest_entry(
             harness.variables.plugin_root,
             server.tool_groups,
-            find_bundle_folders(catalog, server),
             harness.result_limits,
             extra_env,
         )
@@ -35,12 +34,13 @@ def bundle_server(
         plugin_root / "server",
         ignore=shutil.ignore_patterns(".venv", "__pycache__", "*.egg-info", ".pytest_cache"),
     )
-    copy_bundles(catalog, server, plugin_root)
+    for folder in list_unused_folders(catalog, server):
+        shutil.rmtree(plugin_root / "server" / folder)
     hook_fields: dict[str, object] = {}
     if harness.server_hooks is not None:
         write_json(
             plugin_root / "hooks" / "hooks.json",
-            render_hooks(env, harness.server_hooks, list_server_projects(catalog, server)),
+            render_hooks(env, harness.server_hooks),
         )
         if harness.server_hooks.manifest_field is not None:
             hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"

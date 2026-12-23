@@ -27,19 +27,9 @@ class Marketplace(Strict):
     author: Author
 
 
-class ToolRegistry(Strict):
-    texts: str = Field(description="TOML file of `source` with the texts of each tool under `tools`")
-    names: str = Field(description="JSON file of `catalog/server` that the build writes with the tool names")
-
-
-class Bundle(Strict):
-    source: str = Field(description="Folder to copy, relative to `catalog/server`")
-    include: list[str] = Field(min_length=1, description="Files and folders of `source` to copy")
-    shared: dict[str, str] = Field(
-        default_factory=dict,
-        description="Files of `catalog/server` that the build first copies into `source`, each with its path there",
-    )
-    tools: ToolRegistry | None = Field(default=None, description="Where the texts and the names of its tools are")
+class GroupFiles(Strict):
+    folder: Path = Field(description="Folder that only plugins with the group get, relative to `catalog/server`")
+    tools: Path = Field(description="TOML file with the texts of each tool, relative to `catalog/server`")
 
 
 class ServerUse(Strict):
@@ -74,10 +64,9 @@ class Plugin(Strict):
 class ServerHooks(Strict):
     source: Path = Field(
         description="Template of the hooks file in this harness's own format, relative to `catalog/`. "
-        "`projects` holds the bundled uv projects, relative to the plugin's directory. "
-        "`sync_command` holds the words of the command that installs one. The project folder follows them."
+        "`sync_command` holds the words of the command that installs the server. The server folder follows them."
     )
-    sync_seconds: PositiveInt = Field(default=300, description="Longest time that the install of one project may take")
+    sync_seconds: PositiveInt = Field(default=300, description="Longest time that the install may take")
     manifest_field: str | None = Field(
         default=None,
         description="Manifest key that points at `hooks/hooks.json`, for a harness that does not find it there itself",
@@ -171,18 +160,12 @@ class McpServer(Strict):
         "`{tool_groups}` becomes the plugin's tool groups, separated by commas. "
         "`{result_limits}` becomes the harness's result limits as JSON.",
     )
-    group_args: dict[ToolGroup, list[str]] = Field(
-        default_factory=dict,
-        description="More arguments for a plugin that turns on the tool group. Takes the same placeholders as "
-        "`args`, and `{bundle}` becomes the folder of the group's bundled project, relative to the plugin's directory.",
-    )
     env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
 
     def build_manifest_entry(
         self,
         plugin_root: str,
         tool_groups: list[ToolGroup],
-        bundles: Mapping[str, str],
         result_limits: list[ResultLimit],
         extra_env: Mapping[str, str],
     ) -> dict[str, object]:
@@ -198,15 +181,7 @@ class McpServer(Strict):
         return {
             "type": self.type,
             "command": self.command,
-            "args": [
-                *(expand(arg) for arg in self.args),
-                *(
-                    expand(arg.replace("{bundle}", bundles[group]))
-                    for group in tool_groups
-                    if group in bundles
-                    for arg in self.group_args.get(group, [])
-                ),
-            ],
+            "args": [expand(arg) for arg in self.args],
             **(
                 {"env": env}
                 if (env := {**{key: expand(value) for key, value in self.env.items()}, **extra_env})
