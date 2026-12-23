@@ -66,7 +66,9 @@ def bump_plugins() -> None:
         description="Bump each plugin whose built files are among the changed paths read from stdin, one per line."
     )
     parser.add_argument("part", choices=["major", "minor", "patch"], help="version part to raise")
-    parser.add_argument("--root", type=Path, default=Path.cwd(), help="repository root (default: current directory)")
+    parser.add_argument(
+        "--root", type=Path, default=Path.cwd(), help="repository root, by default the current directory"
+    )
     args = parser.parse_args()
     part: Part = args.part
     root: Path = args.root

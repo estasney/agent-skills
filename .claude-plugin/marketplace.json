@@ -7,7 +7,7 @@
     {
       "name": "data-atlas",
       "source": "./plugins/claude-code/data-atlas",
-      "description": "Survey a location into the Data Atlas database, and answer what a name means and where it is used.",
+      "description": "Extract RDF data from your documents. Ask what a name means and where it is used.",
       "version": "0.1.0"
     },
     {

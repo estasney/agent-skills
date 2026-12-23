@@ -18,18 +18,27 @@ def format_location(loc: tuple[int | str, ...]) -> str:
     return "".join(format_segment(part) for part in loc).lstrip(".") or "arguments"
 
 
+def describe_unknown_field() -> str:
+    return "This field is not accepted here"
+
+
 def explain_validation_error(error: ErrorDetails, schema: JsonValue) -> Problem:
     loc = tuple(error["loc"])
+    name = format_location(drop_tags(schema, loc))
     match error["type"]:
         case "missing" | "missing_argument" | "missing_keyword_only_argument" | "missing_positional_only_argument":
-            sent, accepted = "nothing", describe_accepted(find_schema_at(schema, loc), schema)
+            return Problem(name=name, sent="missing", accepted=describe_accepted(find_schema_at(schema, loc), schema))
         case "extra_forbidden" | "unexpected_keyword_argument" | "unexpected_positional_argument":
-            sent, accepted = format_value(error["input"]), describe_fields(find_schema_at(schema, loc[:-1]))
+            return Problem(
+                name=name,
+                sent=format_value(error["input"]),
+                wrong=describe_unknown_field(),
+                accepted=describe_fields(find_schema_at(schema, loc[:-1])),
+            )
         case _:
-            sent, accepted = format_value(error["input"]), describe_accepted(find_schema_at(schema, loc), schema)
-    return Problem(
-        name=format_location(drop_tags(schema, loc)),
-        sent=sent,
-        wrong=error["msg"].removeprefix("Value error, "),
-        accepted=accepted,
-    )
+            return Problem(
+                name=name,
+                sent=format_value(error["input"]),
+                wrong=error["msg"].removeprefix("Value error, "),
+                accepted=describe_accepted(find_schema_at(schema, loc), schema),
+            )

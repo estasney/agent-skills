@@ -270,54 +270,51 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
         pytest.param(
             [{"match": {"item": "M1", "entity": "Q6"}}, {"match": {"item": "M2", "entity": "Q6"}}],
             [
-                '- decisions[1]: sent {"match": {"item": "M2", "entity": "Q6"}}. Problem: the range of M2 is not '
-                "finished; M2 is decided with resolve under its lease. Accepted: this decision in a call to "
-                "resolve."
+                '- decisions[1] is {"match": {"item": "M2", "entity": "Q6"}}. The range of M2 is not '
+                "finished. M2 is decided with resolve under its lease. Use resolve for this decision."
             ],
             id="unfinished-range-refuses-the-whole-call",
         ),
         pytest.param(
             [{"match": {"item": "M3", "entity": "Q6"}}],
             [
-                '- decisions[0]: sent {"match": {"item": "M3", "entity": "Q6"}}. Problem: M3 comes from a mark stage '
-                "that was not committed. "
-                "Accepted: an M id of an item of a finished range."
+                '- decisions[0] is {"match": {"item": "M3", "entity": "Q6"}}. M3 comes from a mark stage '
+                "that was not committed. Use an M id of an item of a finished range."
             ],
             id="mark-stage-not-committed",
         ),
         pytest.param(
             [{"match": {"item": "M99999999999999999999", "entity": "Q6"}}],
             [
-                '- decisions[0]: sent {"match": {"item": "M99999999999999999999", "entity": "Q6"}}. Problem: '
-                "M99999999999999999999 is not an item in the database. "
-                "Accepted: an M id of an item of a finished range."
+                '- decisions[0] is {"match": {"item": "M99999999999999999999", "entity": "Q6"}}. '
+                "M99999999999999999999 is not an item in the database. Use an M id of an item of a "
+                "finished range."
             ],
             id="unknown-item",
         ),
         pytest.param(
             [{"match": {"item": "M1", "entity": "Q1"}}],
             [
-                '- decisions[0]: sent {"match": {"item": "M1", "entity": "Q1"}}. Problem: Q1 is a built-in class or '
-                "property; it cannot be matched, merged or edited. "
-                "Accepted: an entity other than Q1, which is a built-in class or property."
+                '- decisions[0] is {"match": {"item": "M1", "entity": "Q1"}}. Q1 is a built-in class or '
+                "property. It cannot be matched, merged or edited. Use an entity other than Q1."
             ],
             id="built-in-entity",
         ),
         pytest.param(
             [{"create": {"item": "M1", "label": "Ledger", "description": "paper  book"}}],
             [
-                '- decisions[0]: sent {"create": {"item": "M1", "label": "Ledger", "description": "paper  book"}}. '
-                "Problem: Q6 already has this label and description. "
-                'Accepted: a match on Q6, {"match":{"item":…,"entity":"Q6"}}, or a create whose label or description '
-                "tells the new entity apart."
+                '- decisions[0] is {"create": {"item": "M1", "label": "Ledger", "description": "paper  '
+                'book"}}. Q6 already has this label and description. Use a match on Q6. Send '
+                '{"match":{"item":…,"entity":"Q6"}}. Or use a create whose label or description tells the '
+                "new entity apart."
             ],
             id="create-like-an-existing-entity",
         ),
         pytest.param(
             [{"match": {"item": "M1", "entity": "Q5"}}, {"match": {"item": "M1", "entity": "Q6"}}],
             [
-                f'- decisions[{index}]: sent {{"match": {{"item": "M1", "entity": "{entity}"}}}}. Problem: M1 has more '
-                "than one decision in this call. Accepted: one decision per item in a call."
+                f'- decisions[{index}] is {{"match": {{"item": "M1", "entity": "{entity}"}}}}. M1 has more '
+                "than one decision in this call. Use one decision per item in a call."
                 for index, entity in enumerate(["Q5", "Q6"])
             ],
             id="two-decisions-for-one-item",
@@ -397,8 +394,8 @@ def test_one_entity_created_twice_in_a_call_names_the_other_decision(
 
     assert failed
     assert message.splitlines()[1:] == [
-        f"- decisions[1]: sent {format_value(decisions[1])}. Problem: decisions[0] in this call creates an entity with this "
-        "label and description. Accepted: one create for that entity in this call, then a match on the id from its "
-        "reply in a later call; or a create whose label or description tells the new entity apart."
+        f"- decisions[1] is {format_value(decisions[1])}. decisions[0] in this call creates an entity with this "
+        "label and description. Use one create for that entity in this call and match its id in "
+        "a later call. Or use a create whose label or description tells the new entity apart."
     ]
     assert list_changes(database) == before

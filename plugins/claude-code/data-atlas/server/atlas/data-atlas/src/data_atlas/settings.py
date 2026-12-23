@@ -10,7 +10,7 @@ class AtlasSettings(BaseSettings):
 
 
 class DatabaseSettings(AtlasSettings):
-    database: Path = Field(description="the path of a Data Atlas database file, or of one that does not exist yet")
+    database: Path = Field(description="the path of a Data Atlas database file or of one that does not exist yet")
     busy_timeout_seconds: PositiveFloat = 60
     write_ahead_timeout_seconds: PositiveFloat = 60
     write_ahead_retry_seconds: PositiveFloat = 0.01

@@ -49,7 +49,7 @@ def clear_variables(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     ],
 )
-@pytest.mark.parametrize("said", ["{name}: sent nothing. Problem: {name} is not set."])
+@pytest.mark.parametrize("said", ["- {name} is missing. Use "])
 def test_one_error_names_every_missing_variable_that_the_tool_uses(
     tool: str, arguments: dict[str, JsonValue], missing: list[str], said: str
 ) -> None:

@@ -27,7 +27,7 @@ def check_settings(path: Path, found: Mapping[object, object], groups: Collectio
         settings = UserSettings.model_validate({str(key): value for key, value in found.items() if key in served})
     except ValidationError as error:
         problems += [explain_validation_error(each, schema) for each in error.errors()]
-        raise BadSettings(path, [each.format_line("holds") for each in problems]) from error
+        raise BadSettings(path, [each.format_line() for each in problems]) from error
     if problems:
-        raise BadSettings(path, [each.format_line("holds") for each in problems])
+        raise BadSettings(path, [each.format_line() for each in problems])
     return settings

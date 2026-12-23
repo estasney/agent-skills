@@ -917,7 +917,7 @@ def test_resolve_replies_through_the_server(
     match first:
         case {"decided": [{"item": str(decided), "entity": str(entity)}]}:
             assert decided == item
-            assert "decisions[0]: sent" in refused
+            assert "decisions[0] is" in refused
             assert f"{entity} already has this label and description" in refused
             assert f'"entity":"{entity}"' in refused
         case _:

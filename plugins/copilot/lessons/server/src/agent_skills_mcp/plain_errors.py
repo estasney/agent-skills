@@ -9,7 +9,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from agent_skills_mcp.accepted import describe_fields
 from agent_skills_mcp.problems import Problem, Problems, format_value
 from agent_skills_mcp.schema import compact_schema
-from agent_skills_mcp.validation import explain_validation_error
+from agent_skills_mcp.validation import describe_unknown_field, explain_validation_error
 
 
 def list_unknown_arguments(arguments: dict[str, object], schema: JsonValue) -> list[Problem]:
@@ -17,7 +17,10 @@ def list_unknown_arguments(arguments: dict[str, object], schema: JsonValue) -> l
         case {"properties": dict(properties)}:
             return [
                 Problem(
-                    name=name, sent=format_value(value), wrong="Unexpected argument", accepted=describe_fields(schema)
+                    name=name,
+                    sent=format_value(value),
+                    wrong=describe_unknown_field(),
+                    accepted=describe_fields(schema),
                 )
                 for name, value in arguments.items()
                 if name not in properties

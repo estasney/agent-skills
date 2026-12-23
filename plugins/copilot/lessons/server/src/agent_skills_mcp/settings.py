@@ -98,8 +98,8 @@ class ServerSettings(BaseSettings):
     user_settings: UserSettings | None = None
     result_limits: tuple[ResultLimit, ...] = Field(
         default=(),
-        description="The harness's limits on one text tool result, from the harness's MCP config. Paged tools "
-        "keep each page within every one. None: one page holds the whole result.",
+        description="The harness's limits on one text tool result. They come from its MCP config. "
+        "Each page of a paged tool fits every limit. Without a limit one page has the whole result.",
     )
 
     @classmethod

@@ -14,7 +14,9 @@ class Reference(Closed):
 
 
 class UnknownEntity(KeyError):
-    pass
+    def __init__(self, entity: str) -> None:
+        super().__init__(entity)
+        self.entity = entity
 
 
 class UnknownReference(KeyError):

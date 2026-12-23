@@ -346,7 +346,7 @@ def test_copilot_lessons_has_no_user_config(built: Path) -> None:
 @pytest.mark.parametrize(
     ("addition", "message"),
     [
-        ("user_settings:\n  - no_such_key\n", "unknown user settings: no_such_key"),
+        ("user_settings:\n  - no_such_key\n", "No user setting is named no_such_key"),
         ("user_settings:\n  - device\n", "user_settings needs server"),
     ],
 )

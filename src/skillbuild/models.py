@@ -20,7 +20,7 @@ class Author(Strict):
 
 
 class Marketplace(Strict):
-    """`catalog/marketplace.yaml`: the marketplace that lists every plugin, and what its plugins share."""
+    """The marketplace in `catalog/marketplace.yaml`. It lists every plugin and has what the plugins share."""
 
     name: str = Field(description="Marketplace name in every marketplace file")
     homepage: str
@@ -47,7 +47,7 @@ class ServerUse(Strict):
 
 
 class Plugin(Strict):
-    """`catalog/plugins/<name>.yaml`: one plugin in the marketplace."""
+    """One plugin of the marketplace, from `catalog/plugins/<name>.yaml`."""
 
     name: str = Field(description="Plugin name in its manifest and in every marketplace file")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
@@ -65,7 +65,7 @@ class Plugin(Strict):
     @model_validator(mode="after")
     def check_user_settings(self) -> "Plugin":
         if unknown := set(self.user_settings) - set(UserSettings.model_fields):
-            raise ValueError(f"unknown user settings: {', '.join(sorted(unknown))}")
+            raise ValueError(f"No user setting is named {', '.join(sorted(unknown))}")
         if self.user_settings and self.server is None:
             raise ValueError("user_settings needs server")
         return self
@@ -115,9 +115,10 @@ class ModelTiers(Strict):
     mid: str = Field(description="Model for subagents that write from extracted facts")
     top: str = Field(description="Model for subagents that verify the work of the other tiers")
     small_batch_tokens: PositiveInt = Field(
-        description="Estimated tokens of file text that one small-model subagent reads in one batch: the most "
-        "prompt tokens the small model bills at its base rate, or its context window if it has no higher rate, "
-        "less the subagent's own system prompt, tool definitions and messages"
+        description="Estimated tokens of file text that one small-model subagent reads in one batch. "
+        "Start with the most prompt tokens that the small model bills at its base rate. "
+        "Use its context window instead when it has no higher rate. "
+        "Then subtract the subagent's own system prompt, tool definitions and messages."
     )
 
 
@@ -133,7 +134,7 @@ class AgentLayout(Strict):
 
 
 class Harness(Strict):
-    """`catalog/harnesses/<name>.yaml`: what one harness gets and where its files go."""
+    """What one harness gets and where its files go, from `catalog/harnesses/<name>.yaml`."""
 
     name: str = Field(description="Value of the `harness` template variable")
     plugins_dir: Path = Field(
@@ -213,7 +214,7 @@ class McpServer(Strict):
 
 
 class McpConfig(Strict):
-    """`catalog/mcp.yaml`: MCP servers that start in every plugin that bundles the server."""
+    """The MCP servers of every plugin that bundles the server, from `catalog/mcp.yaml`."""
 
     servers: dict[str, McpServer] = Field(
         description="Server name to its entry. `{plugin}` in a name becomes the plugin name, "

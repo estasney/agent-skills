@@ -40,27 +40,23 @@ def describe_error(error: Exception) -> str:
         or describe_range(error)
         or describe_item(error)
         or describe_directive(error)
-        or describe_unknown(error)
+        or refuse_unknown(error)
     )
 
 
-def describe_unknown(error: Exception) -> str:
-    match error:
-        case UnknownEntity():
-            return str(error)
-        case _:
-            raise TypeError(error)
+def refuse_unknown(error: Exception) -> str:
+    raise TypeError(error)
 
 
 def describe_database(error: Exception) -> str | None:
     match error:
         case ForeignDatabase(path=path, found=found):
             return (
-                f"{path} is a SQLite database of another program, not of Data Atlas: it has {describe_stamp(found)}, "
-                f"no Data Atlas base setting, and these tables and indexes: {', '.join(sorted(found.names)) or 'none'}"
+                f"{path} is a SQLite database of another program. {describe_stamp(found)}. "
+                f"It has no Data Atlas base setting. {describe_names(found)}"
             )
         case NoDatabase(path=path):
-            return f"no database at {path}"
+            return f"There is no database at {path}"
         case _:
             return None
 
@@ -68,33 +64,43 @@ def describe_database(error: Exception) -> str | None:
 def describe_stamp(found: Found) -> str:
     match found.stamp:
         case 0:
-            return "no application id"
+            return "It has no application id"
         case stamp:
-            return f"application id {stamp}, not the Data Atlas id {get_application_id()}"
+            return f"Its application id is {stamp} and the Data Atlas id is {get_application_id()}"
+
+
+def describe_names(found: Found) -> str:
+    match sorted(found.names):
+        case []:
+            return "It has no tables or indexes"
+        case names:
+            return f"Its tables and indexes are {', '.join(names)}"
 
 
 def describe_location(error: Exception) -> str | None:
     match error:
         case NoLocation(location=location):
-            return str(location)
+            return f"There is no file or folder at {location}"
         case DatabaseLocation(location=location):
-            return f"location {location} is the database; the database is never part of a source"
+            return f"{location} is the database. The database is never part of a source"
         case NotSurveyed(location=location):
-            return f"not surveyed: {location}"
+            return f"{location} has not been surveyed"
         case GitMissing(location=location):
-            return f"git is not installed; cannot list {location}"
+            return f"git is not installed, so {location} cannot be listed"
         case GitRefused(location=location, code=code, output=output):
-            return f"git refused {location} (exit {code}): {output}"
+            return f"git ended with exit code {code} for {location} and wrote {output}"
         case _:
             return None
 
 
 def describe_entity(error: Exception) -> str | None:
     match error:
+        case UnknownEntity(entity=entity):
+            return f"{entity} is not an entity in the database"
         case Duplicate(entity=entity):
             return f"{entity} already has this label and description"
         case EmptyEntity():
-            return "a new entity needs a label, a description, an alias or a statement"
+            return "A new entity needs a label, a description, an alias or a statement"
         case Redirected(entity=entity, target=target):
             return f"{entity} was merged into {target}"
         case UnknownStatement(entity=entity, unknown=unknown):
@@ -104,56 +110,56 @@ def describe_entity(error: Exception) -> str | None:
         case UnknownReference(reference=reference):
             return f"{reference} is not a reference in the database"
         case BuiltIn(entity=entity):
-            return f"{entity} is a built-in class or property; it cannot be matched, merged or edited"
+            return f"{entity} is a built-in class or property. It cannot be matched, merged or edited"
         case RemovedEntity(entity=entity):
-            return f"{entity} is removed; it has no label or description"
+            return f"{entity} is removed. It has no label or description"
         case Inventoried(entity=entity):
             return (
-                f"{entity} is a file or directory in the inventory and cannot be merged; a merge says two entities "
-                "are the same thing, and a link from a thing to the file that defines it is not supported"
+                f"{entity} is a file or directory in the inventory and cannot be merged. A merge says that entities "
+                "are the same thing. A link from a thing to the file that defines it is not supported"
             )
         case PathNamed(entity=entity):
             return (
-                f"{entity} is a file or directory in the inventory; its label is its path, so its label and "
+                f"{entity} is a file or directory in the inventory. Its label is its path. Its label and "
                 "description cannot be edited"
             )
         case SameEntity(entity=entity):
-            return f"the two ids are one entity, {entity}"
+            return f"Every id in the list leads to {entity}"
         case NothingToEdit():
-            return "an edit needs a label, a description or aliases"
+            return "An edit needs a label, a description or aliases"
         case NoLine(missing=missing):
-            return "; ".join(describe_lost_line(entity, file, quote) for entity, file, quote in missing)
+            return ". ".join(describe_lost_line(entity, file, quote) for entity, file, quote in missing)
         case _:
             return None
 
 
 def describe_lost_line(entity: EntityId, file: str, quote: str) -> str:
     return (
-        f"{entity} is mentioned as {quote!r} in {file}, which changed or is gone since it was marked "
-        "before lines were stored, so its line is not known"
+        f"{entity} is mentioned as {quote!r} in {file}. The mention was marked before lines were stored. "
+        "The file has changed or is gone since then, so the line is not known"
     )
 
 
 def describe_range(error: Exception) -> str | None:
     match error:
         case NothingLeft():
-            return "no range is left to lease: every range of a text file is held or done"
+            return "No range is left to lease. Every range of a text file is held or done"
         case UnknownRange(leased=leased):
             return f"{leased} is not a range that lease_range returned"
         case LeaseEnded(leased=leased, seconds=seconds):
-            return f"the lease on {leased} ended {seconds:.0f} seconds ago"
+            return f"The lease on {leased} ended {seconds:.0f} seconds ago"
         case FileMissing(path=path, leased=leased):
             return f"{path} is gone since {leased} was leased"
         case FileChanged(path=path, leased=leased):
-            return f"the bytes of {path} changed since {leased} was leased"
+            return f"The bytes of {path} changed since {leased} was leased"
         case MarkClosed(leased=leased):
-            return f"the mark stage of {leased} is committed; it takes no more marks"
+            return f"The mark stage of {leased} is committed. It takes no more marks"
         case MarkOpen(leased=leased):
-            return f"the mark stage of {leased} is not committed; commit it before resolve"
+            return f"The mark stage of {leased} is not committed. Commit it before you resolve"
         case RangeDone(leased=leased, stages=stages):
-            return f"{leased} is done: its {describe_stages(stages)} committed"
+            return f"{leased} is done. Its {describe_stages(stages)} committed"
         case Undecided(leased=leased, undecided=undecided):
-            return f"{', '.join(undecided)} of {leased} have no decision from this lease"
+            return f"This lease has no decision for {', '.join(undecided)} of {leased}"
         case _:
             return None
 
@@ -175,7 +181,7 @@ def describe_item(error: Exception) -> str | None:
         case NotCommitted(item=item):
             return f"{item} comes from a mark stage that was not committed"
         case NotFinished(item=item):
-            return f"the range of {item} is not finished; {item} is decided with resolve under its lease"
+            return f"The range of {item} is not finished. {item} is decided with resolve under its lease"
         case Repeated(item=item):
             return f"{item} has more than one decision in this call"
         case CreatedInCall(decision=decision):
@@ -190,13 +196,13 @@ def describe_directive(error: Exception) -> str | None:
             return describe_syntax(error)
         case Blank():
             return (
-                "its text begins or ends with white space; mark the name without it, "
-                "and put the space in the prefix or suffix"
+                "Its text begins or ends with white space. Mark the name without it. "
+                "Put the space in the prefix or suffix"
             )
         case Unmatched(places=0):
-            return "it matches no text"
+            return "It matches no text"
         case Unmatched(places=places):
-            return f"it matches {places} places"
+            return f"It matches {places} places"
         case _:
             return None
 
@@ -204,20 +210,20 @@ def describe_directive(error: Exception) -> str | None:
 def describe_syntax(error: BadDirective) -> str | None:
     match error:
         case NoTextPrefix():
-            return "it does not start with 'text='"
+            return "It does not start with 'text='"
         case UnencodedCharacters(characters=characters):
-            return f"these characters must be percent-encoded: {characters}"
+            return f"Percent-encode the characters {characters}"
         case TooManyTerms():
-            return "it has more than four terms"
+            return "It has more than four terms"
         case NoStartTerm():
-            return "it has no start term"
+            return "It has no start term"
         case TooManyMiddleTerms():
-            return "it has more than two terms between prefix and suffix"
+            return "It has more than two terms between prefix and suffix"
         case EmptyTerm():
-            return "a term is empty"
+            return "A term is empty"
         case UnencodedHyphen(term=term):
-            return f"term {term!r} has an unencoded '-'"
+            return f"The term {term!r} has an unencoded '-'"
         case UndecodableTerm(term=term):
-            return f"term {term!r} does not percent-decode to UTF-8"
+            return f"The term {term!r} does not percent-decode to UTF-8"
         case _:
             return None

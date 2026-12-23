@@ -15,11 +15,11 @@ allowed-tools: {{ tool_prefix }}atlas_inventory_list, {{ tool_prefix }}atlas_inv
 
 You may start `{{ subagent | replace("{name}", "atlas-worker") }}` subagents with {{ subagent_tool }}. Each one marks and resolves names until no range is left. Its final line counts what it did.
 
-Before you start workers, call `atlas_status` and tell the person the work left in plain words. For example, say that 12 ranges wait to be marked and 3 wait to be resolved.
+Call `atlas_status` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
-When a worker cannot start, ends with an error or ends without its line of counts, tell the person what failed. Use one line for each worker. Then continue.
+Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
 
-After the workers end, call `atlas_status` and tell the person the work left. A later run picks up the work that a worker leaves behind.
+Call `atlas_status` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
 
 ## Mark and resolve names
 

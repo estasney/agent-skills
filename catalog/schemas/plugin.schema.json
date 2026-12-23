@@ -31,7 +31,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`catalog/plugins/<name>.yaml`: one plugin in the marketplace.",
+  "description": "One plugin of the marketplace, from `catalog/plugins/<name>.yaml`.",
   "properties": {
     "name": {
       "description": "Plugin name in its manifest and in every marketplace file",

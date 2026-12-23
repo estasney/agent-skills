@@ -62,7 +62,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`catalog/mcp.yaml`: MCP servers that start in every plugin that bundles the server.",
+  "description": "The MCP servers of every plugin that bundles the server, from `catalog/mcp.yaml`.",
   "properties": {
     "servers": {
       "additionalProperties": {

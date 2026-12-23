@@ -266,7 +266,7 @@ def test_search_fallback_is_limited(
     assert len(result) == limit
 
 
-@pytest.mark.parametrize(("sent", "said"), [(" ", "- search: sent"), ("\n", "- search: sent")])
+@pytest.mark.parametrize(("sent", "said"), [(" ", "- search is"), ("\n", "- search is")])
 def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sent: str, said: str) -> None:
     """
     Arrange: a database that DATA_ATLAS_DATABASE names.
@@ -404,7 +404,7 @@ def test_get_mentions_follows_a_merge(
     ]
 
 
-@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities: sent")])
+@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
 def test_get_mentions_unknown_id_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
 ) -> None:
@@ -469,7 +469,7 @@ def test_database_marked_before_lines_gains_them(
             "a database table",
             2,
             "-- a new comment line\n",
-            "- entities: sent",
+            "- entities is",
         )
     ],
 )

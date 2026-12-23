@@ -31,13 +31,13 @@ def parse_absolute_path(path: Path) -> Path:
 def parse_slug(text: str) -> Slug:
     slug = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
     if not slug:
-        raise ValueError("must hold at least one letter or digit")
+        raise ValueError("It must have at least one letter or digit")
     return Slug(slug)
 
 
 def parse_handoff_name(value: str) -> HandoffName:
     if not is_handoff_name(value):
-        raise ValueError("must be a handoff name such as 20261201T093000-fix-the-build")
+        raise ValueError("It must be a handoff name such as 20261201T093000-fix-the-build")
     return HandoffName(value)
 
 

@@ -19,7 +19,9 @@ def export_atlas() -> None:
             with read_atlas(atlas):
                 sys.stdout.write(atlas.exporter.build_graph().serialize(format="turtle"))
         case _:
-            sys.exit(f"usage: data-atlas-export, with {get_variable_name('database')} set")
+            sys.exit(
+                f"data-atlas-export takes no arguments. Set {get_variable_name('database')} to the path of the database file"
+            )
 
 
 if __name__ == "__main__":

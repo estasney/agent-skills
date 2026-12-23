@@ -38,7 +38,7 @@ def split_trigrams(key: str) -> set[str]:
 
 def refuse_blank(text: str) -> str:
     if not normalize(text):
-        raise ValueError("it must have a character that is not white space")
+        raise ValueError("It must have a character that is not white space")
     return text
 
 
