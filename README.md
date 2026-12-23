@@ -63,8 +63,6 @@ The data-atlas plugin reads `settings.yaml` in both harnesses, and its own `upda
 - `atlas_lease_seconds` is how long a range stays held after each successful call.
 - `atlas_trigram_threshold` is the lowest similarity, above 0 and at most 1, for a similar name in search.
 
-`get_settings` shows the values in use.
-
 When `settings.yaml` holds a wrong value, an unknown key or invalid YAML, the server still starts and lists its tools. Each call that needs a setting names the wrong key or line, and `update_settings` repairs the file: pass a correct value, or name a key that is not a setting in `remove`. A server checks only the settings of the tool groups it serves.
 
 The `get_settings` tool shows the values in use and, where the server reads it, the file's path.
