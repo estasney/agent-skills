@@ -549,7 +549,7 @@ def test_a_wrong_setting_of_another_group_is_not_read(tmp_path: Path, wrong: str
     assert load_user_settings(path, {group}) == UserSettings()
 
 
-@pytest.mark.parametrize(("wrong", "tool", "said"), [("device: tpu\n", "vexicon_probe", 'device: holds "tpu"')])
+@pytest.mark.parametrize(("wrong", "tool", "said"), [("device: tpu\n", "vexicon_probe", 'device is "tpu"')])
 def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
     data_dir: Path, monkeypatch: pytest.MonkeyPatch, wrong: str, tool: str, said: str
 ) -> None:
@@ -609,7 +609,9 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
             "device: cpu\nold: 1\n",
             id="unknown-and-known-key",
         ),
-        pytest.param("device: cpu\n", {"remove": ["old"]}, "old is not in the file", "device: cpu\n", id="absent-key"),
+        pytest.param(
+            "device: cpu\n", {"remove": ["old"]}, "- old is not in the file.", "device: cpu\n", id="absent-key"
+        ),
         pytest.param(
             "device: cpu\nold: 1\n", {"remove": ["old"]}, "Removed old from", "device: cpu\n", id="unknown-key"
         ),
@@ -646,9 +648,9 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             "update_settings",
             {"atlas_range_max": 0, "atlas_trigram_threshold": 7},
             [
-                "- atlas_range_max: sent 0. Problem: Input should be greater than 0. Accepted: an integer, above 0.",
-                "- atlas_trigram_threshold: sent 7. Problem: Input should be less than or equal to 1. "
-                "Accepted: a number, above 0, at most 1.",
+                "- atlas_range_max is 0. Input should be greater than 0. Use an integer above 0.",
+                "- atlas_trigram_threshold is 7. Input should be less than or equal to 1. Use a number "
+                "above 0 and at most 1.",
             ],
             id="two-values",
         ),
@@ -656,10 +658,7 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             ToolGroup.vexicon,
             "update_settings",
             {"device": "tpu"},
-            [
-                "- device: sent \"tpu\". Problem: Input should be 'auto', 'cpu' or 'cuda'. "
-                'Accepted: one of "auto", "cpu", "cuda".'
-            ],
+            ['- device is "tpu". Input should be \'auto\', \'cpu\' or \'cuda\'. Use one of "auto", "cpu", "cuda".'],
             id="choice",
         ),
         pytest.param(
@@ -667,8 +666,8 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             "update_settings",
             {"atlas_range_max": 5},
             [
-                "- atlas_range_max: sent 5. Problem: Extra inputs are not permitted. "
-                "Accepted: only remove, lessons_space, embedding_repo_id, device, vexicon."
+                "- atlas_range_max is 5. This field is not accepted here. Use only remove, lessons_space, "
+                "embedding_repo_id, device, vexicon."
             ],
             id="setting-of-another-group",
         ),
@@ -676,23 +675,30 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             ToolGroup.vexicon,
             "get_settings",
             {"name": "x"},
-            ['- name: sent "x". Problem: Unexpected keyword argument. Accepted: no fields.'],
+            ['- name is "x". This field is not accepted here. Use no fields.'],
             id="no-arguments",
         ),
         pytest.param(
             ToolGroup.handoffs,
             "list_handoffs",
             {},
-            ["- project_dir: sent nothing. Problem: Missing required argument. Accepted: a string."],
+            ["- project_dir is missing. Use a string."],
             id="missing",
+        ),
+        pytest.param(
+            ToolGroup.handoffs,
+            "list_handoffs",
+            {"project_dir": "/"},
+            ['- project_dir is "/". It must be a path that ends in a directory name. Use a string.'],
+            id="path-without-a-name",
         ),
         pytest.param(
             ToolGroup.handoffs,
             "save_handoff",
             {"project_dir": "/repo", "slug": "!!", "content": 3},
             [
-                '- slug: sent "!!". Problem: must hold at least one letter or digit. Accepted: a string.',
-                "- content: sent 3. Problem: Input should be a valid string. Accepted: a string.",
+                '- slug is "!!". It must have at least one letter or digit. Use a string.',
+                "- content is 3. Input should be a valid string. Use a string.",
             ],
             id="save-handoff",
         ),
@@ -700,10 +706,7 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             ToolGroup.handoffs,
             "read_handoff",
             {"project_dir": "/repo", "name": "x"},
-            [
-                '- name: sent "x". Problem: must be a handoff name such as 20261201T093000-fix-the-build. '
-                "Accepted: a string."
-            ],
+            ['- name is "x". It must be a handoff name such as 20261201T093000-fix-the-build. Use a string.'],
             id="read-handoff",
         ),
     ],

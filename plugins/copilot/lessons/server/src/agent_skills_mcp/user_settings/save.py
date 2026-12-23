@@ -14,7 +14,7 @@ def check_removal(current: Mapping[object, object], remove: Collection[str]) -> 
     keys = {str(key) for key in current}
     if refused := [
         *(
-            f"{key} is a setting, and remove deletes only keys that are not settings"
+            f"{key} is a setting. Only keys that are not settings can be removed"
             for key in remove
             if key in UserSettings.model_fields
         ),

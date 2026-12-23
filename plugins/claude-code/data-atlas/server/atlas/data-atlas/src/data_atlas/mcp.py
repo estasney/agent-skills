@@ -90,7 +90,7 @@ def get_mentions(entities: list[EntityId]) -> list[Mentioned]:
     return commands.find_mentions(load_settings(DatabaseSettings), entities)
 
 
-def merge_entities(entities: Annotated[list[ItemId], Field(min_length=2, max_length=2)]) -> Found:
+def merge_entities(entities: Annotated[list[ItemId], Field(min_length=2)]) -> Found:
     return commands.merge(load_settings(DatabaseSettings), entities)
 
 

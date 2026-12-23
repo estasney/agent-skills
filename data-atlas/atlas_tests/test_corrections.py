@@ -355,10 +355,10 @@ def test_parallel_edits_all_stay(
             "merge_entities",
             {"entities": ["Q1", "Q999"]},
             [
-                '- entities[0]: sent "Q1". Problem: Q1 is a built-in class or property; it cannot be matched, merged '
-                "or edited. Accepted: the id of an entity that is not built-in or removed.",
-                '- entities[1]: sent "Q999". Problem: Q999 is not an entity in the database. '
-                "Accepted: the id of an entity, such as a result of search_entities.",
+                '- entities[0] is "Q1". Q1 is a built-in class or property. It cannot be matched, merged '
+                "or edited. Use the id of an entity that is not built-in or removed.",
+                '- entities[1] is "Q999". Q999 is not an entity in the database. Use the id of an entity '
+                "such as a result of search_entities.",
             ],
             id="merge-built-in-and-unknown",
         ),
@@ -366,27 +366,25 @@ def test_parallel_edits_all_stay(
             "merge_entities",
             {"entities": ["Q4", "Q5"]},
             [
-                '- entities[0]: sent "Q4". Problem: Q4 is a file or directory in the inventory and cannot be merged; '
-                "a merge says two entities are the same thing, and a link from a thing to the file that "
-                "defines it is not supported. Accepted: the id of an entity that is not a file or directory in the inventory.",
+                '- entities[0] is "Q4". Q4 is a file or directory in the inventory and cannot be merged. A '
+                "merge says that entities are the same thing. A link from a thing to the file that defines "
+                "it is not supported. Use the id of an entity that is not a file or directory in the "
+                "inventory.",
             ],
             id="merge-inventory-file",
         ),
         pytest.param(
             "merge_entities",
             {"entities": ["Q5", "Q5"]},
-            [
-                '- entities: sent ["Q5", "Q5"]. Problem: the two ids are one entity, Q5. '
-                "Accepted: ids of different entities."
-            ],
+            ['- entities is ["Q5", "Q5"]. Every id in the list leads to Q5. Use ids of different entities.'],
             id="merge-one-id-twice",
         ),
         pytest.param(
             "merge_entities",
             {"entities": ["Q5"]},
             [
-                '- entities: sent ["Q5"]. Problem: List should have at least 2 items after validation, not 1. '
-                "Accepted: a list of a string, matching ^Q[1-9][0-9]*$, at least 2 items, at most 2 items."
+                '- entities is ["Q5"]. List should have at least 2 items after validation, not 1. Use a '
+                "list with at least 2 items where each item is a string matching ^Q[1-9][0-9]*$."
             ],
             id="merge-one-id",
         ),
@@ -394,8 +392,8 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q5"},
             [
-                '- arguments: sent {"entity": "Q5"}. Problem: an edit needs a label, a description or aliases. '
-                "Accepted: at least one of label, description and aliases."
+                '- arguments is {"entity": "Q5"}. An edit needs a label, a description or aliases. Use at '
+                "least one of label, description and aliases."
             ],
             id="edit-nothing",
         ),
@@ -403,8 +401,8 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q5", "aliases": []},
             [
-                '- arguments: sent {"entity": "Q5", "aliases": []}. Problem: an edit needs a label, a description or '
-                "aliases. Accepted: at least one of label, description and aliases."
+                '- arguments is {"entity": "Q5", "aliases": []}. An edit needs a label, a description or '
+                "aliases. Use at least one of label, description and aliases."
             ],
             id="edit-with-no-aliases",
         ),
@@ -412,9 +410,9 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q6", "description": "Table of  postings"},
             [
-                '- description: sent "Table of  postings". Problem: Q5 already has this label and description. '
-                "Accepted: a label or description that tells the entity apart from Q5, or merge_entities with Q5 "
-                "when the two are the same thing."
+                '- description is "Table of  postings". Q5 already has this label and description. Use a '
+                "label or description that tells the entity apart from Q5. Or use merge_entities when it "
+                "is the same thing as Q5."
             ],
             id="edit-into-a-duplicate",
         ),
@@ -422,8 +420,8 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q2", "label": "folder"},
             [
-                '- entity: sent "Q2". Problem: Q2 is a built-in class or property; it cannot be matched, merged or '
-                "edited. Accepted: the id of an entity that is not built-in or removed."
+                '- entity is "Q2". Q2 is a built-in class or property. It cannot be matched, merged or '
+                "edited. Use the id of an entity that is not built-in or removed."
             ],
             id="edit-built-in",
         ),
@@ -431,8 +429,8 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q999", "label": "folder"},
             [
-                '- entity: sent "Q999". Problem: Q999 is not an entity in the database. '
-                "Accepted: the id of an entity, such as a result of search_entities."
+                '- entity is "Q999". Q999 is not an entity in the database. Use the id of an entity such '
+                "as a result of search_entities."
             ],
             id="edit-unknown",
         ),
@@ -440,9 +438,9 @@ def test_parallel_edits_all_stay(
             "edit_entity",
             {"entity": "Q4", "description": "orders", "aliases": ["orders"]},
             [
-                '- entity: sent "Q4". Problem: Q4 is a file or directory in the inventory; its label is its path, so '
-                "its label and description cannot be edited. "
-                "Accepted: new aliases for this entity, or the id of another entity."
+                '- entity is "Q4". Q4 is a file or directory in the inventory. Its label is its path. Its '
+                "label and description cannot be edited. Use only new aliases for this entity or the id of "
+                "another entity."
             ],
             id="edit-inventory-description",
         ),
@@ -478,7 +476,7 @@ def test_refused_correction_says_why_and_changes_nothing(
 
 @pytest.mark.parametrize(
     ("first", "second", "said"),
-    [(("ledger", "table of postings"), ("journal", "posting table"), "the two ids are one entity, Q3")],
+    [(("ledger", "table of postings"), ("journal", "posting table"), "Every id in the list leads to Q3")],
 )
 def test_merge_of_a_merged_pair_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: tuple[str, str], second: tuple[str, str], said: str
@@ -524,9 +522,9 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
 
     assert failed
     assert message.splitlines()[1:] == [
-        f"- location: sent {format_value(str(location))}. Problem: {entity} already has the label {format_value(label)} and the "
-        f'description "{description}", which the inventory gives to that path. Accepted: this location after '
-        f"edit_entity gives {entity} another label or description, or a location without that path."
+        f"- location is {format_value(str(location))}. {entity} already has the label {format_value(label)} and the "
+        f'description "{description}", which the inventory gives to that path. Use this location again after '
+        f"edit_entity gives {entity} another label or description. Or use a location without that path."
     ]
     assert unchanged == before
     assert not failed_again
@@ -563,8 +561,8 @@ def test_merge_into_the_terms_of_a_third_entity_refused(
 
     assert failed
     assert message.splitlines()[1:] == [
-        f'- entities: sent ["{first}", "{second}"]. Problem: {third} already has the label "{label}" and the '
-        f'description "{description}", which the merged entity would get. Accepted: these entities after '
+        f'- entities is ["{first}", "{second}"]. {third} already has the label "{label}" and the '
+        f'description "{description}", which the merged entity would get. Use these entities again after '
         f"edit_entity gives {third} another label or description."
     ]
     assert list_changes(database) == before

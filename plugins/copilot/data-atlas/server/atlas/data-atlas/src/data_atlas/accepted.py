@@ -21,6 +21,10 @@ def describe_bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:
     ]
 
 
+def describe_limits(bounds: list[str], word: str) -> str:
+    return f"{word}{' and '.join(bounds)}" if bounds else ""
+
+
 def describe_accepted(schema: JsonValue, root: JsonValue) -> str:
     match resolve_reference(schema, root):
         case {"anyOf": list(options)} | {"oneOf": list(options)}:
@@ -30,23 +34,18 @@ def describe_accepted(schema: JsonValue, root: JsonValue) -> str:
         case {"const": value}:
             return f"exactly {format_value(value)}"
         case {"type": "string", **rest}:
-            return ", ".join(
-                [
-                    "a string",
-                    *([f"matching {rest['pattern']}"] if "pattern" in rest else []),
-                    *describe_bounds(rest, " characters"),
-                ]
-            )
+            pattern = f" matching {rest['pattern']}" if "pattern" in rest else ""
+            return f"a string{pattern}{describe_limits(describe_bounds(rest, ' characters'), ' with ')}"
         case {"type": "integer" | "number" as kind, **rest}:
-            return ", ".join(["an integer" if kind == "integer" else "a number", *describe_bounds(rest, "")])
+            number = "an integer" if kind == "integer" else "a number"
+            return f"{number}{describe_limits(describe_bounds(rest, ''), ' ')}"
         case {"type": "boolean"}:
             return "true or false"
         case {"type": "null"}:
             return "null"
         case {"type": "array", **rest}:
-            return ", ".join(
-                [f"a list of {describe_accepted(rest.get('items', {}), root)}", *describe_bounds(rest, " items")]
-            )
+            limits = describe_limits(describe_bounds(rest, " items"), " with ")
+            return f"a list{limits} where each item is {describe_accepted(rest.get('items', {}), root)}"
         case {"properties": dict(properties), **rest}:
             match rest.get("required"):
                 case list(needed):

@@ -633,8 +633,8 @@ def test_location_owned_by_another_user_is_trusted(
 @pytest.mark.parametrize(
     ("files", "version", "message"),
     [
-        pytest.param({"a.py": "a"}, "99", "git refused", id="far-future"),
-        pytest.param({"a.py": "a", "b/c.md": "c"}, "2", "git refused", id="next"),
+        pytest.param({"a.py": "a"}, "99", "git ended with exit code 128", id="far-future"),
+        pytest.param({"a.py": "a", "b/c.md": "c"}, "2", "git ended with exit code 128", id="next"),
     ],
 )
 def test_refused_repository_fails_without_fallback(

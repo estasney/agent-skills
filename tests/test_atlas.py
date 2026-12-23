@@ -489,16 +489,16 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
     ("wrong", "said", "repair"),
     [
         pytest.param(
-            "atlas_range_max: 20,000\n", 'atlas_range_max: holds "20,000"', {"atlas_range_max": 20000}, id="comma"
+            "atlas_range_max: 20,000\n", 'atlas_range_max is "20,000"', {"atlas_range_max": 20000}, id="comma"
         ),
-        pytest.param("atlas_range_max: 0\n", "atlas_range_max: holds 0", {"atlas_range_max": 20000}, id="zero"),
+        pytest.param("atlas_range_max: 0\n", "atlas_range_max is 0", {"atlas_range_max": 20000}, id="zero"),
         pytest.param(
             "atlas_rage_max: 5\n",
-            "atlas_rage_max: holds 5. Problem: This is not a setting",
+            "atlas_rage_max is 5. This is not a setting",
             {"remove": ["atlas_rage_max"]},
             id="key",
         ),
-        pytest.param("a: 1\nb: [\n", "line 3 is not valid YAML", {"atlas_range_max": 20000}, id="yaml"),
+        pytest.param("a: 1\nb: [\n", "Line 3 is not valid YAML", {"atlas_range_max": 20000}, id="yaml"),
         pytest.param("- a\n", "one `key: value` line", {"atlas_range_max": 20000}, id="list"),
     ],
 )

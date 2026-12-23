@@ -13,18 +13,18 @@ allowed-tools: mcp__plugin_data-atlas_agent-skills-data-atlas__atlas_inventory_l
 
 You may start `data-atlas:atlas-worker` subagents with the Agent tool. Each one marks and resolves names until no range is left. Its final line counts what it did.
 
-Before you start workers, call `atlas_status` and tell the person the work left in plain words. For example, say that 12 ranges wait to be marked and 3 wait to be resolved.
+Call `atlas_status` before you start workers. Tell the person in plain words how much work is left. For example, say that 12 ranges wait to be marked.
 
-When a worker cannot start, ends with an error or ends without its line of counts, tell the person what failed. Use one line for each worker. Then continue.
+Tell the person what failed when a worker cannot start or ends with an error. Do the same when it ends without its line of counts. Use one line for each worker. Then continue.
 
-After the workers end, call `atlas_status` and tell the person the work left. A later run picks up the work that a worker leaves behind.
+Call `atlas_status` again after the workers end. Tell the person how much work is left. A later run picks up the work that a worker leaves behind.
 
 ## Mark and resolve names
 
 Repeat these steps until `atlas_lease_range` refuses because no range is left. Then stop.
 
 1. Lease a range with `atlas_lease_range`. When its stage is `resolve`, go to step 4.
-2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing, such as a table, a file or a business term.
+2. Mark each occurrence of each name in the text with `atlas_mark`. A name is a word or phrase that names one thing. A table name is one example and a business term is another.
 3. Close the mark stage with `atlas_commit`.
 4. Decide each item with `atlas_resolve`.
    - Match when a candidate is the thing the text means. Read more about a candidate with `atlas_get_entities`.
@@ -34,10 +34,10 @@ Repeat these steps until `atlas_lease_range` refuses because no range is left. T
 5. Close the resolve stage with `atlas_commit`.
 6. Go to step 1.
 
-When a call is refused because the lease ended, or because the file changed or is gone, go to step 1.
+Go to step 1 when a call is refused because the lease ended. Do the same when the file changed or is gone.
 
 Correct what you find wrong.
 
 - Use `atlas_revise` when a finished item has the wrong match.
 - Use `atlas_merge_entities` when entities are the same thing.
-- Use `atlas_edit_entity` when a label or a description is wrong, or when an alias is missing.
+- Use `atlas_edit_entity` when a label or a description is wrong. Use it also when an alias is missing.

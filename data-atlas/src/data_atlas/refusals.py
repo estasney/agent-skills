@@ -35,7 +35,6 @@ def describe_problem(kind: type[AtlasSettings], error: ErrorDetails) -> Problem:
     name = get_variable_name(problem.name)
     changes = {
         "name": name,
-        "wrong": f"{name} is not set" if error["type"] == "missing" else problem.wrong,
         "accepted": kind.model_fields[problem.name].description or problem.accepted,
     }
     return problem.model_copy(update=changes)
@@ -64,7 +63,7 @@ def read_choice(decision: JsonValue) -> str:
 def build_refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted: str) -> Problem:
     return Problem(
         name=name,
-        sent=format_value(arguments.get(name)) if name in arguments else "nothing",
+        sent=format_value(arguments.get(name)) if name in arguments else "missing",
         wrong=describe_error(wrong),
         accepted=accepted,
     )
@@ -80,33 +79,30 @@ def explain_decision(index: int, sent: JsonValue, why: Refusal, schema: JsonValu
         case Repeated():
             wrong, accepted = describe_error(why), read_accepted(("decisions",), schema)
         case NotFinished():
-            wrong, accepted = describe_error(why), "this decision in a call to resolve"
+            wrong, accepted = describe_error(why), "resolve for this decision"
         case CreatedInCall():
             wrong, accepted = (
                 describe_error(why),
-                "one create for that entity in this call, then a match on the id from its reply in a later call; "
-                "or a create whose label or description tells the new entity apart",
+                "one create for that entity in this call and match its id in a later call. "
+                "Or use a create whose label or description tells the new entity apart",
             )
         case UnknownEntity():
-            wrong, accepted = (
-                f"{why.args[0]} is not an entity in the database",
-                "the id of an entity, such as a candidate",
-            )
+            wrong, accepted = describe_error(why), "the id of an entity such as a candidate"
         case BuiltIn(entity=entity):
             wrong, accepted = (
                 describe_error(why),
-                f"an entity other than {entity}, which is a built-in class or property",
+                f"an entity other than {entity}",
             )
         case RemovedEntity(entity=entity):
             wrong, accepted = (
                 describe_error(why),
-                f"an entity other than {entity}, such as a candidate from a new mark or lease",
+                f"an entity other than {entity} such as a candidate from a new mark or lease",
             )
         case Duplicate(entity=entity):
             wrong, accepted = (
                 describe_error(why),
-                f'a match on {entity}, {{"match":{{"item":…,"entity":"{entity}"}}}}, '
-                "or a create whose label or description tells the new entity apart",
+                f'a match on {entity}. Send {{"match":{{"item":…,"entity":"{entity}"}}}}. '
+                "Or use a create whose label or description tells the new entity apart",
             )
     return Problem(name=f"decisions[{index}]", sent=format_value(sent), wrong=wrong, accepted=accepted)
 
@@ -114,12 +110,9 @@ def explain_decision(index: int, sent: JsonValue, why: Refusal, schema: JsonValu
 def explain_barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
     match why:
         case UnknownEntity():
-            wrong, accepted = (
-                f"{why.args[0]} is not an entity in the database",
-                "the id of an entity, such as a result of search_entities",
-            )
+            wrong, accepted = describe_error(why), "the id of an entity such as a result of search_entities"
         case PathNamed():
-            wrong, accepted = describe_error(why), "new aliases for this entity, or the id of another entity"
+            wrong, accepted = describe_error(why), "only new aliases for this entity or the id of another entity"
         case Inventoried():
             wrong, accepted = (
                 describe_error(why),
@@ -140,23 +133,24 @@ def explain_duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
             name="location",
             sent=format_value(arguments["location"]),
             wrong=f"{terms}, which the inventory gives to that path",
-            accepted=f"this location after edit_entity gives {entity} another label or description, "
-            "or a location without that path",
+            accepted=f"this location again after edit_entity gives {entity} another label or description. "
+            "Or use a location without that path",
         )
     if "entities" in arguments:
         return Problem(
             name="entities",
             sent=format_value(arguments["entities"]),
             wrong=f"{terms}, which the merged entity would get",
-            accepted=f"these entities after edit_entity gives {entity} another label or description",
+            accepted=f"these entities again after edit_entity gives {entity} another label or description",
         )
     sent = {name: arguments[name] for name in ("label", "description") if arguments.get(name) is not None}
     return Problem(
         name=" and ".join(sent),
-        sent=", ".join(format_value(value) for value in sent.values()),
+        verb="is" if len(sent) == 1 else "are",
+        sent=" and ".join(format_value(value) for value in sent.values()),
         wrong=describe_error(why),
-        accepted=f"a label or description that tells the entity apart from {entity}, "
-        f"or merge_entities with {entity} when the two are the same thing",
+        accepted=f"a label or description that tells the entity apart from {entity}. "
+        f"Or use merge_entities when it is the same thing as {entity}",
     )
 
 
@@ -209,15 +203,15 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
         case NothingLeft():
             return Problem(
                 name="lease_range",
-                sent="a call",
+                sent="refused",
                 wrong=describe_error(error),
-                accepted="a call while status counts a range not leased",
+                accepted="it again when status counts a range that is not leased",
             )
         case UnknownRange():
             return build_refusal("range", arguments, error, read_accepted(("range",), schema))
         case LeaseEnded():
             return build_refusal(
-                "range", arguments, error, "the R id of a lease that has not ended; lease_range gives new work"
+                "range", arguments, error, "the R id of a lease that has not ended. Call lease_range for new work"
             )
         case FileChanged() | FileMissing():
             return build_refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
@@ -226,11 +220,9 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
         case MarkOpen():
             return build_refusal("range", arguments, error, "a range whose mark stage is committed")
         case RangeDone():
-            return build_refusal("range", arguments, error, "a range that is not done; lease_range gives new work")
+            return build_refusal("range", arguments, error, "a range that is not done. Call lease_range for new work")
         case Undecided():
-            return build_refusal(
-                "range", arguments, error, "a commit after resolve has a decision for every item of the range"
-            )
+            return build_refusal("range", arguments, error, "commit again after every item of the range has a decision")
         case _:
             return None
 

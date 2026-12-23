@@ -253,7 +253,7 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
 
 @pytest.mark.parametrize("value", ["0", "-1", "1.01", "nan", "some"])
 @pytest.mark.parametrize(("name", "sent"), [("DATA_ATLAS_TRIGRAM_THRESHOLD", "status")])
-@pytest.mark.parametrize("accepted", ["a number, above 0, at most 1"])
+@pytest.mark.parametrize("accepted", ["a number above 0 and at most 1"])
 def test_a_bad_threshold_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, name: str, sent: str, accepted: str
 ) -> None:

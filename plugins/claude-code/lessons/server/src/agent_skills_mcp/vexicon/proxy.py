@@ -18,7 +18,8 @@ class RefuseCalls(Middleware):
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
         return ToolResult(
-            content=f"Vexicon has no settings to run with. When this server started: {self.problem}\n"
+            content=f"Vexicon has no settings to run with. The server found this problem when it started.\n"
+            f"{self.problem}\n"
             "Correct the file with update_settings, then restart the session.",
             is_error=True,
         )

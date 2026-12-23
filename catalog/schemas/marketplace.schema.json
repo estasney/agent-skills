@@ -21,7 +21,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`catalog/marketplace.yaml`: the marketplace that lists every plugin, and what its plugins share.",
+  "description": "The marketplace in `catalog/marketplace.yaml`. It lists every plugin and has what the plugins share.",
   "properties": {
     "name": {
       "description": "Marketplace name in every marketplace file",

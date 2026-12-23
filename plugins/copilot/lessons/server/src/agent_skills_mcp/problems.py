@@ -3,16 +3,27 @@ import json
 from pydantic import BaseModel, ConfigDict
 
 
+def end_sentence(text: str) -> str:
+    return text if text.endswith(".") else f"{text}."
+
+
 class Problem(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     name: str
     sent: str
-    wrong: str
+    wrong: str | None = None
     accepted: str
+    verb: str = "is"
 
-    def format_line(self, verb: str = "sent") -> str:
-        return f"- {self.name}: {verb} {self.sent}. Problem: {self.wrong}. Accepted: {self.accepted}."
+    def format_line(self) -> str:
+        return " ".join(
+            [
+                f"- {self.name} {self.verb} {self.sent}.",
+                *([end_sentence(self.wrong)] if self.wrong else []),
+                end_sentence(f"Use {self.accepted}"),
+            ]
+        )
 
 
 def format_problem_count(problems: int) -> str:
@@ -29,7 +40,7 @@ class Problems(Exception):
         super().__init__(
             "\n".join(
                 [
-                    f"Refused; nothing changed. {format_problem_count(len(problems))}, one per line:",
+                    f"The call is refused and nothing changed. It has {format_problem_count(len(problems))}.",
                     *(each.format_line() for each in problems),
                 ]
             )

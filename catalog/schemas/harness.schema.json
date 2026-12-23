@@ -46,7 +46,7 @@
           "type": "string"
         },
         "small_batch_tokens": {
-          "description": "Estimated tokens of file text that one small-model subagent reads in one batch: the most prompt tokens the small model bills at its base rate, or its context window if it has no higher rate, less the subagent's own system prompt, tool definitions and messages",
+          "description": "Estimated tokens of file text that one small-model subagent reads in one batch. Start with the most prompt tokens that the small model bills at its base rate. Use its context window instead when it has no higher rate. Then subtract the subagent's own system prompt, tool definitions and messages.",
           "exclusiveMinimum": 0,
           "title": "Small Batch Tokens",
           "type": "integer"
@@ -237,7 +237,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`catalog/harnesses/<name>.yaml`: what one harness gets and where its files go.",
+  "description": "What one harness gets and where its files go, from `catalog/harnesses/<name>.yaml`.",
   "properties": {
     "name": {
       "description": "Value of the `harness` template variable",

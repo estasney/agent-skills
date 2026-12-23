@@ -18,26 +18,26 @@ def is_handoff_name(value: str) -> bool:
 def parse_project_name(project_dir: str) -> ProjectName:
     name = Path(project_dir).name
     if not name or name in {".", ".."}:
-        raise ValueError("must be a path that ends in a directory name")
+        raise ValueError("It must be a path that ends in a directory name")
     return ProjectName(name)
 
 
 def parse_absolute_path(path: Path) -> Path:
     if not path.is_absolute():
-        raise ValueError("must be an absolute path")
+        raise ValueError("It must be an absolute path")
     return path
 
 
 def parse_slug(text: str) -> Slug:
     slug = re.sub(r"[^a-z0-9]+", "-", text.casefold()).strip("-")
     if not slug:
-        raise ValueError("must hold at least one letter or digit")
+        raise ValueError("It must have at least one letter or digit")
     return Slug(slug)
 
 
 def parse_handoff_name(value: str) -> HandoffName:
     if not is_handoff_name(value):
-        raise ValueError("must be a handoff name such as 20261201T093000-fix-the-build")
+        raise ValueError("It must be a handoff name such as 20261201T093000-fix-the-build")
     return HandoffName(value)
 
 

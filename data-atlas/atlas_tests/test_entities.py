@@ -901,7 +901,7 @@ def test_merge_with_inventory_entity_refused(
     assert store.log.list_changes() == before
 
 
-@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities: sent")])
+@pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
 def test_get_entities_unknown_id_plain_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unknown: str, said: str
 ) -> None:

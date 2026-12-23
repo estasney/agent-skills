@@ -1,3 +1,6 @@
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import Field
@@ -7,13 +10,13 @@ from data_atlas.entities import BuiltIn, Entities, RemovedEntity
 from data_atlas.log import Log, UnknownEntity, read_current_time
 from data_atlas.mentions import MentionStore
 from data_atlas.places import Places
-from data_atlas.records import Agent, Body, Claim, Closed, EntityId, ItemId, build_worker_agent
+from data_atlas.records import Agent, Body, Claim, Closed, EntityId, ItemId, Statement, build_worker_agent
 from data_atlas.statements import StatementStore
 from data_atlas.terms import TermStore
 
 
 class Merge(Closed):
-    entities: Annotated[frozenset[ItemId], Field(min_length=2, max_length=2)]
+    entities: Annotated[frozenset[ItemId], Field(min_length=2)]
 
 
 class Inventoried(ValueError):
@@ -37,6 +40,37 @@ class SameEntity(ValueError):
         self.entity = entity
 
 
+@dataclass(frozen=True)
+class Holding:
+    entity: EntityId
+    label: str | None
+    description: str | None
+    aliases: list[str]
+    descriptions: list[str]
+    statements: list[Statement]
+    mentions: list[int]
+
+    def list_names(self) -> list[str]:
+        return [*([self.label] if self.label is not None else []), *self.aliases]
+
+    def list_claims(self) -> list[Claim]:
+        return [Claim(property=each.property, value=each.value, references=each.references) for each in self.statements]
+
+    def build_removal(self, kept: EntityId) -> Body:
+        return Body(
+            set_label=self.label is not None,
+            set_description=self.description is not None,
+            aliases_removed=self.aliases,
+            redirect=kept,
+            removed=[each.id for each in self.statements],
+            mentions_removed=self.mentions,
+        )
+
+
+def find_first(values: Iterable[str | None]) -> str | None:
+    return next((each for each in values if each is not None), None)
+
+
 class Merger:
     def __init__(
         self,
@@ -58,8 +92,7 @@ class Merger:
 
     def require_mergeable(self, entity: ItemId) -> EntityId:
         target = self.entities.require_changeable(entity)
-        if self.places.is_inventoried(target):
-            raise Inventoried(target)
+        self.check_mergeable(target)
         return target
 
     def merge_all(self, entities: list[ItemId]) -> EntityId:
@@ -76,56 +109,60 @@ class Merger:
             raise SameEntity(targets[0])
         return self.merge(build_worker_agent(), Merge(entities=frozenset(targets)))
 
-    def merge(self, agent: Agent, edit: Merge) -> EntityId:
-        at = read_current_time()
-        kept, gone = sorted(edit.entities, key=lambda each: int(each[1:]))
-        self.entities.check_matchable(kept)
-        self.entities.check_matchable(gone)
-        for entity in (kept, gone):
-            if self.places.is_inventoried(entity):
-                raise Inventoried(entity)
-        label, description = self.terms.read_label(kept), self.terms.read_description(kept)
-        gone_label, gone_description = self.terms.read_label(gone), self.terms.read_description(gone)
-        new_label = gone_label if label is None else label
-        new_description = gone_description if description is None else description
-        if (new_label, new_description) != (label, description):
-            self.terms.check_unique(new_label, new_description, {kept, gone})
-        held = {statement.id: statement for statement in self.statements.list_statements(kept)}
-        moved = [
-            Claim(property=each.property, value=each.value, references=each.references)
-            for each in self.statements.list_statements(gone)
-        ]
-        kept_names = {*self.terms.list_aliases(kept), new_label}
-        gone_mentions = self.mentions.list_annotations(gone)
-        descriptions = self.terms.list_descriptions(gone)
-        names = {*self.terms.list_aliases(gone), *([gone_label] if gone_label is not None else [])}
-        self.log.record_change(
-            agent,
-            at,
-            gone,
-            Body(
-                set_label=gone_label is not None,
-                set_description=gone_description is not None,
-                aliases_removed=self.terms.list_aliases(gone),
-                redirect=kept,
-                removed=[statement.id for statement in self.statements.list_statements(gone)],
-                mentions_removed=gone_mentions,
-            ),
+    def check_mergeable(self, entity: EntityId) -> None:
+        self.entities.check_matchable(entity)
+        if self.places.is_inventoried(entity):
+            raise Inventoried(entity)
+
+    def read_holding(self, entity: EntityId) -> Holding:
+        return Holding(
+            entity=entity,
+            label=self.terms.read_label(entity),
+            description=self.terms.read_description(entity),
+            aliases=self.terms.list_aliases(entity),
+            descriptions=self.terms.list_descriptions(entity),
+            statements=self.statements.list_statements(entity),
+            mentions=self.mentions.list_annotations(entity),
         )
-        body = self.editor.merge_claims(kept, moved, [], held).model_copy(
+
+    def build_gain(self, kept: Holding, gone: list[Holding], label: str | None, description: str | None) -> Body:
+        return self.editor.merge_claims(
+            kept.entity,
+            [claim for each in gone for claim in each.list_claims()],
+            [],
+            {each.id: each for each in kept.statements},
+        ).model_copy(
             update={
-                "label": new_label,
-                "set_label": new_label != label,
-                "description": new_description,
-                "set_description": new_description != description,
-                "aliases_added": sorted(names - kept_names),
-                "mentions_added": gone_mentions,
+                "label": label,
+                "set_label": label != kept.label,
+                "description": description,
+                "set_description": description != kept.description,
+                "aliases_added": sorted({name for each in gone for name in each.list_names()} - {*kept.aliases, label}),
+                "mentions_added": sorted(mention for each in gone for mention in each.mentions),
             }
         )
-        if has_changes(body):
-            self.log.record_change(agent, at, kept, body)
+
+    def merge(self, agent: Agent, edit: Merge) -> EntityId:
+        at = read_current_time()
+        ids = sorted(edit.entities, key=lambda each: int(each[1:]))
+        for entity in ids:
+            self.check_mergeable(entity)
+        held = [self.read_holding(entity) for entity in ids]
+        kept, *gone = held
+        label, description = find_first(each.label for each in held), find_first(each.description for each in held)
+        if (label, description) != (kept.label, kept.description):
+            self.terms.check_unique(label, description, set(ids))
+        for each in gone:
+            self.log.record_change(agent, at, each.entity, each.build_removal(kept.entity))
+        gain = self.build_gain(kept, gone, label, description)
+        if has_changes(gain):
+            self.log.record_change(agent, at, kept.entity, gain)
+        self.carry_descriptions(agent, at, kept.entity, [text for each in gone for text in each.descriptions])
+        return kept.entity
+
+    def carry_descriptions(self, agent: Agent, at: datetime, kept: EntityId, descriptions: list[str]) -> None:
         known = self.terms.list_descriptions(kept)
-        if carried := [each for each in descriptions if each not in known]:
-            for each in [*carried, new_description]:
+        current = self.terms.read_description(kept)
+        if carried := [each for each in dict.fromkeys(descriptions) if each not in known]:
+            for each in [*carried, current]:
                 self.log.record_change(agent, at, kept, Body(description=each, set_description=True))
-        return kept
