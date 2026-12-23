@@ -1,17 +1,14 @@
 import hashlib
 import os
 import stat
-from collections.abc import Collection
 from enum import Enum
-from functools import cache
 from pathlib import Path
 
-from sqlalchemy import Connection, Select, insert, select
+from sqlalchemy import Connection, insert, select
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.db import execute_each
-from agent_skills_mcp.atlas.places import find_paths
-from agent_skills_mcp.atlas.queries.sets import build_set
+from agent_skills_mcp.atlas.queries.files import build_current_files_select
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
 
@@ -88,40 +85,31 @@ def record_text(connection: Connection, root: Path, files: list[SurveyedFile]) -
 class StoredFile(Closed):
     entity: EntityId
     version: str
-    path: Path | None
-    listed: bool | None
+    path: Path
+    listed_as_text: bool
 
 
-@cache
-def build_listed_select() -> Select[str, str, int]:
-    return select(orm.ListedText.file, orm.ListedText.version, orm.ListedText.text).where(
-        orm.ListedText.file.in_(build_set("files", str))
-    )
-
-
-def list_stored_files(connection: Connection, versions: Collection[tuple[EntityId, str]]) -> list[StoredFile]:
-    files = list({file for file, _ in versions})
-    paths = find_paths(connection, files)
-    listed = {
-        (file, version): bool(text)
-        for file, version, text in connection.execute(build_listed_select(), {"files": files})
-    }
+def list_current_files(connection: Connection) -> list[StoredFile]:
     return [
-        StoredFile(entity=file, version=version, path=paths.get(file), listed=listed.get((file, version)))
-        for file, version in versions
+        StoredFile(entity=entity, version=version, path=Path(label), listed_as_text=bool(text))
+        for entity, version, label, text, _ in connection.execute(build_current_files_select())
     ]
 
 
+def read_stored_file(connection: Connection, file: EntityId, version: str) -> StoredFile:
+    label, text = connection.execute(
+        select(orm.Label.label, orm.ListedText.text)
+        .join(orm.ListedText, orm.ListedText.file == orm.Label.entity)
+        .where(orm.Label.entity == file, orm.ListedText.version == version)
+    ).one()
+    return StoredFile(entity=file, version=version, path=Path(label), listed_as_text=bool(text))
+
+
 def read_current_file(file: StoredFile) -> str | State:
-    if file.listed is False:
+    if not file.listed_as_text:
         return State.NOT_TEXT
-    if file.path is None:
-        return State.MISSING
     try:
-        mode = file.path.lstat().st_mode
-        if stat.S_ISLNK(mode):
-            return State.NOT_TEXT if file.listed is None else State.CHANGED
-        if not stat.S_ISREG(mode):
+        if not stat.S_ISREG(file.path.lstat().st_mode):
             return State.CHANGED
         found = file.path.read_bytes()
     except (FileNotFoundError, NotADirectoryError):
@@ -130,6 +118,4 @@ def read_current_file(file: StoredFile) -> str | State:
         return State.UNREADABLE
     if hashlib.sha256(found).hexdigest() != file.version:
         return State.CHANGED
-    if file.listed is None and not is_utf8(found):
-        return State.NOT_TEXT
     return found.decode("utf-8")

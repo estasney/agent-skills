@@ -1,16 +1,13 @@
-from collections.abc import Collection
 from typing import Annotated
 
 from pydantic import StringConstraints
-from sqlalchemy import Connection, ScalarSelect, Text, and_, bindparam, insert, literal, select, update
+from sqlalchemy import Connection, ScalarSelect, Text, and_, insert, literal, select
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.chunks import Chunk, Held, Stage
-from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
-from agent_skills_mcp.atlas.queries.sets import build_set
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
 ItemRef = Annotated[str, StringConstraints(pattern=r"^M[1-9][0-9]*$")]
@@ -24,18 +21,11 @@ class Marked(Closed):
     quotes: list[str]
 
 
-class Unlined(Closed):
-    annotation: int
-    file: EntityId
-    version: str
-    start: int
-
-
 class MentionRow(Closed):
     item: ItemRef
     file: EntityId
     quote: str
-    line: int | None
+    line: int
 
 
 class AnnotatedMention(Closed):
@@ -67,27 +57,6 @@ class NotFinished(ValueError):
 
 def format_item_id(number: int) -> ItemRef:
     return f"M{number}"
-
-
-def list_unlined(connection: Connection, entities: Collection[EntityId]) -> list[Unlined]:
-    return [
-        Unlined(annotation=annotation, file=file, version=version, start=start)
-        for annotation, file, version, start in connection.execute(
-            select(orm.Annotation.id, orm.Annotation.file, orm.Annotation.version, orm.Annotation.start)
-            .join(orm.EntityMention, orm.EntityMention.annotation == orm.Annotation.id)
-            .where(orm.EntityMention.entity.in_(build_set("entities", str)), orm.Annotation.line.is_(None))
-            .order_by(orm.Annotation.id),
-            {"entities": list(entities)},
-        )
-    ]
-
-
-def save_lines(connection: Connection, lines: dict[int, int]) -> None:
-    execute_each(
-        connection,
-        update(orm.Annotation).where(orm.Annotation.id == bindparam("annotation")).values(line=bindparam("found")),
-        [{"annotation": annotation, "found": line} for annotation, line in lines.items()],
-    )
 
 
 def read_chunk_items(connection: Connection, chunk: Chunk) -> list[Marked]:

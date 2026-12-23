@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
@@ -15,9 +16,12 @@ from agent_skills_mcp.atlas.db import (
     read_scripts,
     upgrade_tables,
 )
-from agent_skills_mcp.atlas.ownership import Owner, require_owner, write_stamp
-from agent_skills_mcp.atlas.setting_store import read_setting
-from agent_skills_mcp.atlas.upgrading import get_projection_version, write_contents
+from agent_skills_mcp.atlas.drafting import apply_edits
+from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.ownership import Owner, get_default_base, require_owner, write_stamp
+from agent_skills_mcp.atlas.records import build_server_agent
+from agent_skills_mcp.atlas.setting_store import save_setting
+from agent_skills_mcp.atlas.vocabulary import get_prefix, list_start_terms
 
 
 class NoDatabase(FileNotFoundError):
@@ -33,7 +37,7 @@ class NoFolder(FileNotFoundError):
 
 
 class UnknownRevision(LookupError):
-    def __init__(self, path: Path, revision: str) -> None:
+    def __init__(self, path: Path, revision: str | None) -> None:
         super().__init__(path, revision)
         self.path = path
         self.revision = revision
@@ -63,38 +67,37 @@ def require_contents(connection: Connection, path: Path) -> None:
         raise NoDatabase(path)
 
 
-def read_known_revision(connection: Connection, path: Path) -> str | None:
+def require_known_revision(connection: Connection, path: Path) -> str:
     revision = read_revision(connection)
-    if revision is not None and revision not in {each.revision for each in read_scripts().walk_revisions()}:
+    if revision is None or revision not in {each.revision for each in read_scripts().walk_revisions()}:
         raise UnknownRevision(path, revision)
     return revision
 
 
 def is_current(connection: Connection, path: Path) -> bool:
-    return (
-        read_known_revision(connection, path) == read_scripts().get_current_head()
-        and read_setting(connection, "projection") == get_projection_version()
-    )
+    return require_known_revision(connection, path) == read_scripts().get_current_head()
 
 
-def fill_database(connection: Connection, now: datetime) -> None:
-    write_stamp(connection)
-    write_contents(connection, now)
-    check_foreign_keys(connection)
-
-
-def update_database(engine: Engine, path: Path, timeout_seconds: float, retry_seconds: float) -> None:
+def update_database(engine: Engine, path: Path) -> None:
     with engine.execution_options(begin="BEGIN").begin() as connection:
         require_contents(connection, path)
         if is_current(connection, path):
             return
-    with migration_lock:
-        enable_write_ahead(engine, timeout_seconds, retry_seconds)
-        with open_migration(engine) as connection:
-            require_contents(connection, path)
-            if not is_current(connection, path):
-                upgrade_tables(connection)
-                fill_database(connection, datetime.now(UTC))
+    with migration_lock, open_migration(engine) as connection:
+        require_contents(connection, path)
+        if not is_current(connection, path):
+            upgrade_tables(connection)
+            check_foreign_keys(connection)
+
+
+def create_atlas(connection: Connection, base: str, now: datetime) -> None:
+    save_setting(connection, "base", base)
+    apply_edits(
+        connection,
+        build_server_agent(),
+        [Create(prefix=get_prefix(start), label=label) for start, label in list_start_terms()],
+        now,
+    )
 
 
 def create_database(path: Path, timeout_seconds: float, retry_seconds: float) -> bool:
@@ -105,9 +108,10 @@ def create_database(path: Path, timeout_seconds: float, retry_seconds: float) ->
             return False
     with migration_lock:
         enable_write_ahead(engine, timeout_seconds, retry_seconds)
-        with open_migration(engine) as connection:
+        with engine.begin() as connection:
             if require_owner(path, connection) is not Owner.EMPTY:
                 return False
+            write_stamp(connection)
             create_tables(connection)
-            fill_database(connection, datetime.now(UTC))
+            create_atlas(connection, f"{get_default_base()}{uuid.uuid4()}:", datetime.now(UTC))
     return True

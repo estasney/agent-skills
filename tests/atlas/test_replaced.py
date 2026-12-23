@@ -11,7 +11,6 @@ from agent_skills_mcp.atlas import git
 from agent_skills_mcp.atlas.chunks import FileChanged, Stage
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.leasing import NothingLeft
-from agent_skills_mcp.atlas.log import list_changes
 from agent_skills_mcp.atlas.lookup import Found
 from agent_skills_mcp.atlas.mcp import (
     count_ranges,
@@ -29,9 +28,9 @@ from agent_skills_mcp.atlas.vocabulary import Start
 
 from .files import survey_files, write_files
 from .ranges import finish_range
-from .reads import Step, find_inventoried, read_history
+from .reads import Step, find_inventoried, read_history, select_changes
 from .tools import call_store, open_store, run_tool, survey_location, watch_write_lock
-from .writes import create_entity, drop_tables
+from .writes import create_entity
 
 type Content = str | dict[str, str]
 
@@ -94,10 +93,6 @@ def read_aliases(database: Path, entity: str) -> list[str]:
     match found:
         case Found(aliases=held):
             return held
-
-
-def drop_listings(database: Path) -> None:
-    call_store(open_store(database), drop_tables, "latest_listing", "alembic_version")
 
 
 def build_reply(missing: list[str]) -> Checked:
@@ -420,82 +415,6 @@ def test_a_file_that_comes_back_is_asked_for_again_or_keeps_its_reason(
     assert asks == [[Row(entry=gone)], []]
 
 
-def parametrize_deleted_files() -> pytest.MarkDecorator:
-    return pytest.mark.parametrize(("files", "gone"), [({"a.py": "a", "b.py": "b"}, "b.py")])
-
-
-def delete_unlisted_file(folder: Path, files: dict[str, str], gone: str) -> tuple[Path, Path]:
-    database, repo = survey_files(folder, files)
-    drop_listings(database)
-    (repo / gone).unlink()
-    return database, repo
-
-
-@parametrize_deleted_files()
-def test_a_database_without_a_listing_asks_for_every_file(tmp_path: Path, files: dict[str, str], gone: str) -> None:
-    """
-    Arrange: a database from before listings were stored, and a surveyed file that is deleted since.
-    Act: ask with inventory_tag.
-    Assert: the answer names every untagged file.
-    """
-    database, repo = delete_unlisted_file(tmp_path, files, gone)
-
-    reply = run_tool(database, tag_inventory, str(repo), [])
-
-    assert reply == build_reply(sorted(files))
-
-
-@parametrize_deleted_files()
-def test_a_database_without_a_listing_gets_one_from_the_next_survey(
-    tmp_path: Path, files: dict[str, str], gone: str
-) -> None:
-    """
-    Arrange: a database from before listings were stored, and a surveyed file that is deleted since.
-    Act: survey again.
-    Assert: inventory_tag names only the untagged files of the new listing.
-    """
-    database, repo = delete_unlisted_file(tmp_path, files, gone)
-
-    survey_location(database, str(repo))
-
-    assert run_tool(database, tag_inventory, str(repo), []) == build_reply(sorted(set(files) - {gone}))
-
-
-@parametrize_deleted_files()
-@pytest.mark.parametrize("reason", [Reason.SOURCE])
-def test_tags_for_the_first_listing_of_an_older_database_complete_the_inventory(
-    tmp_path: Path, files: dict[str, str], gone: str, reason: Reason
-) -> None:
-    """
-    Arrange: a database from before listings were stored, surveyed again after a file was deleted.
-    Act: tag the files that are left.
-    Assert: nothing more is asked for.
-    """
-    database, repo = delete_unlisted_file(tmp_path, files, gone)
-    survey_location(database, str(repo))
-
-    reply = run_tool(
-        database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone]
-    )
-
-    assert reply == build_reply([])
-
-
-@pytest.mark.parametrize(("files", "reason"), [({"a.py": "a", "b/c.py": "c"}, Reason.SOURCE)])
-def test_a_tagged_database_without_a_listing_is_done(tmp_path: Path, files: dict[str, str], reason: Reason) -> None:
-    """
-    Arrange: a database from before listings were stored.
-    Act: tag every file.
-    Assert: the call reports done.
-    """
-    database, repo = survey_files(tmp_path, files)
-    drop_listings(database)
-
-    assert run_tool(
-        database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files]
-    ) == build_reply([])
-
-
 def parametrize_inner_folders() -> pytest.MarkDecorator:
     return pytest.mark.parametrize(
         ("files", "inner", "gone"), [({"a.py": "a", "sub/b.py": "b", "sub/c.py": "c"}, "sub", "c.py")]
@@ -604,7 +523,7 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
     first = survey_location(repo / database, str(repo)).result
     asks = [run_tool(repo / database, tag_inventory, str(repo), [])]
     with open_store(repo / database).connect().execution_options(begin="BEGIN") as other:
-        list_changes(other)
+        select_changes(other)
         side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
         second = survey_location(repo / database, str(repo)).result
     asks.append(run_tool(repo / database, tag_inventory, str(repo), []))

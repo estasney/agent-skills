@@ -79,21 +79,21 @@ class LeaseEnded(LookupError):
 
 
 class FileChanged(ValueError):
-    def __init__(self, path: Path | None, leased: str) -> None:
+    def __init__(self, path: Path, leased: str) -> None:
         super().__init__(path, leased)
         self.path = path
         self.leased = leased
 
 
 class FileMissing(LookupError):
-    def __init__(self, path: Path | None, leased: str) -> None:
+    def __init__(self, path: Path, leased: str) -> None:
         super().__init__(path, leased)
         self.path = path
         self.leased = leased
 
 
 class FileUnreadable(LookupError):
-    def __init__(self, path: Path | None, leased: str) -> None:
+    def __init__(self, path: Path, leased: str) -> None:
         super().__init__(path, leased)
         self.path = path
         self.leased = leased

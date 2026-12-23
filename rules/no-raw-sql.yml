@@ -10,10 +10,9 @@ ignores:
   - catalog/server/src/agent_skills_mcp/atlas/ddl.py
   - catalog/server/src/agent_skills_mcp/atlas/ownership.py
   - catalog/server/src/agent_skills_mcp/atlas/migrations/**
-  - tests/atlas/old.py
-  - tests/atlas/test_old_database.py
   - tests/atlas/test_opening.py
   - tests/atlas/test_structure.py
+  - tests/atlas/test_updating.py
 utils:
   driver:
     regex: ^(sqlite3|aiosqlite)(\.|$)

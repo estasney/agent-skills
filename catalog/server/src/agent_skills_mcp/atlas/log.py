@@ -57,19 +57,3 @@ def record_changes(
         ],
     )
     apply_changes(connection, changes)
-
-
-def list_changes(connection: Connection) -> list[Change]:
-    return [
-        Change(number=number, entity=entity, seq=seq, agent=agent, at=datetime.fromisoformat(at), body=body)
-        for number, entity, seq, agent, at, body in connection.execute(
-            select(
-                orm.Change.number,
-                orm.Change.entity,
-                orm.Change.seq,
-                orm.Change.agent,
-                orm.Change.at,
-                orm.Change.body,
-            ).order_by(orm.Change.number)
-        )
-    ]

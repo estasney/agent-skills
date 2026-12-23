@@ -22,7 +22,7 @@ from agent_skills_mcp.atlas.mcp import (
     search_entities,
     tag_inventory,
 )
-from agent_skills_mcp.atlas.places import list_file_versions
+from agent_skills_mcp.atlas.reading import StoredFile, list_current_files
 from agent_skills_mcp.atlas.records import EntityId, build_worker_agent
 from agent_skills_mcp.atlas.settings import DatabaseSettings
 from agent_skills_mcp.atlas.surveying import Survey
@@ -55,17 +55,17 @@ def build_contents(count: int, word: str = "first") -> dict[str, str]:
     return {f"folder {number % 3}/{number}/README.md": f"{word} {number}\n" for number in range(count)}
 
 
-def store_items(connection: Connection, files: Sequence[tuple[EntityId, str]], marks: int) -> list[int]:
+def store_items(connection: Connection, files: Sequence[StoredFile], marks: int) -> list[int]:
     """Store one finished range with one item for each file. Each item has the same number of marks."""
     numbers = range(1, len(files) + 1)
-    versions = dict(zip(numbers, files, strict=True))
+    stored = dict(zip(numbers, files, strict=True))
     annotations = {(number - 1) * marks + mark + 1: (number, mark) for number in numbers for mark in range(marks)}
     execute_each(
         connection,
         insert(orm.Chunk),
         [
-            {"id": number, "file": file, "version": version, "start": 0, "stop": marks}
-            for number, (file, version) in versions.items()
+            {"id": number, "file": file.entity, "version": file.version, "start": 0, "stop": marks}
+            for number, file in stored.items()
         ],
     )
     execute_each(
@@ -89,8 +89,8 @@ def store_items(connection: Connection, files: Sequence[tuple[EntityId, str]], m
         [
             {
                 "id": annotation,
-                "file": versions[number][0],
-                "version": versions[number][1],
+                "file": stored[number].entity,
+                "version": stored[number].version,
                 "start": mark,
                 "stop": mark + 1,
                 "line": 1,
@@ -112,7 +112,7 @@ def create_mentioned(folder: Path, files: int, marks: int) -> tuple[Path, Entity
     store = open_store(database)
     entity, other = create_entities(store, build_worker_agent(), [("ledger", "a table"), ("orders", "a file")])
     with store.begin() as connection:
-        annotations = store_items(connection, list_file_versions(connection), marks)
+        annotations = store_items(connection, list_current_files(connection), marks)
         apply_edits(connection, build_worker_agent(), [Mentions(entity=entity, add=annotations)])
     return database, entity, other
 

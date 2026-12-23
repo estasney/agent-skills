@@ -27,7 +27,6 @@ class DatabaseSettings(RuntimeSettings):
     database: Path = Field(description=describe_atlas_database())
     busy_timeout_seconds: PositiveFloat = 60
     start_timeout_seconds: PositiveFloat = 5
-    write_ahead_timeout_seconds: PositiveFloat = 60
     write_ahead_retry_seconds: PositiveFloat = 0.01
 
     @field_validator("database", mode="before")
@@ -58,7 +57,7 @@ class DatabaseSettings(RuntimeSettings):
     def get_engine(self) -> Engine:
         require_database(self.database)
         engine = build_engine(self.database, "rw", self.busy_timeout_seconds)
-        update_database(engine, self.database, self.write_ahead_timeout_seconds, self.write_ahead_retry_seconds)
+        update_database(engine, self.database)
         return engine
 
 
