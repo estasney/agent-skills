@@ -126,7 +126,7 @@ def test_a_range_whose_lease_ended_after_marking_is_leased_for_resolve(
     assert entity in [candidate.id for candidate in result.items[0].candidates]
 
 
-@pytest.mark.parametrize(("text", "first", "second"), [("ab\ncd\n", "text=ab", "text=cd")])
+@pytest.mark.parametrize(("text", "first"), [("ab\ncd\n", "text=ab")])
 @pytest.mark.parametrize("limit", ["3"])
 @pytest.mark.parametrize("later", [10_000.0])
 @pytest.mark.parametrize("file", ["f.txt"])
@@ -136,7 +136,6 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     clock: Clock,
     text: str,
     first: str,
-    second: str,
     limit: str,
     later: float,
     file: str,
