@@ -1,5 +1,6 @@
 from agent_skills_mcp.atlas.chunks import ChunkStore, RangeDone, RangeId, Stage
 from agent_skills_mcp.atlas.decisions import DecisionStore
+from agent_skills_mcp.atlas.finding import RangeFinder
 from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.settings import RangeSettings
 
@@ -17,21 +18,22 @@ class Undecided(ValueError):
 
 
 class Committer:
-    def __init__(self, chunks: ChunkStore, decisions: DecisionStore) -> None:
+    def __init__(self, finder: RangeFinder, chunks: ChunkStore, decisions: DecisionStore) -> None:
+        self.finder = finder
         self.chunks = chunks
         self.decisions = decisions
 
     def commit(self, settings: RangeSettings, leased: str) -> Committed:
         now = self.chunks.read_clock()
-        found = self.chunks.read_lease(leased, now)
-        if self.chunks.is_resolve_committed(found.passage.chunk):
-            raise RangeDone(leased, (Stage.MARK, Stage.RESOLVE))
-        if self.chunks.is_mark_committed(found.passage.chunk):
-            if left := self.decisions.list_undecided(found):
-                raise Undecided(leased, left)
-            stage, after = Stage.RESOLVE, Stage.DONE
-        else:
-            stage, after = Stage.MARK, Stage.RESOLVE
-        self.chunks.commit_stage(found, stage)
-        self.chunks.renew_lease(found.lease, now, settings.lease_seconds)
-        return Committed(range=leased, stage=after)
+        held = self.finder.read_held(leased, now)
+        match self.chunks.read_stage(held.passage.chunk):
+            case Stage.DONE:
+                raise RangeDone(leased, (Stage.MARK, Stage.RESOLVE))
+            case Stage.RESOLVE:
+                if left := self.decisions.list_undecided(held):
+                    raise Undecided(leased, left)
+                self.chunks.commit_stage(held, Stage.RESOLVE)
+            case Stage.MARK:
+                self.chunks.commit_stage(held, Stage.MARK)
+        self.chunks.renew_lease(held.lease, settings.compute_lease_end(now))
+        return Committed(range=leased, stage=self.chunks.read_stage(held.passage.chunk))

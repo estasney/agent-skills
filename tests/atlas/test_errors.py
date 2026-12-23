@@ -185,6 +185,24 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             '- range is "R99". R99 is not a range that lease_range returned. Use an R id that lease_range returned.',
             id="range never leased",
         ),
+        *(
+            pytest.param(
+                tool,
+                {"range": number, **rest},
+                f'- range is "{number}". {number} is not a range that lease_range returned. '
+                "Use an R id that lease_range returned.",
+                id=f"{tool} with a range id that no database holds",
+            )
+            for number in ["R9999999999999999999999999"]
+            for tool, rest in [("commit", {}), ("mark", {"directives": ["text=a"]}), ("resolve", {"decisions": []})]
+        ),
+        pytest.param(
+            "revise",
+            {"decisions": [{"match": {"item": "M9999999999999999999999999", "entity": "Q3"}}]},
+            '- decisions[0] is {"match": {"item": "M9999999999999999999999999", "entity": "Q3"}}. '
+            "M9999999999999999999999999 is not an item in the database. Use an M id of an item of a finished range.",
+            id="revise with an item id that no database holds",
+        ),
         pytest.param(
             "lease_range",
             {},

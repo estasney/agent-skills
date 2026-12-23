@@ -15,6 +15,7 @@ from agent_skills_mcp.atlas.decisions import (
 )
 from agent_skills_mcp.atlas.editing import Create, Editor, Mentions
 from agent_skills_mcp.atlas.entities import BuiltIn, Entities, RemovedEntity
+from agent_skills_mcp.atlas.finding import RangeFinder
 from agent_skills_mcp.atlas.log import UnknownEntity
 from agent_skills_mcp.atlas.marks import Marked, MarkStore, NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.mentions import MentionStore
@@ -92,6 +93,7 @@ class Decider:
     def __init__(
         self,
         database: Database,
+        finder: RangeFinder,
         chunks: ChunkStore,
         marks: MarkStore,
         mentions: MentionStore,
@@ -100,6 +102,7 @@ class Decider:
         decisions: DecisionStore,
     ) -> None:
         self.database = database
+        self.finder = finder
         self.chunks = chunks
         self.marks = marks
         self.mentions = mentions
@@ -109,15 +112,18 @@ class Decider:
 
     def resolve(self, settings: RangeSettings, leased: str, decisions: list[Decision]) -> Resolved:
         now = self.chunks.read_clock()
-        found = self.chunks.read_lease(leased, now)
-        if self.chunks.is_resolve_committed(found.passage.chunk):
-            raise RangeDone(leased, (Stage.RESOLVE,))
-        if not self.chunks.is_mark_committed(found.passage.chunk):
-            raise MarkOpen(leased)
+        found = self.finder.read_held(leased, now)
+        match self.chunks.read_stage(found.passage.chunk):
+            case Stage.DONE:
+                raise RangeDone(leased, (Stage.RESOLVE,))
+            case Stage.MARK:
+                raise MarkOpen(leased)
+            case Stage.RESOLVE:
+                pass
         known = {f"M{each.number}": each for each in self.marks.read_chunk_items(found.passage.chunk)}
         made = self.apply_decisions(decisions, lambda name: find_marked(known, name, leased))
         self.decisions.save_decisions(found.lease, [(known[each.item].number, each.entity) for each in made])
-        self.chunks.renew_lease(found.lease, now, settings.lease_seconds)
+        self.chunks.renew_lease(found.lease, settings.compute_lease_end(now))
         return Resolved(decided=made, undecided=self.decisions.list_undecided(found))
 
     def revise(self, decisions: list[Decision]) -> list[Decided]:

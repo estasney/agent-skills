@@ -10,6 +10,7 @@ from agent_skills_mcp.atlas.decisions import DecisionStore
 from agent_skills_mcp.atlas.editing import Editor
 from agent_skills_mcp.atlas.entities import Entities
 from agent_skills_mcp.atlas.export import Exporter
+from agent_skills_mcp.atlas.finding import RangeFinder
 from agent_skills_mcp.atlas.indexing import TermIndex
 from agent_skills_mcp.atlas.leasing import Leaser
 from agent_skills_mcp.atlas.listing import ListingStore
@@ -72,14 +73,15 @@ def build_atlas(database: Database) -> Atlas:
     listings = ListingStore(database.connection)
     surveyor = Surveyor(log, statements, places, editor, reader, listings)
     tagger = Tagger(log, places, editor, listings)
-    chunks = ChunkStore(database.connection, places, reader)
+    chunks = ChunkStore(database.connection)
+    finder = RangeFinder(chunks, places, reader)
     marks = MarkStore(database.connection)
-    marker = Marker(chunks, marks, search)
-    leaser = Leaser(chunks, marks, marker)
+    marker = Marker(finder, chunks, marks, search)
+    leaser = Leaser(chunks, finder, marks, marker)
     decisions = DecisionStore(database.connection, marks)
-    decider = Decider(database, chunks, marks, mentions, entities, editor, decisions)
-    committer = Committer(chunks, decisions)
-    counter = RangeCounter(database.connection, places, reader, chunks)
+    decider = Decider(database, finder, chunks, marks, mentions, entities, editor, decisions)
+    committer = Committer(finder, chunks, decisions)
+    counter = RangeCounter(places, reader, chunks)
     lookup = Lookup(database.connection, log, terms, places)
     exporter = Exporter(database, log, statements, terms, entities)
     return Atlas(
