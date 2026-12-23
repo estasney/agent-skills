@@ -14,9 +14,7 @@ from data_atlas.mcp import build_server
 from data_atlas.tools import read_first_sentence, read_tool_texts
 from data_atlas.wording import describe_error
 
-from .commands import lease_range, survey
-from .commands import list_items as items
-from .commands import read_inventory as inventory
+from .commands import lease_range, list_items, read_inventory, survey
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -315,8 +313,8 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
 
     assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [f"Refused; nothing changed. {len(lines)} problems, one per line:", *expected]
-    assert [row.reason for row in inventory(database, Path(str(values["<location>"])))] == [None]
-    assert items(database) == []
+    assert [row.reason for row in read_inventory(database, Path(str(values["<location>"])))] == [None]
+    assert list_items(database) == []
 
 
 @pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])

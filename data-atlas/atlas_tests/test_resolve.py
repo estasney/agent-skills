@@ -25,10 +25,18 @@ from data_atlas.records import Claim, StringValue, build_server_agent, build_wor
 from data_atlas.terms import Duplicate
 from data_atlas.vocabulary import Start
 
-from .commands import commit, lease_range, mark, open_store, resolve, search, survey
-from .commands import count_ranges as status
-from .commands import find_candidates as candidates
-from .commands import read_entities as lookup
+from .commands import (
+    commit,
+    count_ranges,
+    find_candidates,
+    lease_range,
+    mark,
+    open_store,
+    read_entities,
+    resolve,
+    search,
+    survey,
+)
 from .reads import write_edits
 
 
@@ -224,7 +232,7 @@ def test_a_match_stores_the_mentions_and_new_spellings(
 
     assert [(each.item, each.entity) for each in result.decided] == [(item, entity)]
     assert len(read_mentions(database, entity)) == len(directives)
-    assert lookup(database, [entity])[0].aliases == expected
+    assert read_entities(database, [entity])[0].aliases == expected
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
@@ -311,7 +319,7 @@ def test_a_create_stores_the_entity_with_its_mentions(
 
     [result] = resolve(database, leased.range, [build_create(item, label, description)]).decided
 
-    [found] = lookup(database, [result.entity])
+    [found] = read_entities(database, [result.entity])
     assert (found.label, found.description, found.aliases) == (label, description, aliases)
     assert len(read_mentions(database, result.entity)) == len(directives)
 
@@ -399,9 +407,9 @@ def test_a_revised_decision_moves_the_mentions_and_removes_no_alias(
 
     spellings = [each.removeprefix("text=") for each in directives]
     assert (read_mentions(database, wrong), read_mentions(database, result.entity)) == ([], spellings)
-    assert lookup(database, [wrong])[0].aliases == after
+    assert read_entities(database, [wrong])[0].aliases == after
     assert list_removed_aliases(database, wrong) == []
-    assert lookup(database, [result.entity])[0].aliases == sorted(spellings)
+    assert read_entities(database, [result.entity])[0].aliases == sorted(spellings)
 
 
 @pytest.mark.parametrize(
@@ -469,11 +477,11 @@ def test_a_decision_revised_after_a_merge_removes_no_alias(
 
     resolve(database, leased.range, [build_match(item, right)])
 
-    assert lookup(database, [low])[0].aliases == expected
+    assert read_entities(database, [low])[0].aliases == expected
 
 
 def find_ids(database: Path, name: str) -> tuple[list[str], list[str]]:
-    return [each.id for each in candidates(database, name)], [each.id for each in search(database, name)]
+    return [each.id for each in find_candidates(database, name)], [each.id for each in search(database, name)]
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
@@ -495,7 +503,7 @@ def test_a_created_entity_without_mentions_is_not_found(
     resolve(database, leased.range, [build_match(item, right)])
 
     assert find_ids(database, name) == ([right], [right])
-    [kept] = lookup(database, [left.entity])
+    [kept] = read_entities(database, [left.entity])
     assert (kept.label, kept.description) == (label, first)
 
 
@@ -529,7 +537,7 @@ def test_an_inventory_entity_without_mentions_is_found(tmp_path: Path, name: str
     """
     database, location = survey_files(tmp_path, {name: content})
 
-    [candidate, *_], [hit, *_] = candidates(database, sent), search(database, sent)
+    [candidate, *_], [hit, *_] = find_candidates(database, sent), search(database, sent)
 
     path = next(each for each in [location / name, (location / name).parent] if each.name == sent)
     assert (candidate.label, hit.label) == (str(path), str(path))
@@ -625,7 +633,7 @@ def test_commit_after_every_decision_finishes_the_range(
     result = commit(database, leased.range)
 
     assert result.stage == Stage.DONE
-    assert status(database).done == 1
+    assert count_ranges(database).done == 1
 
 
 @pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
@@ -837,7 +845,7 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
     line = " ".join(names) + "\n"
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(len(line)))
     database, _ = survey_files(tmp_path, {f"f{file}.txt": (line * lines).encode() for file in range(files)})
-    total = status(database).not_leased
+    total = count_ranges(database).not_leased
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         result = [
@@ -848,7 +856,7 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
 
     labelled = {name: find_labelled(database, name) for name in names}
     assert len(result) == total
-    assert status(database).done == total
+    assert count_ranges(database).done == total
     assert all(len(found) == 1 for found in labelled.values())
     assert {name: len(read_mentions(database, found[0])) for name, found in labelled.items()} == dict.fromkeys(
         names, total
@@ -938,12 +946,12 @@ def test_status_counts_the_resolve_stage(
     database, _, _ = mark_text(tmp_path, text, [directive])
     clock.now += later
 
-    waiting = status(database)
+    waiting = count_ranges(database)
     leased = lease_range(database)
-    holding = status(database)
+    holding = count_ranges(database)
     resolve(database, leased.range, [build_create(leased.items[0].id, label, description)])
     commit(database, leased.range)
-    done = status(database)
+    done = count_ranges(database)
 
     assert [(each.waiting_for_resolve, each.held, each.done) for each in (waiting, holding, done)] == expected
 
@@ -971,7 +979,7 @@ def test_a_match_on_a_removed_entity_is_refused(
         resolve(database, leased.range, [build_match(item, entity)])
 
     assert list_refusal_types(refused.value) == {0: RemovedEntity}
-    assert (read_mentions(database, entity), lookup(database, [entity])[0].aliases) == ([], [])
+    assert (read_mentions(database, entity), read_entities(database, [entity])[0].aliases) == ([], [])
 
 
 def read_agents(database: Path, entity: str) -> list[str]:

@@ -20,9 +20,7 @@ from data_atlas.mcp import build_server
 from data_atlas.refusals import explain_settings
 from data_atlas.settings import BadSettings
 
-from .commands import commit, lease_range, mark, survey
-from .commands import count_ranges as status
-from .commands import list_items as items
+from .commands import commit, count_ranges, lease_range, list_items, mark, survey
 
 
 class Clock:
@@ -440,9 +438,9 @@ def test_marks_become_items_only_at_commit(tmp_path: Path, text: str, directive:
     leased = lease_range(database)
     mark(database, leased.range, [directive])
 
-    before = items(database)
+    before = list_items(database)
     commit(database, leased.range)
-    after = items(database)
+    after = list_items(database)
 
     assert before == []
     assert [[each.quote for each in kept.mentions] for kept in after] == [[quote]]
@@ -469,7 +467,7 @@ def test_a_range_redone_after_its_lease_ended_keeps_only_the_committed_marks(
     mark(database, second.range, [redone])
     commit(database, second.range)
 
-    assert [(kept.range, kept.name) for kept in items(database)] == [(second.range, redone.removeprefix("text="))]
+    assert [(kept.range, kept.name) for kept in list_items(database)] == [(second.range, redone.removeprefix("text="))]
 
 
 @pytest.mark.parametrize("text", ["alpha beta\n"])
@@ -522,13 +520,13 @@ def test_status_counts_ranges_through_the_mark_stage(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
 
-    fresh = status(database)
+    fresh = count_ranges(database)
     leased = lease_range(database)
-    holding = status(database)
+    holding = count_ranges(database)
     commit(database, leased.range)
-    committed = status(database)
+    committed = count_ranges(database)
     clock.now += later
-    ended = status(database)
+    ended = count_ranges(database)
 
     assert [fresh, holding, committed, ended] == expected
 
@@ -549,7 +547,7 @@ def test_status_counts_files_changed_or_missing(
     (location / rewritten).write_bytes(data)
     (location / removed).unlink()
 
-    result = status(database)
+    result = count_ranges(database)
 
     assert result == expected
 
@@ -607,7 +605,7 @@ def test_nested_surveys_count_no_file_as_missing(
     for location in locations:
         survey(database, root / location)
 
-    result = status(database)
+    result = count_ranges(database)
 
     assert result == build_counts(len(contents), 0, 0, 0, 0)
 
@@ -640,7 +638,7 @@ def test_a_second_survey_gives_ranges_to_new_text_files(
 
     survey(database, location)
 
-    assert status(database) == build_counts(len(texts), len(before), 0, 0, 0)
+    assert count_ranges(database) == build_counts(len(texts), len(before), 0, 0, 0)
     assert [each.text for each in lease_every_range(database)] == texts
 
 
@@ -698,7 +696,7 @@ def test_parallel_workers_each_take_a_range_once(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     contents = {f"f{file}.txt": "".join(f"w{file}x{line}\n" for line in range(lines)).encode() for file in range(files)}
     database, _ = survey_files(tmp_path, contents)
-    total = status(database).not_leased
+    total = count_ranges(database).not_leased
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         result = [text for done in pool.map(run_worker, [database] * workers) for text in done]
@@ -707,7 +705,7 @@ def test_parallel_workers_each_take_a_range_once(
     assert sorted("".join(result).splitlines()) == sorted(
         line for data in contents.values() for line in data.decode().splitlines()
     )
-    assert status(database) == build_counts(0, total, 0, 0, 0)
+    assert count_ranges(database) == build_counts(0, total, 0, 0, 0)
 
 
 async def run_mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
@@ -806,7 +804,7 @@ def test_parallel_marks_on_one_range_lose_no_writes(tmp_path: Path, words: int, 
         list(pool.map(mark, [database] * len(sent), [leased.range] * len(sent), [[one] for one in sent]))
     commit(database, leased.range)
 
-    assert sorted((kept.name, len(kept.mentions)) for kept in items(database)) == sorted(
+    assert sorted((kept.name, len(kept.mentions)) for kept in list_items(database)) == sorted(
         (one.removeprefix("text="), 1) for one in sent
     )
 

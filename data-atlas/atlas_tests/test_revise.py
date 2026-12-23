@@ -13,10 +13,19 @@ from data_atlas.mcp import build_server
 from data_atlas.problems import format_value
 from data_atlas.records import Change, build_server_agent, build_worker_agent
 
-from .commands import commit, lease_range, mark, merge, open_store, resolve, revise, survey
-from .commands import count_ranges as status
-from .commands import find_mentions as mentions
-from .commands import read_entities as lookup
+from .commands import (
+    commit,
+    count_ranges,
+    find_mentions,
+    lease_range,
+    mark,
+    merge,
+    open_store,
+    read_entities,
+    resolve,
+    revise,
+    survey,
+)
 from .reads import rebuild, write_edits
 
 
@@ -52,7 +61,7 @@ def finish_range(database: Path, names: list[str], entity: str) -> str:
 
 
 def read_quotes(database: Path, entity: str) -> list[str]:
-    return [each.quote for each in mentions(database, [entity])]
+    return [each.quote for each in find_mentions(database, [entity])]
 
 
 def list_changes(database: Path) -> list[Change]:
@@ -93,7 +102,7 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
 
     assert replies == [[Decided(item=item, entity=second)], [Decided(item=item, entity=first)]]
     assert (read_quotes(database, first), read_quotes(database, second)) == (names, [])
-    assert [each.aliases for each in lookup(database, [first, second])] == [sorted(names), sorted(names)]
+    assert [each.aliases for each in read_entities(database, [first, second])] == [sorted(names), sorted(names)]
     changes = list_changes(database)[start:]
     assert [
         (each.entity, len(each.body.mentions_added), len(each.body.mentions_removed), each.agent) for each in changes
@@ -128,15 +137,15 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     database = survey_text(tmp_path, text)
     [wrong] = create_entities(database, terms)
     item = finish_range(database, [name], wrong)
-    before = status(database)
+    before = count_ranges(database)
 
     [result] = revise(database, [Created(create=New(item=item, label=label, description=description))])
 
-    [found, old] = lookup(database, [result.entity, wrong])
+    [found, old] = read_entities(database, [result.entity, wrong])
     assert (found.label, found.description, found.aliases) == (label, description, [name])
     assert (read_quotes(database, result.entity), read_quotes(database, wrong)) == ([name], [])
     assert old.aliases == [name]
-    assert status(database) == before
+    assert count_ranges(database) == before
 
 
 @pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
@@ -341,13 +350,13 @@ def test_refused_revision_says_why_and_changes_nothing(
     mark(database, second.range, [f"text={waiting}"])
     commit(database, second.range)
     mark(database, lease_range(database).range, [f"text={open_mark}"])
-    before = list_changes(database), status(database)
+    before = list_changes(database), count_ranges(database)
 
     failed, _, message = call_tool("revise", {"decisions": decisions})
 
     assert failed
     assert message.splitlines()[1:] == lines
-    assert (list_changes(database), status(database)) == before
+    assert (list_changes(database), count_ranges(database)) == before
 
 
 @pytest.mark.parametrize(("text", "names"), [("ledger ledgers\n", ["ledger,-%20", "ledgers"])])

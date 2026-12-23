@@ -15,9 +15,7 @@ from data_atlas.lookup import Mentioned
 from data_atlas.records import StringValue, Value, build_server_agent
 from data_atlas.vocabulary import Start
 
-from .commands import commit, lease_range, mark, open_store, resolve, revise, survey
-from .commands import count_ranges as status
-from .commands import find_mentions as mentions
+from .commands import commit, count_ranges, find_mentions, lease_range, mark, open_store, resolve, revise, survey
 from .reads import write_edits
 
 
@@ -150,13 +148,13 @@ def test_an_edited_finished_file_is_read_again_and_keeps_its_old_mentions(
     database, file = survey_file(tmp_path, name, first.encode())
     entity = create_entity(database, label, description)
     finish_range(database, lease_range(database), directive, entity)
-    before = mentions(database, [entity])
+    before = find_mentions(database, [entity])
     edit_file(database, file, second.encode())
 
     leased = lease_range(database)
     finish_range(database, leased, directive, entity)
 
-    after = mentions(database, [entity])
+    after = find_mentions(database, [entity])
     assert (leased.stage, leased.text) == (Stage.MARK, second)
     assert all(each in after for each in before)
     assert list_lines(after) == expected
@@ -196,11 +194,11 @@ def test_the_latest_survey_decides_the_version_in_any_sequence_of_edits(
         leases = lease_every_range(database)
         for leased in leases:
             finish_range(database, leased, directive, entity)
-        now = mentions(database, [entity])
+        now = find_mentions(database, [entity])
         assert [each.text for each in leases] == ([text] if text and text not in read else [])
         assert all(each in now for each in held)
         assert len(now) == len(held) + len(leases)
-        found = status(database)
+        found = count_ranges(database)
         assert (found.not_leased, found.files_changed, found.files_missing, found.done) == (0, 0, 0, int(bool(text)))
         read.append(text)
         held = now
@@ -291,7 +289,7 @@ def test_ranges_of_an_old_version_are_not_leased_before_the_next_survey(
     edit_file(database, file, second.encode())
     file.write_bytes(first.encode())
 
-    found = status(database)
+    found = count_ranges(database)
     leases = lease_every_range(database)
 
     assert (found.not_leased, found.files_changed) == (0, 1)
@@ -312,13 +310,13 @@ def test_an_item_of_an_old_version_can_be_revised(
     database, file = survey_file(tmp_path, name, first.encode())
     entity, other = create_entity(database, label, description), create_entity(database, description, label)
     item = finish_range(database, lease_range(database), directive, entity)
-    [before] = mentions(database, [entity])
+    [before] = find_mentions(database, [entity])
     edit_file(database, file, second.encode())
 
     result = revise(database, [build_match(item, other)])
 
     assert result == [Decided(item=item, entity=other)]
-    assert mentions(database, [other]) == [before.model_copy(update={"entity": other})]
+    assert find_mentions(database, [other]) == [before.model_copy(update={"entity": other})]
 
 
 @pytest.mark.parametrize("name", ["f.txt"])
@@ -371,7 +369,7 @@ def test_a_file_replaced_by_a_link_with_the_same_bytes_is_not_changed(tmp_path: 
     database, file = survey_file(tmp_path, name, target.encode())
     link_file(database, file, target)
 
-    found = status(database)
+    found = count_ranges(database)
     leases = lease_every_range(database)
 
     assert found.files_changed == 0
@@ -415,13 +413,13 @@ def test_a_text_file_that_turns_binary_and_back_keeps_its_mentions(
     database, file = survey_file(tmp_path, name, text.encode())
     entity = create_entity(database, label, description)
     finish_range(database, lease_range(database), directive, entity)
-    before = mentions(database, [entity])
+    before = find_mentions(database, [entity])
 
     for data in (binary, text.encode()):
         edit_file(database, file, data)
         assert lease_every_range(database) == []
-        assert status(database).files_changed == 0
-        assert mentions(database, [entity]) == before
+        assert count_ranges(database).files_changed == 0
+        assert find_mentions(database, [entity]) == before
 
 
 @parametrize_terms()
@@ -457,4 +455,4 @@ def test_an_edit_seen_from_two_nested_folders_is_read_once(
 
     assert [each.text for each in leases] == [second]
     assert read_hashes(database, file)[0] == [sha256(second.encode()).hexdigest()]
-    assert len(mentions(database, [entity])) == len([first, second])
+    assert len(find_mentions(database, [entity])) == len([first, second])

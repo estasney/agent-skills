@@ -18,10 +18,19 @@ from data_atlas.records import EntityValue, Statement, build_server_agent
 from data_atlas.tagging import Checked, Tag
 from data_atlas.vocabulary import Start
 
-from .commands import commit, edit, lease_range, mark, open_store, resolve, survey, tag
-from .commands import count_ranges as status
-from .commands import find_mentions as mentions
-from .commands import read_entities as lookup
+from .commands import (
+    commit,
+    count_ranges,
+    edit,
+    find_mentions,
+    lease_range,
+    mark,
+    open_store,
+    read_entities,
+    resolve,
+    survey,
+    tag,
+)
 from .reads import Step, read_history, write_edits
 
 type Content = str | dict[str, str]
@@ -117,7 +126,7 @@ def finish_range(database: Path, directive: str, entity: str) -> None:
 
 
 def read_aliases(database: Path, entity: str) -> list[str]:
-    [found] = lookup(database, [entity])
+    [found] = read_entities(database, [entity])
     match found:
         case Found(aliases=held):
             return held
@@ -266,11 +275,11 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     survey(database, repo)
     entity = create_entity(database, label, description)
     finish_range(database, directive, entity)
-    before = mentions(database, [entity])
+    before = find_mentions(database, [entity])
 
     replace_path(repo / name, folder)
     survey(database, repo)
-    as_folder = mentions(database, [entity])
+    as_folder = find_mentions(database, [entity])
     with pytest.raises(NothingLeft):
         lease_range(database)
     replace_path(repo / name, text)
@@ -278,7 +287,7 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     leased = lease_range(database)
 
     assert before
-    assert (as_folder, mentions(database, [entity])) == (before, before)
+    assert (as_folder, find_mentions(database, [entity])) == (before, before)
     assert (leased.stage, leased.text) == (Stage.MARK, rest)
     with pytest.raises(NothingLeft):
         lease_range(database)
@@ -343,7 +352,7 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     entity = create_entity(database, label, description)
     finish_range(database, directive, entity)
     file = find_entity(database, repo / name)
-    before = (mentions(database, [entity]), read_steps(database, file)[-1].statements)
+    before = (find_mentions(database, [entity]), read_steps(database, file)[-1].statements)
     write_files(repo, {**others, **ignored})
     if not ignored:
         (repo / name).unlink()
@@ -351,8 +360,8 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     survey(database, repo)
 
     assert tag(database, repo, []) == build_reply(expected)
-    assert (mentions(database, [entity]), read_steps(database, file)[-1].statements) == before
-    assert status(database).files_missing == int(not ignored)
+    assert (find_mentions(database, [entity]), read_steps(database, file)[-1].statements) == before
+    assert count_ranges(database).files_missing == int(not ignored)
 
 
 @pytest.mark.parametrize(("files", "gone", "reason"), [({"a.py": "a", "b.py": "b"}, "b.py", Reason.SOURCE)])

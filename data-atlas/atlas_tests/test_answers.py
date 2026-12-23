@@ -16,8 +16,7 @@ from data_atlas.mcp import build_server
 from data_atlas.merging import Merge
 from data_atlas.records import build_server_agent
 
-from .commands import commit, lease_range, mark, open_store, resolve, search, survey
-from .commands import find_mentions as mentions
+from .commands import commit, find_mentions, lease_range, mark, open_store, resolve, search, survey
 from .reads import write_edits
 
 
@@ -398,7 +397,7 @@ def test_get_mentions_follows_a_merge(
     [first] = [each.id for each in search(database, label) if each.description == descriptions[0]]
     merge_entities(database, first, kept)
 
-    result = mentions(database, [kept])
+    result = find_mentions(database, [kept])
 
     assert [(each.entity, each.redirected_from, each.quote) for each in result] == [
         (first, kept, directive.removeprefix("text="))
@@ -423,7 +422,7 @@ def test_get_mentions_unknown_id_refused(
     assert said in message
     assert unknown in message
     with pytest.raises(UnknownEntity):
-        mentions(database, [unknown])
+        find_mentions(database, [unknown])
 
 
 def drop_lines(database: Path) -> None:
@@ -455,7 +454,7 @@ def test_database_marked_before_lines_gains_them(
     [entity] = [each.id for each in search(database, label)]
     drop_lines(database)
 
-    result = mentions(database, [entity])
+    result = find_mentions(database, [entity])
 
     assert [each.line for each in result] == [line]
 
@@ -531,9 +530,9 @@ def test_mention_without_line_gains_it_when_the_file_is_restored(
     drop_lines(database)
     (location / name).write_text(added + content, encoding="utf-8")
     with pytest.raises(NoLine):
-        mentions(database, [entity])
+        find_mentions(database, [entity])
     (location / name).write_text(content, encoding="utf-8")
 
-    result = mentions(database, [entity])
+    result = find_mentions(database, [entity])
 
     assert [each.line for each in result] == [line]

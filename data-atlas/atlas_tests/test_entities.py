@@ -25,9 +25,7 @@ from data_atlas.search import Candidate
 from data_atlas.terms import Duplicate
 from data_atlas.vocabulary import Start
 
-from .commands import limit_candidates, open_store, survey
-from .commands import read_entities as lookup
-from .commands import read_inventory as inventory
+from .commands import limit_candidates, open_store, read_entities, read_inventory, survey
 from .reads import apply_edits, read_entity, read_history, rebuild, write_edits
 
 
@@ -416,7 +414,7 @@ def test_merge_keeps_lower_id_and_moves_terms(
         [],
         [],
     )
-    [found] = lookup(store.database.path, [gone])
+    [found] = read_entities(store.database.path, [gone])
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
         gone not in [each.id for each in store.search.find_candidates(name or "", limit_candidates(20))]
@@ -455,7 +453,7 @@ def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description:
     ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
     for index in reversed(range(1, count)):
         write_edits(store, build_person(), [Merge(entities=frozenset({ids[index - 1], ids[index]}))])
-    assert [(each.id, each.redirected_from) for each in lookup(store.database.path, ids)] == [
+    assert [(each.id, each.redirected_from) for each in read_entities(store.database.path, ids)] == [
         (ids[0], None),
         *[(ids[0], each) for each in ids[1:]],
     ]
@@ -490,7 +488,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
     with pytest.raises(UnknownEntity, match=unknown):
-        lookup(store.database.path, [entity, unknown])
+        read_entities(store.database.path, [entity, unknown])
 
 
 @pytest.mark.parametrize(
@@ -754,8 +752,8 @@ def test_nested_surveys_reuse_one_entity_per_path(
     store = open_store(database)
     label = str(folder.resolve() / entry)
     assert [each.label for each in store.search.find_candidates(label, limit_candidates(limit))].count(label) == 1
-    assert [row.entry for row in inventory(database, folder)] == outer_entries
-    assert [row.entry for row in inventory(database, folder / inner)] == inner_entries
+    assert [row.entry for row in read_inventory(database, folder)] == outer_entries
+    assert [row.entry for row in read_inventory(database, folder / inner)] == inner_entries
 
 
 @pytest.mark.parametrize(

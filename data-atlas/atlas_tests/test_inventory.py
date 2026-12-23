@@ -22,8 +22,7 @@ from data_atlas.trimming import trim_value
 from data_atlas.vocabulary import Start
 from data_atlas.wording import describe_error
 
-from .commands import open_store, survey, tag
-from .commands import read_inventory as inventory
+from .commands import open_store, read_inventory, survey, tag
 
 
 def write_files(root: Path, files: dict[str, str]) -> Path:
@@ -695,7 +694,7 @@ def test_location_may_be_a_file(tmp_path: Path, files: dict[str, str], location:
     [row] = survey(database, repo / location)
     assert row.reason is None
     assert tag(database, repo / location, [Tag(entry=row.entry, reason=reason)]).done
-    assert inventory(database, repo / location) == [Row(entry=row.entry, reason=reason)]
+    assert read_inventory(database, repo / location) == [Row(entry=row.entry, reason=reason)]
     assert row.entry == Path(location).relative_to(location).as_posix()
 
 
@@ -735,7 +734,7 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
         each.value for each in store.statements.list_statements(source) if each.property == Start.LOCATION
     ]
     store.database.close()
-    assert inventory(database, repo) == sorted(build_rows(dict(reasons)), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_rows(dict(reasons)), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -755,7 +754,7 @@ def test_missing_named_then_asked_again(tmp_path: Path, first: dict[str, Reason]
     survey(database, repo)
     assert tag(database, repo, build_tags(first)) == Checked(done=False, missing=sorted(rest), extra=[], repeated=[])
     assert tag(database, repo, build_tags(rest)) == Checked(done=True, missing=[], extra=[], repeated=[])
-    assert inventory(database, repo) == sorted(build_rows({**first, **rest}), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_rows({**first, **rest}), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -775,7 +774,7 @@ def test_extra_named_and_not_stored(tmp_path: Path, listed: dict[str, Reason], g
     survey(database, repo)
     checked = tag(database, repo, build_tags({**listed, **ghosts}))
     assert checked == Checked(done=True, missing=[], extra=sorted(ghosts), repeated=[])
-    assert inventory(database, repo) == build_rows(dict(listed))
+    assert read_inventory(database, repo) == build_rows(dict(listed))
 
 
 @pytest.mark.parametrize(
@@ -803,7 +802,7 @@ def test_already_filled_row_is_extra(
     tag(database, repo, build_tags(earlier))
     checked = tag(database, repo, [*build_tags(again), *build_tags(rest)])
     assert checked == Checked(done=True, missing=[], extra=sorted(again), repeated=[])
-    assert inventory(database, repo) == sorted(build_rows({**earlier, **rest}), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_rows({**earlier, **rest}), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -834,7 +833,7 @@ def test_repeated_entry_not_stored_and_asked_again(
     survey(database, repo)
     checked = tag(database, repo, [*repeated, *build_tags(rest)])
     assert checked == Checked(done=False, missing=[entry], extra=[], repeated=[entry])
-    assert inventory(database, repo) == sorted(build_rows({entry: None, **rest}), key=lambda row: row.entry)
+    assert read_inventory(database, repo) == sorted(build_rows({entry: None, **rest}), key=lambda row: row.entry)
 
 
 @pytest.mark.parametrize(
@@ -857,8 +856,8 @@ def test_locations_sit_side_by_side(
     for location, reasons in ((one, first), (two, second)):
         survey(database, location)
         tag(database, location, build_tags(reasons))
-    assert inventory(database, one) == build_rows(dict(first))
-    assert inventory(database, two) == build_rows(dict(second))
+    assert read_inventory(database, one) == build_rows(dict(first))
+    assert read_inventory(database, two) == build_rows(dict(second))
 
 
 def read_labels(database: Path) -> dict[str, str]:
@@ -899,7 +898,7 @@ def test_second_survey_lists_new_files_and_keeps_tags(
     listed = survey(database, repo / spelling)
 
     assert listed == build_rows(dict.fromkeys(added))
-    assert inventory(database, repo) == sorted(
+    assert read_inventory(database, repo) == sorted(
         build_rows({**reasons, **dict.fromkeys(added)}), key=lambda row: row.entry
     )
     assert tag(database, repo, build_tags(added)) == Checked(done=True, missing=[], extra=[], repeated=[])
@@ -1062,7 +1061,7 @@ def test_tools_round_trip(
     assert form == {form_key: [trim_value(Row(entry=entry).model_dump(mode="json"))]}
     assert refused
     assert checked == trim_value(Checked(done=True, missing=[], extra=[], repeated=[]).model_dump())
-    assert inventory(database, repo) == [Row(entry=entry, reason=reason)]
+    assert read_inventory(database, repo) == [Row(entry=entry, reason=reason)]
 
 
 def tag_one(database: Path, repo: Path, entry: str, reason: Reason) -> Checked:
@@ -1095,7 +1094,7 @@ def test_parallel_tags_all_land(
     survey(database, repo)
     with pool(max_workers=workers) as running:
         list(running.map(tag_one, [database] * count, [repo] * count, names, [reason] * count))
-    assert [row.reason for row in inventory(database, repo)] == [reason] * count
+    assert [row.reason for row in read_inventory(database, repo)] == [reason] * count
 
 
 @pytest.mark.parametrize(
@@ -1121,7 +1120,7 @@ def test_interrupted_write_keeps_previous_store(
     database, repo = create_location(tmp_path, build_contents([*earlier, *later]))
     survey(database, repo)
     tag(database, repo, build_tags(earlier))
-    before = inventory(database, repo)
+    before = read_inventory(database, repo)
     calls: list[Change] = []
     original = TermStore.apply_change
 
@@ -1135,7 +1134,7 @@ def test_interrupted_write_keeps_previous_store(
     with pytest.raises(OSError):
         tag(database, repo, build_tags(later))
     monkeypatch.undo()
-    assert inventory(database, repo) == before
+    assert read_inventory(database, repo) == before
 
 
 @pytest.mark.parametrize(

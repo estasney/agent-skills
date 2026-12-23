@@ -13,9 +13,19 @@ from data_atlas.problems import format_value
 from data_atlas.records import Change, StringValue, build_server_agent, build_worker_agent
 from data_atlas.vocabulary import Start
 
-from .commands import commit, edit, lease_range, mark, merge, open_store, resolve, search, survey
-from .commands import find_mentions as mentions
-from .commands import read_entities as lookup
+from .commands import (
+    commit,
+    edit,
+    find_mentions,
+    lease_range,
+    mark,
+    merge,
+    open_store,
+    read_entities,
+    resolve,
+    search,
+    survey,
+)
 from .reads import read_history, rebuild, write_edits
 
 
@@ -197,8 +207,8 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
 
     assert (result.id, result.label, result.redirected_from) == (lowest, next(iter(names)), None)
     assert {result.label, *result.aliases} == set(names)
-    assert {each.quote for each in mentions(database, [lowest])} == set(names)
-    assert [(each.id, each.redirected_from) for each in lookup(database, [middle, highest])] == [
+    assert {each.quote for each in find_mentions(database, [lowest])} == set(names)
+    assert [(each.id, each.redirected_from) for each in read_entities(database, [middle, highest])] == [
         (lowest, middle),
         (lowest, highest),
     ]
@@ -240,7 +250,7 @@ def test_merge_keeps_every_description_on_the_kept_entity(
         merge(database, [ids[one], ids[other]])
 
     held = list_descriptions(database, ids[0])
-    assert held[-1] == lookup(database, [ids[0]])[0].description == current
+    assert held[-1] == read_entities(database, [ids[0]])[0].description == current
     assert set(held) == {rewrite, *(description for _, description in entities)}
     store = open_store(database)
     rebuild(store)
@@ -267,7 +277,7 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     result = edit(database, gone, description=description)
 
     assert (result.id, result.redirected_from, result.description) == (kept, gone, description)
-    assert lookup(database, [kept])[0].description == description
+    assert read_entities(database, [kept])[0].description == description
 
 
 @pytest.mark.parametrize(
@@ -299,7 +309,7 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     Assert: it has its name and the new aliases, with its label and description unchanged.
     """
     database, file = survey_file(tmp_path, name, text)
-    [before] = lookup(database, [file])
+    [before] = read_entities(database, [file])
 
     result = edit(database, file, aliases=aliases)
 
@@ -329,7 +339,7 @@ def test_parallel_edits_all_stay(
         ]:
             done.result()
 
-    [result] = lookup(database, [entity])
+    [result] = read_entities(database, [entity])
     assert (result.label, result.description) == (new_label, new_description)
     assert result.aliases == sorted([*aliases, label])
 
