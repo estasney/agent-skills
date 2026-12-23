@@ -9,7 +9,7 @@ from pydantic import StringConstraints
 from agent_skills_mcp.atlas.places import Places
 from agent_skills_mcp.atlas.reading import FileReader, State, find_line_number
 from agent_skills_mcp.atlas.records import Closed, EntityId
-from agent_skills_mcp.atlas.rows import fetch_rows, require_text
+from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 
 RangeId = Annotated[str, StringConstraints(pattern=r"^R[1-9][0-9]*$")]
 
@@ -28,12 +28,16 @@ class Chunk(Closed):
     stop: int
 
 
-class Held(Closed):
-    lease: int
+class Passage(Closed):
     chunk: Chunk
     path: Path
     text: str
     line: int
+
+
+class Held(Closed):
+    lease: int
+    passage: Passage
 
 
 class UnknownRange(LookupError):
@@ -68,6 +72,15 @@ class RangeDone(ValueError):
         super().__init__(leased, stages)
         self.leased = leased
         self.stages = stages
+
+
+def build_passage(chunk: Chunk, path: Path, whole: str) -> Passage:
+    return Passage(
+        chunk=chunk,
+        path=path,
+        text=whole[chunk.start : chunk.stop],
+        line=find_line_number(whole, chunk.start),
+    )
 
 
 def read_time() -> float:
@@ -123,15 +136,14 @@ class ChunkStore:
         return read_time()
 
     def add_lease(self, chunk: Chunk, held_until: float) -> int:
-        return (
+        return require_number(
             self.connection.execute(
                 "INSERT INTO lease (chunk, held_until) VALUES (?, ?)", (chunk.id, held_until)
             ).lastrowid
-            or 0
         )
 
     def commit_stage(self, held: Held, stage: Stage) -> None:
-        self.connection.execute("INSERT INTO stage_commit VALUES (?, ?, ?)", (held.chunk.id, stage, held.lease))
+        self.connection.execute("INSERT INTO stage_commit VALUES (?, ?, ?)", (held.passage.chunk.id, stage, held.lease))
 
     def list_chunks_to_resolve(self, now: float) -> list[Chunk]:
         return [
@@ -166,7 +178,7 @@ class ChunkStore:
             for file, version in fetch_rows(self.connection, "SELECT DISTINCT file, version FROM chunk")
         }
 
-    def find_first_current(self, found: list[Chunk]) -> Held | None:
+    def find_first_current(self, found: list[Chunk]) -> Passage | None:
         versions = dict(self.places.list_file_versions())
         seen: dict[str, tuple[Path | None, str | State]] = {}
         for each in found:
@@ -176,21 +188,15 @@ class ChunkStore:
                 seen[each.file] = self.reader.read_current_file(each.file, each.version)
             match seen[each.file]:
                 case (Path() as path, str(whole)):
-                    return Held(
-                        lease=0,
-                        chunk=each,
-                        path=path,
-                        text=whole[each.start : each.stop],
-                        line=find_line_number(whole, each.start),
-                    )
+                    return build_passage(each, path, whole)
                 case _:
                     continue
         return None
 
-    def find_chunk_to_mark(self, now: float) -> Held | None:
+    def find_chunk_to_mark(self, now: float) -> Passage | None:
         return self.find_first_current(self.list_chunks_to_mark(now))
 
-    def cut_next_file(self, size: int) -> Held | None:
+    def cut_next_file(self, size: int) -> Passage | None:
         done = self.read_chunked_versions()
         for file, version in self.places.list_file_versions():
             if (file, version) in done:
@@ -199,11 +205,12 @@ class ChunkStore:
                 case (Path() as path, str(whole)) if whole:
                     made = [
                         Chunk(
-                            id=self.connection.execute(
-                                "INSERT INTO chunk (file, version, start, stop) VALUES (?, ?, ?, ?)",
-                                (file, version, start, stop),
-                            ).lastrowid
-                            or 0,
+                            id=require_number(
+                                self.connection.execute(
+                                    "INSERT INTO chunk (file, version, start, stop) VALUES (?, ?, ?, ?)",
+                                    (file, version, start, stop),
+                                ).lastrowid
+                            ),
                             file=file,
                             version=version,
                             start=start,
@@ -211,13 +218,7 @@ class ChunkStore:
                         )
                         for start, stop in split_text(whole, size)
                     ]
-                    return Held(
-                        lease=0,
-                        chunk=made[0],
-                        path=path,
-                        text=whole[made[0].start : made[0].stop],
-                        line=find_line_number(whole, made[0].start),
-                    )
+                    return build_passage(made[0], path, whole)
                 case _:
                     continue
         return None
@@ -239,10 +240,7 @@ class ChunkStore:
             case (Path() as path, str(whole)):
                 return Held(
                     lease=parse_range_number(leased),
-                    chunk=chunk,
-                    path=path,
-                    text=whole[chunk.start : chunk.stop],
-                    line=find_line_number(whole, chunk.start),
+                    passage=build_passage(chunk, path, whole),
                 )
             case (path, State.MISSING):
                 raise FileMissing(path, leased)

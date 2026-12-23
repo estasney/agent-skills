@@ -200,7 +200,7 @@ def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("old", "new", "field"),
     [
-        ("  skill_dir_note: ''\n", "", "skill_dir_note"),
+        ("  skill_dir_note: null\n", "", "skill_dir_note"),
         ("variables:\n", "variabels:\n", "variabels"),
     ],
 )
@@ -332,10 +332,9 @@ def test_copilot_lessons_has_no_user_config(built: Path) -> None:
     Assert: it declares no userConfig, and the server gets no user settings from the environment.
     """
     manifest = json.loads((built / "plugins/copilot/lessons/.github/plugin/plugin.json").read_text())
-    env = manifest["mcpServers"]["agent-skills-lessons"]["env"]
 
     assert "userConfig" not in manifest
-    assert not any(key.startswith("AGENT_SKILLS_USER_SETTINGS__") for key in env)
+    assert "env" not in manifest["mcpServers"]["agent-skills-lessons"]
 
 
 @pytest.mark.parametrize(

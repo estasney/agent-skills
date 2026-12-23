@@ -4,13 +4,22 @@ from pydantic import Field, PositiveFloat, PositiveInt, ValidationError, field_v
 from pydantic_core import ErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from agent_skills_mcp.models.base import expand_home
+from agent_skills_mcp.models.settings import AtlasSettings, describe_atlas_database
+
+
+def get_variable_prefix() -> str:
+    return "DATA_ATLAS_"
+
 
 class RuntimeSettings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="DATA_ATLAS_", env_ignore_empty=True, extra="forbid", frozen=True)
+    model_config = SettingsConfigDict(
+        env_prefix=get_variable_prefix(), env_ignore_empty=True, extra="forbid", frozen=True
+    )
 
 
 class DatabaseSettings(RuntimeSettings):
-    database: Path = Field(description="the path of a Data Atlas database file or of one that does not exist yet")
+    database: Path = Field(description=describe_atlas_database())
     busy_timeout_seconds: PositiveFloat = 60
     write_ahead_timeout_seconds: PositiveFloat = 60
     write_ahead_retry_seconds: PositiveFloat = 0.01
@@ -27,11 +36,11 @@ class DatabaseSettings(RuntimeSettings):
     @field_validator("database")
     @classmethod
     def check_database(cls, chosen: Path) -> Path:
-        path = chosen.expanduser().resolve()
+        path = expand_home(chosen).resolve()
         if path.is_dir():
-            raise ValueError(f"{get_variable_name('database')} names {path}, which is a folder")
+            raise ValueError(f"{path} is a folder")
         if path.is_file() and not is_database_file(path):
-            raise ValueError(f"{get_variable_name('database')} names {path}, which is not a SQLite database file")
+            raise ValueError(f"{path} is not a SQLite database file")
         return path
 
 
@@ -72,7 +81,12 @@ def is_database_file(path: Path) -> bool:
 
 
 def get_variable_name(field: str) -> str:
-    return f"{RuntimeSettings.model_config.get('env_prefix', '')}{field}".upper()
+    return f"{get_variable_prefix()}{field}".upper()
+
+
+def get_setting_name(field: str) -> str:
+    name = f"atlas_{field}"
+    return name if name in AtlasSettings.model_fields else get_variable_name(field)
 
 
 def load_settings[Kind: RuntimeSettings](kind: type[Kind], **chosen: object) -> Kind:

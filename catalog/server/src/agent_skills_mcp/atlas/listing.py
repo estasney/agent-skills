@@ -6,6 +6,7 @@ from pydantic import TypeAdapter
 
 from agent_skills_mcp.atlas import git
 from agent_skills_mcp.atlas.rows import fetch_rows, require_text
+from agent_skills_mcp.models.base import expand_home
 
 
 class NoLocation(FileNotFoundError):
@@ -21,7 +22,7 @@ class DatabaseLocation(ValueError):
 
 
 def resolve_location(location: Path) -> Path:
-    return location.expanduser().resolve()
+    return expand_home(location).resolve()
 
 
 def list_database_files(database: Path) -> frozenset[Path]:

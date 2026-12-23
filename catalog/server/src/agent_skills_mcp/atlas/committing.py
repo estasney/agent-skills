@@ -24,9 +24,9 @@ class Committer:
     def commit(self, settings: RangeSettings, leased: str) -> Committed:
         now = self.chunks.read_clock()
         found = self.chunks.read_lease(leased, now)
-        if self.chunks.is_resolve_committed(found.chunk):
+        if self.chunks.is_resolve_committed(found.passage.chunk):
             raise RangeDone(leased, (Stage.MARK, Stage.RESOLVE))
-        if self.chunks.is_mark_committed(found.chunk):
+        if self.chunks.is_mark_committed(found.passage.chunk):
             if left := self.decisions.list_undecided(found):
                 raise Undecided(leased, left)
             stage, after = Stage.RESOLVE, Stage.DONE

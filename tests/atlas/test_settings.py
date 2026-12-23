@@ -6,13 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from agent_skills_mcp.atlas.settings import RuntimeSettings
+from agent_skills_mcp.atlas.settings import get_variable_prefix
 
 
 @pytest.fixture
 def clear_variables(monkeypatch: pytest.MonkeyPatch) -> None:
-    prefix = RuntimeSettings.model_config.get("env_prefix", "")
-    for name in [each for each in os.environ if each.startswith(prefix)]:
+    for name in [each for each in os.environ if each.startswith(get_variable_prefix())]:
         monkeypatch.delenv(name)
 
 
@@ -82,3 +81,25 @@ def test_the_export_says_what_is_wrong_in_full_sentences(
 
     assert done.returncode
     assert done.stderr.rstrip().endswith(said)
+
+
+@pytest.mark.parametrize(
+    ("module", "variable", "chosen"),
+    [("agent_skills_mcp.atlas.export_command", "DATA_ATLAS_DATABASE", "~nobodyhere/x.db")],
+)
+def test_the_export_names_the_variable_of_an_unknown_home_folder(module: str, variable: str, chosen: str) -> None:
+    """
+    Arrange: a database path in the home folder of an unknown user.
+    Act: run the export command.
+    Assert: it fails with one line that names the variable and the path.
+    """
+    done = subprocess.run(
+        [sys.executable, "-m", module],
+        capture_output=True,
+        check=False,
+        env={**os.environ, variable: chosen},
+        text=True,
+    )
+
+    assert done.returncode
+    assert [f"- {variable} is " in line and chosen in line for line in done.stderr.splitlines()] == [True]

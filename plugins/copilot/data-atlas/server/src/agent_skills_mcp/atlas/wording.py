@@ -32,6 +32,7 @@ from agent_skills_mcp.atlas.ownership import Found, get_application_id
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.terms import Duplicate
+from agent_skills_mcp.models.base import UnknownHome
 
 
 def describe_error(error: Exception) -> str:
@@ -85,6 +86,8 @@ def describe_location(error: Exception) -> str | None:
             return f"There is no file or folder at {location}"
         case DatabaseLocation(location=location):
             return f"{location} is the database. The database is never part of a source"
+        case UnknownHome():
+            return str(error)
         case NotSurveyed(location=location):
             return f"{location} has not been surveyed"
         case GitMissing(location=location):

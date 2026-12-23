@@ -23,5 +23,6 @@ One catalog of skills, built into one marketplace per harness that lists several
 - Versions: CI bumps each plugin whose built files a merged pull request changed, by the `major` or `minor` label, else patch. A server file below a folder named after a tool group counts only for the plugins that turn that group on. Never edit `version` in `catalog/plugins/*.yaml` by hand.
 - `make build` after a change, `make check` before a commit, and commit the generated files. CI runs `make check`.
 - `make check` fails when the committed output or a schema differs from a fresh build.
+- `rules/` holds the ast-grep rules that `make lint` runs on the code. `rule-tests/` holds the code that each rule accepts and refuses. A new rule needs both files.
 - `make validate` checks the catalog YAML against `catalog/schemas/`. A new YAML file needs a line in the `validate` target.
 - After a change to `catalog/server/pyproject.toml`, run `uv lock` in `catalog/server/` and at the root.

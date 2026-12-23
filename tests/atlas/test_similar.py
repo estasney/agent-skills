@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.rows import fetch_rows
-from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, load_settings
+from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
 from .commands import limit_candidates, open_store, search
 from .reads import rebuild, write_edits
@@ -268,7 +268,7 @@ def test_a_bad_threshold_is_refused(
     with pytest.raises(BadRuntimeSettings) as error:
         search(store.database.path, sent)
 
-    [problem] = explain_settings(error.value)
+    [problem] = explain_settings(error.value, get_variable_name)
     assert (problem.name, problem.accepted) == (name, accepted)
     assert value in problem.sent
 

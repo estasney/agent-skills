@@ -10,6 +10,8 @@ test:
 lint:
 	uv run ruff check
 	uv run basedpyright
+	uv run ast-grep test --skip-snapshot-tests
+	uv run ast-grep scan
 
 # Validate the catalog YAML against the generated JSON schemas.
 validate:
