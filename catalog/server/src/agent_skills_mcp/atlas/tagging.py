@@ -67,7 +67,7 @@ class Tagger:
             raise NotSurveyed(root)
         files = [] if source is None else self.places.list_files(source)
         listed = {entry: entity for entity, entry, _ in files}
-        blank = {entry for _, entry, reason in files if reason is None}
+        blank = set[str]() if source is None else self.places.list_untagged(source)
         chosen = choose_tags(tags, blank)
         self.write_tags(root, listed, chosen, now)
         return build_checked(tags, chosen, blank, latest, self.listings.read_unopened(root))
