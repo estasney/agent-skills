@@ -53,8 +53,8 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
     dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
 
 
-def render_hooks(env: Environment, hooks: ServerHooks, projects: list[str]) -> dict[str, object]:
+def render_hooks(env: Environment, hooks: ServerHooks) -> dict[str, object]:
     text = env.get_template(hooks.source.as_posix()).render(
-        projects=projects, sync_command=build_sync_command(), sync_seconds=hooks.sync_seconds
+        sync_command=build_sync_command(), sync_seconds=hooks.sync_seconds
     )
     return TypeAdapter(dict[str, object]).validate_json(text)

@@ -8,6 +8,7 @@ dependencies = [
     "platformdirs>=4",
     "pydantic-settings>=2",
     "pyyaml>=6",
+    "rdflib>=7",
 ]
 
 [project.scripts]
@@ -20,16 +21,9 @@ build-backend = "uv_build"
 [tool.agent-skills-mcp]
 vexicon_requirement = "vexicon[mcp]==0.7.2"
 
-[tool.agent-skills-mcp.bundles.atlas]
-source = "../../data-atlas"
-include = ["pyproject.toml", "uv.lock", "src"]
-tools = { texts = "src/data_atlas/tools.toml", names = "src/agent_skills_mcp/atlas/tool_names.json" }
-
-[tool.agent-skills-mcp.bundles.atlas.shared]
-"src/agent_skills_mcp/problems.py" = "src/data_atlas/problems.py"
-"src/agent_skills_mcp/schema.py" = "src/data_atlas/schema.py"
-"src/agent_skills_mcp/accepted.py" = "src/data_atlas/accepted.py"
-"src/agent_skills_mcp/validation.py" = "src/data_atlas/validation.py"
+[tool.agent-skills-mcp.group_files.atlas]
+folder = "src/agent_skills_mcp/atlas"
+tools = "tools.toml"
 
 [tool.uv]
 add-bounds = "major"

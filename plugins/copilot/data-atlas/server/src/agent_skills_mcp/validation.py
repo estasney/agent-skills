@@ -1,9 +1,9 @@
 from pydantic import JsonValue
 from pydantic_core import ErrorDetails
 
-from .accepted import describe_accepted, describe_fields
-from .problems import Problem, format_value
-from .schema import drop_tags, find_schema_at
+from agent_skills_mcp.accepted import describe_accepted, describe_fields
+from agent_skills_mcp.problems import Problem, format_value
+from agent_skills_mcp.schema import drop_tags, find_schema_at
 
 
 def format_segment(part: int | str) -> str:

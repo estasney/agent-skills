@@ -21,20 +21,6 @@
           "title": "Args",
           "type": "array"
         },
-        "group_args": {
-          "additionalProperties": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "description": "More arguments for a plugin that turns on the tool group. Takes the same placeholders as `args`, and `{bundle}` becomes the folder of the group's bundled project, relative to the plugin's directory.",
-          "propertyNames": {
-            "$ref": "#/$defs/ToolGroup"
-          },
-          "title": "Group Args",
-          "type": "object"
-        },
         "env": {
           "additionalProperties": {
             "type": "string"
@@ -49,16 +35,6 @@
       ],
       "title": "McpServer",
       "type": "object"
-    },
-    "ToolGroup": {
-      "description": "Tools that a plugin can turn on. `get_settings` is always on.",
-      "enum": [
-        "atlas",
-        "handoffs",
-        "vexicon"
-      ],
-      "title": "ToolGroup",
-      "type": "string"
     }
   },
   "additionalProperties": false,

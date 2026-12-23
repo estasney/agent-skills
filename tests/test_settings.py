@@ -232,7 +232,7 @@ def test_vexicon_not_installed_starts_the_install_and_mounts_nothing(
     started: list[str] = []
 
     def report_not_installed(command: VexiconCommand, seconds: float) -> Outcome:
-        return Ended(command.requirement, 1, "")
+        return Ended(command.requirement, 1)
 
     def record_start(command: VexiconCommand) -> None:
         started.append(command.requirement)
@@ -449,7 +449,7 @@ def test_update_settings_takes_only_the_settings_of_the_groups_served(
     """
 
     async def call() -> set[str]:
-        settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
+        settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({group}))
         async with Client(build_server(settings)) as client:
             [found] = [each for each in await client.list_tools() if each.name == tool]
             return set(found.input_schema["properties"])
@@ -568,7 +568,7 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
         return "ran"
 
     def report_installed(command: VexiconCommand, seconds: float) -> Outcome:
-        return Ended(command.requirement, 0, "")
+        return Ended(command.requirement, 0)
 
     def create_local_proxy(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
         return create_proxy(probe, name=name, middleware=middleware)
@@ -629,7 +629,7 @@ def test_remove_deletes_only_keys_that_are_not_settings(
     """
     path = data_dir / "settings.yaml"
     path.write_text(text)
-    settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
+    settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({group}))
 
     async def call() -> str:
         async with Client(build_server(settings)) as client:
@@ -730,7 +730,7 @@ def test_a_bad_argument_is_one_plain_line_for_each_problem(
     accepted.
     """
     before = (data_dir / "settings.yaml").read_text()
-    settings = ServerSettings(data_dir=data_dir, atlas_dir=data_dir, tool_groups=frozenset({group}))
+    settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({group}))
 
     async def call() -> tuple[bool, str]:
         async with Client(build_server(settings)) as client:

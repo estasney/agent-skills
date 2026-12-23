@@ -1,7 +1,7 @@
 from pydantic import JsonValue
 
-from .problems import format_value
-from .schema import resolve_reference
+from agent_skills_mcp.problems import format_value
+from agent_skills_mcp.schema import resolve_reference
 
 
 def describe_bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:

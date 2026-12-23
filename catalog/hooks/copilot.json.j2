@@ -3,14 +3,12 @@
   "version": 1,
   "hooks": {
     "sessionStart": [
-{% for project in projects %}
       {
         "type": "command",
-        "bash": {{ (sync ~ ' "$COPILOT_PLUGIN_ROOT/' ~ project ~ '"') | tojson }},
-        "powershell": {{ (sync ~ ' "$env:COPILOT_PLUGIN_ROOT/' ~ project ~ '"') | tojson }},
+        "bash": {{ (sync ~ ' "$COPILOT_PLUGIN_ROOT/server"') | tojson }},
+        "powershell": {{ (sync ~ ' "$env:COPILOT_PLUGIN_ROOT/server"') | tojson }},
         "timeoutSec": {{ sync_seconds }}
-      }{{ "" if loop.last else "," }}
-{% endfor %}
+      }
     ]
   }
 }

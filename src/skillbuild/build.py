@@ -3,7 +3,6 @@ from pathlib import Path
 
 from jinja2 import Environment
 
-from skillbuild.bundles import collect_name_files, map_shared_files
 from skillbuild.catalog import load_harnesses, load_plugin
 from skillbuild.models import Harness, Marketplace, load_yaml
 from skillbuild.output import write_json, write_schemas
@@ -38,11 +37,6 @@ def build_catalog(root: Path, out: Path) -> list[Harness]:
     catalog = root / "catalog"
     env = create_environment(catalog)
     write_schemas(out / "catalog")
-    for target, source in map_shared_files(root).items():
-        (out / target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, out / target)
-    for target, names in collect_name_files(catalog).items():
-        write_json(out / target, names)
     marketplace = load_yaml(Marketplace, catalog / "marketplace.yaml")
     harnesses = load_harnesses(catalog)
     for harness in harnesses:

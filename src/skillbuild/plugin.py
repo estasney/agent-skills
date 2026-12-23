@@ -3,7 +3,7 @@ from pathlib import Path
 from jinja2 import Environment
 
 from agent_skills_mcp.models.settings import UserSettings
-from skillbuild.bundles import read_group_tools
+from skillbuild.group_files import read_group_tools
 from skillbuild.models import Harness, Marketplace, Plugin
 from skillbuild.output import write_json
 from skillbuild.render import render_agent, render_skill
