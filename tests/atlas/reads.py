@@ -1,25 +1,23 @@
-from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from itertools import groupby
 from pathlib import Path
 
+import pytest
 from pydantic import AwareDatetime
-from sqlalchemy import Column, Connection, Engine, MetaData, Table, Text, and_, select
+from sqlalchemy import Connection, and_, select
 
-from agent_skills_mcp.atlas import editing, orm, search
+from agent_skills_mcp.atlas import log, orm, search
 from agent_skills_mcp.atlas.chunks import RangeId, Stage
-from agent_skills_mcp.atlas.db import build_engine
-from agent_skills_mcp.atlas.editing import Edits
 from agent_skills_mcp.atlas.entities import is_removed
 from agent_skills_mcp.atlas.ids import check_entity
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import resolve_location
-from agent_skills_mcp.atlas.merging import merge_targets
 from agent_skills_mcp.atlas.places import find_source, list_files
 from agent_skills_mcp.atlas.queries.folders import build_folder_walk
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import (
     Agent,
+    Change,
     Closed,
     DateTimeValue,
     DecimalValue,
@@ -27,13 +25,13 @@ from agent_skills_mcp.atlas.records import (
     EntityValue,
     Statement,
     StringValue,
+    Value,
 )
 from agent_skills_mcp.atlas.search import Candidate
 from agent_skills_mcp.atlas.settings import SearchSettings, load_settings
 from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.terms import read_label
-from agent_skills_mcp.atlas.upgrading import rebuild_projections
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .tools import call_store, open_store
@@ -248,26 +246,14 @@ def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:
     }
 
 
-def drop_tables(connection: Connection, *names: str) -> None:
-    for name in names:
-        Table(name, MetaData()).drop(connection)
+def list_changes(database: Path) -> list[Change]:
+    store = open_store(database)
+    return call_store(store, log.list_changes)
 
 
-def create_foreign_table(database: Path, name: str) -> None:
-    Table(name, MetaData(), Column("body", Text)).create(build_engine(database, "rwc", 60))
-
-
-def apply_edits(connection: Connection, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    return editing.apply_edits(connection, agent, edits, datetime.now(UTC))
-
-
-def write_edits(store: Engine, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    return call_store(store, apply_edits, agent, edits)
-
-
-def write_merge(store: Engine, agent: Agent, entities: frozenset[EntityId]) -> EntityId:
-    return call_store(store, merge_targets, agent, entities, datetime.now(UTC))
-
-
-def rebuild(store: Engine) -> None:
-    call_store(store, rebuild_projections)
+def require_string(value: Value) -> str:
+    match value:
+        case StringValue(value=text):
+            return text
+        case other:
+            pytest.fail(f"{other} is not a string")

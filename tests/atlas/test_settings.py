@@ -9,9 +9,9 @@ from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.records import build_worker_agent
 from agent_skills_mcp.atlas.settings import get_variable_prefix
 
-from .reads import create_foreign_table, write_edits
-from .test_old_database import get_old_contents, restore_old_database, run_statement
+from .old import get_old_contents, restore_old_database, run_statement
 from .tools import open_store, run_export
+from .writes import create_foreign_table, write_edits
 
 
 @pytest.fixture

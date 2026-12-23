@@ -1,16 +1,13 @@
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
+from time_machine import Traveller
 
-from agent_skills_mcp.atlas import log
-from agent_skills_mcp.atlas.decisions import Created, Decided, Decision, Match, Matched, New
-from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.decisions import Created, Decided, Decision, New
 from agent_skills_mcp.atlas.mcp import (
     commit_range,
     count_ranges,
@@ -22,69 +19,36 @@ from agent_skills_mcp.atlas.mcp import (
     resolve_range,
     revise_decisions,
 )
-from agent_skills_mcp.atlas.records import Change, build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.records import build_server_agent, build_worker_agent
 from agent_skills_mcp.problems import format_value
-from tests.replies import join_text
 
-from .reads import rebuild, write_edits
-from .tools import Clock, build_environment_server, call_store, open_store, run_tool, survey_location
-
-
-def survey_text(tmp_path: Path, text: str) -> Path:
-    database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
-    location.mkdir()
-    (location / "f.txt").write_text(text, encoding="utf-8")
-    survey_location(database, str(location))
-    return database
-
-
-def create_entities(database: Path, terms: list[tuple[str, str]]) -> list[str]:
-    store = open_store(database)
-    return write_edits(store, build_server_agent(), [Create(label=label, description=each) for label, each in terms])
-
-
-def build_match(item: str, entity: str) -> Matched:
-    return Matched(match=Match(item=item, entity=entity))
-
-
-def finish_range(database: Path, names: list[str], entity: str) -> str:
-    leased = run_tool(database, lease_range)
-    [item] = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
-    run_tool(database, commit_range, leased.range)
-    run_tool(database, resolve_range, leased.range, [build_match(item.id, entity)])
-    run_tool(database, commit_range, leased.range)
-    return item.id
+from .files import survey_files
+from .ranges import build_match, finish_range
+from .reads import list_changes
+from .tools import call_tool, open_store, run_tool
+from .writes import create_entities, rebuild
 
 
 def read_quotes(database: Path, entity: str) -> list[str]:
     return [each.quote for each in run_tool(database, get_mentions, [entity])]
 
 
-def list_changes(database: Path) -> list[Change]:
-    store = open_store(database)
-    return call_store(store, log.list_changes)
-
-
-def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
-    async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = join_text(result.content)
-            return result.is_error, result.structured_content, said
-
-    return asyncio.run(run())
-
-
 def parametrize_corrections() -> pytest.MarkDecorator:
     return pytest.mark.parametrize(
-        ("text", "names", "terms"),
-        [("acct = ACCT\n", ["acct", "ACCT"], [("ledger", "table of postings"), ("account", "table of accounts")])],
+        ("contents", "names", "terms"),
+        [
+            (
+                {"f.txt": "acct = ACCT\n"},
+                ["acct", "ACCT"],
+                [("ledger", "table of postings"), ("account", "table of accounts")],
+            )
+        ],
     )
 
 
 @parametrize_corrections()
 def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
-    tmp_path: Path, text: str, names: list[str], terms: list[tuple[str, str]]
+    tmp_path: Path, contents: dict[str, str], names: list[str], terms: list[tuple[str, str]]
 ) -> None:
     """
     Arrange: a finished range whose item is matched to the first of two entities.
@@ -92,10 +56,10 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
     Assert: the mentions end on the first entity, both entities keep the spellings as aliases, and the change log has
     each move under the worker's agent.
     """
-    database = survey_text(tmp_path, text)
-    first, second = create_entities(database, terms)
+    database, _ = survey_files(tmp_path, contents)
+    first, second = create_entities(open_store(database), build_server_agent(), terms)
     start = len(list_changes(database))
-    item = finish_range(database, names, first)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}" for name in names], first)
 
     replies = [run_tool(database, revise_decisions, [build_match(item, entity)]) for entity in (second, first)]
 
@@ -122,16 +86,16 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
 
 @parametrize_corrections()
 def test_a_rebuild_after_corrections_gives_the_same_mentions(
-    tmp_path: Path, text: str, names: list[str], terms: list[tuple[str, str]]
+    tmp_path: Path, contents: dict[str, str], names: list[str], terms: list[tuple[str, str]]
 ) -> None:
     """
     Arrange: a finished item whose match was revised to a second entity and back to the first.
     Act: rebuild the tables from the change log.
     Assert: the first entity has every mention, and the second has none.
     """
-    database = survey_text(tmp_path, text)
-    first, second = create_entities(database, terms)
-    item = finish_range(database, names, first)
+    database, _ = survey_files(tmp_path, contents)
+    first, second = create_entities(open_store(database), build_server_agent(), terms)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}" for name in names], first)
     for entity in (second, first):
         run_tool(database, revise_decisions, [build_match(item, entity)])
 
@@ -140,11 +104,11 @@ def test_a_rebuild_after_corrections_gives_the_same_mentions(
     assert (read_quotes(database, first), read_quotes(database, second)) == (names, [])
 
 
-@pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
+@pytest.mark.parametrize(("contents", "name"), [({"f.txt": "see acct\n"}, "acct")])
 @pytest.mark.parametrize("terms", [[("ledger", "table of postings")]])
 @pytest.mark.parametrize(("label", "description"), [("account", "table of accounts")])
 def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
-    tmp_path: Path, text: str, name: str, terms: list[tuple[str, str]], label: str, description: str
+    tmp_path: Path, contents: dict[str, str], name: str, terms: list[tuple[str, str]], label: str, description: str
 ) -> None:
     """
     Arrange: a finished range whose item is matched to an entity.
@@ -152,9 +116,9 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     Assert: the new entity has the terms, the spelling and the mention. The first entity keeps the alias. The range
     stays done.
     """
-    database = survey_text(tmp_path, text)
-    [wrong] = create_entities(database, terms)
-    item = finish_range(database, [name], wrong)
+    database, _ = survey_files(tmp_path, contents)
+    [wrong] = create_entities(open_store(database), build_server_agent(), terms)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}"], wrong)
     before = run_tool(database, count_ranges)
 
     [result] = run_tool(
@@ -168,21 +132,21 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     assert run_tool(database, count_ranges) == before
 
 
-@pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
+@pytest.mark.parametrize(("contents", "name"), [({"f.txt": "see acct\n"}, "acct")])
 @pytest.mark.parametrize(
     "terms", [[("ledger", "table of postings"), ("account", "table of accounts"), ("client", "table of clients")]]
 )
 def test_a_match_on_a_merged_id_lands_on_the_kept_entity(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str, name: str, terms: list[tuple[str, str]]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, contents: dict[str, str], name: str, terms: list[tuple[str, str]]
 ) -> None:
     """
     Arrange: a finished item matched to one entity, and two other entities merged.
     Act: revise the match to the merged id through the server.
     Assert: the reply has the kept entity and the id that was sent, and the kept entity has the mention.
     """
-    database = survey_text(tmp_path, text)
-    wrong, kept, gone = create_entities(database, terms)
-    item = finish_range(database, [name], wrong)
+    database, _ = survey_files(tmp_path, contents)
+    wrong, kept, gone = create_entities(open_store(database), build_server_agent(), terms)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}"], wrong)
     run_tool(database, merge_entities, [kept, gone])
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
@@ -193,20 +157,20 @@ def test_a_match_on_a_merged_id_lands_on_the_kept_entity(
     assert read_quotes(database, kept) == [name]
 
 
-@pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
+@pytest.mark.parametrize(("contents", "name"), [({"f.txt": "see acct\n"}, "acct")])
 @pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("account", "table of accounts")]])
 @pytest.mark.parametrize("file", ["repo/f.txt"])
 def test_a_match_is_corrected_after_its_file_is_gone(
-    tmp_path: Path, text: str, name: str, terms: list[tuple[str, str]], file: str
+    tmp_path: Path, contents: dict[str, str], name: str, terms: list[tuple[str, str]], file: str
 ) -> None:
     """
     Arrange: a finished item, and its file deleted.
     Act: revise the match.
     Assert: the mention is on the new entity.
     """
-    database = survey_text(tmp_path, text)
-    wrong, right = create_entities(database, terms)
-    item = finish_range(database, [name], wrong)
+    database, _ = survey_files(tmp_path, contents)
+    wrong, right = create_entities(open_store(database), build_server_agent(), terms)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}"], wrong)
     (tmp_path / file).unlink()
 
     run_tool(database, revise_decisions, [build_match(item, right)])
@@ -214,21 +178,21 @@ def test_a_match_is_corrected_after_its_file_is_gone(
     assert (read_quotes(database, wrong), read_quotes(database, right)) == ([], [name])
 
 
-@pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
+@pytest.mark.parametrize(("contents", "name"), [({"f.txt": "see acct\n"}, "acct")])
 @pytest.mark.parametrize(
     "terms", [[("ledger", "table of postings"), ("account", "table of accounts"), ("client", "table of clients")]]
 )
 def test_two_agents_revising_one_item_both_stay_in_the_history(
-    tmp_path: Path, text: str, name: str, terms: list[tuple[str, str]]
+    tmp_path: Path, contents: dict[str, str], name: str, terms: list[tuple[str, str]]
 ) -> None:
     """
     Arrange: a finished item matched to one entity.
     Act: two agents revise it at the same time, each to another entity.
     Assert: the mention is on the entity of the later revision only, and the change log has both revisions.
     """
-    database = survey_text(tmp_path, text)
-    wrong, *others = create_entities(database, terms)
-    item = finish_range(database, [name], wrong)
+    database, _ = survey_files(tmp_path, contents)
+    wrong, *others = create_entities(open_store(database), build_server_agent(), terms)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}"], wrong)
     start = len(list_changes(database))
     sent: list[list[Decision]] = [[build_match(item, entity)] for entity in others]
 
@@ -245,15 +209,15 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
     }
 
 
-@pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
+@pytest.mark.parametrize(("contents", "name"), [({"f.txt": "see acct\n"}, "acct")])
 @pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("account", "table of accounts")]])
 @pytest.mark.parametrize("abandoned", [0, 2])
 @pytest.mark.parametrize("later", [10_000.0])
 def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    clock: Clock,
-    text: str,
+    clock: Traveller,
+    contents: dict[str, str],
     name: str,
     terms: list[tuple[str, str]],
     abandoned: int,
@@ -264,15 +228,15 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     Act: get the mentions of the wrong entity from the server, and send the item of the row to revise.
     Assert: the row has the item of the committed mark stage, and get_mentions gives the same row on the right entity.
     """
-    database = survey_text(tmp_path, text)
-    wrong, right = create_entities(database, terms)
-    start = clock.now
+    database, _ = survey_files(tmp_path, contents)
+    wrong, right = create_entities(open_store(database), build_server_agent(), terms)
+    start = datetime.now(UTC)
     for lease in range(abandoned):
-        clock.now = start - timedelta(seconds=(abandoned - lease) * later)
+        clock.move_to(start - timedelta(seconds=(abandoned - lease) * later))
         leased = run_tool(database, lease_range)
         run_tool(database, mark_range, leased.range, [f"text={name}"])
-    clock.now = start
-    item = finish_range(database, [name], wrong)
+    clock.move_to(start)
+    item = finish_range(database, run_tool(database, lease_range), [f"text={name}"], wrong)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     before = call_tool("get_mentions", {"entities": [wrong]})[1]
@@ -284,7 +248,7 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     assert call_tool("get_mentions", {"entities": [right]})[1] == {"result": [{**row, "entity": right}]}
 
 
-@pytest.mark.parametrize(("text", "limit"), [("ledger\npostings\njournal\n", "9")])
+@pytest.mark.parametrize(("contents", "limit"), [({"f.txt": "ledger\npostings\njournal\n"}, "9")])
 @pytest.mark.parametrize(("done", "waiting", "open_mark"), [("ledger", "postings", "journal")])
 @pytest.mark.parametrize("terms", [[("ledger", "table of postings"), ("ledger", "paper book")]])
 @pytest.mark.parametrize(
@@ -347,7 +311,7 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
 def test_refused_revision_says_why_and_changes_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    text: str,
+    contents: dict[str, str],
     limit: str,
     done: str,
     waiting: str,
@@ -363,9 +327,14 @@ def test_refused_revision_says_why_and_changes_nothing(
     Assert: the error has one plain line per refused decision, and the change log and the status are unchanged.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
-    database = survey_text(tmp_path, text)
+    database, _ = survey_files(tmp_path, contents)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-    finish_range(database, [done], create_entities(database, terms)[0])
+    finish_range(
+        database,
+        run_tool(database, lease_range),
+        [f"text={done}"],
+        create_entities(open_store(database), build_server_agent(), terms)[0],
+    )
     second = run_tool(database, lease_range)
     run_tool(database, mark_range, second.range, [f"text={waiting}"])
     run_tool(database, commit_range, second.range)
@@ -379,14 +348,14 @@ def test_refused_revision_says_why_and_changes_nothing(
     assert (list_changes(database), run_tool(database, count_ranges)) == before
 
 
-@pytest.mark.parametrize(("text", "names"), [("ledger ledgers\n", ["ledger,-%20", "ledgers"])])
+@pytest.mark.parametrize(("contents", "names"), [({"f.txt": "ledger ledgers\n"}, ["ledger,-%20", "ledgers"])])
 @pytest.mark.parametrize("terms", [[("journal", "book of entries")]])
 @pytest.mark.parametrize(("label", "description"), [("general ledger", "table of postings")])
 @pytest.mark.parametrize("tool", ["resolve", "revise"])
 def test_one_entity_created_twice_in_a_call_names_the_other_decision(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    text: str,
+    contents: dict[str, str],
     names: list[str],
     terms: list[tuple[str, str]],
     label: str,
@@ -398,8 +367,8 @@ def test_one_entity_created_twice_in_a_call_names_the_other_decision(
     Act: create an entity with the same label and description for both items in one call.
     Assert: the error names the decision that creates the entity and gives no entity id, and nothing is stored.
     """
-    database = survey_text(tmp_path, text)
-    [entity] = create_entities(database, terms)
+    database, _ = survey_files(tmp_path, contents)
+    [entity] = create_entities(open_store(database), build_server_agent(), terms)
     leased = run_tool(database, lease_range)
     items = [each.id for each in run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])]
     run_tool(database, commit_range, leased.range)

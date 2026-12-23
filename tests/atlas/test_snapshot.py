@@ -5,7 +5,6 @@ from types import ModuleType
 import pytest
 
 from agent_skills_mcp.atlas import chunks, counting, lookup, search, terms
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.mcp import (
     count_ranges,
     get_entities,
@@ -15,17 +14,9 @@ from agent_skills_mcp.atlas.mcp import (
 )
 from agent_skills_mcp.atlas.records import build_server_agent
 
-from .reads import write_edits
-from .tools import open_store, run_tool, survey_location
-
-
-def create_entities(database: Path, names: list[tuple[str, str]]) -> list[str]:
-    store = open_store(database)
-    return write_edits(
-        store,
-        build_server_agent(),
-        [Create(label=label, description=description) for label, description in names],
-    )
+from .files import survey_files
+from .tools import open_store, run_tool
+from .writes import create_entities
 
 
 def run_once_after(monkeypatch: pytest.MonkeyPatch, owner: ModuleType, name: str, action: Callable[[], object]) -> None:
@@ -51,7 +42,7 @@ def test_entity_merged_during_a_read_is_answered_as_it_was(
     Assert: the reply has its label and its description from before the merge. The next read follows the redirect.
     """
     database = tmp_path / "atlas.sqlite3"
-    kept, gone = create_entities(database, names)
+    kept, gone = create_entities(open_store(database), build_server_agent(), names)
     run_once_after(
         monkeypatch,
         lookup,
@@ -76,7 +67,7 @@ def test_entity_merged_during_a_search_is_answered_as_it_was(
     Assert: the reply has its label and its description from before the merge.
     """
     database = tmp_path / "atlas.sqlite3"
-    kept, gone = create_entities(database, names)
+    kept, gone = create_entities(open_store(database), build_server_agent(), names)
     run_once_after(
         monkeypatch, search, search.find_exact.__name__, lambda: run_tool(database, merge_entities, [kept, gone])
     )
@@ -95,10 +86,7 @@ def test_range_leased_during_status_is_counted_as_it_was(
     Act: count the ranges.
     Assert: the lease is not blocked, the range counts once as not leased, and the next status counts it as held.
     """
-    database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
-    location.mkdir()
-    (location / name).write_text(text, encoding="utf-8")
-    survey_location(database, str(location))
+    database, _ = survey_files(tmp_path, {name: text})
     run_once_after(monkeypatch, counting, chunks.list_cut_versions.__name__, lambda: run_tool(database, lease_range))
 
     result = run_tool(database, count_ranges)

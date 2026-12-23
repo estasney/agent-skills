@@ -1,10 +1,8 @@
-import asyncio
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import pytest
-from fastmcp import Client
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
@@ -20,37 +18,17 @@ from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
 from agent_skills_mcp.atlas.mcp import get_entities, merge_entities
 from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.names import normalize, split_words
-from agent_skills_mcp.atlas.records import Agent, Claim, StringValue, build_server_agent
+from agent_skills_mcp.atlas.records import Claim, StringValue, build_server_agent
 from agent_skills_mcp.atlas.search import Candidate, find_candidates
 from agent_skills_mcp.atlas.setting_store import require_setting
 from agent_skills_mcp.atlas.statements import find_subjects, list_statements
 from agent_skills_mcp.atlas.terms import list_aliases, read_description, read_label, read_redirect
 from agent_skills_mcp.atlas.vocabulary import Start
-from tests.replies import join_text
 
-from .reads import apply_edits, list_rows, read_entity, read_history, read_inventory, rebuild, write_edits, write_merge
-from .tools import (
-    build_environment_server,
-    call_store,
-    find_database,
-    limit_candidates,
-    open_store,
-    run_tool,
-    survey_location,
-)
-
-
-def build_person() -> Agent:
-    return Agent(kind="Person", name="tester")
-
-
-def create_store(folder: Path) -> Engine:
-    return open_store(folder / "atlas.sqlite3", base="urn:test:")
-
-
-def create_entity(store: Engine, label: str, description: str, aliases: list[str]) -> str:
-    [entity] = write_edits(store, build_person(), [Create(label=label, description=description, aliases=aliases)])
-    return entity
+from .files import create_location
+from .reads import list_rows, read_entity, read_history, read_inventory
+from .tools import call_store, call_tool, find_database, limit_candidates, open_store, run_tool, survey_location
+from .writes import apply_edits, build_person, create_entity, create_store, rebuild, write_edits, write_merge
 
 
 def draw_white_space() -> st.SearchStrategy[str]:
@@ -147,7 +125,7 @@ def test_create_with_same_label_and_description_refused(
     Assert: the create is refused with the existing entity's id, and nothing is written.
     """
     store = create_store(tmp_path)
-    first = create_entity(store, label, description, [])
+    first = create_entity(store, build_person(), label, description, [])
     before = call_store(store, log.list_changes)
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Create(label=again_label, description=again_description)])
@@ -169,8 +147,8 @@ def test_create_with_same_label_and_other_description_accepted(
     Assert: both entities exist, and a lookup by the label finds both, the older first.
     """
     store = create_store(tmp_path)
-    first = create_entity(store, label, description, [])
-    second = create_entity(store, label, other_description, [])
+    first = create_entity(store, build_person(), label, description, [])
+    second = create_entity(store, build_person(), label, other_description, [])
     assert [each.id for each in call_store(store, find_candidates, label, limit_candidates(limit))] == [first, second]
 
 
@@ -204,7 +182,7 @@ def test_description_rewrites_kept_as_revisions(tmp_path: Path, label: str, desc
     Assert: the entity has the last description, and its history holds every description in order.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, descriptions[0], [])
+    entity = create_entity(store, build_person(), label, descriptions[0], [])
     for description in descriptions[1:]:
         write_edits(store, build_person(), [Terms(entity=entity, description=description)])
     assert call_store(store, read_description, entity) == descriptions[-1]
@@ -224,8 +202,8 @@ def test_rewrite_into_existing_terms_refused(
     Assert: the edit is refused with the first entity's id, and the second description is unchanged.
     """
     store = create_store(tmp_path)
-    kept = create_entity(store, *first, [])
-    other = create_entity(store, *second, [])
+    kept = create_entity(store, build_person(), *first, [])
+    other = create_entity(store, build_person(), *second, [])
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Terms(entity=other, description=rewrite)])
     assert refused.value.entity == kept
@@ -316,7 +294,7 @@ def test_candidates_in_tier_order(
     once, with its id, label and description.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, *each) for each in entities]
+    ids = [create_entity(store, build_person(), *each) for each in entities]
     assert call_store(store, find_candidates, name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
     ]
@@ -330,7 +308,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     Assert: at most the limit is returned, oldest first.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, label, f"{label} {index}", []) for index in range(count)]
+    ids = [create_entity(store, build_person(), label, f"{label} {index}", []) for index in range(count)]
     assert [each.id for each in call_store(store, find_candidates, label, limit_candidates(limit))] == ids[:limit]
 
 
@@ -447,7 +425,9 @@ def parametrize_chains() -> pytest.MarkDecorator:
 
 def create_redirect_chain(folder: Path, label: str, description: str, count: int) -> tuple[Engine, list[str]]:
     store = create_store(folder)
-    ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
+    ids = [
+        create_entity(store, build_person(), f"{label} {index}", f"{description} {index}", []) for index in range(count)
+    ]
     for index in reversed(range(1, count)):
         write_merge(store, build_person(), frozenset({ids[index - 1], ids[index]}))
     return store, ids
@@ -516,12 +496,7 @@ def test_merge_of_one_id_or_a_property_refused(
     store = create_store(tmp_path)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    async def call_tool() -> tuple[bool, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool("merge_entities", {"entities": entities}, raise_on_error=False)
-            return result.is_error, join_text(result.content)
-
-    failed, message = asyncio.run(call_tool())
+    failed, _, message = call_tool("merge_entities", {"entities": [*entities]})
 
     assert failed
     assert "- entities" in message
@@ -535,18 +510,9 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     Assert: the whole lookup is refused and names the unknown id.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
+    entity = create_entity(store, build_person(), label, description, [])
     with pytest.raises(UnknownEntity, match=unknown):
         run_tool(find_database(store), get_entities, [entity, unknown])
-
-
-def call_get_entities(entity: str) -> object:
-    async def call_tool() -> object:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool("get_entities", {"entities": [entity]})
-            return (result.structured_content or {})["result"]
-
-    return asyncio.run(call_tool())
 
 
 @pytest.mark.parametrize(
@@ -575,12 +541,13 @@ def test_get_entities_tool_shape(
     Assert: the reply is a list of one entity with its id, label, description and aliases.
     """
     store = create_store(tmp_path)
-    kept = create_entity(store, *entity)
+    kept = create_entity(store, build_person(), *entity)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    reply = call_get_entities(kept)
+    failed, reply, _ = call_tool("get_entities", {"entities": [kept]})
 
-    assert reply == [expected]
+    assert not failed
+    assert reply == {"result": [expected]}
 
 
 @pytest.mark.parametrize(
@@ -610,13 +577,14 @@ def test_get_entities_tool_shape_of_a_merged_id(
     Assert: the reply is a list of the kept entity, with the merged id in redirected_from.
     """
     store = create_store(tmp_path)
-    first, second = [create_entity(store, *each) for each in entities]
+    first, second = [create_entity(store, build_person(), *each) for each in entities]
     write_merge(store, build_person(), frozenset({first, second}))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    reply = call_get_entities(second)
+    failed, reply, _ = call_tool("get_entities", {"entities": [second]})
 
-    assert reply == [expected]
+    assert not failed
+    assert reply == {"result": [expected]}
 
 
 @pytest.mark.parametrize(
@@ -637,7 +605,7 @@ def test_export_has_terms_and_redirects(
     owl:sameAs to the kept entity.
     """
     store = create_store(tmp_path)
-    first, second = create_entity(store, *kept), create_entity(store, *gone)
+    first, second = create_entity(store, build_person(), *kept), create_entity(store, build_person(), *gone)
     write_merge(store, build_person(), frozenset({first, second}))
     graph = call_store(store, build_graph)
     subject, redirect = (
@@ -667,7 +635,7 @@ def test_built_in_entities_never_candidates(
     Assert: only the worker's entity is returned.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
+    entity = create_entity(store, build_person(), label, description, [])
     assert [each.id for each in call_store(store, find_candidates, name, limit_candidates(limit))] == [entity]
 
 
@@ -681,7 +649,7 @@ def test_server_entity_inside_duplicate_check(tmp_path: Path, label: str, descri
     store = create_store(tmp_path)
     [server_made] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
     with pytest.raises(Duplicate) as refused:
-        create_entity(store, label, description, [])
+        create_entity(store, build_person(), label, description, [])
     assert refused.value.entity == server_made
 
 
@@ -721,11 +689,7 @@ def test_inventoried_file_found_by_its_name(
     Assert: the first candidates are the files with that name, each labeled with its own path, with the file
     description and the file name as alias.
     """
-    folder = tmp_path / "repo"
-    for path, content in files.items():
-        (folder / path).parent.mkdir(parents=True, exist_ok=True)
-        (folder / path).write_text(content)
-    database = tmp_path / "atlas.sqlite3"
+    database, folder = create_location(tmp_path, files)
     survey_location(database, str(folder))
     store = open_store(database)
     found = call_store(store, find_candidates, name, limit_candidates(limit))[: len(expected)]
@@ -760,11 +724,7 @@ def test_nested_surveys_reuse_one_entity_per_path(
     Assert: both surveys are accepted. The shared file is one entity, found by its path. Each location lists its own
     files with paths relative to it.
     """
-    folder = tmp_path / "repo"
-    for path, content in files.items():
-        (folder / path).parent.mkdir(parents=True, exist_ok=True)
-        (folder / path).write_text(content)
-    database = tmp_path / "atlas.sqlite3"
+    database, folder = create_location(tmp_path, files)
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
         survey_location(database, str(location))
@@ -802,7 +762,7 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     Assert: the merge is refused and names the built-in id, and nothing is written.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
+    entity = create_entity(store, build_person(), label, description, [])
     before = call_store(store, log.list_changes)
     with pytest.raises(MergeRefused) as refused:
         run_tool(find_database(store), merge_entities, [built_in, entity])
@@ -834,16 +794,12 @@ def test_merge_with_inventory_entity_refused(
     Act: merge an inventoried file or directory with the worker's entity, or with another inventoried entity.
     Assert: the merge is refused and names each inventoried id, and nothing is written.
     """
-    folder = tmp_path / "repo"
-    for path, content in files.items():
-        (folder / path).parent.mkdir(parents=True, exist_ok=True)
-        (folder / path).write_text(content)
-    database = tmp_path / "atlas.sqlite3"
+    database, folder = create_location(tmp_path, files)
     survey_location(database, str(folder))
     store = open_store(database)
     [one] = call_store(store, find_subjects, Start.PATH, StringValue(value=first))
     other = (
-        create_entity(store, label, description, [])
+        create_entity(store, build_person(), label, description, [])
         if second is None
         else call_store(store, find_subjects, Start.PATH, StringValue(value=second))[0]
     )
@@ -868,12 +824,7 @@ def test_get_entities_unknown_id_plain_error(
     store = create_store(tmp_path)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
-    async def call_tool() -> tuple[bool, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool("get_entities", {"entities": [unknown]}, raise_on_error=False)
-            return result.is_error, join_text(result.content)
-
-    failed, message = asyncio.run(call_tool())
+    failed, _, message = call_tool("get_entities", {"entities": [unknown]})
     assert failed
     assert said in message
     assert unknown in message

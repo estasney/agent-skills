@@ -19,7 +19,7 @@ from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
 
 from ..replies import join_text
-from .test_old_database import get_old_contents, restore_old_database
+from .old import get_old_contents, restore_old_database
 from .tools import open_store
 
 

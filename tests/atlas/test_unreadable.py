@@ -9,20 +9,10 @@ from agent_skills_mcp.atlas.leasing import NothingLeft
 from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, mark_range
 from agent_skills_mcp.atlas.refusals import list_problems
 
-from .tools import run_tool, survey_location
+from .files import block_read, survey_files
+from .tools import run_tool
 
 type Block = Callable[[Path, pytest.MonkeyPatch], None]
-
-
-def block_read(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    read_bytes = Path.read_bytes
-
-    def refuse(path: Path) -> bytes:
-        if path == file:
-            raise PermissionError(path)
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "read_bytes", refuse)
 
 
 def block_check(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,15 +30,6 @@ def loop_folder(file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     file.unlink()
     file.parent.rmdir()
     file.parent.symlink_to(file.parent.name)
-
-
-def survey_files(folder: Path, names: list[str], text: str) -> tuple[Path, Path]:
-    database, location = folder / "atlas.sqlite3", folder / "repo"
-    for name in names:
-        (location / name).parent.mkdir(parents=True, exist_ok=True)
-        (location / name).write_text(text, encoding="utf-8")
-    survey_location(database, str(location))
-    return database, location
 
 
 def build_counts(not_leased: int, unreadable: int) -> Counts:
@@ -73,7 +54,7 @@ def test_status_counts_an_unreadable_file_and_the_others(
     Act: count the ranges.
     Assert: the unreadable file and the range of the other file each count once.
     """
-    database, location = survey_files(tmp_path, names, text)
+    database, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
 
     result = run_tool(database, count_ranges)
@@ -91,7 +72,7 @@ def test_an_unreadable_file_is_passed_over_by_a_lease(
     Act: lease a range.
     Assert: the lease is on the other file.
     """
-    database, location = survey_files(tmp_path, names, text)
+    database, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
 
     result = run_tool(database, lease_range)
@@ -109,7 +90,7 @@ def test_only_an_unreadable_file_left_is_nothing_to_lease(
     Act: lease a range.
     Assert: nothing is left to lease.
     """
-    database, location = survey_files(tmp_path, names, text)
+    database, location = survey_files(tmp_path, dict.fromkeys(names, text))
     block(location / blocked, monkeypatch)
     run_tool(database, lease_range)
 
@@ -132,7 +113,7 @@ def test_a_mark_in_an_unreadable_file_is_refused_with_its_name(
     Act: mark a name in the range.
     Assert: the call is refused with a line that names the file.
     """
-    database, location = survey_files(tmp_path, [name], text)
+    database, location = survey_files(tmp_path, {name: text})
     leased = run_tool(database, lease_range).range
 
     with monkeypatch.context() as patched:
@@ -155,7 +136,7 @@ def test_a_refused_mark_works_after_the_file_can_be_read_again(
     Act: mark the same name under the same lease.
     Assert: the mark is stored, and the range can be committed.
     """
-    database, location = survey_files(tmp_path, [name], text)
+    database, location = survey_files(tmp_path, {name: text})
     leased = run_tool(database, lease_range).range
     with monkeypatch.context() as patched:
         block(location / name, patched)
@@ -182,7 +163,7 @@ def test_file_that_goes_before_it_is_read_is_missing(
     Act: count the ranges.
     Assert: the file counts as missing and not as unreadable.
     """
-    database, _ = survey_files(tmp_path, [name], text)
+    database, _ = survey_files(tmp_path, {name: text})
 
     def lose(path: Path) -> bytes:
         raise error(path)

@@ -2,7 +2,6 @@ import itertools
 import multiprocessing
 import os
 import signal
-import time
 import typing
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
@@ -10,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import partial
 from hashlib import sha256
+from multiprocessing.synchronize import Event
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -47,34 +47,13 @@ from agent_skills_mcp.atlas.tagging import Tag
 from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start, is_in_scope
 
-from .reads import (
-    Entity,
-    Ref,
-    Step,
-    apply_edits,
-    list_inside,
-    read_entity,
-    read_history,
-    read_scopes,
-    rebuild,
-    write_edits,
-)
+from .files import create_location
+from .reads import Entity, Ref, Step, list_inside, read_entity, read_history, read_scopes, require_string
 from .tools import call_store, open_store, run_export, run_tool, survey_location
+from .writes import apply_edits, build_person, create_store, rebuild, write_edits
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar
-
-
-def build_person() -> Agent:
-    return Agent(kind="Person", name="tester")
-
-
-def get_base_iri() -> str:
-    return "urn:test:"
-
-
-def create_store(folder: Path) -> Engine:
-    return open_store(folder / "atlas.sqlite3", base=get_base_iri())
 
 
 def create_generated_folder(factory: pytest.TempPathFactory) -> Path:
@@ -99,14 +78,6 @@ def remove_all_statements(store: Engine, entity: str) -> None:
         build_person(),
         [Update(entity=entity, remove=[each.id for each in call_store(store, list_statements, entity)])],
     )
-
-
-def write_repository(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
-    repo = tmp_path / "repo"
-    for name, text in files.items():
-        (repo / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / name).write_text(text)
-    return tmp_path / "atlas.sqlite3", repo
 
 
 @pytest.mark.parametrize(
@@ -670,7 +641,7 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
     Assert: the export has properties with labels, direct claims, statement nodes, and references with their agent
     and material, and no ranks.
     """
-    database, repo = write_repository(tmp_path, files)
+    database, repo = create_location(tmp_path, files)
     survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
     store = open_store(database)
@@ -709,7 +680,7 @@ def test_removed_entity_not_exported(tmp_path: Path, material: str) -> None:
     """
     Arrange: an entity that is created with one statement and no label, and whose statement is then removed.
     Act: export the store to RDF.
-    Assert: the export has no triples about that entity.
+    Assert: the export had triples about that entity before the removal, and has none after it.
     """
     store = create_store(tmp_path)
     with store.begin() as connection:
@@ -722,18 +693,14 @@ def test_removed_entity_not_exported(tmp_path: Path, material: str) -> None:
                 )
             ],
         )
+    node = URIRef(f"{call_store(store, require_setting, 'base')}{thing}")
+    before = list(call_store(store, build_graph).predicate_objects(node))
     remove_all_statements(store, thing)
-    assert not list(
-        call_store(store, build_graph).predicate_objects(URIRef(f"{call_store(store, require_setting, 'base')}{thing}"))
-    )
 
+    after = list(call_store(store, build_graph).predicate_objects(node))
 
-def require_string(value: Value) -> str:
-    match value:
-        case StringValue(value=text):
-            return text
-        case other:
-            pytest.fail(f"{other} is not a string")
+    assert before
+    assert after == []
 
 
 def draw_entries() -> st.SearchStrategy[str]:
@@ -749,7 +716,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
     Assert: each file and each directory on the way has one entity with its relative path and its part of parent,
     each file has its SHA-256, and all statements share one listing reference that names the server and the location.
     """
-    database, repo = write_repository(create_generated_folder(tmp_path_factory), {})
+    database, repo = create_location(create_generated_folder(tmp_path_factory), {})
     written: dict[str, bytes] = {}
     for name, data in sorted(files.items(), key=lambda item: len(item[0])):
         target = repo / name
@@ -819,63 +786,70 @@ def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int
     assert all(call_store(store, read_label, entity) is not None for entity in made)
 
 
-def keep_writing(path: Path, batch: int) -> None:
+def write_until_killed(path: Path, batch: int, writing: Event) -> None:
     store = open_store(path)
-    while True:
-        write_edits(store, build_person(), [Create(label=str(index)) for index in range(batch)])
+    edits = [Create(label=str(index)) for index in range(batch)]
+    write_edits(store, build_person(), edits)
+    with store.begin() as connection:
+        apply_edits(connection, build_person(), edits[1:])
+        writing.set()
+        signal.pause()
 
 
 def parametrize_kills() -> pytest.MarkDecorator:
     return pytest.mark.parametrize(
-        ("batch", "kills", "seconds"),
-        [pytest.param(50, 3, 1.5, id="large-batches"), pytest.param(7, 5, 0.8, id="small")],
+        ("batch", "kills", "limit"),
+        [pytest.param(50, 3, 60, id="large-batches"), pytest.param(7, 5, 60, id="small")],
     )
 
 
-def kill_writers(path: Path, batch: int, kills: int, seconds: float) -> None:
+def kill_writers(path: Path, batch: int, kills: int, limit: float) -> None:
     open_store(path)
+    context = multiprocessing.get_context("spawn")
     for _ in range(kills):
-        process = multiprocessing.get_context("spawn").Process(target=keep_writing, args=(path, batch))
+        writing = context.Event()
+        process = context.Process(target=write_until_killed, args=(path, batch, writing))
         process.start()
-        time.sleep(seconds)
-        assert process.pid is not None
-        os.kill(process.pid, signal.SIGKILL)
+        started = writing.wait(limit)
+        process.kill()
         process.join()
+        assert started
 
 
 @parametrize_kills()
-def test_killed_writer_leaves_whole_batches(tmp_path: Path, batch: int, kills: int, seconds: float) -> None:
+def test_killed_writer_leaves_whole_batches(tmp_path: Path, batch: int, kills: int, limit: float) -> None:
     """
-    Arrange: a process that writes batches of entities in a loop.
+    Arrange: a process that stores a batch of entities and then is in the middle of the next one.
     Act: kill it with SIGKILL, several times, then open the store.
-    Assert: every entity reads back with its label and history, and only whole batches are stored.
+    Assert: the store has one whole batch for each kill. Every entity reads back with its label and history.
     """
     path = tmp_path / "atlas.sqlite3"
 
-    kill_writers(path, batch, kills, seconds)
+    kill_writers(path, batch, kills, limit)
     store = open_store(path)
 
     assert all(entity.label is not None and len(steps) == 1 for entity, steps in read_snapshot(store))
     assert len(call_store(store, log.list_changes)) == len(call_store(store, list_entities))
-    assert (len(call_store(store, list_entities)) - len(Start)) % batch == 0
+    assert len(call_store(store, list_entities)) == len(Start) + kills * batch
 
 
 @parametrize_kills()
 def test_a_rebuild_after_a_killed_writer_gives_the_same_reads(
-    tmp_path: Path, batch: int, kills: int, seconds: float
+    tmp_path: Path, batch: int, kills: int, limit: float
 ) -> None:
     """
-    Arrange: a store whose writer was killed with SIGKILL several times.
+    Arrange: a store whose writer was killed with SIGKILL several times, each time in the middle of a batch.
     Act: rebuild the projections from the change log.
-    Assert: every entity reads as before.
+    Assert: the store has one whole batch for each kill, and every entity reads as before.
     """
     path = tmp_path / "atlas.sqlite3"
-    kill_writers(path, batch, kills, seconds)
+    kill_writers(path, batch, kills, limit)
     store = open_store(path)
     before = read_snapshot(store)
 
     rebuild(store)
 
+    assert len(before) == len(Start) + kills * batch
     assert read_snapshot(store) == before
 
 
@@ -895,11 +869,11 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     Act: survey it from several processes at the same time.
     Assert: every survey lists every file, and the store has one source and one entity per path.
     """
-    database, repo = write_repository(tmp_path, surveyed)
+    database, repo = create_location(tmp_path, surveyed)
     open_store(database)
     if surveyed:
         run_tool(database, list_inventory, str(repo))
-    write_repository(tmp_path, added)
+    create_location(tmp_path, added)
 
     with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
         outcomes = list(workers.map(partial(run_tool, database, list_inventory), [str(repo)] * processes))
@@ -924,7 +898,7 @@ def test_export_command_writes_turtle(tmp_path: Path, files: dict[str, str], syn
     Act: run the export command.
     Assert: it writes Turtle that holds the same triples as the export.
     """
-    database, repo = write_repository(tmp_path, files)
+    database, repo = create_location(tmp_path, files)
     survey_location(database, str(repo))
 
     done = run_export({variable: str(database)})
@@ -985,7 +959,7 @@ def test_tag_reference_names_the_model(
     Assert: the listing reference names the server and the location, and the tag reference names the model and the
     file.
     """
-    database, repo = write_repository(tmp_path, files)
+    database, repo = create_location(tmp_path, files)
     survey_location(database, str(repo))
     run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
     references = call_store(open_store(database), list_references)

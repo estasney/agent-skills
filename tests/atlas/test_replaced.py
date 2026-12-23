@@ -9,14 +9,11 @@ import pytest
 
 from agent_skills_mcp.atlas import git
 from agent_skills_mcp.atlas.chunks import FileChanged, Stage
-from agent_skills_mcp.atlas.decisions import Match, Matched
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.leasing import NothingLeft
 from agent_skills_mcp.atlas.log import list_changes
 from agent_skills_mcp.atlas.lookup import Found
 from agent_skills_mcp.atlas.mcp import (
-    commit_range,
     count_ranges,
     edit_entity,
     get_entities,
@@ -24,7 +21,6 @@ from agent_skills_mcp.atlas.mcp import (
     lease_range,
     list_inventory,
     mark_range,
-    resolve_range,
     tag_inventory,
 )
 from agent_skills_mcp.atlas.places import find_inventoried
@@ -32,23 +28,13 @@ from agent_skills_mcp.atlas.records import EntityValue, Statement, build_server_
 from agent_skills_mcp.atlas.tagging import Checked, Tag
 from agent_skills_mcp.atlas.vocabulary import Start
 
-from .reads import Step, drop_tables, read_history, write_edits
-from .tools import call_store, open_store, run_tool, survey_location
+from .files import survey_files, write_files
+from .ranges import finish_range
+from .reads import Step, read_history
+from .tools import call_store, open_store, run_tool, survey_location, watch_write_lock
+from .writes import create_entity, drop_tables
 
 type Content = str | dict[str, str]
-
-
-def survey_files(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
-    database, repo = tmp_path / "atlas.sqlite3", tmp_path / "repo"
-    write_files(repo, files)
-    survey_location(database, str(repo))
-    return database, repo
-
-
-def write_files(root: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
 
 
 def remove_path(path: Path) -> None:
@@ -102,22 +88,6 @@ def list_statement_kinds(statement: Statement) -> list[str]:
 
 def filter_statements(step: Step, prop: Start) -> list[Statement]:
     return [each for each in step.statements if each.property == prop]
-
-
-def create_entity(database: Path, label: str, description: str) -> str:
-    store = open_store(database)
-    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
-    return entity
-
-
-def finish_range(database: Path, directive: str, entity: str) -> None:
-    leased = run_tool(database, lease_range)
-    items = run_tool(database, mark_range, leased.range, [directive])
-    run_tool(database, commit_range, leased.range)
-    run_tool(
-        database, resolve_range, leased.range, [Matched(match=Match(item=each.id, entity=entity)) for each in items]
-    )
-    run_tool(database, commit_range, leased.range)
 
 
 def read_aliases(database: Path, entity: str) -> list[str]:
@@ -180,7 +150,9 @@ def test_an_older_listing_never_replaces_a_newer_one(
         try:
             started = listed.wait(limit)
             write_files(repo, ignored)
+            asked = watch_write_lock(open_store(database))
             second = running.submit(partial(run_tool, database, list_inventory), str(repo))
+            asked_second = asked.wait(limit)
             waiting = wait([second], timeout=blocked).not_done
         finally:
             released.set()
@@ -188,6 +160,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
         second.result(limit)
 
     assert started
+    assert asked_second
     assert waiting == {second}
     assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
 
@@ -253,8 +226,8 @@ def create_half_finished_file(
     database, repo = survey_files(base, {f"{name}/{each}": found for each, found in folder.items()})
     replace_path(repo / name, text)
     survey_location(database, str(repo))
-    entity = create_entity(database, label, description)
-    finish_range(database, directive, entity)
+    entity = create_entity(open_store(database), build_server_agent(), label, description, [])
+    finish_range(database, run_tool(database, lease_range), [directive], entity)
     return database, repo, entity
 
 
@@ -405,10 +378,11 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     only when it is not on disk.
     """
     database, repo = survey_files(tmp_path, {name: text})
-    entity = create_entity(database, label, description)
-    finish_range(database, directive, entity)
+    entity = create_entity(open_store(database), build_server_agent(), label, description, [])
+    finish_range(database, run_tool(database, lease_range), [directive], entity)
     file = find_entity(database, repo / name)
-    before = (run_tool(database, get_mentions, [entity]), read_steps(database, file)[-1].statements)
+    mentions = run_tool(database, get_mentions, [entity])
+    statements = read_steps(database, file)[-1].statements
     write_files(repo, {**others, **ignored})
     if not ignored:
         (repo / name).unlink()
@@ -416,7 +390,10 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     survey_location(database, str(repo))
 
     assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
-    assert (run_tool(database, get_mentions, [entity]), read_steps(database, file)[-1].statements) == before
+    assert mentions
+    assert run_tool(database, get_mentions, [entity]) == mentions
+    assert statements
+    assert read_steps(database, file)[-1].statements == statements
     assert run_tool(database, count_ranges).files_missing == int(not ignored)
 
 

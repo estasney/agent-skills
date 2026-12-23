@@ -21,9 +21,8 @@ from agent_skills_mcp.atlas.setting_store import require_setting
 from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
-from .reads import write_edits
-from .test_answers import call_tool
-from .tools import call_store, open_store
+from .tools import call_store, call_tool, open_store
+from .writes import write_edits
 
 
 def create_by_classes(path: Path) -> None:

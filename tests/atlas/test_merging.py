@@ -1,11 +1,10 @@
-import asyncio
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
-from sqlalchemy import Connection
+from sqlalchemy import Connection, delete
+from sqlalchemy.orm import DeclarativeBase
 
-from agent_skills_mcp.atlas import log
+from agent_skills_mcp.atlas import log, orm
 from agent_skills_mcp.atlas.decisions import Created, New
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import ensure_reference
@@ -21,15 +20,11 @@ from agent_skills_mcp.atlas.mcp import (
 from agent_skills_mcp.atlas.records import Body, Claim, StringValue, build_server_agent
 from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
-from tests.replies import join_text
 
-from .reads import apply_edits, list_rows, read_history, rebuild, write_edits
-from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
-
-
-def create_entities(database: Path, edits: list[Create]) -> list[str]:
-    store = open_store(database, base="urn:test:")
-    return write_edits(store, build_server_agent(), list(edits))
+from .files import survey_files
+from .reads import list_rows, read_history
+from .tools import call_store, call_tool, open_store, run_tool
+from .writes import apply_edits, rebuild, write_edits
 
 
 def dump_tables(database: Path) -> dict[str, list[tuple[object, ...]]]:
@@ -54,10 +49,7 @@ def add_claim(connection: Connection, entity: Create, path: str, material: str) 
 
 
 def create_mentioned_entities(folder: Path, names: list[str], description: str) -> tuple[Path, list[str]]:
-    database, location = folder / "atlas.sqlite3", folder / "repo"
-    location.mkdir()
-    (location / "names.txt").write_text(" ".join(names), encoding="utf-8")
-    survey_location(database, str(location))
+    database, _ = survey_files(folder, {"names.txt": " ".join(names)})
     leased = run_tool(database, lease_range)
     items = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
     run_tool(database, commit_range, leased.range)
@@ -72,15 +64,6 @@ def create_mentioned_entities(folder: Path, names: list[str], description: str) 
     )
     run_tool(database, commit_range, leased.range)
     return database, [each.entity for each in decided.decided]
-
-
-def call_merge(entities: list[str]) -> tuple[bool, str]:
-    async def run() -> tuple[bool, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool("merge_entities", {"entities": entities}, raise_on_error=False)
-            return result.is_error, join_text(result.content)
-
-    return asyncio.run(run())
 
 
 def parametrize_picks() -> pytest.MarkDecorator:
@@ -136,6 +119,50 @@ def test_a_rebuild_after_a_merge_of_many_gives_the_same_tables(
     assert dump_tables(database) == before
 
 
+@pytest.mark.parametrize(
+    "table",
+    [
+        orm.Current,
+        orm.CurrentReference,
+        orm.History,
+        orm.Label,
+        orm.LabelHistory,
+        orm.Description,
+        orm.DescriptionHistory,
+        orm.Alias,
+        orm.Redirect,
+        orm.EntityMention,
+        orm.Term,
+        orm.TermName,
+        orm.TermWords,
+        orm.TermGrams,
+        orm.TrigramName,
+        orm.Trigram,
+    ],
+)
+@pytest.mark.parametrize(("names", "description"), [(["ledger", "journal", "postings"], "book named")])
+def test_a_rebuild_fills_each_derived_table(
+    tmp_path: Path, names: list[str], description: str, table: type[DeclarativeBase]
+) -> None:
+    """
+    Arrange: a finished file whose entities are merged, and one derived table that is then emptied.
+    Act: rebuild the tables from the change log.
+    Assert: the emptied table had rows, and every table is as before it was emptied.
+    """
+    database, ids = create_mentioned_entities(tmp_path, names, description)
+    run_tool(database, merge_entities, ids)
+    before = dump_tables(database)
+    with open_store(database).begin() as connection:
+        connection.execute(delete(table))
+    emptied = dump_tables(database)
+
+    rebuild_tables(database)
+
+    assert before[table.__tablename__]
+    assert emptied[table.__tablename__] == []
+    assert dump_tables(database) == before
+
+
 @pytest.mark.parametrize("count", [100])
 @pytest.mark.parametrize(("sent", "kept"), [(["Q100", "Q10", "Q9"], "Q9"), (["Q100", "Q10"], "Q10")])
 def test_merge_keeps_the_lowest_number(tmp_path: Path, count: int, sent: list[str], kept: str) -> None:
@@ -145,7 +172,11 @@ def test_merge_keeps_the_lowest_number(tmp_path: Path, count: int, sent: list[st
     Assert: the id with the lowest number is kept, which is not the first one as text.
     """
     database = tmp_path / "atlas.sqlite3"
-    create_entities(database, [Create(label=f"{index}", description=f"{index}") for index in range(count)])
+    write_edits(
+        open_store(database, base="urn:test:"),
+        build_server_agent(),
+        [Create(label=f"{index}", description=f"{index}") for index in range(count)],
+    )
 
     assert run_tool(database, merge_entities, sent).id == kept
 
@@ -186,7 +217,7 @@ def test_merge_fills_a_missing_label_and_description(
     Assert: the kept entity takes the first label and the first description in the order of the ids.
     """
     database = tmp_path / "atlas.sqlite3"
-    ids = create_entities(database, entities)
+    ids = write_edits(open_store(database, base="urn:test:"), build_server_agent(), entities)
 
     result = run_tool(database, merge_entities, ids)
 
@@ -213,7 +244,7 @@ def test_merge_checks_only_the_final_label_and_description(
     Assert: the merge is accepted, because the other entity is part of it.
     """
     database = tmp_path / "atlas.sqlite3"
-    ids = create_entities(database, [*entities, other])
+    ids = write_edits(open_store(database, base="urn:test:"), build_server_agent(), [*entities, other])
 
     result = run_tool(database, merge_entities, ids)
 
@@ -325,7 +356,7 @@ def test_merge_logs_one_change_per_merged_id_then_the_gain_then_the_descriptions
     Assert: the change log has the redirect, what the kept entity gains, the other description and its own again.
     """
     database = tmp_path / "atlas.sqlite3"
-    ids = create_entities(database, entities)
+    ids = write_edits(open_store(database, base="urn:test:"), build_server_agent(), entities)
     store = open_store(database)
     known = len(call_store(store, log.list_changes))
 
@@ -365,15 +396,12 @@ def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
     Act: merge five ids, two of which cannot be merged.
     Assert: the error has one line for each bad id with its place in the list, and every table is as it was.
     """
-    database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
-    location.mkdir()
-    (location / name).write_text(name, encoding="utf-8")
-    survey_location(database, str(location))
-    create_entities(database, entities)
+    database, _ = survey_files(tmp_path, {name: name})
+    write_edits(open_store(database, base="urn:test:"), build_server_agent(), entities)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = dump_tables(database)
 
-    failed, message = call_merge(sent)
+    failed, _, message = call_tool("merge_entities", {"entities": [*sent]})
 
     assert failed
     lines = message.splitlines()[1:]

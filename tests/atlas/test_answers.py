@@ -1,92 +1,25 @@
-import asyncio
 from itertools import permutations
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from agent_skills_mcp.atlas.decisions import Created, Match, Matched, New
-from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import UnknownEntity
-from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.mcp import (
-    commit_range,
     get_mentions,
-    lease_range,
-    mark_range,
-    resolve_range,
     search_entities,
 )
 from agent_skills_mcp.atlas.records import build_server_agent
-from tests.replies import join_text
 
-from .reads import write_edits, write_merge
-from .tools import build_environment_server, open_store, run_tool, survey_location
-
-
-def create_database(folder: Path) -> Path:
-    database = folder / "atlas.sqlite3"
-    open_store(database, base="urn:test:")
-    return database
-
-
-def create_entity(database: Path, label: str, description: str, aliases: list[str]) -> str:
-    store = open_store(database)
-    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)])
-    return entity
+from .files import survey_files, write_files
+from .ranges import resolve_every_range
+from .tools import call_tool, find_database, open_store, run_tool, survey_location
+from .writes import create_entity, create_store, write_merge
 
 
 def merge_entities(database: Path, kept: str, gone: str) -> None:
     store = open_store(database)
     write_merge(store, build_server_agent(), frozenset({kept, gone}))
-
-
-def survey_files(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
-    database = tmp_path / "atlas.sqlite3"
-    location = tmp_path / "repo"
-    for name, data in contents.items():
-        (location / name).parent.mkdir(parents=True, exist_ok=True)
-        (location / name).write_text(data, encoding="utf-8")
-    survey_location(database, str(location))
-    return database, location
-
-
-def lease_every_range(database: Path) -> list[Leased]:
-    found: list[Leased] = []
-    while True:
-        try:
-            found.append(run_tool(database, lease_range))
-        except NothingLeft:
-            return found
-
-
-def resolve_every_range(database: Path, directives: list[str], label: str | None, description: str) -> None:
-    for leased in lease_every_range(database):
-        found = run_tool(
-            database, mark_range, leased.range, [each for each in directives if each.split("=")[1] in leased.text]
-        )
-        run_tool(database, commit_range, leased.range)
-        decisions: list[Matched | Created] = []
-        for item in found:
-            name = label or item.quotes[0]
-            match [each.id for each in item.candidates if each.label == name]:
-                case [entity]:
-                    decisions.append(Matched(match=Match(item=item.id, entity=entity)))
-                case _:
-                    decisions.append(Created(create=New(item=item.id, label=name, description=description)))
-        run_tool(database, resolve_range, leased.range, decisions)
-        run_tool(database, commit_range, leased.range)
-
-
-def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
-    async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = join_text(result.content)
-            return result.is_error, (result.structured_content or {}).get("result"), said
-
-    return asyncio.run(run())
 
 
 @pytest.mark.parametrize(
@@ -145,15 +78,15 @@ def test_search_returns_every_exact_match_and_nothing_else(
     Assert: the reply lists every exact match. Each one has its id, label, description and the name that matched. No
     entity that matches only by full text is in the list.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
     for each in entities:
-        create_entity(database, *each)
+        create_entity(open_store(database), build_server_agent(), *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("search_entities", {"search": sent})
 
     assert not failed
-    assert result == expected
+    assert result == {"result": expected}
 
 
 @pytest.mark.parametrize(
@@ -203,9 +136,9 @@ def test_search_falls_back_when_nothing_matches_exactly(
     Act: search.
     Assert: the fallback finds the entity and match names the label or alias that was found.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
     for each in entities:
-        create_entity(database, *each)
+        create_entity(open_store(database), build_server_agent(), *each)
 
     result = run_tool(database, search_entities, sent)
 
@@ -219,7 +152,7 @@ def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent:
     Act: search for the label of one of them.
     Assert: nothing is found.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
 
     result = run_tool(database, search_entities, sent)
 
@@ -235,8 +168,11 @@ def test_search_gives_every_exact_match_past_the_limit(
     Act: search for the label with the limit.
     Assert: every entity with the label comes back, lowest id first.
     """
-    database = create_database(tmp_path)
-    ids = [create_entity(database, label, f"{description} {index}", []) for index in range(count)]
+    database = find_database(create_store(tmp_path))
+    ids = [
+        create_entity(open_store(database), build_server_agent(), label, f"{description} {index}", [])
+        for index in range(count)
+    ]
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
     result = run_tool(database, search_entities, label)
@@ -255,9 +191,9 @@ def test_search_fallback_is_limited(
     Act: search with the limit.
     Assert: as many entities as the limit come back.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
     for index in range(count):
-        create_entity(database, label, f"{description} {index}", [])
+        create_entity(open_store(database), build_server_agent(), label, f"{description} {index}", [])
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
     result = run_tool(database, search_entities, sent)
@@ -272,7 +208,7 @@ def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
     Act: call search_entities with white space only.
     Assert: the call fails with a plain-language line that names the search argument.
     """
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(create_database(tmp_path)))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(create_store(tmp_path))))
 
     failed, _, message = call_tool("search_entities", {"search": sent})
 
@@ -328,10 +264,12 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
 
     assert not failed
-    assert result == [
-        {"entity": entity, "item": item, "file": str(location / file), "line": line, "quote": quote}
-        for item, file, line, quote in expected
-    ]
+    assert result == {
+        "result": [
+            {"entity": entity, "item": item, "file": str(location / file), "line": line, "quote": quote}
+            for item, file, line, quote in expected
+        ]
+    }
 
 
 @pytest.mark.parametrize(
@@ -360,9 +298,7 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
     Assert: each file is cited by its absolute path.
     """
     database = tmp_path / "atlas.sqlite3"
-    for name, data in contents.items():
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / name).write_text(data, encoding="utf-8")
+    write_files(tmp_path, contents)
     for location in locations:
         survey_location(database, str(tmp_path / location))
     resolve_every_range(database, [directive], label, description)
@@ -373,7 +309,7 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
 
     assert not failed
     assert sorted(
-        str(row["file"]) for row in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)
+        str(row["file"]) for row in TypeAdapter(dict[str, list[dict[str, JsonValue]]]).validate_python(result)["result"]
     ) == sorted(str(tmp_path / name) for name in contents)
 
 
@@ -392,7 +328,7 @@ def test_get_mentions_follows_a_merge(
     """
     database, _ = survey_files(tmp_path, {file: text})
     resolve_every_range(database, [directive], label, descriptions[0])
-    kept = create_entity(database, label, descriptions[1], [])
+    kept = create_entity(open_store(database), build_server_agent(), label, descriptions[1], [])
     [first] = [each.id for each in run_tool(database, search_entities, label) if each.description == descriptions[0]]
     merge_entities(database, first, kept)
 
@@ -412,7 +348,7 @@ def test_get_mentions_unknown_id_refused(
     Act: call get_mentions through the server with an id the database does not hold.
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, _, message = call_tool("get_mentions", {"entities": [unknown]})
@@ -429,7 +365,7 @@ def test_get_mentions_of_an_unknown_id_raises(tmp_path: Path, unknown: str) -> N
     Act: get the mentions of an id the database does not hold.
     Assert: the error is the one for an unknown entity.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
 
     with pytest.raises(UnknownEntity):
         run_tool(database, get_mentions, [unknown])
@@ -452,10 +388,10 @@ def test_an_empty_answer_is_an_empty_list(
     Act: call a tool that finds nothing.
     Assert: the reply is an empty list, in its text and in its structured content.
     """
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(create_database(tmp_path)))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(create_store(tmp_path))))
     (tmp_path / "repo").mkdir()
     sent = {key: str(tmp_path / "repo") if value == "{folder}" else value for key, value in arguments.items()}
 
     failed, result, said = call_tool(tool, sent)
 
-    assert (failed, result, said) == (False, list[JsonValue](), empty)
+    assert (failed, result, said) == (False, {"result": list[JsonValue]()}, empty)

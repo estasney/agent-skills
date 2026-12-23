@@ -1,19 +1,20 @@
+import asyncio
 import os
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
 from functools import partial
 from inspect import signature
 from pathlib import Path
 from tempfile import gettempdir
+from threading import Event
 from typing import Concatenate
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
-import time_machine
-from fastmcp import FastMCP
-from sqlalchemy import Connection, Engine
+from fastmcp import Client, FastMCP
+from pydantic import JsonValue
+from sqlalchemy import Connection, Engine, event
 
 from agent_skills_mcp.atlas.deps import ReadingEngine
 from agent_skills_mcp.atlas.mcp import build_atlas_server, list_inventory
@@ -21,21 +22,7 @@ from agent_skills_mcp.atlas.opening import create_database
 from agent_skills_mcp.atlas.setting_store import save_setting
 from agent_skills_mcp.atlas.settings import DatabaseSettings, RangeSearchSettings, SearchSettings, load_settings
 from agent_skills_mcp.atlas.surveying import Survey
-
-
-class Clock:
-    def __init__(self, traveller: time_machine.Traveller, now: datetime) -> None:
-        self.traveller = traveller
-        self.moment = now
-
-    @property
-    def now(self) -> datetime:
-        return self.moment
-
-    @now.setter
-    def now(self, moment: datetime) -> None:
-        self.moment = moment
-        self.traveller.move_to(moment, tick=False)
+from tests.replies import join_text
 
 
 def run_tool[**P, R](database: Path, function: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
@@ -89,3 +76,24 @@ def run_export(variables: Mapping[str, str], arguments: Sequence[str] = ()) -> s
         check=False,
         env={**os.environ, **variables},
     )
+
+
+def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
+    async def run() -> tuple[bool, JsonValue, str]:
+        async with Client(build_environment_server()) as client:
+            result = await client.call_tool(name, arguments, raise_on_error=False)
+            said = join_text(result.content)
+            return result.is_error, result.structured_content, said
+
+    return asyncio.run(run())
+
+
+def watch_write_lock(engine: Engine) -> Event:
+    asked = Event()
+
+    def notice(_connection: Connection, _cursor: object, statement: str, *_rest: object) -> None:
+        if statement == "BEGIN IMMEDIATE":
+            asked.set()
+
+    event.listen(engine, "before_cursor_execute", notice)
+    return asked

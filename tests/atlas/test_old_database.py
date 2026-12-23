@@ -10,7 +10,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas import log, opening
 from agent_skills_mcp.atlas.counting import Counts
-from agent_skills_mcp.atlas.db import BrokenKey
+from agent_skills_mcp.atlas.db import BrokenKey, build_engine
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.export import build_graph
 from agent_skills_mcp.atlas.ids import ensure_reference
@@ -19,37 +19,16 @@ from agent_skills_mcp.atlas.mcp import count_ranges, get_entities, get_mentions,
 from agent_skills_mcp.atlas.records import Claim, EntityValue, StringValue, build_server_agent
 from agent_skills_mcp.atlas.search import find_candidates, search_names
 from agent_skills_mcp.atlas.setting_store import require_setting
+from agent_skills_mcp.atlas.settings import DatabaseSettings
 from agent_skills_mcp.atlas.terms import list_aliases, read_description, read_label
 from agent_skills_mcp.atlas.upgrading import get_projection_version
 from agent_skills_mcp.atlas.vocabulary import Start
 
-from .reads import apply_edits
-from .test_answers import call_tool, resolve_every_range, survey_files
-from .test_entities import create_entity, create_store
-from .test_unreadable import block_read
-from .tools import call_store, find_database, limit_candidates, open_store, run_tool
-
-
-def restore_old_database(
-    folder: Path, contents: dict[str, bytes], script_name: str = "old_database.sql"
-) -> tuple[Path, Path]:
-    database, location = folder / "atlas.sqlite3", folder / "repo"
-    location.mkdir(parents=True)
-    for name, data in contents.items():
-        (location / name).write_bytes(data)
-    script = Path(__file__).with_name(script_name).read_text(encoding="utf-8")
-    with closing(sqlite3.connect(database)) as connection:
-        connection.executescript(script.replace("/old/location", str(location)))
-    return database, location
-
-
-def get_old_contents() -> dict[str, bytes]:
-    return {"a.sql": b"a\nsee ledger\n", "b.sql": b"see orders\n", "c.bin": b"\x00\xff"}
-
-
-def run_statement(database: Path, statement: str) -> list[tuple[object, ...]]:
-    with closing(sqlite3.connect(database)) as connection, connection:
-        return connection.execute(statement).fetchall()
+from .files import block_read, survey_files
+from .old import get_old_contents, restore_old_database, run_statement
+from .ranges import resolve_every_range
+from .tools import call_store, call_tool, find_database, limit_candidates, open_store, run_tool, watch_write_lock
+from .writes import apply_edits, build_person, create_entity, create_store
 
 
 def run_script(database: Path, statements: list[str]) -> None:
@@ -241,7 +220,7 @@ def test_older_database_gains_terms_on_open(
     Assert: the tables are made and filled from the change log, so lookups find the entity.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
+    entity = create_entity(store, build_person(), label, description, [])
     run_script(
         find_database(store),
         [
@@ -267,7 +246,7 @@ def test_older_full_text_index_rebuilt_on_open(
     Assert: the full-text index stems words, so the plural finds the entity.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
+    entity = create_entity(store, build_person(), label, description, [])
     run_script(
         find_database(store),
         [
@@ -455,7 +434,7 @@ def test_a_database_from_before_similarity_finds_similar_names_on_open(
     Assert: the similar name is found.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, label, label, [])
+    entity = create_entity(store, build_person(), label, label, [])
     run_script(
         find_database(store),
         [
@@ -543,7 +522,8 @@ def test_a_mention_in_an_unchanged_file_gets_its_line_after_another_file_changed
     failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
 
     assert not failed
-    assert [each["line"] for each in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)] == [line]
+    found = TypeAdapter(dict[str, list[dict[str, JsonValue]]]).validate_python(result)["result"]
+    assert [each["line"] for each in found] == [line]
 
 
 @parametrize_edited_files()
@@ -582,6 +562,7 @@ def dump_database(database: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("script", ["before_alembic.sql"])
+@pytest.mark.parametrize("unopened", ["INSERT INTO unopened VALUES ('file:///old/location', 'closed')"])
 @pytest.mark.parametrize(
     "tables",
     [
@@ -604,18 +585,20 @@ def dump_database(database: Path) -> list[str]:
     ],
 )
 def test_the_first_open_with_alembic_keeps_every_recorded_row(
-    tmp_path: Path, script: str, tables: tuple[str, ...]
+    tmp_path: Path, script: str, unopened: str, tables: tuple[str, ...]
 ) -> None:
     """
-    Arrange: a database that the last version without Alembic wrote.
+    Arrange: a database that the last version without Alembic wrote, with a path that a survey could not open.
     Act: open it.
-    Assert: every table that is not derived from the change log has the same rows.
+    Assert: every table that is not derived from the change log had rows and has the same ones.
     """
     database, _ = restore_old_database(tmp_path, get_old_contents(), script)
+    run_statement(database, unopened)
     before = {table: run_statement(database, f"SELECT * FROM {table}") for table in tables}
 
     open_store(database)
 
+    assert all(before.values())
     assert {table: run_statement(database, f"SELECT * FROM {table}") for table in tables} == before
 
 
@@ -760,9 +743,9 @@ def test_threads_that_migrate_many_databases_at_once_all_succeed(tmp_path: Path,
 
 
 @pytest.mark.parametrize("script", ["before_alembic.sql"])
-@pytest.mark.parametrize("blocked", [0.3])
+@pytest.mark.parametrize(("blocked", "limit"), [(0.3, 60)])
 def test_a_reading_tool_migrates_after_the_writer_that_it_waited_for(
-    tmp_path: Path, script: str, blocked: float
+    tmp_path: Path, script: str, blocked: float, limit: float
 ) -> None:
     """
     Arrange: a database from before Alembic, and another program that holds its write lock.
@@ -773,14 +756,17 @@ def test_a_reading_tool_migrates_after_the_writer_that_it_waited_for(
     other = sqlite3.connect(database, isolation_level=None)
     other.execute("PRAGMA journal_mode=WAL")
     other.execute("BEGIN IMMEDIATE")
+    asked = watch_write_lock(build_engine(database, "rw", DatabaseSettings(database=database).busy_timeout_seconds))
 
     with ThreadPoolExecutor() as pool:
         running = pool.submit(run_tool, database, count_ranges)
+        started = asked.wait(limit)
         waiting = wait([running], timeout=blocked).not_done
         other.execute("COMMIT")
         result = running.result()
     other.close()
 
+    assert started
     assert waiting == {running}
     assert result.done == len([name for name in get_old_contents() if name.endswith(".sql")])
 

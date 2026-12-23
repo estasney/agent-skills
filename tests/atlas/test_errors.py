@@ -1,9 +1,7 @@
-import asyncio
 import json
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.chunks import RangeDone, Stage
@@ -18,10 +16,11 @@ from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.settings import describe_atlas_database
 from agent_skills_mcp.problems import Problem
-from tests.replies import join_text
 
-from .reads import create_foreign_table, list_items, read_inventory
-from .tools import build_environment_server, run_tool, survey_location
+from .files import survey_files
+from .reads import list_items, read_inventory
+from .tools import call_tool, run_tool
+from .writes import create_foreign_table
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -42,12 +41,9 @@ def fill_line(line: str, values: dict[str, JsonValue]) -> str:
     return line
 
 
-async def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]:
-    async with Client(build_environment_server()) as client:
-        result = await client.call_tool(
-            tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments), raise_on_error=False
-        )
-        return result.is_error, join_text(result.content)
+def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]:
+    failed, _, message = call_tool(tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments))
+    return failed, message
 
 
 def read_parameter_text(tool: str, parameter: str) -> str:
@@ -55,12 +51,8 @@ def read_parameter_text(tool: str, parameter: str) -> str:
 
 
 def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
-    database = tmp_path / "atlas.sqlite3"
-    location = tmp_path / "repo"
-    location.mkdir()
-    (location / name).write_text(text)
+    database, location = survey_files(tmp_path, {name: text})
     (tmp_path / "elsewhere").mkdir()
-    survey_location(database, str(location))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     got: Leased = run_tool(database, lease_range)
     return {
@@ -270,7 +262,7 @@ def test_each_kind_of_error_is_one_plain_line(
     values = arrange_values(tmp_path, monkeypatch, name, text)
     expected = fill_line(line, values)
 
-    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
+    failed, message = call_refused_tool(tool, fill_template(arguments, values))
 
     assert failed, f"{tool} accepted {arguments}"
     assert message == f"The call is refused and nothing changed. It has 1 problem.\n{expected}"
@@ -350,7 +342,7 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     database = tmp_path / "atlas.sqlite3"
     expected = [fill_line(line, values) for line in lines]
 
-    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
+    failed, message = call_refused_tool(tool, fill_template(arguments, values))
 
     assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [
@@ -402,7 +394,7 @@ def test_a_bad_database_setting_is_one_plain_line(
     values = arrange_values(tmp_path, monkeypatch, name, text)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(fill_template(setting, values)))
 
-    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
+    failed, message = call_refused_tool(tool, fill_template(arguments, values))
 
     assert failed, f"{tool} accepted the setting {setting!r}"
     assert message == f"The call is refused and nothing changed. It has 1 problem.\n{fill_line(line, values)}"
@@ -439,7 +431,7 @@ def test_a_database_of_another_program_is_one_plain_line(
     create_foreign_table(other, table)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(other))
 
-    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
+    failed, message = call_refused_tool(tool, fill_template(arguments, values))
 
     assert failed, f"{tool} accepted a database of another program"
     assert (
