@@ -5,25 +5,25 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from data_atlas.directives import BadDirective, Blank, Position, Unmatched, position
+from data_atlas.directives import BadDirective, Blank, Position, Unmatched, find_position
 
 
-def encoded(term: str) -> str:
+def encode_term(term: str) -> str:
     return quote(term, safe="").replace("-", "%2D")
 
 
-def directive(prefix: str, start: str, end: str, suffix: str) -> str:
+def build_directive(prefix: str, start: str, end: str, suffix: str) -> str:
     terms: list[str] = [
-        *([f"{encoded(prefix)}-"] if prefix else []),
-        encoded(start),
-        *([encoded(end)] if end else []),
-        *([f"-{encoded(suffix)}"] if suffix else []),
+        *([f"{encode_term(prefix)}-"] if prefix else []),
+        encode_term(start),
+        *([encode_term(end)] if end else []),
+        *([f"-{encode_term(suffix)}"] if suffix else []),
     ]
     return "text=" + ",".join(terms)
 
 
 @st.composite
-def spans(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
+def draw_span(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
     text: str = draw(st.text(st.sampled_from("aab -%\n\u00e9"), min_size=1, max_size=30))
     start: int = draw(st.integers(0, len(text) - 1))
     end: int = draw(st.integers(start + 1, len(text)))
@@ -37,7 +37,7 @@ def spans(draw: st.DrawFn) -> tuple[str, tuple[str, str, str, str]]:
 
 
 @settings(max_examples=300, deadline=None)
-@given(case=spans())
+@given(case=draw_span())
 def test_generated_directives_resolve_as_a_regular_expression_finds_them(
     case: tuple[str, tuple[str, str, str, str]],
 ) -> None:
@@ -58,7 +58,7 @@ def test_generated_directives_resolve_as_a_regular_expression_finds_them(
     edged = start[0].isspace() or (end or start)[-1].isspace()
 
     try:
-        result = position(text, directive(*terms))
+        result = find_position(text, build_directive(*terms))
     except Blank:
         assert edged, f"{terms} in {text!r} refused as white space"
         return
@@ -109,7 +109,7 @@ def test_examples_of_the_text_fragments_algorithm(text: str, sent: str, quote: s
     Act: resolve the directive.
     Assert: it resolves to the passage the example gives.
     """
-    result = position(text, sent)
+    result = find_position(text, sent)
 
     assert text[result.start : result.end] == quote
 
@@ -130,7 +130,7 @@ def test_examples_the_text_fragments_algorithm_does_not_match(text: str, sent: s
     Assert: it is refused as unmatched.
     """
     with pytest.raises(Unmatched):
-        position(text, sent)
+        find_position(text, sent)
 
 
 @pytest.mark.parametrize(
@@ -150,7 +150,7 @@ def test_a_non_ascii_character_may_be_sent_as_it_is(text: str, sent: str, quote:
     Act: resolve the directive.
     Assert: it resolves to the text it names.
     """
-    result = position(text, sent)
+    result = find_position(text, sent)
 
     assert text[result.start : result.end] == quote
 
@@ -163,7 +163,7 @@ def test_a_character_the_standard_does_not_allow_must_be_percent_encoded(each: s
     Assert: it is refused, and the refusal names the character.
     """
     with pytest.raises(BadDirective, match=re.escape(repr(each))):
-        position(f"a{each}b", f"text=a{each}b")
+        find_position(f"a{each}b", f"text=a{each}b")
 
 
 @pytest.mark.parametrize(
@@ -182,7 +182,7 @@ def test_a_span_with_white_space_at_an_edge_is_refused(text: str, sent: str) -> 
     Assert: it is refused for the white space, before any count of matches.
     """
     with pytest.raises(Blank):
-        position(text, sent)
+        find_position(text, sent)
 
 
 @pytest.mark.parametrize(
@@ -201,6 +201,6 @@ def test_white_space_in_a_prefix_suffix_or_inside_the_span_is_accepted(
     Act: resolve the directive.
     Assert: it resolves to its one position.
     """
-    result = position(text, sent)
+    result = find_position(text, sent)
 
     assert result == expected

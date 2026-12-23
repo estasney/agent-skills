@@ -14,7 +14,7 @@ class Start(StrEnum):
     DIRECTORY = "Q2"
 
 
-def starting() -> list[tuple[Start, str]]:
+def list_start_terms() -> list[tuple[Start, str]]:
     return [
         (Start.INSTANCE_OF, "instance of"),
         (Start.SUBCLASS_OF, "subclass of"),
@@ -28,7 +28,7 @@ def starting() -> list[tuple[Start, str]]:
     ]
 
 
-def prefix_of(start: Start) -> Literal["P", "Q"]:
+def get_prefix(start: Start) -> Literal["P", "Q"]:
     match start.value[0]:
         case "P":
             return "P"
@@ -36,9 +36,9 @@ def prefix_of(start: Start) -> Literal["P", "Q"]:
             return "Q"
 
 
-def built_in(entity: str) -> bool:
+def is_built_in(entity: str) -> bool:
     return entity in {start.value for start in Start}
 
 
-def in_scope(entity: str) -> bool:
-    return entity.startswith("Q") and not built_in(entity)
+def is_in_scope(entity: str) -> bool:
+    return entity.startswith("Q") and not is_built_in(entity)

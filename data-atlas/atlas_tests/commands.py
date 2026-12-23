@@ -47,7 +47,7 @@ def choose_range_search(database: Path) -> RangeSearchSettings:
 
 
 def open_store(database: Path, base: str | None = None) -> Atlas:
-    return commands.opened(locate_database(database), base)
+    return commands.open_atlas(locate_database(database), base)
 
 
 def survey(database: Path, location: Path) -> list[Row]:
@@ -62,12 +62,12 @@ def read_inventory(database: Path, location: Path) -> list[Row]:
     return reads.read_inventory(locate_database(database), location)
 
 
-def find_entities(database: Path, ids: list[str]) -> list[Found]:
-    return commands.lookup(locate_database(database), ids)
+def read_entities(database: Path, ids: list[str]) -> list[Found]:
+    return commands.read_entities(locate_database(database), ids)
 
 
 def find_mentions(database: Path, ids: list[str]) -> list[Mentioned]:
-    return commands.mentions(locate_database(database), ids)
+    return commands.find_mentions(locate_database(database), ids)
 
 
 def merge(database: Path, ids: list[str]) -> Found:
@@ -113,7 +113,7 @@ def revise(database: Path, decisions: list[Decision]) -> list[Decided]:
 
 
 def count_ranges(database: Path) -> Counts:
-    return commands.status(choose_ranges(database))
+    return commands.count_ranges(choose_ranges(database))
 
 
 def list_items(database: Path) -> list[reads.Kept]:

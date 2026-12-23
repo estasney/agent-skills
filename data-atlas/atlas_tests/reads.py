@@ -6,17 +6,17 @@ from pydantic import AwareDatetime
 
 from data_atlas.atlas import Atlas
 from data_atlas.chunks import RangeId
-from data_atlas.commands import existing, opened, read_atlas, write_ranges
+from data_atlas.commands import open_atlas, open_existing_atlas, read_atlas, write_ranges
 from data_atlas.editing import Edits
 from data_atlas.inventory import Reason, Row
-from data_atlas.listing import resolved
+from data_atlas.listing import resolve_location
 from data_atlas.merging import Merge
 from data_atlas.records import Agent, Closed, DateTimeValue, DecimalValue, EntityId, EntityValue, Statement, StringValue
-from data_atlas.rows import number, rows, text
+from data_atlas.rows import fetch_rows, require_number, require_text
 from data_atlas.search import Candidate
 from data_atlas.settings import DatabaseSettings, StoredSearchSettings
 from data_atlas.tagging import NotSurveyed
-from data_atlas.upgrading import replay
+from data_atlas.upgrading import replay_changes
 from data_atlas.vocabulary import Start
 
 
@@ -53,12 +53,12 @@ class Scoped(Closed):
     statements: list[Read]
 
 
-def alive(start: int, end: int | None, seq: int) -> bool:
+def is_alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
 
 
 def build_ref(atlas: Atlas, entity: str) -> Ref:
-    return Ref(id=entity, removed=atlas.entities.removed(entity))
+    return Ref(id=entity, removed=atlas.entities.is_removed(entity))
 
 
 def build_read(atlas: Atlas, statement: Statement) -> Read:
@@ -76,32 +76,44 @@ def build_read(atlas: Atlas, statement: Statement) -> Read:
 
 
 def read_entity(atlas: Atlas, entity: str) -> Entity:
-    atlas.log.known(entity)
+    atlas.log.check_entity(entity)
     return Entity(
         id=entity,
-        label=atlas.terms.label(entity),
-        removed=atlas.entities.removed(entity),
-        statements=[build_read(atlas, statement) for statement in atlas.statements.statements(entity)],
+        label=atlas.terms.read_label(entity),
+        removed=atlas.entities.is_removed(entity),
+        statements=[build_read(atlas, statement) for statement in atlas.statements.list_statements(entity)],
     )
 
 
 def read_history(atlas: Atlas, entity: str) -> list[Step]:
-    atlas.log.known(entity)
+    atlas.log.check_entity(entity)
     added = [
-        (number(start), number(end) if end is not None else None, Statement.model_validate_json(text(body)))
-        for body, start, end in rows(
+        (
+            require_number(start),
+            require_number(end) if end is not None else None,
+            Statement.model_validate_json(require_text(body)),
+        )
+        for body, start, end in fetch_rows(
             atlas.database.connection, "SELECT body, from_seq, to_seq FROM history WHERE subject = ?", entity
         )
     ]
     labels = [
-        (number(start), number(end) if end is not None else None, None if label is None else text(label))
-        for label, start, end in rows(
+        (
+            require_number(start),
+            require_number(end) if end is not None else None,
+            None if label is None else require_text(label),
+        )
+        for label, start, end in fetch_rows(
             atlas.database.connection, "SELECT label, from_seq, to_seq FROM label_history WHERE entity = ?", entity
         )
     ]
     descriptions = [
-        (number(start), number(end) if end is not None else None, None if found is None else text(found))
-        for found, start, end in rows(
+        (
+            require_number(start),
+            require_number(end) if end is not None else None,
+            None if found is None else require_text(found),
+        )
+        for found, start, end in fetch_rows(
             atlas.database.connection,
             "SELECT description, from_seq, to_seq FROM description_history WHERE entity = ?",
             entity,
@@ -110,18 +122,18 @@ def read_history(atlas: Atlas, entity: str) -> list[Step]:
     return [
         Step(
             seq=seq,
-            at=datetime.fromisoformat(text(at)),
-            agent=Agent.model_validate_json(text(agent)),
-            label=next((label for start, end, label in labels if alive(start, end, seq)), None),
-            description=next((found for start, end, found in descriptions if alive(start, end, seq)), None),
+            at=datetime.fromisoformat(require_text(at)),
+            agent=Agent.model_validate_json(require_text(agent)),
+            label=next((label for start, end, label in labels if is_alive(start, end, seq)), None),
+            description=next((found for start, end, found in descriptions if is_alive(start, end, seq)), None),
             statements=sorted(
-                (statement for start, end, statement in added if alive(start, end, seq)),
+                (statement for start, end, statement in added if is_alive(start, end, seq)),
                 key=lambda each: int(each.id[1:]),
             ),
         )
         for seq, at, agent in [
-            (number(seq), at, agent)
-            for seq, at, agent in rows(
+            (require_number(seq), at, agent)
+            for seq, at, agent in fetch_rows(
                 atlas.database.connection, "SELECT seq, at, agent FROM change WHERE entity = ? ORDER BY seq", entity
             )
         ]
@@ -129,7 +141,7 @@ def read_history(atlas: Atlas, entity: str) -> list[Step]:
 
 
 def find_parent(atlas: Atlas, entity: str) -> EntityId | None:
-    for statement in atlas.statements.statements(entity):
+    for statement in atlas.statements.list_statements(entity):
         match statement:
             case Statement(property=Start.PART_OF, value=EntityValue(id=found)):
                 return found
@@ -139,15 +151,16 @@ def find_parent(atlas: Atlas, entity: str) -> EntityId | None:
 
 
 def read_scopes(atlas: Atlas, entity: str) -> list[Scoped]:
-    atlas.log.known(entity)
+    atlas.log.check_entity(entity)
     seen: list[str] = []
     at: str | None = entity
-    while at is not None and at not in seen and not atlas.entities.removed(at):
+    while at is not None and at not in seen and not atlas.entities.is_removed(at):
         seen.append(at)
         at = find_parent(atlas, at)
     return [
         Scoped(
-            scope=scope, statements=[build_read(atlas, statement) for statement in atlas.statements.statements(scope)]
+            scope=scope,
+            statements=[build_read(atlas, statement) for statement in atlas.statements.list_statements(scope)],
         )
         for scope in seen
     ]
@@ -155,8 +168,8 @@ def read_scopes(atlas: Atlas, entity: str) -> list[Scoped]:
 
 def list_inside(atlas: Atlas, entity: str) -> list[EntityId]:
     return [
-        text(found)
-        for (found,) in rows(
+        require_text(found)
+        for (found,) in fetch_rows(
             atlas.database.connection,
             "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
             "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
@@ -185,7 +198,7 @@ class Kept(Closed):
 
 def read_items(settings: DatabaseSettings) -> list[Kept]:
     with write_ranges(settings) as atlas:
-        found = rows(
+        found = fetch_rows(
             atlas.database.connection,
             "SELECT i.id, i.range, i.name, a.file, a.version, a.start, a.stop, a.exact FROM item i "
             "JOIN stage_commit s ON s.lease = i.range AND s.stage = 'mark' "
@@ -210,20 +223,20 @@ def read_items(settings: DatabaseSettings) -> list[Kept]:
 
 
 def read_inventory(settings: DatabaseSettings, location: Path) -> list[Row]:
-    root = resolved(location)
-    with read_atlas(opened(settings)) as atlas:
-        source = atlas.places.source_of(root)
+    root = resolve_location(location)
+    with read_atlas(open_atlas(settings)) as atlas:
+        source = atlas.places.find_source(root)
         if source is None:
             raise NotSurveyed(root)
         return [
             Row(entry=entry, reason=None if reason is None else Reason(reason))
-            for _, entry, reason in atlas.places.files(source)
+            for _, entry, reason in atlas.places.list_files(source)
         ]
 
 
 def read_candidates(settings: StoredSearchSettings, name: str) -> list[Candidate]:
-    with read_atlas(existing(settings)) as atlas:
-        return atlas.search.candidates(name, settings)
+    with read_atlas(open_existing_atlas(settings)) as atlas:
+        return atlas.search.find_candidates(name, settings)
 
 
 def apply_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits | Merge]) -> list[EntityId]:
@@ -238,10 +251,10 @@ def apply_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits | Merge]) -> l
 
 
 def write_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits | Merge]) -> list[EntityId]:
-    with atlas.database.transaction():
+    with atlas.database.open_transaction():
         return apply_edits(atlas, agent, edits)
 
 
 def rebuild(atlas: Atlas) -> None:
-    with atlas.database.transaction():
-        replay(atlas)
+    with atlas.database.open_transaction():
+        replay_changes(atlas)

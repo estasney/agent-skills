@@ -1,5 +1,5 @@
 from data_atlas.chunks import ChunkStore
-from data_atlas.directives import positions
+from data_atlas.directives import find_positions
 from data_atlas.marks import Marked, MarkStore
 from data_atlas.records import Closed
 from data_atlas.search import Candidate, Search
@@ -26,23 +26,25 @@ class Marker:
 
     def mark(self, settings: RangeSearchSettings, leased: str, directives: list[str]) -> list[Item]:
         now = self.chunks.read_clock()
-        found = self.chunks.held(leased, now)
-        if self.chunks.mark_committed(found.chunk):
+        found = self.chunks.read_lease(leased, now)
+        if self.chunks.is_mark_committed(found.chunk):
             raise MarkClosed(leased)
         names = {
-            self.marks.stored(found, found.chunk.start + each.start, found.chunk.start + each.end): None
-            for each in positions(found.text, directives)
+            self.marks.store_mark(found, found.chunk.start + each.start, found.chunk.start + each.end): None
+            for each in find_positions(found.text, directives)
         }
-        self.chunks.renewed(found.lease, now, settings.lease_seconds)
-        return [self.item(found.lease, name, settings) for name in names]
+        self.chunks.renew_lease(found.lease, now, settings.lease_seconds)
+        return [self.read_item(found.lease, name, settings) for name in names]
 
-    def shown(self, marked: Marked, settings: SearchSettings) -> Item:
+    def build_item(self, marked: Marked, settings: SearchSettings) -> Item:
         return Item(
-            id=f"M{marked.number}", quotes=marked.quotes, candidates=self.search.candidates(marked.name, settings)
+            id=f"M{marked.number}", quotes=marked.quotes, candidates=self.search.find_candidates(marked.name, settings)
         )
 
-    def item(self, lease: int, name: str, settings: SearchSettings) -> Item:
+    def read_item(self, lease: int, name: str, settings: SearchSettings) -> Item:
         number = self.marks.read_item_id(lease, name)
         return Item(
-            id=f"M{number}", quotes=self.marks.read_quotes(number), candidates=self.search.candidates(name, settings)
+            id=f"M{number}",
+            quotes=self.marks.read_quotes(number),
+            candidates=self.search.find_candidates(name, settings),
         )

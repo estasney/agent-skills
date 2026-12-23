@@ -26,13 +26,13 @@ from data_atlas.lookup import NoLine
 from data_atlas.marking import MarkClosed
 from data_atlas.marks import NoItem, NotCommitted, NotFinished
 from data_atlas.merging import Inventoried, SameEntity
-from data_atlas.ownership import Found, application_id
+from data_atlas.ownership import Found, get_application_id
 from data_atlas.records import EntityId
 from data_atlas.tagging import NotSurveyed
 from data_atlas.terms import Duplicate
 
 
-def describe(error: Exception) -> str:
+def describe_error(error: Exception) -> str:
     return (
         describe_database(error)
         or describe_location(error)
@@ -70,7 +70,7 @@ def describe_stamp(found: Found) -> str:
         case 0:
             return "no application id"
         case stamp:
-            return f"application id {stamp}, not the Data Atlas id {application_id()}"
+            return f"application id {stamp}, not the Data Atlas id {get_application_id()}"
 
 
 def describe_location(error: Exception) -> str | None:

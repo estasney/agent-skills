@@ -4,9 +4,9 @@ from typing import TypedDict
 from urllib.parse import unquote, urlparse
 
 from data_atlas.entities import Entities
-from data_atlas.names import normalized
+from data_atlas.names import normalize
 from data_atlas.records import EntityId, EntityValue, StringValue
-from data_atlas.rows import rows, text
+from data_atlas.rows import fetch_rows, require_text
 from data_atlas.statements import StatementStore
 from data_atlas.terms import TermStore
 from data_atlas.vocabulary import Start
@@ -18,16 +18,16 @@ class InventoryTerms(TypedDict):
     add_aliases: list[str]
 
 
-def inventory_terms(path: Path, start: Start) -> InventoryTerms:
+def build_inventory_terms(path: Path, start: Start) -> InventoryTerms:
     name = path.name
     return InventoryTerms(
         label=str(path),
         description="file in the inventory" if start == Start.FILE else "directory in the inventory",
-        add_aliases=[name] if normalized(name) else [],
+        add_aliases=[name] if normalize(name) else [],
     )
 
 
-def relative(top: str | None, label: str | int | None, path: str) -> str:
+def make_relative(top: str | None, label: str | int | None, path: str) -> str:
     match top, label:
         case str(), str():
             return str(PurePosixPath(label).relative_to(top))
@@ -44,8 +44,8 @@ class Places:
         self.terms = terms
         self.entities = entities
 
-    def place(self, entity: str) -> Path | None:
-        match rows(
+    def find_path(self, entity: str) -> Path | None:
+        match fetch_rows(
             self.connection,
             "SELECT r.material, CASE c.property WHEN ? THEN c.value ELSE '' END FROM current c "
             "JOIN current_reference u ON u.statement = c.statement JOIN reference r ON r.id = u.reference "
@@ -61,40 +61,44 @@ class Places:
             case _:
                 return None
 
-    def kind(self, entity: str) -> Start:
+    def read_kind(self, entity: str) -> Start:
         return (
             Start.FILE
             if any(
                 each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE)
-                for each in self.statements.statements(entity)
+                for each in self.statements.list_statements(entity)
             )
             else Start.DIRECTORY
         )
 
-    def inventoried_at(self, path: str) -> EntityId | None:
+    def find_inventoried(self, path: str) -> EntityId | None:
         found = [
-            text(entity)
-            for (entity,) in rows(
+            require_text(entity)
+            for (entity,) in fetch_rows(
                 self.connection,
                 "SELECT entity FROM label WHERE label = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
                 path,
             )
-            if self.inventoried(text(entity))
+            if self.is_inventoried(require_text(entity))
         ]
         return found[0] if found else None
 
-    def inventoried(self, entity: str) -> bool:
+    def is_inventoried(self, entity: str) -> bool:
         return any(
             statement.property == Start.INSTANCE_OF
             and statement.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
-            for statement in self.statements.statements(entity)
+            for statement in self.statements.list_statements(entity)
         )
 
-    def files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
-        top = self.terms.label(source)
+    def list_files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
+        top = self.terms.read_label(source)
         found = [
-            (text(entity), relative(top, label, text(path)), None if reason is None else text(reason))
-            for entity, label, path, reason in rows(
+            (
+                require_text(entity),
+                make_relative(top, label, require_text(path)),
+                None if reason is None else require_text(reason),
+            )
+            for entity, label, path, reason in fetch_rows(
                 self.connection,
                 "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
                 "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
@@ -116,21 +120,21 @@ class Places:
         ]
         return sorted(found, key=lambda each: each[1])
 
-    def untagged(self, source: EntityId) -> set[str]:
-        return {entry for _, entry, reason in self.files(source) if reason is None}
+    def list_untagged(self, source: EntityId) -> set[str]:
+        return {entry for _, entry, reason in self.list_files(source) if reason is None}
 
-    def source_of(self, root: Path) -> EntityId | None:
+    def find_source(self, root: Path) -> EntityId | None:
         found = [
             entity
-            for entity in self.statements.with_value(Start.LOCATION, StringValue(value=root.as_uri()))
-            if not self.entities.removed(entity)
+            for entity in self.statements.find_subjects(Start.LOCATION, StringValue(value=root.as_uri()))
+            if not self.entities.is_removed(entity)
         ]
         return found[0] if found else None
 
-    def inventory_files(self) -> list[tuple[EntityId, str]]:
+    def list_file_versions(self) -> list[tuple[EntityId, str]]:
         return [
-            (text(file), text(version))
-            for file, version, _ in rows(
+            (require_text(file), require_text(version))
+            for file, version, _ in fetch_rows(
                 self.connection,
                 "SELECT k.subject, h.value, max(CAST(substr(h.statement, 2) AS INTEGER)) FROM current k JOIN current h ON h.subject = k.subject "
                 "AND h.property = ? AND h.value_type = 'string' "

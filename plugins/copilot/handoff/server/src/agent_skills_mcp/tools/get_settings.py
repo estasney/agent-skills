@@ -4,12 +4,12 @@ from fastmcp.server.context import Context
 from agent_skills_mcp.deps import GetServerSettingsDep
 from agent_skills_mcp.models.reports import SettingsReport
 from agent_skills_mcp.settings import ServerSettings
-from agent_skills_mcp.text_tools import record_tool
+from agent_skills_mcp.text_tools import build_record_tool
 from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.report import build_settings_report
 
 
-@record_tool
+@build_record_tool
 async def get_settings(
     ctx: Context,
     settings: ServerSettings = GetServerSettingsDep,

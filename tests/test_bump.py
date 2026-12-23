@@ -5,16 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from skillbuild.bump import Part, bump_plugin_file, bump_version, list_changed_plugins, main
+from skillbuild.bump import Part, bump_plugin_file, bump_plugins, bump_version, list_changed_plugins
 
 
-@pytest.fixture
-def repo_root() -> Path:
+@pytest.fixture(name="repo_root")
+def find_repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
-def plugins_dirs() -> list[Path]:
+@pytest.fixture(name="plugins_dirs")
+def list_plugins_dirs() -> list[Path]:
     return [Path("plugins/claude-code"), Path("plugins/copilot")]
 
 
@@ -145,7 +145,7 @@ def test_command_prints_nothing_when_no_plugin_changed(
     monkeypatch.setattr(sys, "argv", ["skillbump", "patch", "--root", str(repo_root)])
     monkeypatch.setattr(sys, "stdin", io.StringIO("README.md\ncatalog/skills/repo-tree/SKILL.md.j2\n"))
 
-    main()
+    bump_plugins()
 
     assert capsys.readouterr().out == ""
     assert {path: path.read_text() for path in before} == before
@@ -178,7 +178,7 @@ def test_command_bumps_changed_plugins(
         ),
     )
 
-    main()
+    bump_plugins()
 
     assert capsys.readouterr().out.splitlines() == [
         f"{name} {old} {bump_version(old, 'minor')}" for name, old in versions.items()

@@ -2,12 +2,12 @@ import json
 import sqlite3
 from collections.abc import Sequence
 
-from data_atlas.names import grams, normalized, spelled, words
-from data_atlas.records import Closed, EntityId, worker_agent
-from data_atlas.rows import rows, text
+from data_atlas.names import normalize, normalize_words, split_trigrams, split_words
+from data_atlas.records import Closed, EntityId, build_worker_agent
+from data_atlas.rows import fetch_rows, require_text
 from data_atlas.settings import SearchSettings
 from data_atlas.terms import TermStore
-from data_atlas.vocabulary import in_scope
+from data_atlas.vocabulary import is_in_scope
 
 
 class Candidate(Closed):
@@ -23,7 +23,7 @@ class Hit(Closed):
     match: str
 
 
-def any_of(words: list[str]) -> str:
+def build_any_query(words: list[str]) -> str:
     return " OR ".join(f'"{word}"' for word in words)
 
 
@@ -32,91 +32,100 @@ class Search:
         self.connection = connection
         self.terms = terms
 
-    def findable(self, entity: str) -> bool:
-        return in_scope(entity) and not rows(
+    def is_findable(self, entity: str) -> bool:
+        return is_in_scope(entity) and not fetch_rows(
             self.connection,
             "SELECT 1 FROM change WHERE entity = ? AND seq = 1 AND agent = ? "
             "AND NOT EXISTS (SELECT 1 FROM entity_mention m WHERE m.entity = change.entity)",
             entity,
-            worker_agent().model_dump_json(),
+            build_worker_agent().model_dump_json(),
         )
 
-    def candidates(self, name: str, settings: SearchSettings) -> list[Candidate]:
+    def find_candidates(self, name: str, settings: SearchSettings) -> list[Candidate]:
         return [
-            Candidate(id=entity, label=self.terms.label(entity), description=self.terms.description(entity))
+            Candidate(id=entity, label=self.terms.read_label(entity), description=self.terms.read_description(entity))
             for entity in self.find_similar(name, settings)
         ]
 
-    def exact(self, name: str) -> dict[EntityId, str]:
+    def find_exact(self, name: str) -> dict[EntityId, str]:
         found: dict[EntityId, str] = {}
-        for entity, held in rows(
+        for entity, held in fetch_rows(
             self.connection,
             "SELECT entity, name FROM term_name WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
-            normalized(name),
+            normalize(name),
         ):
-            if self.findable(text(entity)):
-                found.setdefault(text(entity), text(held))
+            if self.is_findable(require_text(entity)):
+                found.setdefault(require_text(entity), require_text(held))
         return {
-            entity: next(each for each in self.terms.names(entity) if normalized(each) == normalized(held))
+            entity: next(each for each in self.terms.list_names(entity) if normalize(each) == normalize(held))
             for entity, held in found.items()
         }
 
     def search(self, name: str, settings: SearchSettings) -> list[Hit]:
-        found = self.exact(name) or {
-            entity: next(each for each in self.terms.names(entity) if spelled(each) == key)
+        found = self.find_exact(name) or {
+            entity: next(each for each in self.terms.list_names(entity) if normalize_words(each) == key)
             for entity, key in self.find_similar(name, settings).items()
         }
         return [
-            Hit(id=entity, label=self.terms.label(entity), description=self.terms.description(entity), match=match)
+            Hit(
+                id=entity,
+                label=self.terms.read_label(entity),
+                description=self.terms.read_description(entity),
+                match=match,
+            )
             for entity, match in found.items()
         ]
 
     def find_similar(self, name: str, settings: SearchSettings) -> dict[EntityId, str]:
         limit = settings.candidate_limit
-        key, split = spelled(name), words(name)
-        same = rows(
+        key, split = normalize_words(name), split_words(name)
+        same = fetch_rows(
             self.connection,
             "SELECT entity, key FROM term WHERE key = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
             key,
         )
         worded = (
-            rows(
+            fetch_rows(
                 self.connection,
                 "SELECT entity, key FROM term_words WHERE term_words MATCH ? ORDER BY rank",
-                any_of(split),
+                build_any_query(split),
             )
             if split
             else []
         )
-        found = self.first([*same, *worded], {}, limit)
+        found = self.take_first([*same, *worded], {}, limit)
         return (
             found
             if len(found) == limit
-            else self.first([*self.containing(split), *self.similar(key, settings.trigram_threshold)], found, limit)
+            else self.take_first(
+                [*self.find_containing(split), *self.find_by_trigrams(key, settings.trigram_threshold)], found, limit
+            )
         )
 
-    def containing(self, split: list[str]) -> list[tuple[str | int | None, ...]]:
-        wanted = any_of([word for word in split if len(word) >= 3])
+    def find_containing(self, split: list[str]) -> list[tuple[str | int | None, ...]]:
+        wanted = build_any_query([word for word in split if len(word) >= 3])
         return (
-            rows(self.connection, "SELECT entity, key FROM term_grams WHERE term_grams MATCH ? ORDER BY rank", wanted)
+            fetch_rows(
+                self.connection, "SELECT entity, key FROM term_grams WHERE term_grams MATCH ? ORDER BY rank", wanted
+            )
             if wanted
             else []
         )
 
-    def first(
+    def take_first(
         self, found: Sequence[tuple[str | int | None, ...]], earlier: dict[EntityId, str], limit: int
     ) -> dict[EntityId, str]:
         kept = {**earlier}
         for entity, key in found:
             if len(kept) == limit:
                 break
-            if text(entity) not in kept and self.findable(text(entity)):
-                kept[text(entity)] = text(key)
+            if require_text(entity) not in kept and self.is_findable(require_text(entity)):
+                kept[require_text(entity)] = require_text(key)
         return kept
 
-    def similar(self, key: str, threshold: float) -> list[tuple[str | int | None, ...]]:
-        pieces = grams(key)
-        return rows(
+    def find_by_trigrams(self, key: str, threshold: float) -> list[tuple[str | int | None, ...]]:
+        pieces = split_trigrams(key)
+        return fetch_rows(
             self.connection,
             "WITH near AS MATERIALIZED ("
             "SELECT t.name, COUNT(*) AS shared FROM json_each(?1) g CROSS JOIN trigram t ON t.gram = g.value "

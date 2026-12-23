@@ -6,7 +6,7 @@ from fastmcp.tools import ToolResult
 from pydantic import JsonValue, TypeAdapter
 
 
-def dropped(value: JsonValue) -> bool:
+def is_droppable(value: JsonValue) -> bool:
     match value:
         case None | False:
             return True
@@ -16,20 +16,20 @@ def dropped(value: JsonValue) -> bool:
             return False
 
 
-def lean(value: JsonValue) -> JsonValue:
+def trim_value(value: JsonValue) -> JsonValue:
     match value:
         case dict():
-            return {key: kept for key, item in value.items() if not dropped(kept := lean(item))}
+            return {key: kept for key, item in value.items() if not is_droppable(kept := trim_value(item))}
         case list():
-            return [lean(item) for item in value]
+            return [trim_value(item) for item in value]
         case _:
             return value
 
 
-def leaned(result: ToolResult) -> ToolResult:
+def trim_result(result: ToolResult) -> ToolResult:
     match result.content:
         case [mt.TextContent(text=text)] if not result.is_error:
-            match lean(TypeAdapter(JsonValue).validate_json(text)):
+            match trim_value(TypeAdapter(JsonValue).validate_json(text)):
                 case dict() as found:
                     data = found
                 case other:
@@ -50,4 +50,4 @@ class Lean(Middleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        return leaned(await call_next(context))
+        return trim_result(await call_next(context))

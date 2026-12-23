@@ -11,11 +11,11 @@ class Problem(BaseModel):
     wrong: str
     accepted: str
 
-    def line(self, verb: str = "sent") -> str:
+    def format_line(self, verb: str = "sent") -> str:
         return f"- {self.name}: {verb} {self.sent}. Problem: {self.wrong}. Accepted: {self.accepted}."
 
 
-def counted(problems: int) -> str:
+def format_problem_count(problems: int) -> str:
     match problems:
         case 1:
             return "1 problem"
@@ -29,13 +29,13 @@ class Problems(Exception):
         super().__init__(
             "\n".join(
                 [
-                    f"Refused; nothing changed. {counted(len(problems))}, one per line:",
-                    *(each.line() for each in problems),
+                    f"Refused; nothing changed. {format_problem_count(len(problems))}, one per line:",
+                    *(each.format_line() for each in problems),
                 ]
             )
         )
 
 
-def shown(value: object) -> str:
+def format_value(value: object) -> str:
     text = json.dumps(value, ensure_ascii=False, default=str)
     return text if len(text) <= 120 else f"{text[:119]}…"

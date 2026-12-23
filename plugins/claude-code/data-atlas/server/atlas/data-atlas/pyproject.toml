@@ -10,8 +10,8 @@ dependencies = [
 ]
 
 [project.scripts]
-data-atlas-mcp = "data_atlas.mcp:main"
-data-atlas-export = "data_atlas.export_command:main"
+data-atlas-mcp = "data_atlas.mcp:run_server"
+data-atlas-export = "data_atlas.export_command:export_atlas"
 
 [build-system]
 requires = ["uv_build>=0.9,<0.14"]

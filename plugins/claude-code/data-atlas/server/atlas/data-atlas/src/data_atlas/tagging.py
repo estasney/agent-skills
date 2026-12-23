@@ -2,11 +2,11 @@ from collections import Counter
 from pathlib import Path
 
 from data_atlas.editing import Editor, Update
-from data_atlas.inventory import Reason, claim
+from data_atlas.inventory import Reason, build_claim
 from data_atlas.listing import ListingStore
 from data_atlas.log import Log
 from data_atlas.places import Places
-from data_atlas.records import Closed, StringValue, worker_agent
+from data_atlas.records import Closed, StringValue, build_worker_agent
 from data_atlas.vocabulary import Start
 
 
@@ -36,12 +36,12 @@ class Tagger:
         self.listings = listings
 
     def tag(self, root: Path, tags: list[Tag]) -> Checked:
-        model = worker_agent()
-        source = self.places.source_of(root)
+        model = build_worker_agent()
+        source = self.places.find_source(root)
         if source is None:
             raise NotSurveyed(root)
-        listed = {entry: entity for entity, entry, _ in self.places.files(source)}
-        blank = self.places.untagged(source)
+        listed = {entry: entity for entity, entry, _ in self.places.list_files(source)}
+        blank = self.places.list_untagged(source)
         times = Counter(each.entry for each in tags)
         filled = [each for each in tags if each.entry in blank and times[each.entry] == 1]
         self.editor.apply(
@@ -50,10 +50,10 @@ class Tagger:
                 Update(
                     entity=listed[each.entry],
                     add=[
-                        claim(
+                        build_claim(
                             Start.INVENTORY_REASON,
                             StringValue(value=each.reason.value),
-                            self.log.reference(model, (root / each.entry).as_uri()),
+                            self.log.ensure_reference(model, (root / each.entry).as_uri()),
                         )
                     ],
                 )
@@ -61,7 +61,7 @@ class Tagger:
             ],
         )
         left = blank - {each.entry for each in filled}
-        latest = self.listings.latest_listing(root)
+        latest = self.listings.read_latest_listing(root)
         missing = sorted(left if latest is None else left & latest)
         return Checked(
             done=not missing,

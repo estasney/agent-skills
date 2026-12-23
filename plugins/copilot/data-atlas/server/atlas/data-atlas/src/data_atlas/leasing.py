@@ -26,18 +26,20 @@ class Leaser:
     def lease_range(self, settings: RangeSearchSettings) -> Leased:
         now = self.chunks.read_clock()
         found = (
-            self.chunks.first_held(self.chunks.resolve_chunks(now))
-            or self.chunks.reopened(now)
-            or self.chunks.first_new(settings.range_max)
+            self.chunks.find_first_current(self.chunks.list_chunks_to_resolve(now))
+            or self.chunks.find_chunk_to_mark(now)
+            or self.chunks.cut_next_file(settings.range_max)
         )
         if found is None:
             raise NothingLeft
         lease = self.chunks.add_lease(found.chunk, now + settings.lease_seconds)
-        marked = self.chunks.mark_committed(found.chunk)
+        marked = self.chunks.is_mark_committed(found.chunk)
         return Leased(
             range=f"R{lease}",
             stage=Stage.RESOLVE if marked else Stage.MARK,
             path=str(found.path),
             text=found.text,
-            items=[self.marker.shown(each, settings) for each in self.marks.chunk_items(found.chunk)] if marked else [],
+            items=[self.marker.build_item(each, settings) for each in self.marks.read_chunk_items(found.chunk)]
+            if marked
+            else [],
         )

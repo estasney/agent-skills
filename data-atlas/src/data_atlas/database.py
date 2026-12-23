@@ -4,8 +4,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from data_atlas.ownership import Found, Owner, application_id, found
-from data_atlas.rows import rows, text
+from data_atlas.ownership import Found, Owner, get_application_id, inspect_database
+from data_atlas.rows import fetch_rows, require_text
 from data_atlas.settings import DatabaseSettings
 
 
@@ -22,7 +22,7 @@ class NoDatabase(FileNotFoundError):
         self.path = path
 
 
-def write_ahead(connection: sqlite3.Connection, settings: DatabaseSettings) -> None:
+def enable_write_ahead(connection: sqlite3.Connection, settings: DatabaseSettings) -> None:
     deadline = time.monotonic() + settings.write_ahead_timeout_seconds
     while True:
         try:
@@ -47,40 +47,39 @@ class Database:
         except ForeignDatabase:
             self.close()
             raise
-        write_ahead(self.connection, settings)
+        enable_write_ahead(self.connection, settings)
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
 
     def check_owner(self) -> Owner:
-        seen = found(self.connection)
-        if seen.owner == Owner.OTHER:
+        seen = inspect_database(self.connection)
+        if seen.identify_owner() == Owner.OTHER:
             raise ForeignDatabase(self.path, seen)
-        return seen.owner
+        return seen.identify_owner()
 
     def close(self) -> None:
         self.connection.close()
 
-    def setting(self, name: str) -> str | None:
-        found = rows(self.connection, "SELECT value FROM setting WHERE name = ?", name)
-        return text(found[0][0]) if found else None
+    def read_setting(self, name: str) -> str | None:
+        found = fetch_rows(self.connection, "SELECT value FROM setting WHERE name = ?", name)
+        return require_text(found[0][0]) if found else None
 
-    @property
-    def base(self) -> str:
-        return text(rows(self.connection, "SELECT value FROM setting WHERE name = 'base'")[0][0])
+    def read_base(self) -> str:
+        return require_text(fetch_rows(self.connection, "SELECT value FROM setting WHERE name = 'base'")[0][0])
 
-    def stamp(self) -> None:
-        self.connection.execute(f"PRAGMA application_id = {application_id()}")
+    def write_stamp(self) -> None:
+        self.connection.execute(f"PRAGMA application_id = {get_application_id()}")
 
     def save_setting(self, name: str, value: str) -> None:
         self.connection.execute("INSERT OR REPLACE INTO setting VALUES (?, ?)", (name, value))
 
-    def schema(self) -> str:
+    def get_schema(self) -> str:
         return """
     CREATE TABLE IF NOT EXISTS setting (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     """
 
     @contextmanager
-    def transaction(self) -> Generator[None]:
+    def open_transaction(self) -> Generator[None]:
         self.connection.execute("BEGIN IMMEDIATE")
         try:
             yield

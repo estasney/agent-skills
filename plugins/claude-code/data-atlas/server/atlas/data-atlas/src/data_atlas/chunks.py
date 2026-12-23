@@ -7,9 +7,9 @@ from typing import Annotated
 from pydantic import StringConstraints
 
 from data_atlas.places import Places
-from data_atlas.reading import FileReader, State, line_at
+from data_atlas.reading import FileReader, State, find_line_number
 from data_atlas.records import Closed, EntityId
-from data_atlas.rows import rows, text
+from data_atlas.rows import fetch_rows, require_text
 
 RangeId = Annotated[str, StringConstraints(pattern=r"^R[1-9][0-9]*$")]
 
@@ -70,11 +70,11 @@ class RangeDone(ValueError):
         self.stages = stages
 
 
-def moment() -> float:
+def read_time() -> float:
     return time.time()
 
 
-def chunks(whole: str, size: int) -> list[tuple[int, int]]:
+def split_text(whole: str, size: int) -> list[tuple[int, int]]:
     found: list[tuple[int, int]] = []
     at = 0
     while at < len(whole):
@@ -88,7 +88,7 @@ def chunks(whole: str, size: int) -> list[tuple[int, int]]:
     return found
 
 
-def chunk_of(found: tuple[str | int | None, ...]) -> Chunk:
+def parse_chunk(found: tuple[str | int | None, ...]) -> Chunk:
     match found:
         case (int(number), str(file), str(version), int(start), int(stop)):
             return Chunk(id=number, file=file, version=version, start=start, stop=stop)
@@ -96,7 +96,7 @@ def chunk_of(found: tuple[str | int | None, ...]) -> Chunk:
             raise TypeError(found)
 
 
-def number_of(leased: str) -> int:
+def parse_range_number(leased: str) -> int:
     return int(leased.removeprefix("R"))
 
 
@@ -106,7 +106,7 @@ class ChunkStore:
         self.places = places
         self.reader = reader
 
-    def prepare(self) -> None:
+    def prepare_tables(self) -> None:
         for table in (
             "CREATE TABLE IF NOT EXISTS chunk (id INTEGER PRIMARY KEY, file TEXT NOT NULL, version TEXT NOT NULL, "
             "start INTEGER NOT NULL, stop INTEGER NOT NULL, UNIQUE (file, version, start)) STRICT",
@@ -120,7 +120,7 @@ class ChunkStore:
             self.connection.execute(table)
 
     def read_clock(self) -> float:
-        return moment()
+        return read_time()
 
     def add_lease(self, chunk: Chunk, held_until: float) -> int:
         return (
@@ -133,10 +133,10 @@ class ChunkStore:
     def commit_stage(self, held: Held, stage: Stage) -> None:
         self.connection.execute("INSERT INTO stage_commit VALUES (?, ?, ?)", (held.chunk.id, stage, held.lease))
 
-    def resolve_chunks(self, now: float) -> list[Chunk]:
+    def list_chunks_to_resolve(self, now: float) -> list[Chunk]:
         return [
-            chunk_of(found)
-            for found in rows(
+            parse_chunk(found)
+            for found in fetch_rows(
                 self.connection,
                 "SELECT c.id, c.file, c.version, c.start, c.stop FROM chunk c "
                 "WHERE EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'mark') "
@@ -147,10 +147,10 @@ class ChunkStore:
             )
         ]
 
-    def open_chunks(self, now: float) -> list[Chunk]:
+    def list_chunks_to_mark(self, now: float) -> list[Chunk]:
         return [
-            chunk_of(found)
-            for found in rows(
+            parse_chunk(found)
+            for found in fetch_rows(
                 self.connection,
                 "SELECT c.id, c.file, c.version, c.start, c.stop FROM chunk c "
                 "WHERE NOT EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'mark') "
@@ -160,20 +160,20 @@ class ChunkStore:
             )
         ]
 
-    def chunked(self) -> set[tuple[str, str]]:
+    def read_chunked_versions(self) -> set[tuple[str, str]]:
         return {
-            (text(file), text(version))
-            for file, version in rows(self.connection, "SELECT DISTINCT file, version FROM chunk")
+            (require_text(file), require_text(version))
+            for file, version in fetch_rows(self.connection, "SELECT DISTINCT file, version FROM chunk")
         }
 
-    def first_held(self, found: list[Chunk]) -> Held | None:
-        versions = dict(self.places.inventory_files())
+    def find_first_current(self, found: list[Chunk]) -> Held | None:
+        versions = dict(self.places.list_file_versions())
         seen: dict[str, tuple[Path | None, str | State]] = {}
         for each in found:
             if versions.get(each.file) != each.version:
                 continue
             if each.file not in seen:
-                seen[each.file] = self.reader.current(each.file, each.version)
+                seen[each.file] = self.reader.read_current_file(each.file, each.version)
             match seen[each.file]:
                 case (Path() as path, str(whole)):
                     return Held(
@@ -181,21 +181,21 @@ class ChunkStore:
                         chunk=each,
                         path=path,
                         text=whole[each.start : each.stop],
-                        line=line_at(whole, each.start),
+                        line=find_line_number(whole, each.start),
                     )
                 case _:
                     continue
         return None
 
-    def reopened(self, now: float) -> Held | None:
-        return self.first_held(self.open_chunks(now))
+    def find_chunk_to_mark(self, now: float) -> Held | None:
+        return self.find_first_current(self.list_chunks_to_mark(now))
 
-    def first_new(self, size: int) -> Held | None:
-        done = self.chunked()
-        for file, version in self.places.inventory_files():
+    def cut_next_file(self, size: int) -> Held | None:
+        done = self.read_chunked_versions()
+        for file, version in self.places.list_file_versions():
             if (file, version) in done:
                 continue
-            match self.reader.current(file, version):
+            match self.reader.read_current_file(file, version):
                 case (Path() as path, str(whole)) if whole:
                     made = [
                         Chunk(
@@ -209,24 +209,24 @@ class ChunkStore:
                             start=start,
                             stop=stop,
                         )
-                        for start, stop in chunks(whole, size)
+                        for start, stop in split_text(whole, size)
                     ]
                     return Held(
                         lease=0,
                         chunk=made[0],
                         path=path,
                         text=whole[made[0].start : made[0].stop],
-                        line=line_at(whole, made[0].start),
+                        line=find_line_number(whole, made[0].start),
                     )
                 case _:
                     continue
         return None
 
-    def held(self, leased: str, now: float) -> Held:
+    def read_lease(self, leased: str, now: float) -> Held:
         found: list[tuple[object, ...]] = self.connection.execute(
             "SELECT l.held_until, c.id, c.file, c.version, c.start, c.stop FROM lease l JOIN chunk c ON c.id = l.chunk "
             "WHERE l.id = ?",
-            (number_of(leased),),
+            (parse_range_number(leased),),
         ).fetchall()
         match found:
             case [(float(until), int(number), str(file), str(version), int(start), int(stop))]:
@@ -235,25 +235,29 @@ class ChunkStore:
                 raise UnknownRange(leased)
         if until <= now:
             raise LeaseEnded(leased, now - until)
-        match self.reader.current(chunk.file, chunk.version):
+        match self.reader.read_current_file(chunk.file, chunk.version):
             case (Path() as path, str(whole)):
                 return Held(
-                    lease=number_of(leased),
+                    lease=parse_range_number(leased),
                     chunk=chunk,
                     path=path,
                     text=whole[chunk.start : chunk.stop],
-                    line=line_at(whole, chunk.start),
+                    line=find_line_number(whole, chunk.start),
                 )
             case (path, State.MISSING):
                 raise FileMissing(path, leased)
             case (path, _):
                 raise FileChanged(path, leased)
 
-    def renewed(self, lease: int, now: float, seconds: float) -> None:
+    def renew_lease(self, lease: int, now: float, seconds: float) -> None:
         self.connection.execute("UPDATE lease SET held_until = ? WHERE id = ?", (now + seconds, lease))
 
-    def mark_committed(self, chunk: Chunk) -> bool:
-        return bool(rows(self.connection, "SELECT 1 FROM stage_commit WHERE chunk = ? AND stage = 'mark'", chunk.id))
+    def is_mark_committed(self, chunk: Chunk) -> bool:
+        return bool(
+            fetch_rows(self.connection, "SELECT 1 FROM stage_commit WHERE chunk = ? AND stage = 'mark'", chunk.id)
+        )
 
-    def resolve_committed(self, chunk: Chunk) -> bool:
-        return bool(rows(self.connection, "SELECT 1 FROM stage_commit WHERE chunk = ? AND stage = 'resolve'", chunk.id))
+    def is_resolve_committed(self, chunk: Chunk) -> bool:
+        return bool(
+            fetch_rows(self.connection, "SELECT 1 FROM stage_commit WHERE chunk = ? AND stage = 'resolve'", chunk.id)
+        )

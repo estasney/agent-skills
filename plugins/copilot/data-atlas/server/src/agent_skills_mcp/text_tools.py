@@ -8,23 +8,23 @@ from fastmcp.tools.function_tool import FunctionTool
 from pydantic import BaseModel, TypeAdapter
 
 
-def row_model(return_type: object) -> type[BaseModel]:
+def require_row_model(return_type: object) -> type[BaseModel]:
     if get_origin(return_type) is list:
         (item,) = get_args(return_type)
         if isinstance(item, type) and issubclass(item, BaseModel):
             return item
-    raise TypeError(f"table_tool requires a list[BaseModel] return annotation, got {return_type!r}")
+    raise TypeError(f"build_table_tool requires a list[BaseModel] return annotation, got {return_type!r}")
 
 
-def check_lines(return_type: object) -> None:
+def check_lines_type(return_type: object) -> None:
     if return_type != list[str]:
-        raise TypeError(f"lines_tool requires a list[str] return annotation, got {return_type!r}")
+        raise TypeError(f"build_lines_tool requires a list[str] return annotation, got {return_type!r}")
 
 
-def record_model(return_type: object) -> type[BaseModel]:
+def require_record_model(return_type: object) -> type[BaseModel]:
     if isinstance(return_type, type) and issubclass(return_type, BaseModel):
         return return_type
-    raise TypeError(f"record_tool requires a BaseModel return annotation, got {return_type!r}")
+    raise TypeError(f"build_record_tool requires a BaseModel return annotation, got {return_type!r}")
 
 
 def render_cell(value: object) -> str:
@@ -90,7 +90,7 @@ class TextTool(FunctionTool):
 
 class TableTool(TextTool):
     def render(self, value: object) -> str:
-        return render_table(row_model(self.return_type), TypeAdapter(list[BaseModel]).validate_python(value))
+        return render_table(require_row_model(self.return_type), TypeAdapter(list[BaseModel]).validate_python(value))
 
 
 class LinesTool(TextTool):
@@ -108,29 +108,29 @@ class RecordsTool(TextTool):
         return "\n\n".join(render_record(record) for record in TypeAdapter(list[BaseModel]).validate_python(value))
 
 
-def plain_tool(fn: Callable[..., object]) -> FunctionTool:
+def build_plain_tool(fn: Callable[..., object]) -> FunctionTool:
     return FunctionTool.from_function(fn)
 
 
-def table_tool(fn: Callable[..., object]) -> FunctionTool:
+def build_table_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = TableTool.from_function(fn, output_schema=None)
-    row_model(tool.return_type)
+    require_row_model(tool.return_type)
     return tool
 
 
-def lines_tool(fn: Callable[..., object]) -> FunctionTool:
+def build_lines_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = LinesTool.from_function(fn, output_schema=None)
-    check_lines(tool.return_type)
+    check_lines_type(tool.return_type)
     return tool
 
 
-def record_tool(fn: Callable[..., object]) -> FunctionTool:
+def build_record_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = RecordTool.from_function(fn, output_schema=None)
-    record_model(tool.return_type)
+    require_record_model(tool.return_type)
     return tool
 
 
-def records_tool(fn: Callable[..., object]) -> FunctionTool:
+def build_records_tool(fn: Callable[..., object]) -> FunctionTool:
     tool = RecordsTool.from_function(fn, output_schema=None)
-    row_model(tool.return_type)
+    require_row_model(tool.return_type)
     return tool

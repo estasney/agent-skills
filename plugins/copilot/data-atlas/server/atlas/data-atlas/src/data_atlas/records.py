@@ -17,11 +17,11 @@ class Agent(Closed):
     name: Annotated[str, StringConstraints(min_length=1)]
 
 
-def server_agent() -> Agent:
+def build_server_agent() -> Agent:
     return Agent(kind="SoftwareAgent", name="data-atlas")
 
 
-def worker_agent() -> Agent:
+def build_worker_agent() -> Agent:
     return Agent(kind="SoftwareAgent", name="model")
 
 

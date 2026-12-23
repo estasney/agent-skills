@@ -16,20 +16,20 @@ from data_atlas.records import (
     Statement,
     StringValue,
 )
-from data_atlas.rows import number, rows, text
+from data_atlas.rows import fetch_rows, require_number, require_text
 from data_atlas.statements import StatementStore
 from data_atlas.terms import TermStore
 
 
-def wikibase() -> Namespace:
+def build_wikibase_namespace() -> Namespace:
     return Namespace("http://wikiba.se/ontology#")
 
 
-def schema_org() -> Namespace:
+def build_schema_org_namespace() -> Namespace:
     return Namespace("http://schema.org/")
 
 
-def web_annotation() -> Namespace:
+def build_web_annotation_namespace() -> Namespace:
     return Namespace("http://www.w3.org/ns/oa#")
 
 
@@ -42,8 +42,8 @@ class Mentioned(Closed):
     exact: str
 
 
-def annotated(graph: Graph, node: Namespace, mention: Mentioned) -> None:
-    oa = web_annotation()
+def add_mention(graph: Graph, node: Namespace, mention: Mentioned) -> None:
+    oa = build_web_annotation_namespace()
     annotation = node[f"mention/{mention.annotation}"]
     target = node[f"mention/{mention.annotation}/target"]
     position = node[f"mention/{mention.annotation}/position"]
@@ -66,17 +66,17 @@ def annotated(graph: Graph, node: Namespace, mention: Mentioned) -> None:
         graph.add(triple)
 
 
-def decimal_text(number: Decimal) -> str:
+def format_decimal(number: Decimal) -> str:
     shown = format(number, "f")
     return shown if "." in shown else f"{shown}.0"
 
 
-def literal(value: StringValue | DecimalValue | DateTimeValue) -> Literal:
+def build_literal(value: StringValue | DecimalValue | DateTimeValue) -> Literal:
     match value:
         case StringValue(value=text):
             return Literal(text, datatype=XSD.string)
         case DecimalValue(value=number):
-            return Literal(decimal_text(number), datatype=XSD.decimal, normalize=False)
+            return Literal(format_decimal(number), datatype=XSD.decimal, normalize=False)
         case DateTimeValue(value=moment):
             return Literal(moment.isoformat(), datatype=XSD.dateTime, normalize=False)
 
@@ -91,12 +91,12 @@ class Spaces:
 
 def bind_prefixes(graph: Graph, spaces: Spaces) -> None:
     for prefix, space in (
-        ("wikibase", wikibase()),
+        ("wikibase", build_wikibase_namespace()),
         ("prov", PROV),
-        ("schema", schema_org()),
+        ("schema", build_schema_org_namespace()),
         ("skos", SKOS),
         ("owl", OWL),
-        ("oa", web_annotation()),
+        ("oa", build_web_annotation_namespace()),
         ("wd", spaces.node),
         ("wdt", spaces.direct),
         ("p", spaces.claim),
@@ -106,7 +106,7 @@ def bind_prefixes(graph: Graph, spaces: Spaces) -> None:
 
 
 def add_kind(graph: Graph, spaces: Spaces, entity: EntityId) -> None:
-    ontology = wikibase()
+    ontology = build_wikibase_namespace()
     subject = spaces.node[entity]
     match entity[0]:
         case "P":
@@ -123,11 +123,11 @@ def add_statement(graph: Graph, spaces: Spaces, statement: Statement) -> None:
         case EntityValue(id=pointed):
             value = spaces.node[pointed]
         case scalar:
-            value = literal(scalar)
+            value = build_literal(scalar)
     subject, statement_node = spaces.node[statement.subject], spaces.node[statement.id]
     graph.add((subject, spaces.direct[statement.property], value))
     graph.add((subject, spaces.claim[statement.property], statement_node))
-    graph.add((statement_node, RDF.type, wikibase().Statement))
+    graph.add((statement_node, RDF.type, build_wikibase_namespace().Statement))
     graph.add((statement_node, spaces.simple[statement.property], value))
     for reference in statement.references:
         graph.add((statement_node, PROV.wasDerivedFrom, spaces.node[reference]))
@@ -136,7 +136,7 @@ def add_statement(graph: Graph, spaces: Spaces, statement: Statement) -> None:
 def add_reference(graph: Graph, spaces: Spaces, reference: Reference) -> None:
     reference_node = spaces.node[reference.id]
     agent_node = spaces.node[f"agent/{reference.agent.kind}/{quote(reference.agent.name, safe='')}"]
-    graph.add((reference_node, RDF.type, wikibase().Reference))
+    graph.add((reference_node, RDF.type, build_wikibase_namespace().Reference))
     graph.add((reference_node, PROV.wasAttributedTo, agent_node))
     graph.add((reference_node, PROV.hadPrimarySource, URIRef(reference.material)))
     graph.add((agent_node, RDF.type, PROV[reference.agent.kind]))
@@ -153,21 +153,21 @@ class Exporter:
         self.terms = terms
         self.entities = entities
 
-    def mentioned(self) -> list[Mentioned]:
-        if not rows(
+    def read_mentions(self) -> list[Mentioned]:
+        if not fetch_rows(
             self.database.connection, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'annotation'"
         ):
             return []
         return [
             Mentioned(
-                annotation=number(annotation),
-                entity=text(entity),
-                file=text(file),
-                start=number(start),
-                end=number(end),
-                exact=text(exact),
+                annotation=require_number(annotation),
+                entity=require_text(entity),
+                file=require_text(file),
+                start=require_number(start),
+                end=require_number(end),
+                exact=require_text(exact),
             )
-            for annotation, entity, file, start, end, exact in rows(
+            for annotation, entity, file, start, end, exact in fetch_rows(
                 self.database.connection,
                 "SELECT m.annotation, m.entity, a.file, a.start, a.stop, a.exact FROM entity_mention m "
                 "JOIN annotation a ON a.id = m.annotation ORDER BY m.annotation",
@@ -176,33 +176,33 @@ class Exporter:
 
     def add_terms(self, graph: Graph, spaces: Spaces, entity: EntityId) -> None:
         subject = spaces.node[entity]
-        label = self.terms.label(entity)
+        label = self.terms.read_label(entity)
         if label is not None:
             graph.add((subject, RDFS.label, Literal(label)))
-        description = self.terms.description(entity)
+        description = self.terms.read_description(entity)
         if description is not None:
-            graph.add((subject, schema_org().description, Literal(description)))
-        for alias in self.terms.aliases(entity):
+            graph.add((subject, build_schema_org_namespace().description, Literal(description)))
+        for alias in self.terms.list_aliases(entity):
             graph.add((subject, SKOS.altLabel, Literal(alias)))
 
-    def exported(self) -> Graph:
-        spaces = Spaces(self.database.base)
+    def build_graph(self) -> Graph:
+        spaces = Spaces(self.database.read_base())
         graph = Graph()
         bind_prefixes(graph, spaces)
         used: set[str] = set()
-        for entity in self.log.entities():
-            if self.entities.removed(entity):
+        for entity in self.log.list_entities():
+            if self.entities.is_removed(entity):
                 continue
             add_kind(graph, spaces, entity)
             self.add_terms(graph, spaces, entity)
-            for statement in self.statements.statements(entity):
+            for statement in self.statements.list_statements(entity):
                 add_statement(graph, spaces, statement)
                 used |= statement.references
-        for entity, target in self.terms.redirects():
+        for entity, target in self.terms.list_redirects():
             graph.add((spaces.node[entity], OWL.sameAs, spaces.node[target]))
-        for mention in self.mentioned():
-            annotated(graph, spaces.node, mention)
-        for reference in self.log.references():
+        for mention in self.read_mentions():
+            add_mention(graph, spaces.node, mention)
+        for reference in self.log.list_references():
             if reference.id in used:
                 add_reference(graph, spaces, reference)
         return graph

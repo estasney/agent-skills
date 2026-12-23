@@ -73,7 +73,9 @@ def test_one_error_names_every_missing_variable_that_the_tool_uses(
 
 
 @pytest.mark.usefixtures("clear_variables")
-@pytest.mark.parametrize(("module", "variable", "name"), [("data_atlas.export_command", "DATA_ATLAS_DATABASE", "atlas.sqlite3")])
+@pytest.mark.parametrize(
+    ("module", "variable", "name"), [("data_atlas.export_command", "DATA_ATLAS_DATABASE", "atlas.sqlite3")]
+)
 def test_the_export_needs_only_the_database(tmp_path: Path, module: str, variable: str, name: str) -> None:
     """
     Arrange: DATA_ATLAS_DATABASE as the only Data Atlas variable.

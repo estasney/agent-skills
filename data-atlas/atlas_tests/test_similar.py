@@ -7,27 +7,29 @@ import pytest
 from data_atlas.atlas import Atlas
 from data_atlas.editing import Create, Terms
 from data_atlas.merging import Merge
-from data_atlas.names import grams
-from data_atlas.records import server_agent
+from data_atlas.names import split_trigrams
+from data_atlas.records import build_server_agent
 from data_atlas.refusals import explain_settings
-from data_atlas.rows import rows
+from data_atlas.rows import fetch_rows
 from data_atlas.settings import BadSettings, SearchSettings, load_settings
 
 from .commands import limit_candidates, open_store, search
 from .reads import rebuild, write_edits
 
 
-def fresh(folder: Path) -> Atlas:
+def create_store(folder: Path) -> Atlas:
     return open_store(folder / "atlas.sqlite3", base="urn:test:")
 
 
-def made(store: Atlas, names: list[str]) -> str:
-    [entity] = write_edits(store, server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])])
+def create_entity(store: Atlas, names: list[str]) -> str:
+    [entity] = write_edits(
+        store, build_server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])]
+    )
     return entity
 
 
-def indexed(store: Atlas) -> list[tuple[str | int | None, ...]]:
-    return rows(
+def read_index(store: Atlas) -> list[tuple[str | int | None, ...]]:
+    return fetch_rows(
         store.database.connection,
         "SELECT n.entity, n.key, n.size, t.gram FROM trigram t LEFT JOIN trigram_name n ON n.id = t.name "
         "ORDER BY n.entity, n.key, t.gram",
@@ -51,7 +53,7 @@ def test_grams_are_those_of_pg_trgm(key: str, expected: set[str]) -> None:
     Act: take its trigrams.
     Assert: they are the set that show_trgm of PostgreSQL's pg_trgm gives.
     """
-    assert grams(key) == expected
+    assert split_trigrams(key) == expected
 
 
 @pytest.mark.parametrize(
@@ -74,14 +76,14 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     Act: search, and look up candidates.
     Assert: both give only the entity with the similar name.
     """
-    store = fresh(tmp_path)
-    entity = made(store, [label])
-    made(store, [other])
+    store = create_store(tmp_path)
+    entity = create_entity(store, [label])
+    create_entity(store, [other])
 
     result = store.search.search(sent, limit_candidates(limit))
 
     assert [(each.id, each.match) for each in result] == [(entity, label)]
-    assert [each.id for each in store.search.candidates(sent, limit_candidates(limit))] == [entity]
+    assert [each.id for each in store.search.find_candidates(sent, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
@@ -92,8 +94,8 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     Act: search.
     Assert: nothing is found.
     """
-    store = fresh(tmp_path)
-    made(store, [label])
+    store = create_store(tmp_path)
+    create_entity(store, [label])
 
     assert store.search.search(sent, limit_candidates(limit)) == []
 
@@ -123,9 +125,9 @@ def test_the_threshold_decides_what_is_similar(
     Assert: the names whose similarity is at least the threshold come back, most similar first.
     """
     monkeypatch.setenv("DATA_ATLAS_TRIGRAM_THRESHOLD", threshold)
-    store = fresh(tmp_path)
+    store = create_store(tmp_path)
     for label in labels:
-        made(store, [label])
+        create_entity(store, [label])
 
     result = store.search.search(sent, limit_candidates(limit))
 
@@ -160,9 +162,9 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
     Act: search for each word inside each name.
     Assert: every search finds the name.
     """
-    store = fresh(tmp_path)
+    store = create_store(tmp_path)
     for label in inside:
-        made(store, [label])
+        create_entity(store, [label])
 
     missed = [
         (word, label)
@@ -187,12 +189,12 @@ def test_names_that_contain_the_search_come_before_similar_names(
     Act: search.
     Assert: the names that contain the search come first, then the similar name.
     """
-    store = fresh(tmp_path)
-    ids = [made(store, [label]) for label in labels]
+    store = create_store(tmp_path)
+    ids = [create_entity(store, [label]) for label in labels]
 
     result = [each.label for each in store.search.search(sent, limit_candidates(limit))]
 
-    assert store.search.similar(sent, load_settings(SearchSettings).trigram_threshold) == [(ids[0], labels[0])]
+    assert store.search.find_by_trigrams(sent, load_settings(SearchSettings).trigram_threshold) == [(ids[0], labels[0])]
     assert {*result[: len(expected)]} == expected
     assert result[len(expected) :] == [labels[0]]
 
@@ -206,8 +208,8 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     Act: search.
     Assert: they come back lowest id first.
     """
-    store = fresh(tmp_path)
-    ids = [made(store, [label]) for label in labels]
+    store = create_store(tmp_path)
+    ids = [create_entity(store, [label]) for label in labels]
 
     assert [each.id for each in store.search.search(sent, limit_candidates(limit))] == ids
 
@@ -222,10 +224,10 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     Act: search.
     Assert: the entity is not found.
     """
-    store = fresh(tmp_path)
-    made(store, names)
-    wanted = grams(sent)
-    together = {gram for name in names for gram in grams(name)}
+    store = create_store(tmp_path)
+    create_entity(store, names)
+    wanted = split_trigrams(sent)
+    together = {gram for name in names for gram in split_trigrams(name)}
 
     assert len(wanted & together) / len(wanted) >= load_settings(SearchSettings).trigram_threshold
     assert store.search.search(sent, limit_candidates(limit)) == []
@@ -241,8 +243,8 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     Act: search.
     Assert: the entity comes back once, with the more similar name.
     """
-    store = fresh(tmp_path)
-    entity = made(store, names)
+    store = create_store(tmp_path)
+    entity = create_entity(store, names)
 
     assert [(each.id, each.match) for each in store.search.search(sent, limit_candidates(limit))] == [
         (entity, names[1])
@@ -260,7 +262,7 @@ def test_a_bad_threshold_is_refused(
     Act: search.
     Assert: the call is refused, and the plain-language line names the setting, the value and what is accepted.
     """
-    store = fresh(tmp_path)
+    store = create_store(tmp_path)
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadSettings) as error:
@@ -281,24 +283,24 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     Act: rebuild the projections from the change log.
     Assert: the trigrams are the same as before, and are those of the names that are left.
     """
-    store = fresh(tmp_path)
-    kept, gone = made(store, names), made(store, other)
+    store = create_store(tmp_path)
+    kept, gone = create_entity(store, names), create_entity(store, other)
     write_edits(
         store,
-        server_agent(),
+        build_server_agent(),
         [
             Terms(entity=kept, add_aliases=[added], remove_aliases=names[1:]),
             Merge(entities=frozenset({kept, gone})),
         ],
     )
-    before = indexed(store)
+    before = read_index(store)
 
     rebuild(store)
 
-    assert indexed(store) == before
+    assert read_index(store) == before
     left = {names[0], added, *other}
     assert [row for row in before if row[0] in {kept, gone, None}] == [
-        (kept, name, len(grams(name)), gram) for name in sorted(left) for gram in sorted(grams(name))
+        (kept, name, len(split_trigrams(name)), gram) for name in sorted(left) for gram in sorted(split_trigrams(name))
     ]
 
 
@@ -312,8 +314,8 @@ def test_a_database_from_before_similarity_finds_similar_names_on_open(
     Act: open it again.
     Assert: the similar name is found.
     """
-    store = fresh(tmp_path)
-    entity = made(store, [label])
+    store = create_store(tmp_path)
+    entity = create_entity(store, [label])
     store.database.connection.executescript("DROP TABLE trigram; DROP TABLE trigram_name;")
     store.database.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
     store.database.close()
@@ -323,7 +325,7 @@ def test_a_database_from_before_similarity_finds_similar_names_on_open(
     assert [each.id for each in again.search.search(sent, limit_candidates(limit))] == [entity]
 
 
-def generated(seed: int, count: int) -> list[str]:
+def generate_names(seed: int, count: int) -> list[str]:
     source = random.Random(seed)
     words = [
         "customer",
@@ -363,13 +365,13 @@ def generated(seed: int, count: int) -> list[str]:
     return ["_".join([*source.sample(words, 2), source.choice(ends), str(number)]) for number in range(count)]
 
 
-@pytest.fixture(scope="module")
-def large(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
-    store = fresh(tmp_path_factory.mktemp("large"))
-    names = generated(7, 100_000)
+@pytest.fixture(name="large", scope="module")
+def create_large_store(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
+    store = create_store(tmp_path_factory.mktemp("large"))
+    names = generate_names(7, 100_000)
     write_edits(
         store,
-        server_agent(),
+        build_server_agent(),
         [
             Create(label=names[at], description=names[at], aliases=names[at + 1 : at + 10])
             for at in range(0, len(names), 10)

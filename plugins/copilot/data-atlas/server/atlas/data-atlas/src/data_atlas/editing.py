@@ -4,11 +4,11 @@ from typing import Literal
 from pydantic import Field
 
 from data_atlas.entities import Entities
-from data_atlas.log import Log, now
+from data_atlas.log import Log, read_current_time
 from data_atlas.mentions import MentionStore
 from data_atlas.names import Text
 from data_atlas.records import Agent, Body, Claim, Closed, EntityId, EntityValue, Statement
-from data_atlas.statements import StatementStore, encoded
+from data_atlas.statements import StatementStore, encode_value
 from data_atlas.terms import TermStore
 
 
@@ -63,7 +63,7 @@ class UnknownAlias(KeyError):
         self.unknown = unknown
 
 
-def changed(body: Body) -> bool:
+def has_changes(body: Body) -> bool:
     return any(
         (
             body.set_label,
@@ -90,25 +90,25 @@ class Editor:
         self.entities = entities
 
     def apply(self, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-        at = now()
+        at = read_current_time()
         touched: list[EntityId] = []
         for edit in edits:
-            entity, body = self.edited(edit)
-            if changed(body):
-                self.log.record(agent, at, entity, body)
+            entity, body = self.build_body(edit)
+            if has_changes(body):
+                self.log.record_change(agent, at, entity, body)
             touched.append(entity)
         return touched
 
-    def edited(self, edit: Create | Update | Terms | Mentions) -> tuple[EntityId, Body]:
+    def build_body(self, edit: Create | Update | Terms | Mentions) -> tuple[EntityId, Body]:
         match edit:
             case Create(
                 prefix=prefix, label=label, description=description, aliases=aliases, claims=claims, mentions=mentions
             ):
                 if label is None and description is None and not aliases and not claims:
                     raise EmptyEntity
-                self.terms.unique(label, description, set())
+                self.terms.check_unique(label, description, set())
                 entity = self.log.add_entity(prefix)
-                merged = self.merged(entity, claims, [], {})
+                merged = self.merge_claims(entity, claims, [], {})
                 return entity, merged.model_copy(
                     update={
                         "label": label,
@@ -120,32 +120,32 @@ class Editor:
                     }
                 )
             case Mentions(entity=entity, add=added, remove=dropped, add_aliases=spellings):
-                self.entities.live(entity)
-                held = set(self.mentions.mentions(entity))
-                names = {*self.terms.aliases(entity), self.terms.label(entity)}
+                self.entities.check_live(entity)
+                held = set(self.mentions.list_annotations(entity))
+                names = {*self.terms.list_aliases(entity), self.terms.read_label(entity)}
                 return entity, Body(
                     aliases_added=sorted({each for each in spellings if each not in names}),
                     mentions_added=sorted(set(added) - held),
                     mentions_removed=sorted(set(dropped) & held),
                 )
             case Update(entity=entity, add=claims, remove=removed):
-                self.entities.live(entity)
-                held = {statement.id: statement for statement in self.statements.statements(entity)}
+                self.entities.check_live(entity)
+                held = {statement.id: statement for statement in self.statements.list_statements(entity)}
                 unknown = [each for each in removed if each not in held]
                 if unknown:
                     raise UnknownStatement(entity, unknown)
-                return entity, self.merged(entity, claims, removed, held)
+                return entity, self.merge_claims(entity, claims, removed, held)
             case Terms(entity=entity, label=label, description=description, add_aliases=added, remove_aliases=dropped):
-                self.entities.live(entity)
-                held = set(self.terms.aliases(entity))
+                self.entities.check_live(entity)
+                held = set(self.terms.list_aliases(entity))
                 unknown = sorted(set(dropped) - held)
                 if unknown:
                     raise UnknownAlias(entity, unknown)
-                old_label, old_description = self.terms.label(entity), self.terms.description(entity)
+                old_label, old_description = self.terms.read_label(entity), self.terms.read_description(entity)
                 new_label = old_label if label is None else label
                 new_description = old_description if description is None else description
                 if (new_label, new_description) != (old_label, old_description):
-                    self.terms.unique(new_label, new_description, {entity})
+                    self.terms.check_unique(new_label, new_description, {entity})
                 kept = held - set(dropped)
                 return entity, Body(
                     label=new_label,
@@ -156,18 +156,20 @@ class Editor:
                     aliases_removed=sorted(set(dropped)),
                 )
 
-    def merged(self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]) -> Body:
+    def merge_claims(
+        self, entity: EntityId, claims: list[Claim], removed: list[str], held: dict[str, Statement]
+    ) -> Body:
         dropped = set(removed)
         pending: dict[tuple[str, tuple[str, str]], Claim] = {}
         for claim in claims:
-            key = (claim.property, encoded(claim.value))
+            key = (claim.property, encode_value(claim.value))
             earlier = pending.get(key)
             pending[key] = (
                 claim
                 if earlier is None
                 else earlier.model_copy(update={"references": earlier.references | claim.references})
             )
-        kept = {(each.property, encoded(each.value)): each for key, each in held.items() if key not in dropped}
+        kept = {(each.property, encode_value(each.value)): each for key, each in held.items() if key not in dropped}
         added: list[Claim] = []
         for key, claim in pending.items():
             match kept.get(key):
@@ -178,16 +180,16 @@ class Editor:
                     added.append(claim.model_copy(update={"references": references | claim.references}))
                 case _:
                     added.append(claim)
-        return Body(added=self.made(entity, added), removed=[each for each in held if each in dropped])
+        return Body(added=self.create_statements(entity, added), removed=[each for each in held if each in dropped])
 
-    def made(self, entity: EntityId, claims: list[Claim]) -> list[Statement]:
+    def create_statements(self, entity: EntityId, claims: list[Claim]) -> list[Statement]:
         for claim in claims:
-            self.log.known(claim.property)
+            self.log.check_entity(claim.property)
             match claim.value:
                 case EntityValue(id=value):
-                    self.log.known(value)
+                    self.log.check_entity(value)
                 case _:
                     pass
             for reference in claim.references:
                 self.log.check_reference(reference)
-        return [Statement(id=self.log.mint("S"), subject=entity, **claim.model_dump()) for claim in claims]
+        return [Statement(id=self.log.mint_id("S"), subject=entity, **claim.model_dump()) for claim in claims]

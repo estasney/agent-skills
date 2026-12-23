@@ -14,8 +14,8 @@ from agent_skills_mcp.models.names import ProjectName, Slug
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
-@pytest.fixture
-def store(tmp_path: Path) -> HandoffStore:
+@pytest.fixture(name="store")
+def create_store(tmp_path: Path) -> HandoffStore:
     return HandoffStore(tmp_path / "handoffs")
 
 

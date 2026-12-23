@@ -2,14 +2,14 @@ import sqlite3
 from enum import StrEnum
 
 from data_atlas.records import Closed
-from data_atlas.rows import number, rows, text
+from data_atlas.rows import fetch_rows, require_number, require_text
 
 
-def application_id() -> int:
+def get_application_id() -> int:
     return int.from_bytes(b"DATL")
 
 
-def default_base() -> str:
+def get_default_base() -> str:
     return "urn:data-atlas:"
 
 
@@ -25,12 +25,11 @@ class Found(Closed):
     names: frozenset[str]
     atlas_base: bool
 
-    @property
-    def owner(self) -> Owner:
+    def identify_owner(self) -> Owner:
         match self.stamp:
-            case stamp if stamp == application_id() and "setting" in self.names:
+            case stamp if stamp == get_application_id() and "setting" in self.names:
                 return Owner.ATLAS
-            case stamp if stamp in (0, application_id()) and not self.names:
+            case stamp if stamp in (0, get_application_id()) and not self.names:
                 return Owner.EMPTY
             case 0 if self.atlas_base:
                 return Owner.UNSTAMPED
@@ -38,22 +37,22 @@ class Found(Closed):
                 return Owner.OTHER
 
 
-def found(connection: sqlite3.Connection) -> Found:
+def inspect_database(connection: sqlite3.Connection) -> Found:
     began = not connection.in_transaction
     if began:
         connection.execute("BEGIN")
     try:
-        names = frozenset(text(name) for (name,) in rows(connection, "SELECT name FROM sqlite_master"))
+        names = frozenset(require_text(name) for (name,) in fetch_rows(connection, "SELECT name FROM sqlite_master"))
         return Found(
-            stamp=number(rows(connection, "PRAGMA application_id")[0][0]),
+            stamp=require_number(fetch_rows(connection, "PRAGMA application_id")[0][0]),
             names=names,
             atlas_base="setting" in names
             and bool(
-                rows(
+                fetch_rows(
                     connection,
                     "SELECT 1 FROM setting WHERE name = 'base' AND substr(value, 1, length(?)) = ?",
-                    default_base(),
-                    default_base(),
+                    get_default_base(),
+                    get_default_base(),
                 )
             ),
         )

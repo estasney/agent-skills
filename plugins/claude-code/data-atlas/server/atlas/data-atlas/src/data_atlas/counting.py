@@ -1,10 +1,10 @@
 import sqlite3
 
-from data_atlas.chunks import ChunkStore, chunks
+from data_atlas.chunks import ChunkStore, split_text
 from data_atlas.places import Places
 from data_atlas.reading import FileReader, State
 from data_atlas.records import Closed
-from data_atlas.rows import rows
+from data_atlas.rows import fetch_rows
 from data_atlas.settings import RangeSettings
 
 
@@ -24,24 +24,24 @@ class RangeCounter:
         self.reader = reader
         self.chunks = chunks
 
-    def status(self, settings: RangeSettings) -> Counts:
+    def count_ranges(self, settings: RangeSettings) -> Counts:
         now = self.chunks.read_clock()
-        done = self.chunks.chunked()
+        done = self.chunks.read_chunked_versions()
         each = [
-            self.file_counts(file, version, done, settings.range_max, now)
-            for file, version in self.places.inventory_files()
+            self.count_file(file, version, done, settings.range_max, now)
+            for file, version in self.places.list_file_versions()
         ]
         return Counts(**{name: sum(getattr(counted, name) for counted in each) for name in Counts.model_fields})
 
-    def file_counts(self, file: str, version: str, done: set[tuple[str, str]], size: int, now: float) -> Counts:
-        match self.reader.current(file, version):
+    def count_file(self, file: str, version: str, done: set[tuple[str, str]], size: int, now: float) -> Counts:
+        match self.reader.read_current_file(file, version):
             case (_, State.MISSING):
                 return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=0, files_missing=1)
             case (_, State.CHANGED):
                 return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=1, files_missing=0)
             case (_, str(whole)) if (file, version) not in done:
                 return Counts(
-                    not_leased=len(chunks(whole, size)),
+                    not_leased=len(split_text(whole, size)),
                     held=0,
                     waiting_for_resolve=0,
                     done=0,
@@ -49,12 +49,12 @@ class RangeCounter:
                     files_missing=0,
                 )
             case (_, str()):
-                return self.chunk_counts(file, version, now)
+                return self.count_chunks(file, version, now)
             case _:
                 return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=0, files_missing=0)
 
-    def chunk_counts(self, file: str, version: str, now: float) -> Counts:
-        match rows(
+    def count_chunks(self, file: str, version: str, now: float) -> Counts:
+        match fetch_rows(
             self.connection,
             "SELECT "
             "count(*) FILTER (WHERE r.stage IS NOT NULL), "

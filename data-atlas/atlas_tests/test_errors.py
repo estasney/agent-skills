@@ -12,32 +12,30 @@ from data_atlas.entities import Redirected
 from data_atlas.leasing import Leased
 from data_atlas.mcp import build_server
 from data_atlas.tools import read_first_sentence, read_tool_texts
-from data_atlas.wording import describe
+from data_atlas.wording import describe_error
 
-from .commands import lease_range, survey
-from .commands import list_items as items
-from .commands import read_inventory as inventory
+from .commands import lease_range, list_items, read_inventory, survey
 
 
-def filled(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
+def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
     match template:
         case dict():
-            return {key: filled(item, values) for key, item in template.items()}
+            return {key: fill_template(item, values) for key, item in template.items()}
         case list():
-            return [filled(item, values) for item in template]
+            return [fill_template(item, values) for item in template]
         case str() if template in values:
             return values[template]
         case _:
             return template
 
 
-def written(line: str, values: dict[str, JsonValue]) -> str:
+def fill_line(line: str, values: dict[str, JsonValue]) -> str:
     for key, value in values.items():
         line = line.replace(f'"{key}"', json.dumps(value)).replace(key, str(value))
     return line
 
 
-async def refusal(tool: str, arguments: JsonValue) -> tuple[bool, str]:
+async def call_refused_tool(tool: str, arguments: JsonValue) -> tuple[bool, str]:
     async with Client(build_server()) as client:
         result = await client.call_tool(
             tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments), raise_on_error=False
@@ -49,7 +47,7 @@ def read_parameter_text(tool: str, parameter: str) -> str:
     return read_first_sentence(read_tool_texts().find_tool(tool).parameters[parameter])
 
 
-def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
+def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
     database = tmp_path / "atlas.sqlite3"
     location = tmp_path / "repo"
     location.mkdir()
@@ -121,8 +119,7 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
         pytest.param(
             "mark",
             {"range": "<range>", "directives": ["text=zeta"]},
-            '- directives[0]: sent "text=zeta". Problem: it matches no text. '
-            "Accepted: <directives>.",
+            '- directives[0]: sent "text=zeta". Problem: it matches no text. Accepted: <directives>.',
             id="directive matches nothing",
         ),
         pytest.param(
@@ -134,8 +131,7 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
         pytest.param(
             "mark",
             {"range": "<range>", "directives": ["beta"]},
-            "- directives[0]: sent \"beta\". Problem: it does not start with 'text='. "
-            "Accepted: <directives>.",
+            "- directives[0]: sent \"beta\". Problem: it does not start with 'text='. Accepted: <directives>.",
             id="directive does not parse",
         ),
         pytest.param(
@@ -229,10 +225,10 @@ def test_each_kind_of_error_is_one_plain_line(
     Act: send the call through the MCP server.
     Assert: the call fails with a header and one line that names what was sent, what is wrong and what is accepted.
     """
-    values = arranged(tmp_path, monkeypatch, name, text)
-    expected = written(line, values)
+    values = arrange_values(tmp_path, monkeypatch, name, text)
+    expected = fill_line(line, values)
 
-    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
+    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
 
     assert failed, f"{tool} accepted {arguments}"
     assert message == f"Refused; nothing changed. 1 problem, one per line:\n{expected}"
@@ -268,12 +264,9 @@ def test_each_kind_of_error_is_one_plain_line(
             "mark",
             {"range": "<range>", "directives": ["text=beta", "text=zeta", "beta", "text=zeta"]},
             [
-                '- directives[1]: sent "text=zeta". Problem: it matches no text. '
-                "Accepted: <directives>.",
-                "- directives[2]: sent \"beta\". Problem: it does not start with 'text='. "
-                "Accepted: <directives>.",
-                '- directives[3]: sent "text=zeta". Problem: it matches no text. '
-                "Accepted: <directives>.",
+                '- directives[1]: sent "text=zeta". Problem: it matches no text. Accepted: <directives>.',
+                "- directives[2]: sent \"beta\". Problem: it does not start with 'text='. Accepted: <directives>.",
+                '- directives[3]: sent "text=zeta". Problem: it matches no text. Accepted: <directives>.',
             ],
             id="mark call with a bad directive sent twice",
         ),
@@ -312,16 +305,16 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     Act: send the call through the MCP server.
     Assert: the error has one line per bad item, and nothing is stored.
     """
-    values = arranged(tmp_path, monkeypatch, name, text)
+    values = arrange_values(tmp_path, monkeypatch, name, text)
     database = tmp_path / "atlas.sqlite3"
-    expected = [written(line, values) for line in lines]
+    expected = [fill_line(line, values) for line in lines]
 
-    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
+    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
 
     assert failed, f"the {tool} call was accepted"
     assert message.splitlines() == [f"Refused; nothing changed. {len(lines)} problems, one per line:", *expected]
-    assert [row.reason for row in inventory(database, Path(str(values["<location>"])))] == [None]
-    assert items(database) == []
+    assert [row.reason for row in read_inventory(database, Path(str(values["<location>"])))] == [None]
+    assert list_items(database) == []
 
 
 @pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
@@ -366,13 +359,13 @@ def test_a_bad_database_setting_is_one_plain_line(
     Act: call a tool on the folder through the MCP server.
     Assert: the call fails with one line that names the setting, its value and what is accepted.
     """
-    values = arranged(tmp_path, monkeypatch, name, text)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(filled(setting, values)))
+    values = arrange_values(tmp_path, monkeypatch, name, text)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(fill_template(setting, values)))
 
-    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
+    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
 
     assert failed, f"{tool} accepted the setting {setting!r}"
-    assert message == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, values)}"
+    assert message == f"Refused; nothing changed. 1 problem, one per line:\n{fill_line(line, values)}"
 
 
 @pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
@@ -402,19 +395,19 @@ def test_a_database_of_another_program_is_one_plain_line(
     Act: call a tool on the folder through the MCP server.
     Assert: the call fails with one line that names the setting, the file and what is accepted.
     """
-    values = arranged(tmp_path, monkeypatch, name, text)
+    values = arrange_values(tmp_path, monkeypatch, name, text)
     other = tmp_path / "other.sqlite3"
     with sqlite3.connect(other) as connection:
         connection.execute(table)
     connection.close()
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(other))
 
-    failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
+    failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))
 
     assert failed, f"{tool} accepted a database of another program"
     assert (
         message
-        == f"Refused; nothing changed. 1 problem, one per line:\n{written(line, {'<other>': str(other.resolve())})}"
+        == f"Refused; nothing changed. 1 problem, one per line:\n{fill_line(line, {'<other>': str(other.resolve())})}"
     )
 
 
@@ -435,6 +428,6 @@ def test_an_edit_error_reads_as_a_sentence(error: Exception, expected: str) -> N
     Act: describe it.
     Assert: the text is a sentence with those values.
     """
-    result = describe(error)
+    result = describe_error(error)
 
     assert result == expected

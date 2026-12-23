@@ -53,7 +53,7 @@ class ResultLimit(Model):
     default: PositiveInt = Field(description="The limit that the harness documents for when `variable` is unset.")
     source: str = Field(description="Where the harness documents the limit.")
 
-    def value(self) -> int:
+    def read_limit(self) -> int:
         """The live value of `variable` if it is set to a positive whole number, else the documented default."""
         match self.variable and os.environ.get(self.variable, "").strip():
             case str() as text if text.isdigit() and int(text) > 0:
