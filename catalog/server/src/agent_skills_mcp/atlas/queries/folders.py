@@ -35,12 +35,9 @@ def build_files_select(source: str) -> Select[str, str, str | None]:
         prevent_index_use(kind.value_type) == "entity",
         prevent_index_use(kind.value) == Start.FILE.value,
     )
-    return (
-        select(
-            below.c.id,
-            orm.Label.label,
-            Nullable(build_first_text(below.c.id, Start.INVENTORY_REASON)),
-        )
-        .select_from(CrossJoin(below, kind.__table__, is_file))
-        .join(orm.Label, orm.Label.entity == below.c.id)
-    )
+    files = CrossJoin(below, kind.__table__, is_file)
+    return select(
+        below.c.id,
+        orm.Label.label,
+        Nullable(build_first_text(below.c.id, Start.INVENTORY_REASON)),
+    ).select_from(CrossJoin(files, orm.Label.__table__, orm.Label.entity == below.c.id))

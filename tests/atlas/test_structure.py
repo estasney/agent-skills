@@ -472,6 +472,7 @@ def test_a_tool_refuses_a_database_of_another_version(
                 "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",
                 "SCAN below",
                 "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
             ],
             id="files-below-a-folder",
         ),
