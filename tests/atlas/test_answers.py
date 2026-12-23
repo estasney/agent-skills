@@ -12,7 +12,6 @@ from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.lookup import NoLine
-from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.records import build_server_agent
 from tests.replies import join_text
 
@@ -27,7 +26,7 @@ from .commands import (
     search,
     survey,
 )
-from .reads import write_edits
+from .reads import write_edits, write_merge
 
 
 def create_database(folder: Path) -> Path:
@@ -50,7 +49,7 @@ def create_entity(database: Path, label: str, description: str, aliases: list[st
 def merge_entities(database: Path, kept: str, gone: str) -> None:
     store = open_store(database)
     try:
-        write_edits(store, build_server_agent(), [Merge(entities=frozenset({kept, gone}))])
+        write_merge(store, build_server_agent(), frozenset({kept, gone}))
     finally:
         store.database.close()
 

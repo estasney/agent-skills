@@ -14,14 +14,12 @@ from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.deciding import DecisionsRefused, MarkOpen, Repeated, UnknownItem
 from agent_skills_mcp.atlas.decisions import Created, Decision, Match, Matched, New
 from agent_skills_mcp.atlas.editing import Create, Update
-from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
 from agent_skills_mcp.atlas.export import build_web_annotation_namespace
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
 from agent_skills_mcp.atlas.marking import Item, MarkClosed
-from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.records import Claim, StringValue, build_server_agent, build_worker_agent
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .commands import (
@@ -37,7 +35,7 @@ from .commands import (
     search,
     survey,
 )
-from .reads import write_edits
+from .reads import write_edits, write_merge
 
 
 class Clock:
@@ -248,7 +246,7 @@ def test_a_match_on_a_merged_id_stores_on_the_kept_entity(
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     kept, gone = (create_entity(database, label, each) for each in descriptions)
     store = open_store(database)
-    write_edits(store, build_server_agent(), [Merge(entities=frozenset({kept, gone}))])
+    write_merge(store, build_server_agent(), frozenset({kept, gone}))
     store.database.close()
 
     result = resolve(database, leased.range, [build_match(item, gone)])
@@ -472,7 +470,7 @@ def test_a_decision_revised_after_a_merge_removes_no_alias(
     low, high, right = (create_entity(database, *each) for each in (kept, gone, other))
     resolve(database, leased.range, [build_match(item, high)])
     store = open_store(database)
-    write_edits(store, build_server_agent(), [Merge(entities=frozenset({low, high}))])
+    write_merge(store, build_server_agent(), frozenset({low, high}))
     store.database.close()
 
     resolve(database, leased.range, [build_match(item, right)])
@@ -776,7 +774,7 @@ def test_a_merge_moves_the_mentions_to_the_kept_entity(
     resolve(database, leased.range, [build_match(item, gone)])
     store = open_store(database)
 
-    write_edits(store, build_server_agent(), [Merge(entities=frozenset({kept, gone}))])
+    write_merge(store, build_server_agent(), frozenset({kept, gone}))
 
     store.database.close()
     assert (read_mentions(database, kept), read_mentions(database, gone)) == ([directive.removeprefix("text=")], [])

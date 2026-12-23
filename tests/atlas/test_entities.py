@@ -13,20 +13,19 @@ from rdflib.namespace import OWL, RDFS, SKOS
 
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.editing import Create, Terms
-from agent_skills_mcp.atlas.entities import BuiltIn, Redirected
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
 from agent_skills_mcp.atlas.export import build_schema_org_namespace
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.lookup import Found
-from agent_skills_mcp.atlas.merging import Inventoried, Merge
+from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.names import normalize, split_words
 from agent_skills_mcp.atlas.records import Agent, Claim, EntityValue, StringValue, build_server_agent
 from agent_skills_mcp.atlas.search import Candidate
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.vocabulary import Start
 from tests.replies import join_text
 
 from .commands import build_environment_server, limit_candidates, open_store, read_entities, read_inventory, survey
-from .reads import apply_edits, read_entity, read_history, rebuild, write_edits
+from .reads import apply_edits, read_entity, read_history, rebuild, write_edits, write_merge
 
 
 def build_person() -> Agent:
@@ -380,7 +379,7 @@ def test_merge_keeps_lower_id_and_moves_terms(
         each.value.model_dump_json()
         for each in [*store.statements.list_statements(kept), *store.statements.list_statements(gone)]
     }
-    assert write_edits(store, build_person(), [Merge(entities=frozenset({one, other}))]) == [kept]
+    assert write_merge(store, build_person(), frozenset({one, other})) == kept
     assert (store.terms.read_label(kept), store.terms.read_description(kept)) == (label, description)
     assert set(store.terms.list_aliases(kept)) == ({*aliases, *gone_names} - {label})
     assert {each.value.model_dump_json() for each in store.statements.list_statements(kept)} == paths
@@ -428,37 +427,46 @@ def test_merge_keeps_lower_id_and_moves_terms(
 def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description: str, count: int) -> None:
     """
     Arrange: entities merged one after another, each into a lower id.
-    Act: look up every id, and edit and merge a redirected id.
+    Act: look up every id, edit a redirected id, and merge it with the lowest one.
     Assert: every id returns the lowest entity, with redirected_from for all but it. The edit and the merge are
     refused and name the live entity.
     """
     store = create_store(tmp_path)
     ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
     for index in reversed(range(1, count)):
-        write_edits(store, build_person(), [Merge(entities=frozenset({ids[index - 1], ids[index]}))])
+        write_merge(store, build_person(), frozenset({ids[index - 1], ids[index]}))
     assert [(each.id, each.redirected_from) for each in read_entities(store.database.path, ids)] == [
         (ids[0], None),
         *[(ids[0], each) for each in ids[1:]],
     ]
     with pytest.raises(Redirected) as edited:
         write_edits(store, build_person(), [Terms(entity=ids[-1], description=description)])
-    with pytest.raises(Redirected) as merged:
-        write_edits(store, build_person(), [Merge(entities=frozenset({ids[0], ids[-1]}))])
-    assert edited.value.target == merged.value.target == ids[0]
+    with pytest.raises(SameEntity) as merged:
+        store.merger.merge_all([ids[0], ids[-1]])
+    assert edited.value.target == merged.value.entity == ids[0]
 
 
-@pytest.mark.parametrize("entity", ["Q1", "P1"])
-@pytest.mark.parametrize("prop", ["P2"])
-def test_merge_of_one_id_or_property_refused(entity: str, prop: str) -> None:
+@pytest.mark.parametrize("entities", [["Q1"], ["Q1", "P2"], ["P1", "P2"]])
+def test_merge_of_one_id_or_a_property_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entities: list[str]
+) -> None:
     """
-    Arrange: a merge that names one id twice, and one that names a property.
-    Act: validate it.
-    Assert: validation refuses it.
+    Arrange: a store.
+    Act: call merge_entities with one id, or with a property.
+    Assert: the call is refused and names entities.
     """
-    with pytest.raises(ValidationError):
-        Merge.model_validate({"entities": [entity, entity]})
-    with pytest.raises(ValidationError):
-        Merge.model_validate({"entities": [entity, prop]})
+    store = create_store(tmp_path)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.database.path))
+
+    async def call_tool() -> tuple[bool, str]:
+        async with Client(build_environment_server()) as client:
+            result = await client.call_tool("merge_entities", {"entities": entities}, raise_on_error=False)
+            return result.is_error, join_text(result.content)
+
+    failed, message = asyncio.run(call_tool())
+
+    assert failed
+    assert "- entities" in message
 
 
 @pytest.mark.parametrize(("label", "description", "unknown"), [("ledger", "table of postings", "Q999")])
@@ -524,7 +532,7 @@ def test_get_entities_tool_shape(
             return (result.structured_content or {})["result"]
 
     assert asyncio.run(call_tool(first)) == expected[0]
-    write_edits(store, build_person(), [Merge(entities=frozenset({first, second}))])
+    write_merge(store, build_person(), frozenset({first, second}))
     assert asyncio.run(call_tool(second)) == expected[1]
     assert Found.model_validate(expected[1][0]).redirected_from == second
 
@@ -548,7 +556,7 @@ def test_export_has_terms_and_redirects(
     """
     store = create_store(tmp_path)
     first, second = create_entity(store, *kept), create_entity(store, *gone)
-    write_edits(store, build_person(), [Merge(entities=frozenset({first, second}))])
+    write_merge(store, build_person(), frozenset({first, second}))
     graph = store.exporter.build_graph()
     subject, redirect = (
         URIRef(f"{store.settings.require_setting('base')}{first}"),
@@ -829,6 +837,25 @@ def test_older_inventory_named_on_open(tmp_path: Path, entries: list[str], expec
     assert all(change.agent == build_server_agent() for change in again.log.list_changes()[-len(made) :])
 
 
+@pytest.mark.parametrize(
+    ("label", "statement"),
+    [("ledger", Claim(property="P999", value=StringValue(value="x"), references=frozenset({"urn:x"})))],
+)
+def test_a_create_that_fails_on_its_claims_leaves_nothing(tmp_path: Path, label: str, statement: Claim) -> None:
+    """
+    Arrange: a store, and a create whose claim names an unknown property.
+    Act: apply the create.
+    Assert: it is refused, every table is as it was, also the one that hands out ids.
+    """
+    store = create_store(tmp_path)
+    before = list(store.database.connection.iterdump())
+
+    with pytest.raises(UnknownEntity):
+        write_edits(store, build_person(), [Create(label=label, claims=[statement])])
+
+    assert list(store.database.connection.iterdump()) == before
+
+
 @pytest.mark.parametrize(("built_in", "label", "description"), [("Q1", "file", "a file on disk")])
 def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, description: str) -> None:
     """
@@ -839,9 +866,10 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
     before = store.log.list_changes()
-    with pytest.raises(BuiltIn) as refused:
-        write_edits(store, build_person(), [Merge(entities=frozenset({built_in, entity}))])
-    assert refused.value.entity == built_in
+    with pytest.raises(MergeRefused) as refused:
+        store.merger.merge_all([built_in, entity])
+    [(index, why)] = refused.value.failures.items()
+    assert (index, type(why), why.entity) == (0, BuiltIn, built_in)
     assert store.log.list_changes() == before
 
 
@@ -866,7 +894,7 @@ def test_merge_with_inventory_entity_refused(
     """
     Arrange: a surveyed folder, and an entity a worker created.
     Act: merge an inventoried file or directory with the worker's entity, or with another inventoried entity.
-    Assert: the merge is refused and names an inventoried id, and nothing is written.
+    Assert: the merge is refused and names each inventoried id, and nothing is written.
     """
     folder = tmp_path / "repo"
     for path, content in files.items():
@@ -882,9 +910,11 @@ def test_merge_with_inventory_entity_refused(
         else store.statements.find_subjects(Start.PATH, StringValue(value=second))[0]
     )
     before = store.log.list_changes()
-    with pytest.raises(Inventoried) as refused:
-        write_edits(store, build_person(), [Merge(entities=frozenset({one, other}))])
-    assert refused.value.entity in {one, other} - ({other} if second is None else set())
+    with pytest.raises(MergeRefused) as refused:
+        store.merger.merge_all([one, other])
+    assert [(type(why), why.entity) for why in refused.value.failures.values()] == [
+        (Inventoried, each) for each in ([one] if second is None else [one, other])
+    ]
     assert store.log.list_changes() == before
 
 

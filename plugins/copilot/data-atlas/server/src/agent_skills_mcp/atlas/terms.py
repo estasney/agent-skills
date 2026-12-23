@@ -3,15 +3,6 @@ import sqlite3
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.records import Change, EntityId
 from agent_skills_mcp.atlas.rows import fetch_rows, require_text
-from agent_skills_mcp.atlas.vocabulary import is_built_in
-
-
-class Duplicate(ValueError):
-    def __init__(self, entity: EntityId, label: str, description: str) -> None:
-        super().__init__(entity, label, description)
-        self.entity = entity
-        self.label = label
-        self.description = description
 
 
 class TermStore:
@@ -47,37 +38,41 @@ class TermStore:
     def apply_change(self, change: Change) -> None:
         body = change.body
         if body.set_label:
-            self.connection.execute("DELETE FROM label WHERE entity = ?", (change.entity,))
-            if body.label is not None:
-                self.connection.execute("INSERT INTO label VALUES (?, ?)", (change.entity, body.label))
-            self.connection.execute(
-                "UPDATE label_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL", (change.seq, change.entity)
-            )
-            self.connection.execute(
-                "INSERT INTO label_history VALUES (?, ?, ?, NULL)", (change.entity, body.label, change.seq)
-            )
+            self.set_label(change.entity, change.seq, body.label)
         if body.set_description:
-            self.connection.execute("DELETE FROM description WHERE entity = ?", (change.entity,))
-            if body.description is not None:
-                self.connection.execute(
-                    "INSERT INTO description VALUES (?, ?, ?)",
-                    (change.entity, body.description, normalize(body.description)),
-                )
-            self.connection.execute(
-                "UPDATE description_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL",
-                (change.seq, change.entity),
-            )
-            self.connection.execute(
-                "INSERT INTO description_history VALUES (?, ?, ?, NULL)", (change.entity, body.description, change.seq)
-            )
-        self.connection.executemany(
-            "DELETE FROM alias WHERE entity = ? AND alias = ?", [(change.entity, each) for each in body.aliases_removed]
-        )
-        self.connection.executemany(
-            "INSERT INTO alias VALUES (?, ?)", [(change.entity, each) for each in body.aliases_added]
-        )
+            self.set_description(change.entity, change.seq, body.description)
+        self.change_aliases(change.entity, body.aliases_removed, body.aliases_added)
         if body.redirect is not None:
-            self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
+            self.add_redirect(change.entity, body.redirect)
+
+    def set_label(self, entity: EntityId, seq: int, label: str | None) -> None:
+        self.connection.execute("DELETE FROM label WHERE entity = ?", (entity,))
+        if label is not None:
+            self.connection.execute("INSERT INTO label VALUES (?, ?)", (entity, label))
+        self.connection.execute(
+            "UPDATE label_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL", (seq, entity)
+        )
+        self.connection.execute("INSERT INTO label_history VALUES (?, ?, ?, NULL)", (entity, label, seq))
+
+    def set_description(self, entity: EntityId, seq: int, description: str | None) -> None:
+        self.connection.execute("DELETE FROM description WHERE entity = ?", (entity,))
+        if description is not None:
+            self.connection.execute(
+                "INSERT INTO description VALUES (?, ?, ?)", (entity, description, normalize(description))
+            )
+        self.connection.execute(
+            "UPDATE description_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL", (seq, entity)
+        )
+        self.connection.execute("INSERT INTO description_history VALUES (?, ?, ?, NULL)", (entity, description, seq))
+
+    def change_aliases(self, entity: EntityId, removed: list[str], added: list[str]) -> None:
+        self.connection.executemany(
+            "DELETE FROM alias WHERE entity = ? AND alias = ?", [(entity, each) for each in removed]
+        )
+        self.connection.executemany("INSERT INTO alias VALUES (?, ?)", [(entity, each) for each in added])
+
+    def add_redirect(self, entity: EntityId, target: EntityId) -> None:
+        self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (entity, target))
 
     def list_names(self, entity: str) -> list[str]:
         label = self.read_label(entity)
@@ -96,23 +91,16 @@ class TermStore:
             )
         )
 
-    def check_unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
-        if label is None or description is None:
-            return
-        key = normalize(label)
-        for entity, found in fetch_rows(
-            self.connection,
-            "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
-            "WHERE d.key = ? "
-            "ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
-            normalize(description),
-        ):
-            if (
-                require_text(entity) not in besides
-                and not is_built_in(require_text(entity))
-                and normalize(require_text(found)) == key
-            ):
-                raise Duplicate(require_text(entity), label, description)
+    def list_described(self, description: str) -> list[tuple[EntityId, str]]:
+        return [
+            (require_text(entity), require_text(label))
+            for entity, label in fetch_rows(
+                self.connection,
+                "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
+                "WHERE d.key = ? ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
+                normalize(description),
+            )
+        ]
 
     def read_label(self, entity: str) -> str | None:
         found = fetch_rows(self.connection, "SELECT label FROM label WHERE entity = ?", entity)

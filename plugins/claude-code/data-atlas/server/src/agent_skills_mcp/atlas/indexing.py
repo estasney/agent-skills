@@ -38,9 +38,10 @@ class TermIndex:
     def apply_change(self, change: Change) -> None:
         body = change.body
         if body.set_label or body.aliases_added or body.aliases_removed:
-            self.index_entity(change.entity)
+            self.remove_entity(change.entity)
+            self.add_entity(change.entity)
 
-    def index_entity(self, entity: str) -> None:
+    def remove_entity(self, entity: str) -> None:
         if held := fetch_rows(self.connection, "SELECT id, key FROM trigram_name WHERE entity = ?", entity):
             self.connection.executemany(
                 "DELETE FROM trigram WHERE gram = ? AND name = ?",
@@ -48,6 +49,8 @@ class TermIndex:
             )
             for table in ("term", "term_name", "term_words", "term_grams", "trigram_name"):
                 self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
+
+    def add_entity(self, entity: str) -> None:
         names = self.terms.list_names(entity)
         keys = sorted({normalize_words(name) for name in names if normalize_words(name)})
         for table in ("term", "term_words", "term_grams"):

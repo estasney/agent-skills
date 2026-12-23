@@ -27,7 +27,7 @@ from agent_skills_mcp.atlas.directives import (
     Unmatched,
 )
 from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
-from agent_skills_mcp.atlas.entities import BuiltIn, Redirected, RemovedEntity
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected, RemovedEntity
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
 from agent_skills_mcp.atlas.ids import UnknownEntity, UnknownReference
 from agent_skills_mcp.atlas.leasing import NothingLeft
@@ -39,7 +39,6 @@ from agent_skills_mcp.atlas.merging import Inventoried, SameEntity
 from agent_skills_mcp.atlas.ownership import DatabaseSigns, get_application_id
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.models.base import UnknownHome
 
 

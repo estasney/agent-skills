@@ -10,7 +10,6 @@ from agent_skills_mcp.atlas.commands import open_atlas, open_existing_atlas, rea
 from agent_skills_mcp.atlas.editing import Edits
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import resolve_location
-from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.records import (
     Agent,
     Closed,
@@ -248,20 +247,18 @@ def read_candidates(settings: StoredSearchSettings, name: str) -> list[Candidate
         return atlas.search.find_candidates(name, settings)
 
 
-def apply_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits | Merge]) -> list[EntityId]:
-    touched: list[EntityId] = []
-    for edit in edits:
-        match edit:
-            case Merge():
-                touched.append(atlas.merger.merge(agent, edit))
-            case _:
-                touched += atlas.editor.apply(agent, [edit])
-    return touched
+def apply_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
+    return atlas.editor.apply(agent, list(edits))
 
 
-def write_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits | Merge]) -> list[EntityId]:
+def write_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
     with atlas.database.open_transaction():
         return apply_edits(atlas, agent, edits)
+
+
+def write_merge(atlas: Atlas, agent: Agent, entities: frozenset[EntityId]) -> EntityId:
+    with atlas.database.open_transaction():
+        return atlas.merger.merge(agent, entities)
 
 
 def rebuild(atlas: Atlas) -> None:

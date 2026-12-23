@@ -4,13 +4,13 @@ import uuid
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.database import require_owner
 from agent_skills_mcp.atlas.editing import Create, Terms
+from agent_skills_mcp.atlas.entities import Duplicate
 from agent_skills_mcp.atlas.marks import Unlined
 from agent_skills_mcp.atlas.ownership import Owner, get_default_base, write_stamp
 from agent_skills_mcp.atlas.places import build_inventory_terms
 from agent_skills_mcp.atlas.reading import find_line_number
 from agent_skills_mcp.atlas.records import EntityId, build_server_agent
 from agent_skills_mcp.atlas.rows import fetch_rows
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.vocabulary import get_prefix, list_start_terms
 
 

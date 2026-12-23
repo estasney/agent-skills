@@ -11,7 +11,7 @@ from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
 from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
 from agent_skills_mcp.atlas.deciding import CreatedInCall, DecisionsRefused, MarkOpen, Refusal, Repeated, UnknownItem
 from agent_skills_mcp.atlas.directives import Refused
-from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import NothingLeft
@@ -22,7 +22,6 @@ from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, RuntimeSettings, get_setting_name
 from agent_skills_mcp.atlas.tagging import NotSurveyed
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.tools import read_first_sentence
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome

@@ -13,15 +13,14 @@ from agent_skills_mcp.atlas.decisions import (
     Resolved,
     get_item,
 )
-from agent_skills_mcp.atlas.editing import Create, Editor, Mentions
-from agent_skills_mcp.atlas.entities import BuiltIn, Entities, RemovedEntity
+from agent_skills_mcp.atlas.editing import Create, Editor, Edits, Mentions
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Entities, RemovedEntity
 from agent_skills_mcp.atlas.finding import RangeFinder
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.marks import Marked, MarkStore, NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.mentions import MentionStore
 from agent_skills_mcp.atlas.records import EntityId, build_worker_agent
 from agent_skills_mcp.atlas.settings import RangeSettings
-from agent_skills_mcp.atlas.terms import Duplicate
 
 
 class MarkOpen(ValueError):
@@ -89,6 +88,25 @@ def replace_duplicate(why: Refusal, creators: dict[EntityId, int]) -> Refusal:
             return why
 
 
+def build_match_edits(marked: Marked, target: EntityId, holders: dict[EntityId, list[int]]) -> list[Edits]:
+    return [
+        *(Mentions(entity=holder, remove=held) for holder, held in holders.items() if holder != target),
+        Mentions(entity=target, add=marked.annotations, add_aliases=marked.quotes),
+    ]
+
+
+def build_create_edits(marked: Marked, new: New, holders: dict[EntityId, list[int]]) -> list[Edits]:
+    return [
+        *(Mentions(entity=holder, remove=held) for holder, held in holders.items()),
+        Create(
+            label=new.label,
+            description=new.description,
+            aliases=[each for each in marked.quotes if each != new.label],
+            mentions=marked.annotations,
+        ),
+    ]
+
+
 class Decider:
     def __init__(
         self,
@@ -134,27 +152,10 @@ class Decider:
         match decision:
             case Matched(match=Match(entity=entity)):
                 target = self.entities.require_changeable(entity)
-                self.editor.apply(
-                    build_worker_agent(),
-                    [
-                        *(Mentions(entity=holder, remove=held) for holder, held in holders.items() if holder != target),
-                        Mentions(entity=target, add=marked.annotations, add_aliases=marked.quotes),
-                    ],
-                )
+                self.editor.apply(build_worker_agent(), build_match_edits(marked, target, holders))
                 return Decided(item=marked.id, entity=target, redirected_from=None if target == entity else entity)
-            case Created(create=New(label=label, description=description)):
-                touched = self.editor.apply(
-                    build_worker_agent(),
-                    [
-                        *(Mentions(entity=holder, remove=held) for holder, held in holders.items()),
-                        Create(
-                            label=label,
-                            description=description,
-                            aliases=[each for each in marked.quotes if each != label],
-                            mentions=marked.annotations,
-                        ),
-                    ],
-                )
+            case Created(create=new):
+                touched = self.editor.apply(build_worker_agent(), build_create_edits(marked, new, holders))
                 return Decided(item=marked.id, entity=touched[-1])
 
     def apply_decisions(self, decisions: list[Decision], marked: Callable[[str], Marked]) -> list[Decided]:
