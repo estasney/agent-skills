@@ -1,13 +1,12 @@
 from collections.abc import Collection
 from pathlib import Path
-from types import new_class
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastmcp.exceptions import ToolError
 from fastmcp.exceptions import ValidationError as BadCall
 from fastmcp.server.context import Context
 from fastmcp.tools import Tool, ToolResult
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import ConfigDict, Field, ValidationError, create_model
 
 from agent_skills_mcp.atlas.variables import find_atlas_database
 from agent_skills_mcp.deps import GetServerSettingsDep
@@ -84,16 +83,12 @@ async def get_settings(
 
 def build_settings_change(groups: Collection[ToolGroup]) -> type[SettingsChange]:
     served = list_served_settings(groups)
-    fields = {
-        name: Annotated[field.annotation | None, Field(description=field.description), *field.metadata]
+    fields: dict[str, Any] = {  # pyright: ignore[reportExplicitAny]
+        name: (Annotated[field.annotation | None, Field(description=field.description), *field.metadata], None)
         for name, field in UserSettings.model_fields.items()
         if name in served
     }
-    return new_class(
-        SettingsChange.__name__,
-        (SettingsChange,),
-        exec_body=lambda body: body.update({**dict.fromkeys(fields), "__annotations__": fields}),
-    )
+    return create_model(SettingsChange.__name__, __base__=SettingsChange, __module__=__name__, **fields)
 
 
 class UpdateSettings(Tool):
