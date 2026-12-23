@@ -7,7 +7,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.problems import shown
 from data_atlas.ranges import Created, Decided, Decision, Match, Matched, New
 from data_atlas.store import Change, Create, server_agent, worker_agent
@@ -61,7 +61,7 @@ def log(database: Path) -> list[Change]:
 
 def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(server()) as client:
+        async with Client(build_server()) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
             said = "\n".join(getattr(each, "text", "") for each in result.content)
             return result.is_error, result.structured_content, said
@@ -258,8 +258,8 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
             [{"match": {"item": "M1", "entity": "Q6"}}, {"match": {"item": "M2", "entity": "Q6"}}],
             [
                 '- decisions[1]: sent {"match": {"item": "M2", "entity": "Q6"}}. Problem: the range of M2 is not '
-                "finished; M2 is decided with resolve under its lease. Accepted: an M id of an item of a finished "
-                "range, or this decision in a call to resolve."
+                "finished; M2 is decided with resolve under its lease. Accepted: this decision in a call to "
+                "resolve."
             ],
             id="unfinished-range-refuses-the-whole-call",
         ),
@@ -267,7 +267,8 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
             [{"match": {"item": "M3", "entity": "Q6"}}],
             [
                 '- decisions[0]: sent {"match": {"item": "M3", "entity": "Q6"}}. Problem: M3 comes from a mark stage '
-                "that was not committed. Accepted: an M id of an item of a finished range."
+                "that was not committed. "
+                "Accepted: an M id of an item of a finished range."
             ],
             id="mark-stage-not-committed",
         ),

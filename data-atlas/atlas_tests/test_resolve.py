@@ -9,7 +9,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import JsonValue
 from rdflib import RDF, Literal, URIRef
 
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.ranges import (
     Created,
     Decision,
@@ -873,7 +873,7 @@ def entities_labelled(database: Path, label: str) -> list[str]:
 
 
 async def mcp_resolve(directive: str, decisions: list[JsonValue]) -> tuple[JsonValue, str]:
-    async with Client(server()) as client:
+    async with Client(build_server()) as client:
         leased = await client.call_tool("lease_range", {})
         match leased.structured_content:
             case {"range": str(bound)}:

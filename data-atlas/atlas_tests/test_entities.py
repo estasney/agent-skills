@@ -12,7 +12,7 @@ from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
 from data_atlas.entities import Found
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.rdf import exported, schema_org
 from data_atlas.store import (
     Agent,
@@ -519,7 +519,7 @@ def test_get_entities_tool_shape(
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.path))
 
     async def called(entity: str) -> object:
-        async with Client(server()) as client:
+        async with Client(build_server()) as client:
             result = await client.call_tool("get_entities", {"entities": [entity]})
             return (result.structured_content or {})["result"]
 
@@ -888,7 +888,7 @@ def test_get_entities_unknown_id_plain_error(
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.path))
 
     async def called() -> tuple[bool, str]:
-        async with Client(server()) as client:
+        async with Client(build_server()) as client:
             result = await client.call_tool("get_entities", {"entities": [unknown]}, raise_on_error=False)
             return result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
 

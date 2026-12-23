@@ -7,8 +7,9 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.ranges import Leased
+from data_atlas.tools import read_first_sentence, read_tool_texts
 
 from .commands import lease_range, survey
 from .commands import list_items as items
@@ -34,11 +35,15 @@ def written(line: str, values: dict[str, JsonValue]) -> str:
 
 
 async def refusal(tool: str, arguments: JsonValue) -> tuple[bool, str]:
-    async with Client(server()) as client:
+    async with Client(build_server()) as client:
         result = await client.call_tool(
             tool, TypeAdapter(dict[str, JsonValue]).validate_python(arguments), raise_on_error=False
         )
         return result.is_error, "\n".join(getattr(each, "text", "") for each in result.content)
+
+
+def read_parameter_text(tool: str, parameter: str) -> str:
+    return read_first_sentence(read_tool_texts().find_tool(tool).parameters[parameter])
 
 
 def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> dict[str, JsonValue]:
@@ -57,6 +62,7 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
         "<absent>": str(tmp_path / "absent"),
         "<text file>": str(location / name),
         "<range>": got.range,
+        "<directives>": read_parameter_text("mark", "directives"),
     }
 
 
@@ -113,14 +119,20 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
             "mark",
             {"range": "<range>", "directives": ["text=zeta"]},
             '- directives[0]: sent "text=zeta". Problem: it matches no text. '
-            "Accepted: a text directive that matches exactly one place in the range.",
+            "Accepted: <directives>.",
             id="directive matches nothing",
+        ),
+        pytest.param(
+            "mark",
+            {"range": "<range>", "directives": ["text=a"]},
+            '- directives[0]: sent "text=a". Problem: it matches 5 places. Accepted: <directives>.',
+            id="directive matches several places",
         ),
         pytest.param(
             "mark",
             {"range": "<range>", "directives": ["beta"]},
             "- directives[0]: sent \"beta\". Problem: it does not start with 'text='. "
-            "Accepted: a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded.",
+            "Accepted: <directives>.",
             id="directive does not parse",
         ),
         pytest.param(
@@ -128,7 +140,7 @@ def arranged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: s
             {"range": "<range>", "directives": ["text=%20,-beta"]},
             '- directives[0]: sent "text=%20,-beta". Problem: its text begins or ends with white space; mark the '
             "name without it, and put the space in the prefix or suffix. "
-            "Accepted: a text directive whose text begins and ends with a character that is not white space.",
+            "Accepted: <directives>.",
             id="directive marks white space",
         ),
         pytest.param(
@@ -254,11 +266,11 @@ def test_each_kind_of_error_is_one_plain_line(
             {"range": "<range>", "directives": ["text=beta", "text=zeta", "beta", "text=zeta"]},
             [
                 '- directives[1]: sent "text=zeta". Problem: it matches no text. '
-                "Accepted: a text directive that matches exactly one place in the range.",
+                "Accepted: <directives>.",
                 "- directives[2]: sent \"beta\". Problem: it does not start with 'text='. "
-                "Accepted: a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded.",
+                "Accepted: <directives>.",
                 '- directives[3]: sent "text=zeta". Problem: it matches no text. '
-                "Accepted: a text directive that matches exactly one place in the range.",
+                "Accepted: <directives>.",
             ],
             id="mark call with a bad directive sent twice",
         ),
@@ -299,11 +311,12 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     """
     values = arranged(tmp_path, monkeypatch, name, text)
     database = tmp_path / "atlas.sqlite3"
+    expected = [written(line, values) for line in lines]
 
     failed, message = asyncio.run(refusal(tool, filled(arguments, values)))
 
     assert failed, f"the {tool} call was accepted"
-    assert message.splitlines() == [f"Refused; nothing changed. {len(lines)} problems, one per line:", *lines]
+    assert message.splitlines() == [f"Refused; nothing changed. {len(lines)} problems, one per line:", *expected]
     assert [row.reason for row in inventory(database, Path(str(values["<location>"])))] == [None]
     assert items(database) == []
 

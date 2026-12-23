@@ -8,7 +8,7 @@ from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
 from data_atlas.entities import NoLine
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft
 from data_atlas.store import Create, Merge, UnknownEntity, server_agent
 
@@ -76,7 +76,7 @@ def resolved(database: Path, directives: list[str], label: str | None, descripti
 
 def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(server()) as client:
+        async with Client(build_server()) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
             said = " ".join(getattr(each, "text", "") for each in result.content)
             return result.is_error, (result.structured_content or {}).get("result"), said

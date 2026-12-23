@@ -6,7 +6,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue
 
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.problems import shown
 from data_atlas.ranges import Created, New
 from data_atlas.store import Change, Create, Start, StringValue, server_agent, worker_agent
@@ -78,7 +78,7 @@ def created(database: Path, names: dict[str, str]) -> list[str]:
 
 def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(server()) as client:
+        async with Client(build_server()) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
             said = "\n".join(getattr(each, "text", "") for each in result.content)
             return result.is_error, result.structured_content, said
@@ -362,7 +362,7 @@ def test_parallel_edits_all_stay(
             {"entities": ["Q5", "Q5"]},
             [
                 '- entities: sent ["Q5", "Q5"]. Problem: the two ids are one entity, Q5. '
-                "Accepted: ids of two different entities."
+                "Accepted: ids of different entities."
             ],
             id="merge-one-id-twice",
         ),
