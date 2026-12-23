@@ -60,7 +60,7 @@ class AtlasProvider(ProxyProvider):
 
     def explain_failed_start(self, error: Exception) -> Obstacle:
         outcome = run_command(self.command, self.start_seconds, {**os.environ, **self.variables})
-        why = describe_failure(self.command[0], outcome) or error
+        why = describe_failure(outcome) or error
         return Obstacle(f"Data Atlas did not start. {why}. The next call tries again.", get_output(outcome))
 
     async def find_obstacle(self) -> Obstacle | None:

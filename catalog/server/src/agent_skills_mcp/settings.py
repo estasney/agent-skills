@@ -63,7 +63,7 @@ class ResultLimit(Model):
 
 
 class ServerSettings(BaseSettings):
-    """Command line arguments override environment variables, which override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
+    """Environment variables override `[tool.agent-skills-mcp]` in the server's pyproject.toml, read from the working directory."""
 
     model_config = SettingsConfigDict(
         env_prefix="AGENT_SKILLS_",
@@ -71,12 +71,11 @@ class ServerSettings(BaseSettings):
         env_ignore_empty=True,
         extra="ignore",
         pyproject_toml_table_header=("tool", "agent-skills-mcp"),
-        cli_kebab_case=True,
-        cli_prog_name="agent-skills-mcp",
     )
 
     data_dir: Path = Field(default_factory=create_default_data_dir)
     settings_file: Path = Field(default=Path("settings.yaml"), description="Relative to the data directory.")
+    handoffs_dir: Path = Field(default=Path("handoffs"), description="Relative to the data directory.")
     vexicon_requirement: str | None = None
     vexicon_chroma: Path = Field(default=Path("vexicon/chroma"), description="Relative to the data directory.")
     vexicon_index_db: Path = Field(default=Path("vexicon/hybrid.db"), description="Relative to the data directory.")

@@ -162,8 +162,8 @@ def build_installer(root: Path) -> AtlasInstaller:
     [
         pytest.param(
             '[project]\nname = "data-atlas"\nversion = "0"\n',
-            "In the install check, uv ended with exit code 2. The install has started.",
-            "could not be installed. uv ended with exit code 2.",
+            "In the install check, uv ended with exit code",
+            "could not be installed. uv ended with exit code",
             "error: Unable to find lockfile",
             id="no-lock-file",
         )

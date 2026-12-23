@@ -1,4 +1,6 @@
 import asyncio
+import subprocess
+import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -14,8 +16,10 @@ from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.processes import Ended, Outcome
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from agent_skills_mcp.tools.settings import build_settings_file_tools
 from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
+from agent_skills_mcp.user_settings.groups import list_group_settings
 from agent_skills_mcp.user_settings.load import load_user_settings
 from agent_skills_mcp.user_settings.save import save_user_settings
 from agent_skills_mcp.vexicon import mount, proxy
@@ -226,7 +230,7 @@ def test_vexicon_not_installed_starts_the_install_and_mounts_nothing(
     started: list[str] = []
 
     def report_not_installed(command: VexiconCommand, seconds: float) -> Outcome:
-        return Ended(1, "")
+        return Ended(command.requirement, 1, "")
 
     def record(command: VexiconCommand) -> None:
         started.append(command.requirement)
@@ -562,7 +566,7 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
         return "ran"
 
     def report_installed(command: VexiconCommand, seconds: float) -> Outcome:
-        return Ended(0, "")
+        return Ended(command.requirement, 0, "")
 
     def local(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
         return create_proxy(probe, name=name, middleware=middleware)
@@ -663,8 +667,8 @@ def test_remove_deletes_only_keys_that_are_not_settings(
             "update_settings",
             {"atlas_range_max": 5},
             [
-                "- atlas_range_max: sent 5. Problem: Unexpected argument. "
-                "Accepted: only lessons_space, embedding_repo_id, device, vexicon, remove."
+                "- atlas_range_max: sent 5. Problem: Extra inputs are not permitted. "
+                "Accepted: only remove, lessons_space, embedding_repo_id, device, vexicon."
             ],
             id="setting-of-another-group",
         ),
@@ -725,3 +729,43 @@ def test_a_bad_argument_is_one_plain_line_for_each_problem(
     assert failed
     assert text.splitlines()[1:] == expected
     assert (data_dir / "settings.yaml").read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("arguments", "said"),
+    [
+        (["--tool-groups=nope"], "argument --tool-groups: 'nope' is not a valid ToolGroup. Choose from"),
+        (["--data-dir=/tmp"], "unrecognized arguments: --data-dir=/tmp"),
+    ],
+)
+def test_a_wrong_command_line_is_one_plain_line(arguments: list[str], said: str) -> None:
+    """
+    Arrange: a tool group that does not exist, or a setting that is not an argument.
+    Act: start the server with it.
+    Assert: it ends with an error whose last line says what is wrong, and without a traceback.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", "from agent_skills_mcp.server import main; main()", *arguments],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert done.returncode
+    assert said in done.stderr.splitlines()[-1]
+    assert "Traceback" not in done.stderr
+
+
+@pytest.mark.parametrize("group", [ToolGroup.atlas, ToolGroup.vexicon])
+def test_update_settings_describes_each_setting_as_the_model_does(data_dir: Path, group: ToolGroup) -> None:
+    """
+    Arrange: a server of one tool group.
+    Act: list its tools.
+    Assert: each setting that update_settings takes has the description of the settings model.
+    """
+    settings = ServerSettings(data_dir=data_dir, tool_groups=frozenset({group}))
+
+    [tool] = build_settings_file_tools(settings)
+
+    found = {name: each["description"] for name, each in tool.parameters["properties"].items() if name != "remove"}
+    assert found == {name: UserSettings.model_fields[name].description for name in list_group_settings(group)}

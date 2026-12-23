@@ -1,4 +1,4 @@
-{% from "partials/uv-sync.j2" import sync_arguments %}
+{% from "partials/uv-sync.j2" import sync_arguments, sync_seconds %}
 {
   "hooks": {
     "SessionStart": [
@@ -10,7 +10,7 @@
             "type": "command",
             "command": "uv",
             "args": {{ (sync_arguments + ["${CLAUDE_PLUGIN_ROOT}/" ~ project]) | tojson }},
-            "timeout": 300,
+            "timeout": {{ sync_seconds }},
             "statusMessage": "Syncing agent-skills server environment"
           }{{ "" if loop.last else "," }}
 {% endfor %}

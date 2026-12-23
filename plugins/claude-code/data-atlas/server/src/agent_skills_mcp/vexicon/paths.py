@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from pathlib import Path
 
-from agent_skills_mcp.models.settings import VexiconPaths
+from agent_skills_mcp.models.vexicon import VexiconPaths
 from agent_skills_mcp.settings import ServerSettings
 
 

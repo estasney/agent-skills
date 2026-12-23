@@ -1,7 +1,7 @@
 from contextlib import suppress
 from pathlib import Path
 
-from agent_skills_mcp.models.settings import VexiconPaths
+from agent_skills_mcp.models.vexicon import VexiconPaths
 from agent_skills_mcp.processes import Outcome, run_command, start_command
 from agent_skills_mcp.uv_commands import build_empty_program, build_uvx
 from agent_skills_mcp.vexicon.command import VexiconCommand

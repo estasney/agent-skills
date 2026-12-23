@@ -6,17 +6,20 @@ from typing import BinaryIO
 
 @dataclass(frozen=True)
 class Ended:
+    program: str
     code: int
     output: str
 
 
 @dataclass(frozen=True)
 class NotStarted:
+    program: str
     error: OSError
 
 
 @dataclass(frozen=True)
 class TimedOut:
+    program: str
     seconds: float
 
 
@@ -38,10 +41,10 @@ def run_command(command: Sequence[str], seconds: float, variables: Mapping[str, 
             timeout=seconds,
         )
     except OSError as error:
-        return NotStarted(error)
+        return NotStarted(command[0], error)
     except subprocess.TimeoutExpired:
-        return TimedOut(seconds)
-    return Ended(result.returncode, result.stderr)
+        return TimedOut(command[0], seconds)
+    return Ended(command[0], result.returncode, result.stderr)
 
 
 def start_command(
@@ -58,17 +61,17 @@ def start_command(
     )
 
 
-def describe_failure(program: str, outcome: Outcome) -> str | None:
+def describe_failure(outcome: Outcome) -> str | None:
     match outcome:
         case Ended(code=0):
             return None
-        case Ended(code=code):
+        case Ended(program=program, code=code):
             return f"{program} ended with exit code {code}"
-        case NotStarted(error=FileNotFoundError()):
+        case NotStarted(program=program, error=FileNotFoundError()):
             return f"{program} is not installed or not on the PATH"
-        case NotStarted(error=error):
+        case NotStarted(program=program, error=error):
             return f"{program} did not start. {error}"
-        case TimedOut(seconds=seconds):
+        case TimedOut(program=program, seconds=seconds):
             return f"{program} did not end within {seconds:g} seconds"
 
 

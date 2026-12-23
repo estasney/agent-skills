@@ -2,7 +2,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from agent_skills_mcp.models.settings import VexiconPaths, VexiconSettings
+from agent_skills_mcp.models.settings import VexiconSettings
+from agent_skills_mcp.models.vexicon import VexiconPaths
 
 
 @dataclass(frozen=True)

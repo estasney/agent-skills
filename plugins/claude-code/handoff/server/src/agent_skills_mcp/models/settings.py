@@ -1,18 +1,8 @@
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import (
-    ConfigDict,
-    Field,
-    PositiveInt,
-    SerializerFunctionWrapHandler,
-    field_validator,
-    model_serializer,
-)
+from pydantic import ConfigDict, Field, PositiveInt, field_validator
 
 from agent_skills_mcp.models.base import Model
-
-Device = Literal["auto", "cpu", "cuda"]
-TrigramThreshold = Annotated[float, Field(gt=0, le=1)]
 
 
 class VexiconSettings(Model):
@@ -23,9 +13,10 @@ class VexiconSettings(Model):
         default="sentence-transformers/multi-qa-MiniLM-L6-cos-v1",
         title="Embedding model",
         description="Model a skill uses when it creates a space. "
-        "With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better.",
+        "With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better. "
+        "A space keeps the model it was created with.",
     )
-    device: Device = Field(
+    device: Literal["auto", "cpu", "cuda"] = Field(
         default="auto",
         title="Device",
         description="Device that runs the embedding model. Auto uses a GPU when one is present.",
@@ -54,8 +45,10 @@ class AtlasSettings(Model):
         description="Seconds that a Data Atlas range stays held after each successful call on it. "
         "Takes effect on restart.",
     )
-    atlas_trigram_threshold: TrigramThreshold = Field(
+    atlas_trigram_threshold: float = Field(
         default=0.3,
+        gt=0,
+        le=1,
         title="Atlas trigram threshold",
         description="Lowest trigram similarity, above 0 and at most 1, at which Data Atlas search gives a similar "
         "name. A higher value gives fewer names. Takes effect on restart.",
@@ -71,32 +64,3 @@ class UserSettings(AtlasSettings, VexiconSettings):
     """`settings.yaml` in the data directory. Every harness reads the same file."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class UsedSettings(UserSettings):
-    @model_serializer(mode="wrap")
-    def dump_given(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
-        dumped: dict[str, object] = handler(self)
-        return {name: value for name, value in dumped.items() if name in self.model_fields_set}
-
-
-class VexiconPaths(Model):
-    requirement: str | None = Field(description="Pinned vexicon release, for `uvx --from` or `uv run --with`.")
-    chroma: str
-    index_db: str
-
-
-class SettingsReport(Model):
-    settings_file: str | None = Field(
-        description="Edit this YAML file to change a setting. Missing keys use the defaults. None: the harness "
-        "stores the settings."
-    )
-    data_dir: str
-    settings: UsedSettings = Field(
-        description="The user's settings that this server uses: those of the tool groups it serves, and on a harness "
-        "that stores the settings, only those the harness passes."
-    )
-    vexicon: VexiconPaths
-    atlas_database: str | None = Field(
-        description="Data Atlas database file in use. None: this server does not serve Data Atlas."
-    )

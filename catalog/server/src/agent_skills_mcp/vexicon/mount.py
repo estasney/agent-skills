@@ -16,7 +16,7 @@ def mount_vexicon(mcp: FastMCP, settings: ServerSettings, user_settings: Vexicon
     paths = build_vexicon_paths(settings)
     command = build_vexicon_command(settings.vexicon_requirement, paths, user_settings)
     create_vexicon_folders(command, paths)
-    why = describe_failure("uvx", check_vexicon_install(command, settings.vexicon_check_seconds))
+    why = describe_failure(check_vexicon_install(command, settings.vexicon_check_seconds))
     if why is None:
         mcp.mount(build_vexicon_proxy(command, problem), namespace="vexicon")
     else:

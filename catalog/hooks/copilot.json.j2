@@ -1,4 +1,4 @@
-{% from "partials/uv-sync.j2" import sync_arguments %}
+{% from "partials/uv-sync.j2" import sync_arguments, sync_seconds %}
 {% set sync = "uv " ~ sync_arguments | join(" ") %}
 {
   "version": 1,
@@ -9,7 +9,7 @@
         "type": "command",
         "bash": {{ (sync ~ ' "$COPILOT_PLUGIN_ROOT/' ~ project ~ '"') | tojson }},
         "powershell": {{ (sync ~ ' "$env:COPILOT_PLUGIN_ROOT/' ~ project ~ '"') | tojson }},
-        "timeoutSec": 300
+        "timeoutSec": {{ sync_seconds }}
       }{{ "" if loop.last else "," }}
 {% endfor %}
     ]
