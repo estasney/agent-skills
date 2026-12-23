@@ -12,8 +12,6 @@ import time_machine
 from agent_skills_mcp.atlas.settings import RangeSettings, SearchSettings, get_variable_name
 from agent_skills_mcp.models.settings import UserSettings
 
-from .tools import Clock
-
 
 @pytest.fixture(scope="package", autouse=True)
 def set_default_variables() -> Generator[None]:
@@ -26,10 +24,9 @@ def set_default_variables() -> Generator[None]:
 
 
 @pytest.fixture(name="clock")
-def create_clock() -> Generator[Clock]:
-    now = datetime.now(UTC)
-    with time_machine.travel(now, tick=False) as traveller:
-        yield Clock(traveller, now)
+def create_clock() -> Generator[time_machine.Traveller]:
+    with time_machine.travel(datetime.now(UTC), tick=False) as traveller:
+        yield traveller
 
 
 @pytest.fixture(name="user_path")

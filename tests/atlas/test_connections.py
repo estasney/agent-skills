@@ -16,9 +16,9 @@ from agent_skills_mcp.atlas.mcp import count_ranges, lease_range
 from agent_skills_mcp.atlas.opening import NoDatabase, require_database
 from agent_skills_mcp.atlas.records import Agent
 
+from .files import survey_files, write_files
 from .reads import list_rows
-from .test_answers import call_tool, survey_files
-from .tools import call_store, open_store, run_tool, survey_location
+from .tools import call_store, call_tool, open_store, run_tool, survey_location
 
 
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
@@ -87,17 +87,21 @@ def test_a_foreign_table_with_a_name_of_ours_ends_with_the_words_of_sqlite(
 @pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
 def test_a_reading_tool_answers_while_another_call_writes(tmp_path: Path, contents: dict[str, str]) -> None:
     """
-    Arrange: a surveyed folder, and another call that holds the write lock.
-    Act: count the ranges.
-    Assert: the answer is the one from before the write.
+    Arrange: a surveyed folder, and another call that has removed what is known of its files and not committed.
+    Act: count the ranges, and count them again after the other call has committed.
+    Assert: the first answer is the one from before the write. The second has no range to lease.
     """
     database, _ = survey_files(tmp_path, contents)
     before = run_tool(database, count_ranges)
 
-    with open_store(database).begin():
-        result = run_tool(database, count_ranges)
+    with open_store(database).connect() as other, other.begin() as held:
+        other.execute(delete(orm.Current))
+        during = run_tool(database, count_ranges)
+        held.commit()
 
-    assert result == before
+    assert before.not_leased
+    assert during == before
+    assert not run_tool(database, count_ranges).not_leased
 
 
 @pytest.mark.parametrize("folder", ["a%20b", "what?", "one#two", "with space", "50%", "%s"])
@@ -110,9 +114,7 @@ def test_a_folder_name_with_special_characters_holds_a_database(
     Act: survey it with a database whose folder has characters that a URL or a settings file would read.
     Assert: the database is at that path, and the next call finds the range in it.
     """
-    location = tmp_path / "repo"
-    location.mkdir()
-    (location / name).write_text(text, encoding="utf-8")
+    location = write_files(tmp_path / "repo", {name: text})
     database = tmp_path / folder / "atlas.sqlite3"
 
     survey_location(database, str(location))

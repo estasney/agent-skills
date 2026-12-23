@@ -1,13 +1,10 @@
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
 from pydantic import JsonValue
 
-from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.decisions import Created, New
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.mcp import (
@@ -21,46 +18,20 @@ from agent_skills_mcp.atlas.mcp import (
     resolve_range,
     search_entities,
 )
-from agent_skills_mcp.atlas.records import Change, StringValue, build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.records import StringValue, build_server_agent, build_worker_agent
 from agent_skills_mcp.atlas.statements import find_subjects
 from agent_skills_mcp.atlas.vocabulary import Start
 from agent_skills_mcp.problems import format_value
-from tests.replies import join_text
 
-from .reads import read_history, rebuild, write_edits
-from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
-
-
-def create_database(folder: Path) -> Path:
-    database = folder / "atlas.sqlite3"
-    open_store(database, base="urn:test:")
-    return database
-
-
-def create_entity(database: Path, label: str, description: str, aliases: list[str]) -> str:
-    store = open_store(database)
-    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)])
-    return entity
-
-
-def list_changes(database: Path) -> list[Change]:
-    store = open_store(database)
-    return call_store(store, log.list_changes)
+from .files import create_location, survey_files
+from .reads import list_changes, read_history
+from .tools import call_store, call_tool, find_database, open_store, run_tool
+from .writes import create_entity, create_store, rebuild, write_edits
 
 
 def list_descriptions(database: Path, entity: str) -> list[str | None]:
     store = open_store(database)
     return [step.description for step in call_store(store, read_history, entity)]
-
-
-def survey_file(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
-    database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
-    location.mkdir()
-    (location / name).write_text(text, encoding="utf-8")
-    survey_location(database, str(location))
-    store = open_store(database)
-    [file] = call_store(store, find_subjects, Start.PATH, StringValue(value=name))
-    return database, file
 
 
 def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
@@ -78,16 +49,6 @@ def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
     )
     run_tool(database, commit_range, leased.range)
     return [each.entity for each in decided.decided]
-
-
-def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
-    async def run() -> tuple[bool, JsonValue, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool(name, arguments, raise_on_error=False)
-            said = join_text(result.content)
-            return result.is_error, result.structured_content, said
-
-    return asyncio.run(run())
 
 
 @pytest.mark.parametrize(
@@ -158,9 +119,9 @@ def test_correction_replies_with_the_resulting_entity(
     Act: call merge_entities or edit_entity on the server.
     Assert: the reply is the resulting entity in the shape of get_entities, and the last change is the worker's.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
     for each in entities:
-        create_entity(database, *each)
+        create_entity(open_store(database), build_server_agent(), *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool(tool, arguments)
@@ -188,7 +149,7 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
     Act: merge the middle one into the lowest, named by the id that was merged first.
     Assert: the lowest id has every mention and name, and each merged id leads to it.
     """
-    database, _ = survey_file(tmp_path, file, text)
+    database, _ = survey_files(tmp_path, {file: text})
     lowest, middle, highest = create_marked_entities(database, names)
     run_tool(database, merge_entities, [highest, middle])
 
@@ -226,8 +187,8 @@ def parametrize_merges() -> pytest.MarkDecorator:
 
 
 def create_rewritten_entities(folder: Path, entities: list[tuple[str, str]], rewrite: str) -> tuple[Path, list[str]]:
-    database = create_database(folder)
-    ids = [create_entity(database, *each, []) for each in entities]
+    database = find_database(create_store(folder))
+    ids = [create_entity(open_store(database), build_server_agent(), *each, []) for each in entities]
     run_tool(database, edit_entity, ids[-1], description=rewrite)
     return database, ids
 
@@ -283,8 +244,11 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     Act: edit the description of the merged id.
     Assert: the kept entity has the new description, and the reply says which id was sent.
     """
-    database = create_database(tmp_path)
-    kept, gone = create_entity(database, *first, []), create_entity(database, *second, [])
+    database = find_database(create_store(tmp_path))
+    kept, gone = (
+        create_entity(open_store(database), build_server_agent(), *first, []),
+        create_entity(open_store(database), build_server_agent(), *second, []),
+    )
     run_tool(database, merge_entities, [kept, gone])
 
     result = run_tool(database, edit_entity, gone, description=description)
@@ -305,8 +269,8 @@ def test_edit_keeps_old_values(
     Act: edit its label and description.
     Assert: the old label still finds it, and its history holds both descriptions.
     """
-    database = create_database(tmp_path)
-    entity = create_entity(database, label, description, [])
+    database = find_database(create_store(tmp_path))
+    entity = create_entity(open_store(database), build_server_agent(), label, description, [])
 
     run_tool(database, edit_entity, entity, label=new_label, description=new_description)
 
@@ -321,7 +285,8 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     Act: edit it with new aliases only.
     Assert: it has its name and the new aliases, with its label and description unchanged.
     """
-    database, file = survey_file(tmp_path, name, text)
+    database, _ = survey_files(tmp_path, {name: text})
+    [file] = call_store(open_store(database), find_subjects, Start.PATH, StringValue(value=name))
     [before] = run_tool(database, get_entities, [file])
 
     result = run_tool(database, edit_entity, file, aliases=aliases)
@@ -341,8 +306,8 @@ def test_parallel_edits_all_stay(
     Act: edit its label, its description and its aliases at the same time, each alias in its own call.
     Assert: every edit is in the result, and none undid another.
     """
-    database = create_database(tmp_path)
-    entity = create_entity(database, label, description, [])
+    database = find_database(create_store(tmp_path))
+    entity = create_entity(open_store(database), build_server_agent(), label, description, [])
 
     with ThreadPoolExecutor(len(aliases) + 2) as pool:
         for done in [
@@ -474,9 +439,9 @@ def test_refused_correction_says_why_and_changes_nothing(
     Act: send a merge or an edit that cannot be done.
     Assert: the error has one plain line per problem, and the change log is unchanged.
     """
-    database, _ = survey_file(tmp_path, name, text)
+    database, _ = survey_files(tmp_path, {name: text})
     for each in entities:
-        create_entity(database, *each)
+        create_entity(open_store(database), build_server_agent(), *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     before = list_changes(database)
 
@@ -499,8 +464,11 @@ def test_merge_of_a_merged_pair_refused(
     Act: merge the same two ids again.
     Assert: the call is refused because both ids lead to one entity.
     """
-    database = create_database(tmp_path)
-    kept, gone = create_entity(database, *first, []), create_entity(database, *second, [])
+    database = find_database(create_store(tmp_path))
+    kept, gone = (
+        create_entity(open_store(database), build_server_agent(), *first, []),
+        create_entity(open_store(database), build_server_agent(), *second, []),
+    )
     run_tool(database, merge_entities, [kept, gone])
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
@@ -520,11 +488,9 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
     Act: call inventory_list on the folder, then edit the entity as the error says and call it again.
     Assert: the first call names the location, the entity and the path, and stores nothing. The second call succeeds.
     """
-    database, location = create_database(tmp_path), tmp_path / "repo"
-    location.mkdir()
-    (location / name).write_text(text, encoding="utf-8")
+    database, location = create_location(tmp_path, {name: text})
     label = str(location / name)
-    entity = create_entity(database, label, description, [])
+    entity = create_entity(create_store(tmp_path), build_server_agent(), label, description, [])
     before = list_changes(database)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
@@ -555,7 +521,7 @@ def test_merge_into_the_terms_of_a_third_entity_refused(
     Act: merge the first two on the server.
     Assert: the error names the entities sent and the third entity, and nothing is stored.
     """
-    database = create_database(tmp_path)
+    database = find_database(create_store(tmp_path))
     store = open_store(database)
     first, second, third = write_edits(
         store,

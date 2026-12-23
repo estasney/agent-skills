@@ -1,10 +1,7 @@
-import asyncio
-import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from fastmcp import Client
 from pydantic import JsonValue
 
 from agent_skills_mcp.atlas import log
@@ -13,25 +10,13 @@ from agent_skills_mcp.atlas.listing import ClosedRules
 from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, tag_inventory
 from agent_skills_mcp.atlas.tagging import Checked, NotSurveyed, Tag
 from agent_skills_mcp.atlas.vocabulary import Start
-from tests.replies import join_text
 
+from .files import run_git, write_files
+from .old import get_old_contents, restore_old_database
 from .reads import read_inventory
-from .test_old_database import get_old_contents, restore_old_database
-from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
+from .tools import call_store, call_tool, open_store, run_tool, survey_location
 
 type Close = Callable[[Path], Callable[[], None]]
-
-
-def write_files(folder: Path, contents: dict[str, str]) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    for name, text in contents.items():
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(text, encoding="utf-8")
-    return folder
-
-
-def run_git(folder: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(folder), *args], check=True, capture_output=True)
 
 
 def make_folder(folder: Path, _names: list[str]) -> None:
@@ -257,10 +242,6 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
     assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
 
-def write_rules_folder(rules: Path) -> None:
-    rules.mkdir()
-
-
 def write_rules_link(rules: Path) -> None:
     rules.symlink_to("a.txt")
 
@@ -273,7 +254,7 @@ def write_dead_rules_link(rules: Path) -> None:
 @pytest.mark.parametrize(
     ("write", "listed"),
     [
-        (write_rules_folder, ["a.txt", "x/a.txt"]),
+        (Path.mkdir, ["a.txt", "x/a.txt"]),
         (write_rules_link, ["a.txt", "x/.gitignore", "x/a.txt"]),
         (write_dead_rules_link, ["a.txt", "x/.gitignore", "x/a.txt"]),
     ],
@@ -495,11 +476,10 @@ def test_the_reply_keeps_result_and_leaves_out_an_empty_unopened(
         close_path(location / name)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    async def call_tool() -> JsonValue:
-        async with Client(build_environment_server()) as client:
-            return (await client.call_tool("inventory_list", {"location": str(location)})).structured_content
+    failed, reply, _ = call_tool("inventory_list", {"location": str(location)})
 
-    assert asyncio.run(call_tool()) == expected
+    assert not failed
+    assert reply == expected
 
 
 @pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "a.txt": "a"}])
@@ -515,12 +495,7 @@ def test_closed_rules_are_refused_in_plain_words(
     close_path(location / ".gitignore")
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(user_path / "atlas.sqlite3"))
 
-    async def call_tool() -> tuple[bool, str]:
-        async with Client(build_environment_server()) as client:
-            result = await client.call_tool("inventory_list", {"location": str(location)}, raise_on_error=False)
-            return result.is_error, join_text(result.content)
-
-    failed, said = asyncio.run(call_tool())
+    failed, _, said = call_tool("inventory_list", {"location": str(location)})
 
     assert failed
     assert "- location is" in said
@@ -683,10 +658,6 @@ def test_a_closed_repository_inside_an_open_one_refuses_its_own_survey(
     assert refused.value.paths == [outer / "sub" / ".git"]
 
 
-def write_empty_marker(marker: Path) -> None:
-    marker.mkdir()
-
-
 def write_looped_marker(marker: Path) -> None:
     marker.symlink_to(marker)
 
@@ -697,7 +668,7 @@ def write_lost_repository(marker: Path) -> None:
 
 
 @pytest.mark.parametrize("inner", [".", "x"])
-@pytest.mark.parametrize("write", [write_empty_marker, write_looped_marker, write_lost_repository])
+@pytest.mark.parametrize("write", [Path.mkdir, write_looped_marker, write_lost_repository])
 @pytest.mark.parametrize("contents", [{"x/a.txt": "a"}])
 def test_a_marker_that_is_no_repository_is_not_closed(
     user_path: Path, write: Callable[[Path], None], contents: dict[str, str], inner: str

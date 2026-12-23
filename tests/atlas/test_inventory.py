@@ -28,25 +28,9 @@ from agent_skills_mcp.atlas.vocabulary import Start
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
 
+from .files import create_location, run_git, write_files
 from .reads import read_inventory
 from .tools import build_environment_server, call_store, open_store, run_tool, survey_location
-
-
-def write_files(root: Path, files: dict[str, str]) -> Path:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    return root
-
-
-def create_location(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
-    return tmp_path / "atlas.sqlite3", write_files(tmp_path / "repo", files)
-
-
-def run_git(repo: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *args], check=True, capture_output=True
-    )
 
 
 def initialize_repository(repo: Path) -> Path:
@@ -87,7 +71,7 @@ def get_exclude_file() -> str:
 
 
 def commit_files(repo: Path) -> Path:
-    run_git(repo, "commit", "-qm", repo.name)
+    run_git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", repo.name)
     return repo
 
 
@@ -423,6 +407,7 @@ def test_broken_git_file_inside_repository_refused(
     mark_stale(repo / inner, marker)
     with pytest.raises(GitRefused) as refused:
         survey_location(database, str(repo / inner))
+    assert refused.value.output
     assert refused.value.output == read_git_error(repo / inner)
     assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
@@ -441,6 +426,7 @@ def test_bare_repository_refused(tmp_path: Path, name: str, inner: str) -> None:
     run_git(bare, "init", "-q", "--bare")
     with pytest.raises(GitRefused) as refused:
         survey_location(database, str(bare / inner))
+    assert refused.value.output
     assert refused.value.output == read_git_error(bare / inner)
     assert len(call_store(open_store(database), log.list_changes)) == len(Start)
 
@@ -998,7 +984,7 @@ def test_second_survey_lists_files_still_without_a_reason(
     """
     Arrange: a surveyed directory where some files have a reason.
     Act: survey it again.
-    Assert: the listing is the files that inventory_tag still asks for.
+    Assert: the listing is the files without a reason, which are those that inventory_tag still asks for.
     """
     database, repo = create_location(tmp_path, files)
     survey_location(database, str(repo))
@@ -1006,7 +992,7 @@ def test_second_survey_lists_files_still_without_a_reason(
 
     listed = survey_entries(database, repo)
 
-    assert listed == checked.missing
+    assert listed == checked.missing == sorted(set(files) - set(tagged))
 
 
 @pytest.mark.parametrize(

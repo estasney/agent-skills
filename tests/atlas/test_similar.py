@@ -14,19 +14,8 @@ from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.search import find_by_trigrams, find_candidates, search_names
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
-from .reads import rebuild, write_edits, write_merge
-from .tools import call_store, find_database, limit_candidates, open_store, run_tool
-
-
-def create_store(folder: Path) -> Engine:
-    return open_store(folder / "atlas.sqlite3", base="urn:test:")
-
-
-def create_entity(store: Engine, names: list[str]) -> str:
-    [entity] = write_edits(
-        store, build_server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])]
-    )
-    return entity
+from .tools import call_store, find_database, limit_candidates, run_tool
+from .writes import create_entity, create_store, rebuild, write_edits, write_merge
 
 
 def read_index(store: Engine) -> list[tuple[str | int, ...]]:
@@ -83,8 +72,8 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     Assert: both give only the entity with the similar name.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, [label])
-    create_entity(store, [other])
+    entity = create_entity(store, build_server_agent(), label, label, [])
+    create_entity(store, build_server_agent(), other, other, [])
 
     result = call_store(store, search_names, sent, limit_candidates(limit))
 
@@ -101,7 +90,7 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     Assert: nothing is found.
     """
     store = create_store(tmp_path)
-    create_entity(store, [label])
+    create_entity(store, build_server_agent(), label, label, [])
 
     assert call_store(store, search_names, sent, limit_candidates(limit)) == []
 
@@ -133,7 +122,7 @@ def test_the_threshold_decides_what_is_similar(
     monkeypatch.setenv("DATA_ATLAS_TRIGRAM_THRESHOLD", threshold)
     store = create_store(tmp_path)
     for label in labels:
-        create_entity(store, [label])
+        create_entity(store, build_server_agent(), label, label, [])
 
     result = call_store(store, search_names, sent, limit_candidates(limit))
 
@@ -170,7 +159,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
     """
     store = create_store(tmp_path)
     for label in inside:
-        create_entity(store, [label])
+        create_entity(store, build_server_agent(), label, label, [])
 
     missed = [
         (word, label)
@@ -196,7 +185,7 @@ def test_names_that_contain_the_search_come_before_similar_names(
     Assert: the names that contain the search come first, then the similar name.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, [label]) for label in labels]
+    ids = [create_entity(store, build_server_agent(), label, label, []) for label in labels]
 
     result = [each.label for each in call_store(store, search_names, sent, limit_candidates(limit))]
 
@@ -217,7 +206,7 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     Assert: they come back lowest id first.
     """
     store = create_store(tmp_path)
-    ids = [create_entity(store, [label]) for label in labels]
+    ids = [create_entity(store, build_server_agent(), label, label, []) for label in labels]
 
     assert [each.id for each in call_store(store, search_names, sent, limit_candidates(limit))] == ids
 
@@ -233,7 +222,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     Assert: the entity is not found.
     """
     store = create_store(tmp_path)
-    create_entity(store, names)
+    create_entity(store, build_server_agent(), names[0], names[0], names[1:])
     wanted = split_trigrams(sent)
     together = {gram for name in names for gram in split_trigrams(name)}
 
@@ -252,7 +241,7 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     Assert: the entity comes back once, with the more similar name.
     """
     store = create_store(tmp_path)
-    entity = create_entity(store, names)
+    entity = create_entity(store, build_server_agent(), names[0], names[0], names[1:])
 
     assert [(each.id, each.match) for each in call_store(store, search_names, sent, limit_candidates(limit))] == [
         (entity, names[1])
@@ -292,7 +281,10 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     Assert: the trigrams are the same as before, and are those of the names that are left.
     """
     store = create_store(tmp_path)
-    kept, gone = create_entity(store, names), create_entity(store, other)
+    kept, gone = (
+        create_entity(store, build_server_agent(), names[0], names[0], names[1:]),
+        create_entity(store, build_server_agent(), other[0], other[0], other[1:]),
+    )
     write_edits(store, build_server_agent(), [Terms(entity=kept, add_aliases=[added])])
     write_merge(store, build_server_agent(), frozenset({kept, gone}))
     before = read_index(store)
