@@ -154,10 +154,6 @@ class Exporter:
         self.entities = entities
 
     def read_mentions(self) -> list[Mentioned]:
-        if not fetch_rows(
-            self.database.connection, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'annotation'"
-        ):
-            return []
         return [
             Mentioned(
                 annotation=require_number(annotation),

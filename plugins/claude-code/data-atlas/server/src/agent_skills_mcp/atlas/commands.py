@@ -24,7 +24,7 @@ from agent_skills_mcp.atlas.settings import (
     StoredSearchSettings,
 )
 from agent_skills_mcp.atlas.tagging import Checked, Tag
-from agent_skills_mcp.atlas.upgrading import claim_database, prepare_ranges
+from agent_skills_mcp.atlas.upgrading import claim_database, fill_lines
 
 
 def open_atlas(settings: DatabaseSettings, base: str | None = None) -> Atlas:
@@ -58,13 +58,6 @@ def write_atlas(atlas: Atlas) -> Generator[Atlas]:
         yield atlas
 
 
-@contextmanager
-def write_ranges(settings: DatabaseSettings) -> Generator[Atlas]:
-    with write_atlas(open_existing_atlas(settings)) as atlas:
-        prepare_ranges(atlas)
-        yield atlas
-
-
 def survey(settings: DatabaseSettings, location: Path) -> list[Row]:
     root = resolve_location(location)
     if not settings.database.exists():
@@ -80,32 +73,32 @@ def tag(settings: DatabaseSettings, location: Path, tags: list[Tag]) -> Checked:
 
 
 def lease_range(settings: RangeSearchSettings) -> Leased:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.leaser.lease_range(settings)
 
 
 def mark(settings: RangeSearchSettings, leased: RangeId, directives: list[str]) -> list[Item]:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.marker.mark(settings, leased, directives)
 
 
 def commit(settings: StoredRangeSettings, leased: RangeId) -> Committed:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.committer.commit(settings, leased)
 
 
 def resolve(settings: StoredRangeSettings, leased: RangeId, decisions: list[Decision]) -> Resolved:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.decider.resolve(settings, leased, decisions)
 
 
 def revise(settings: DatabaseSettings, decisions: list[Decision]) -> list[Decided]:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.decider.revise(decisions)
 
 
 def count_ranges(settings: StoredRangeSettings) -> Counts:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.counter.count_ranges(settings)
 
 
@@ -120,7 +113,8 @@ def search(settings: StoredSearchSettings, name: str) -> list[Hit]:
 
 
 def find_mentions(settings: DatabaseSettings, entities: list[EntityId]) -> list[Mentioned]:
-    with write_ranges(settings) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
+        fill_lines(atlas, entities)
         found = [atlas.lookup.find_mentions(entity) for entity in dict.fromkeys(entities)]
     return collect_mentions(found)
 

@@ -42,6 +42,7 @@ class Atlas:
     editor: Editor
     merger: Merger
     corrector: Corrector
+    listings: ListingStore
     surveyor: Surveyor
     tagger: Tagger
     chunks: ChunkStore
@@ -72,14 +73,14 @@ def build_atlas(database: Database) -> Atlas:
     surveyor = Surveyor(log, statements, places, editor, reader, listings)
     tagger = Tagger(log, places, editor, listings)
     chunks = ChunkStore(database.connection, places, reader)
-    marks = MarkStore(database.connection, reader)
+    marks = MarkStore(database.connection)
     marker = Marker(chunks, marks, search)
     leaser = Leaser(chunks, marks, marker)
     decisions = DecisionStore(database.connection, marks)
     decider = Decider(database, chunks, marks, mentions, entities, editor, decisions)
     committer = Committer(chunks, decisions)
     counter = RangeCounter(database.connection, places, reader, chunks)
-    lookup = Lookup(database.connection, log, terms, places, marks)
+    lookup = Lookup(database.connection, log, terms, places)
     exporter = Exporter(database, log, statements, terms, entities)
     return Atlas(
         database=database,
@@ -94,6 +95,7 @@ def build_atlas(database: Database) -> Atlas:
         editor=editor,
         merger=merger,
         corrector=corrector,
+        listings=listings,
         surveyor=surveyor,
         tagger=tagger,
         chunks=chunks,

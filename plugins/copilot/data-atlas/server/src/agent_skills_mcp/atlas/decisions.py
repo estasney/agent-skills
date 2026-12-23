@@ -77,11 +77,15 @@ class DecisionStore:
         self.connection = connection
         self.marks = marks
 
-    def prepare_tables(self) -> None:
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS decision (lease INTEGER NOT NULL REFERENCES lease (id), "
-            "item INTEGER NOT NULL REFERENCES item (id), entity TEXT NOT NULL, PRIMARY KEY (lease, item)) STRICT",
-        )
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS decision (
+        lease INTEGER NOT NULL REFERENCES lease (id),
+        item INTEGER NOT NULL REFERENCES item (id),
+        entity TEXT NOT NULL,
+        PRIMARY KEY (lease, item)
+    ) STRICT;
+    """
 
     def save_decisions(self, lease: int, decided: list[tuple[int, EntityId]]) -> None:
         self.connection.executemany(

@@ -6,7 +6,7 @@ from pydantic import AwareDatetime
 
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.chunks import RangeId
-from agent_skills_mcp.atlas.commands import open_atlas, open_existing_atlas, read_atlas, write_ranges
+from agent_skills_mcp.atlas.commands import open_atlas, open_existing_atlas, read_atlas
 from agent_skills_mcp.atlas.editing import Edits
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import resolve_location
@@ -206,7 +206,7 @@ class Kept(Closed):
 
 
 def read_items(settings: DatabaseSettings) -> list[Kept]:
-    with write_ranges(settings) as atlas:
+    with read_atlas(open_existing_atlas(settings)) as atlas:
         found = fetch_rows(
             atlas.database.connection,
             "SELECT i.id, i.range, i.name, a.file, a.version, a.start, a.stop, a.exact FROM item i "

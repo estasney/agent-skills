@@ -48,20 +48,18 @@ class ListingStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
-    def prepare_tables(self) -> None:
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS latest_listing (location TEXT PRIMARY KEY, entries TEXT NOT NULL) STRICT"
-        )
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS latest_listing (location TEXT PRIMARY KEY, entries TEXT NOT NULL) STRICT;
+    """
 
     def record_listing(self, root: Path, listed: list[str]) -> None:
-        self.prepare_tables()
         self.connection.execute(
             "INSERT OR REPLACE INTO latest_listing VALUES (?, ?)",
             (root.as_uri(), json.dumps(listed, ensure_ascii=False)),
         )
 
     def read_latest_listing(self, root: Path) -> set[str] | None:
-        self.prepare_tables()
         match fetch_rows(self.connection, "SELECT entries FROM latest_listing WHERE location = ?", root.as_uri()):
             case [(found,)]:
                 return set(TypeAdapter(list[str]).validate_json(require_text(found)))

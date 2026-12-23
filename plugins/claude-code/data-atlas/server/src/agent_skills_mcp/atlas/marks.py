@@ -1,12 +1,10 @@
 import sqlite3
-from pathlib import Path
 from typing import Annotated
 
 from pydantic import StringConstraints
 
 from agent_skills_mcp.atlas.chunks import Chunk, Held
 from agent_skills_mcp.atlas.names import normalize
-from agent_skills_mcp.atlas.reading import FileReader, find_line_number
 from agent_skills_mcp.atlas.records import Closed, EntityId
 from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 
@@ -18,6 +16,13 @@ class Marked(Closed):
     name: str
     annotations: list[int]
     quotes: list[str]
+
+
+class Unlined(Closed):
+    annotation: int
+    file: EntityId
+    version: str
+    start: int
 
 
 class NoItem(LookupError):
@@ -39,46 +44,55 @@ class NotFinished(ValueError):
 
 
 class MarkStore:
-    def __init__(self, connection: sqlite3.Connection, reader: FileReader) -> None:
+    def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
-        self.reader = reader
 
-    def prepare_tables(self) -> None:
-        for table in (
-            "CREATE TABLE IF NOT EXISTS annotation (id INTEGER PRIMARY KEY, file TEXT NOT NULL, version TEXT NOT NULL, "
-            "start INTEGER NOT NULL, stop INTEGER NOT NULL, line INTEGER NOT NULL, exact TEXT NOT NULL, "
-            "UNIQUE (file, version, start, stop)) STRICT",
-            "CREATE TABLE IF NOT EXISTS item (id INTEGER PRIMARY KEY AUTOINCREMENT, range INTEGER NOT NULL, "
-            "name TEXT NOT NULL, UNIQUE (range, name)) STRICT",
-            "CREATE TABLE IF NOT EXISTS mention (item INTEGER NOT NULL REFERENCES item (id), "
-            "annotation INTEGER NOT NULL REFERENCES annotation (id), PRIMARY KEY (item, annotation)) STRICT",
-            "CREATE INDEX IF NOT EXISTS mention_annotation ON mention (annotation)",
-        ):
-            self.connection.execute(table)
-        if "line" not in {
-            require_text(found[1]) for found in fetch_rows(self.connection, "PRAGMA table_info(annotation)")
-        }:
-            self.add_line_column()
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS annotation (
+        id INTEGER PRIMARY KEY,
+        file TEXT NOT NULL,
+        version TEXT NOT NULL,
+        start INTEGER NOT NULL,
+        stop INTEGER NOT NULL,
+        line INTEGER NOT NULL,
+        exact TEXT NOT NULL,
+        UNIQUE (file, version, start, stop)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS item (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        range INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        UNIQUE (range, name)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS mention (
+        item INTEGER NOT NULL REFERENCES item (id),
+        annotation INTEGER NOT NULL REFERENCES annotation (id),
+        PRIMARY KEY (item, annotation)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS mention_annotation ON mention (annotation);
+    """
 
-    def add_line_column(self) -> None:
-        self.connection.execute("ALTER TABLE annotation ADD COLUMN line INTEGER")
-        for file, version in fetch_rows(self.connection, "SELECT DISTINCT file, version FROM annotation"):
-            match self.reader.read_current_file(require_text(file), require_text(version)):
-                case (Path(), str(whole)):
-                    self.connection.executemany(
-                        "UPDATE annotation SET line = ? WHERE id = ?",
-                        [
-                            (find_line_number(whole, require_number(start)), require_number(annotation))
-                            for annotation, start in fetch_rows(
-                                self.connection,
-                                "SELECT id, start FROM annotation WHERE file = ? AND version = ?",
-                                require_text(file),
-                                require_text(version),
-                            )
-                        ],
-                    )
-                case _:
-                    continue
+    def list_unlined(self, entity: EntityId) -> list[Unlined]:
+        return [
+            Unlined(
+                annotation=require_number(annotation),
+                file=require_text(file),
+                version=require_text(version),
+                start=require_number(start),
+            )
+            for annotation, file, version, start in fetch_rows(
+                self.connection,
+                "SELECT a.id, a.file, a.version, a.start FROM entity_mention m "
+                "JOIN annotation a ON a.id = m.annotation WHERE m.entity = ? AND a.line IS NULL ORDER BY a.id",
+                entity,
+            )
+        ]
+
+    def save_lines(self, lines: dict[int, int]) -> None:
+        self.connection.executemany(
+            "UPDATE annotation SET line = ? WHERE id = ?", [(line, annotation) for annotation, line in lines.items()]
+        )
 
     def read_chunk_items(self, chunk: Chunk) -> list[Marked]:
         found: dict[int, Marked] = {}
@@ -159,15 +173,6 @@ class MarkStore:
                 )
             case other:
                 raise TypeError(other)
-
-    def restore_line(self, annotation: int, file: EntityId, version: str, start: int) -> int | None:
-        match self.reader.read_current_file(file, version):
-            case (Path(), str(whole)):
-                line = find_line_number(whole, start)
-                self.connection.execute("UPDATE annotation SET line = ? WHERE id = ?", (line, annotation))
-                return line
-            case _:
-                return None
 
     def read_quotes(self, item: int) -> list[str]:
         return sorted(

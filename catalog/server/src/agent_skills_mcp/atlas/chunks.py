@@ -119,18 +119,29 @@ class ChunkStore:
         self.places = places
         self.reader = reader
 
-    def prepare_tables(self) -> None:
-        for table in (
-            "CREATE TABLE IF NOT EXISTS chunk (id INTEGER PRIMARY KEY, file TEXT NOT NULL, version TEXT NOT NULL, "
-            "start INTEGER NOT NULL, stop INTEGER NOT NULL, UNIQUE (file, version, start)) STRICT",
-            "CREATE TABLE IF NOT EXISTS lease (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "chunk INTEGER NOT NULL REFERENCES chunk (id), held_until REAL NOT NULL) STRICT",
-            "CREATE INDEX IF NOT EXISTS lease_chunk ON lease (chunk, held_until)",
-            "CREATE TABLE IF NOT EXISTS stage_commit (chunk INTEGER NOT NULL REFERENCES chunk (id), "
-            "stage TEXT NOT NULL CHECK (stage IN ('mark', 'resolve')), lease INTEGER NOT NULL REFERENCES lease (id), "
-            "PRIMARY KEY (chunk, stage)) STRICT",
-        ):
-            self.connection.execute(table)
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS chunk (
+        id INTEGER PRIMARY KEY,
+        file TEXT NOT NULL,
+        version TEXT NOT NULL,
+        start INTEGER NOT NULL,
+        stop INTEGER NOT NULL,
+        UNIQUE (file, version, start)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS lease (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chunk INTEGER NOT NULL REFERENCES chunk (id),
+        held_until REAL NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS lease_chunk ON lease (chunk, held_until);
+    CREATE TABLE IF NOT EXISTS stage_commit (
+        chunk INTEGER NOT NULL REFERENCES chunk (id),
+        stage TEXT NOT NULL CHECK (stage IN ('mark', 'resolve')),
+        lease INTEGER NOT NULL REFERENCES lease (id),
+        PRIMARY KEY (chunk, stage)
+    ) STRICT;
+    """
 
     def read_clock(self) -> float:
         return read_time()

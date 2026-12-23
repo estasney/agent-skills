@@ -44,14 +44,17 @@ class FileReader:
         self.connection = connection
         self.places = places
 
-    def prepare_tables(self) -> None:
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS listed_text (file TEXT NOT NULL, version TEXT NOT NULL, "
-            "text INTEGER NOT NULL CHECK (text IN (0, 1)), PRIMARY KEY (file, version)) STRICT"
-        )
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS listed_text (
+        file TEXT NOT NULL,
+        version TEXT NOT NULL,
+        text INTEGER NOT NULL CHECK (text IN (0, 1)),
+        PRIMARY KEY (file, version)
+    ) STRICT;
+    """
 
     def record_text(self, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
-        self.prepare_tables()
         self.connection.executemany(
             "INSERT OR REPLACE INTO listed_text VALUES (?, ?, ?)",
             [
@@ -81,9 +84,6 @@ class FileReader:
         found = path.read_bytes()
         if hashlib.sha256(found).hexdigest() != version:
             return path, State.CHANGED
-        if listed is None:
-            listed = is_utf8(found)
-            self.connection.execute("INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)", (file, version, int(listed)))
-            if not listed:
-                return path, State.NOT_TEXT
+        if listed is None and not is_utf8(found):
+            return path, State.NOT_TEXT
         return path, found.decode("utf-8")

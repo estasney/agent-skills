@@ -1,10 +1,14 @@
+import sqlite3
 import uuid
 
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.editing import Create, Terms
+from agent_skills_mcp.atlas.marks import Unlined
 from agent_skills_mcp.atlas.ownership import Owner, get_default_base
 from agent_skills_mcp.atlas.places import build_inventory_terms
-from agent_skills_mcp.atlas.records import build_server_agent
+from agent_skills_mcp.atlas.reading import find_line_number
+from agent_skills_mcp.atlas.records import EntityId, build_server_agent
+from agent_skills_mcp.atlas.rows import fetch_rows
 from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.vocabulary import get_prefix, list_start_terms
 
@@ -37,14 +41,25 @@ def create_atlas(atlas: Atlas, base: str) -> None:
 def upgrade_atlas(atlas: Atlas) -> None:
     if atlas.database.read_setting("projection") == get_projection_version():
         create_tables(atlas)
+        add_line_column(atlas.database.connection)
         return
     replay_changes(atlas)
+    add_line_column(atlas.database.connection)
     name_inventory(atlas)
     atlas.database.save_setting("projection", get_projection_version())
 
 
 def create_tables(atlas: Atlas) -> None:
-    for owner in (atlas.database, atlas.log, *atlas.log.projections):
+    for owner in (
+        atlas.database,
+        atlas.log,
+        *atlas.log.projections,
+        atlas.reader,
+        atlas.listings,
+        atlas.chunks,
+        atlas.marks,
+        atlas.decisions,
+    ):
         for part in owner.get_schema().split(";\n"):
             if part.strip():
                 atlas.database.connection.execute(part)
@@ -78,6 +93,19 @@ def name_inventory(atlas: Atlas) -> None:
                     continue
 
 
-def prepare_ranges(atlas: Atlas) -> None:
-    for owner in (atlas.reader, atlas.chunks, atlas.marks, atlas.decisions):
-        owner.prepare_tables()
+def add_line_column(connection: sqlite3.Connection) -> None:
+    if not fetch_rows(connection, "SELECT 1 FROM pragma_table_info('annotation') WHERE name = 'line'"):
+        connection.execute("ALTER TABLE annotation ADD COLUMN line INTEGER")
+
+
+def fill_lines(atlas: Atlas, entities: list[EntityId]) -> None:
+    unlined: dict[tuple[EntityId, str], list[Unlined]] = {}
+    for entity in entities:
+        for each in atlas.marks.list_unlined(atlas.terms.follow_redirects(entity)):
+            unlined.setdefault((each.file, each.version), []).append(each)
+    for (file, version), marks in unlined.items():
+        match atlas.reader.read_current_file(file, version):
+            case (_, str(whole)):
+                atlas.marks.save_lines({each.annotation: find_line_number(whole, each.start) for each in marks})
+            case _:
+                continue
