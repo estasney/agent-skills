@@ -13,21 +13,8 @@ from agent_skills_mcp.atlas.vocabulary import Start
 from agent_skills_mcp.problems import format_value
 from tests.replies import join_text
 
-from .commands import (
-    build_environment_server,
-    commit,
-    edit,
-    find_mentions,
-    lease_range,
-    mark,
-    merge,
-    open_store,
-    read_entities,
-    resolve,
-    search,
-    survey,
-)
 from .reads import read_history, rebuild, write_edits
+from .tools import build_environment_server, build_tools, open_store
 
 
 def create_database(folder: Path) -> Path:
@@ -67,7 +54,7 @@ def survey_file(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(text, encoding="utf-8")
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     store = open_store(database)
     try:
         [file] = store.statements.find_subjects(Start.PATH, StringValue(value=name))
@@ -77,18 +64,17 @@ def survey_file(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
 
 
 def create_marked_entities(database: Path, names: dict[str, str]) -> list[str]:
-    leased = lease_range(database)
-    items = mark(database, leased.range, [f"text={name}" for name in names])
-    commit(database, leased.range)
-    decided = resolve(
-        database,
+    leased = build_tools(database).lease_range()
+    items = build_tools(database).mark_range(leased.range, [f"text={name}" for name in names])
+    build_tools(database).commit_range(leased.range)
+    decided = build_tools(database).resolve_range(
         leased.range,
         [
             Created(create=New(item=item.id, label=name, description=description))
             for item, (name, description) in zip(items, names.items(), strict=True)
         ],
     )
-    commit(database, leased.range)
+    build_tools(database).commit_range(leased.range)
     return [each.entity for each in decided.decided]
 
 
@@ -202,14 +188,14 @@ def test_merge_chain_moves_every_mention_to_the_lowest_id(
     """
     database, _ = survey_file(tmp_path, file, text)
     lowest, middle, highest = create_marked_entities(database, names)
-    merge(database, [highest, middle])
+    build_tools(database).merge_entities([highest, middle])
 
-    result = merge(database, [highest, lowest])
+    result = build_tools(database).merge_entities([highest, lowest])
 
     assert (result.id, result.label, result.redirected_from) == (lowest, next(iter(names)), None)
     assert {result.label, *result.aliases} == set(names)
-    assert {each.quote for each in find_mentions(database, [lowest])} == set(names)
-    assert [(each.id, each.redirected_from) for each in read_entities(database, [middle, highest])] == [
+    assert {each.quote for each in build_tools(database).get_mentions([lowest])} == set(names)
+    assert [(each.id, each.redirected_from) for each in build_tools(database).get_entities([middle, highest])] == [
         (lowest, middle),
         (lowest, highest),
     ]
@@ -245,13 +231,13 @@ def test_merge_keeps_every_description_on_the_kept_entity(
     """
     database = create_database(tmp_path)
     ids = [create_entity(database, *each, []) for each in entities]
-    edit(database, ids[-1], description=rewrite)
+    build_tools(database).edit_entity(ids[-1], description=rewrite)
 
     for one, other in merges:
-        merge(database, [ids[one], ids[other]])
+        build_tools(database).merge_entities([ids[one], ids[other]])
 
     held = list_descriptions(database, ids[0])
-    assert held[-1] == read_entities(database, [ids[0]])[0].description == current
+    assert held[-1] == build_tools(database).get_entities([ids[0]])[0].description == current
     assert set(held) == {rewrite, *(description for _, description in entities)}
     store = open_store(database)
     rebuild(store)
@@ -273,12 +259,12 @@ def test_edit_of_a_merged_id_changes_the_kept_entity(
     """
     database = create_database(tmp_path)
     kept, gone = create_entity(database, *first, []), create_entity(database, *second, [])
-    merge(database, [kept, gone])
+    build_tools(database).merge_entities([kept, gone])
 
-    result = edit(database, gone, description=description)
+    result = build_tools(database).edit_entity(gone, description=description)
 
     assert (result.id, result.redirected_from, result.description) == (kept, gone, description)
-    assert read_entities(database, [kept])[0].description == description
+    assert build_tools(database).get_entities([kept])[0].description == description
 
 
 @pytest.mark.parametrize(
@@ -296,9 +282,9 @@ def test_edit_keeps_old_values(
     database = create_database(tmp_path)
     entity = create_entity(database, label, description, [])
 
-    edit(database, entity, label=new_label, description=new_description)
+    build_tools(database).edit_entity(entity, label=new_label, description=new_description)
 
-    assert [(each.id, each.match) for each in search(database, label)] == [(entity, label)]
+    assert [(each.id, each.match) for each in build_tools(database).search_entities(label)] == [(entity, label)]
     assert list_descriptions(database, entity) == [description, new_description]
 
 
@@ -310,9 +296,9 @@ def test_inventory_file_takes_aliases(tmp_path: Path, name: str, text: str, alia
     Assert: it has its name and the new aliases, with its label and description unchanged.
     """
     database, file = survey_file(tmp_path, name, text)
-    [before] = read_entities(database, [file])
+    [before] = build_tools(database).get_entities([file])
 
-    result = edit(database, file, aliases=aliases)
+    result = build_tools(database).edit_entity(file, aliases=aliases)
 
     assert result == before.model_copy(update={"aliases": sorted([name, *aliases])})
 
@@ -334,13 +320,13 @@ def test_parallel_edits_all_stay(
 
     with ThreadPoolExecutor(len(aliases) + 2) as pool:
         for done in [
-            pool.submit(edit, database, entity, label=new_label),
-            pool.submit(edit, database, entity, description=new_description),
-            *(pool.submit(edit, database, entity, aliases=[alias]) for alias in aliases),
+            pool.submit(build_tools(database).edit_entity, entity, label=new_label),
+            pool.submit(build_tools(database).edit_entity, entity, description=new_description),
+            *(pool.submit(build_tools(database).edit_entity, entity, aliases=[alias]) for alias in aliases),
         ]:
             done.result()
 
-    [result] = read_entities(database, [entity])
+    [result] = build_tools(database).get_entities([entity])
     assert (result.label, result.description) == (new_label, new_description)
     assert result.aliases == sorted([*aliases, label])
 
@@ -489,7 +475,7 @@ def test_merge_of_a_merged_pair_refused(
     """
     database = create_database(tmp_path)
     kept, gone = create_entity(database, *first, []), create_entity(database, *second, [])
-    merge(database, [kept, gone])
+    build_tools(database).merge_entities([kept, gone])
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, _, message = call_tool("merge_entities", {"entities": [gone, kept]})
@@ -518,7 +504,7 @@ def test_survey_refused_by_a_duplicate_names_the_path_and_the_way_out(
 
     failed, _, message = call_tool("inventory_list", {"location": str(location)})
     unchanged = list_changes(database)
-    edit(database, entity, description=rewrite)
+    build_tools(database).edit_entity(entity, description=rewrite)
     failed_again, _, _ = call_tool("inventory_list", {"location": str(location)})
 
     assert failed

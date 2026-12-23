@@ -39,7 +39,7 @@ class UpdateSettings(Tool):
 
     async def run(self, arguments: dict[str, object]) -> ToolResult:
         change = self.parse_change(arguments)
-        changes = change.model_dump(exclude={"remove"}, exclude_none=True)
+        changes = change.list_changes()
         remove = change.remove or []
         if not changes and not remove:
             return ToolResult(content="No setting given. Nothing changed.", is_error=True)

@@ -1,7 +1,9 @@
 import sys
+from datetime import UTC, datetime
+from functools import partial
 
-from agent_skills_mcp.atlas.commands import open_atlas, read_atlas
 from agent_skills_mcp.atlas.database import ForeignDatabase
+from agent_skills_mcp.atlas.opening import open_atlas, read_atlas
 from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, get_variable_name, load_settings
 from agent_skills_mcp.atlas.wording import describe_error
@@ -12,7 +14,7 @@ def export_atlas() -> None:
     match sys.argv[1:]:
         case []:
             try:
-                atlas = open_atlas(load_settings(DatabaseSettings))
+                atlas = open_atlas(load_settings(DatabaseSettings), partial(datetime.now, UTC))
             except BadRuntimeSettings as error:
                 sys.exit("\n".join(each.format_line() for each in explain_settings(error, get_variable_name)))
             except ForeignDatabase as error:

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from skillbuild.catalog import load_harnesses, load_plugin
+from skillbuild.models import Harness
 
 type Part = Literal["major", "minor", "patch"]
 
@@ -57,7 +58,7 @@ def bump_plugin_file(path: Path, part: Part) -> tuple[str, str]:
     return old, new
 
 
-def bump_plugins() -> None:
+def parse_arguments() -> tuple[Part, Path]:
     parser = argparse.ArgumentParser(
         description="Bump each plugin whose built files are among the changed paths read from stdin, one per line."
     )
@@ -66,17 +67,25 @@ def bump_plugins() -> None:
         "--root", type=Path, default=Path.cwd(), help="repository root, by default the current directory"
     )
     args = parser.parse_args()
-    part: Part = args.part
-    root: Path = args.root
+    return args.part, args.root
+
+
+def map_tool_groups(catalog: Path, harnesses: list[Harness]) -> dict[str, frozenset[str]]:
+    return {
+        plugin.name: frozenset(str(group) for group in plugin.server.tool_groups) if plugin.server else frozenset[str]()
+        for plugin in (
+            load_plugin(catalog, name) for name in sorted({name for each in harnesses for name in each.plugins})
+        )
+    }
+
+
+def bump_plugins() -> None:
+    part, root = parse_arguments()
     catalog = root / "catalog"
     harnesses = load_harnesses(catalog)
-    known = {plugin for harness in harnesses for plugin in harness.plugins}
+    tool_groups = map_tool_groups(catalog, harnesses)
     paths = [line.strip() for line in sys.stdin if line.strip()]
-    tool_groups = {
-        plugin.name: frozenset(str(group) for group in plugin.server.tool_groups) if plugin.server else frozenset[str]()
-        for plugin in (load_plugin(catalog, name) for name in sorted(known))
-    }
-    changed = list_changed_plugins(paths, [harness.plugins_dir for harness in harnesses], tool_groups)
-    for plugin in (name for name in changed if name in known):
-        old, new = bump_plugin_file(catalog / "plugins" / f"{plugin}.yaml", part)
-        print(plugin, old, new)
+    for plugin in list_changed_plugins(paths, [harness.plugins_dir for harness in harnesses], tool_groups):
+        if plugin in tool_groups:
+            old, new = bump_plugin_file(catalog / "plugins" / f"{plugin}.yaml", part)
+            print(plugin, old, new)

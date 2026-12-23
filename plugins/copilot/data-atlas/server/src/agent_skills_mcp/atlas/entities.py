@@ -1,4 +1,5 @@
-from agent_skills_mcp.atlas.log import Log
+from agent_skills_mcp.atlas.ids import IdStore
+from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.statements import StatementStore
 from agent_skills_mcp.atlas.terms import TermStore
@@ -24,22 +25,32 @@ class RemovedEntity(ValueError):
         self.entity = entity
 
 
+class Duplicate(ValueError):
+    def __init__(self, entity: EntityId, label: str, description: str) -> None:
+        super().__init__(entity, label, description)
+        self.entity = entity
+        self.label = label
+        self.description = description
+
+
 class Entities:
-    def __init__(self, log: Log, statements: StatementStore, terms: TermStore) -> None:
-        self.log = log
+    def __init__(self, ids: IdStore, statements: StatementStore, terms: TermStore) -> None:
+        self.ids = ids
         self.statements = statements
         self.terms = terms
 
     def check_live(self, entity: str) -> None:
-        self.log.check_entity(entity)
+        self.ids.check_entity(entity)
         target = self.terms.read_redirect(entity)
         if target is not None:
             raise Redirected(entity, self.terms.follow_redirects(entity))
 
-    def check_matchable(self, entity: str) -> None:
-        self.check_live(entity)
-        if is_built_in(entity):
-            raise BuiltIn(entity)
+    def check_unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
+        if label is None or description is None:
+            return
+        for entity, found in self.terms.list_described(description):
+            if entity not in besides and not is_built_in(entity) and normalize(found) == normalize(label):
+                raise Duplicate(entity, label, description)
 
     def is_removed(self, entity: str) -> bool:
         return (
@@ -50,7 +61,7 @@ class Entities:
         )
 
     def require_changeable(self, entity: EntityId) -> EntityId:
-        self.log.check_entity(entity)
+        self.ids.check_entity(entity)
         target = self.terms.follow_redirects(entity)
         if is_built_in(target):
             raise BuiltIn(target)

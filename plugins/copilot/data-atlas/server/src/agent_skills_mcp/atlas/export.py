@@ -4,11 +4,10 @@ from urllib.parse import quote
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, PROV, SKOS
 
-from agent_skills_mcp.atlas.database import Database
 from agent_skills_mcp.atlas.entities import Entities
-from agent_skills_mcp.atlas.log import Log, Reference
+from agent_skills_mcp.atlas.ids import IdStore, Reference
+from agent_skills_mcp.atlas.marks import AnnotatedMention, MarkStore
 from agent_skills_mcp.atlas.records import (
-    Closed,
     DateTimeValue,
     DecimalValue,
     EntityId,
@@ -16,7 +15,7 @@ from agent_skills_mcp.atlas.records import (
     Statement,
     StringValue,
 )
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
+from agent_skills_mcp.atlas.setting_store import SettingStore
 from agent_skills_mcp.atlas.statements import StatementStore
 from agent_skills_mcp.atlas.terms import TermStore
 
@@ -33,16 +32,7 @@ def build_web_annotation_namespace() -> Namespace:
     return Namespace("http://www.w3.org/ns/oa#")
 
 
-class Mentioned(Closed):
-    annotation: int
-    entity: EntityId
-    file: EntityId
-    start: int
-    end: int
-    exact: str
-
-
-def add_mention(graph: Graph, node: Namespace, mention: Mentioned) -> None:
+def add_mention(graph: Graph, node: Namespace, mention: AnnotatedMention) -> None:
     oa = build_web_annotation_namespace()
     annotation = node[f"mention/{mention.annotation}"]
     target = node[f"mention/{mention.annotation}/target"]
@@ -145,34 +135,20 @@ def add_reference(graph: Graph, spaces: Spaces, reference: Reference) -> None:
 
 class Exporter:
     def __init__(
-        self, database: Database, log: Log, statements: StatementStore, terms: TermStore, entities: Entities
+        self,
+        settings: SettingStore,
+        ids: IdStore,
+        statements: StatementStore,
+        terms: TermStore,
+        entities: Entities,
+        marks: MarkStore,
     ) -> None:
-        self.database = database
-        self.log = log
+        self.settings = settings
+        self.ids = ids
         self.statements = statements
         self.terms = terms
         self.entities = entities
-
-    def read_mentions(self) -> list[Mentioned]:
-        if not fetch_rows(
-            self.database.connection, "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'annotation'"
-        ):
-            return []
-        return [
-            Mentioned(
-                annotation=require_number(annotation),
-                entity=require_text(entity),
-                file=require_text(file),
-                start=require_number(start),
-                end=require_number(end),
-                exact=require_text(exact),
-            )
-            for annotation, entity, file, start, end, exact in fetch_rows(
-                self.database.connection,
-                "SELECT m.annotation, m.entity, a.file, a.start, a.stop, a.exact FROM entity_mention m "
-                "JOIN annotation a ON a.id = m.annotation ORDER BY m.annotation",
-            )
-        ]
+        self.marks = marks
 
     def add_terms(self, graph: Graph, spaces: Spaces, entity: EntityId) -> None:
         subject = spaces.node[entity]
@@ -186,11 +162,11 @@ class Exporter:
             graph.add((subject, SKOS.altLabel, Literal(alias)))
 
     def build_graph(self) -> Graph:
-        spaces = Spaces(self.database.read_base())
+        spaces = Spaces(self.settings.require_setting("base"))
         graph = Graph()
         bind_prefixes(graph, spaces)
         used: set[str] = set()
-        for entity in self.log.list_entities():
+        for entity in self.ids.list_entities():
             if self.entities.is_removed(entity):
                 continue
             add_kind(graph, spaces, entity)
@@ -200,9 +176,9 @@ class Exporter:
                 used |= statement.references
         for entity, target in self.terms.list_redirects():
             graph.add((spaces.node[entity], OWL.sameAs, spaces.node[target]))
-        for mention in self.read_mentions():
+        for mention in self.marks.list_annotated():
             add_mention(graph, spaces.node, mention)
-        for reference in self.log.list_references():
+        for reference in self.ids.list_references():
             if reference.id in used:
                 add_reference(graph, spaces, reference)
         return graph

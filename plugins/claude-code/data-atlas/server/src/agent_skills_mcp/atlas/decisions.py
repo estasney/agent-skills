@@ -77,22 +77,24 @@ class DecisionStore:
         self.connection = connection
         self.marks = marks
 
-    def prepare_tables(self) -> None:
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS decision (lease INTEGER NOT NULL REFERENCES lease (id), "
-            "item INTEGER NOT NULL REFERENCES item (id), entity TEXT NOT NULL, PRIMARY KEY (lease, item)) STRICT",
-        )
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS decision (
+        lease INTEGER NOT NULL REFERENCES lease (id),
+        item INTEGER NOT NULL REFERENCES item (id),
+        entity TEXT NOT NULL,
+        PRIMARY KEY (lease, item)
+    ) STRICT;
+    """
 
     def save_decisions(self, lease: int, decided: list[tuple[int, EntityId]]) -> None:
         self.connection.executemany(
             "INSERT OR REPLACE INTO decision VALUES (?, ?, ?)", [(lease, item, entity) for item, entity in decided]
         )
 
-    def list_undecided(self, now: Held) -> list[str]:
+    def list_undecided(self, held: Held) -> list[str]:
         decided = {
             require_number(found)
-            for (found,) in fetch_rows(self.connection, "SELECT item FROM decision WHERE lease = ?", now.lease)
+            for (found,) in fetch_rows(self.connection, "SELECT item FROM decision WHERE lease = ?", held.lease)
         }
-        return [
-            f"M{each.number}" for each in self.marks.read_chunk_items(now.passage.chunk) if each.number not in decided
-        ]
+        return [each.id for each in self.marks.read_chunk_items(held.passage.chunk) if each.number not in decided]

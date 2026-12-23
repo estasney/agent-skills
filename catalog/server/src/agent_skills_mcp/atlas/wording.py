@@ -1,6 +1,14 @@
 from typing import NoReturn
 
-from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, LeaseEnded, RangeDone, Stage, UnknownRange
+from agent_skills_mcp.atlas.chunks import (
+    FileChanged,
+    FileMissing,
+    FileUnreadable,
+    LeaseEnded,
+    RangeDone,
+    Stage,
+    UnknownRange,
+)
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
 from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
@@ -19,19 +27,18 @@ from agent_skills_mcp.atlas.directives import (
     Unmatched,
 )
 from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
-from agent_skills_mcp.atlas.entities import BuiltIn, Redirected, RemovedEntity
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected, RemovedEntity
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
+from agent_skills_mcp.atlas.ids import UnknownEntity, UnknownReference
 from agent_skills_mcp.atlas.leasing import NothingLeft
-from agent_skills_mcp.atlas.listing import DatabaseLocation, NoLocation
-from agent_skills_mcp.atlas.log import UnknownEntity, UnknownReference
+from agent_skills_mcp.atlas.listing import ClosedRules, DatabaseLocation, NoLocation
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Inventoried, SameEntity
-from agent_skills_mcp.atlas.ownership import Found, get_application_id
+from agent_skills_mcp.atlas.ownership import DatabaseSigns, get_application_id
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.models.base import UnknownHome
 
 
@@ -64,7 +71,7 @@ def describe_database(error: Exception) -> str | None:
             return None
 
 
-def describe_stamp(found: Found) -> str:
+def describe_stamp(found: DatabaseSigns) -> str:
     match found.stamp:
         case 0:
             return "It has no application id"
@@ -72,7 +79,7 @@ def describe_stamp(found: Found) -> str:
             return f"Its application id is {stamp} and the Data Atlas id is {get_application_id()}"
 
 
-def describe_names(found: Found) -> str:
+def describe_names(found: DatabaseSigns) -> str:
     match sorted(found.names):
         case []:
             return "It has no tables or indexes"
@@ -90,6 +97,8 @@ def describe_location(error: Exception) -> str | None:
             return str(error)
         case NotSurveyed(location=location):
             return f"{location} has not been surveyed"
+        case ClosedRules(paths=paths):
+            return f"This server cannot open {' and '.join(str(path) for path in paths)}, so it cannot tell what git ignores"
         case GitMissing(location=location):
             return f"git is not installed, so {location} cannot be listed"
         case GitRefused(location=location, code=code, output=output):
@@ -139,7 +148,7 @@ def describe_entity(error: Exception) -> str | None:
 def describe_lost_line(entity: EntityId, file: str, quote: str) -> str:
     return (
         f"{entity} is mentioned as {quote!r} in {file}. The mention was marked before lines were stored. "
-        "The file has changed or is gone since then, so the line is not known"
+        "The file has changed since then, is gone or cannot be read, so the line is not known"
     )
 
 
@@ -155,6 +164,8 @@ def describe_range(error: Exception) -> str | None:
             return f"{path} is gone since {leased} was leased"
         case FileChanged(path=path, leased=leased):
             return f"The bytes of {path} changed since {leased} was leased"
+        case FileUnreadable(path=path):
+            return f"{path} is there, but this server cannot read it"
         case MarkClosed(leased=leased):
             return f"The mark stage of {leased} is committed. It takes no more marks"
         case MarkOpen(leased=leased):

@@ -12,15 +12,16 @@ from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.database import ForeignDatabase
 from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
 from agent_skills_mcp.atlas.entities import Redirected
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased
-from agent_skills_mcp.atlas.log import UnknownEntity
-from agent_skills_mcp.atlas.ownership import Found
+from agent_skills_mcp.atlas.ownership import DatabaseSigns
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.problems import Problem
 from tests.replies import join_text
 
-from .commands import build_environment_server, lease_range, list_items, read_inventory, survey
+from .reads import list_items, read_inventory
+from .tools import build_environment_server, build_tools
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -59,9 +60,9 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
     location.mkdir()
     (location / name).write_text(text)
     (tmp_path / "elsewhere").mkdir()
-    survey(database, location)
+    build_tools(database).list_inventory(str(location))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-    got: Leased = lease_range(database)
+    got: Leased = build_tools(database).lease_range()
     return {
         "<location>": str(location),
         "<database>": str(database),
@@ -184,6 +185,28 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
             {"range": "R99"},
             '- range is "R99". R99 is not a range that lease_range returned. Use an R id that lease_range returned.',
             id="range never leased",
+        ),
+        *(
+            pytest.param(
+                tool,
+                {"range": number, **rest},
+                f'- range is "{number}". {number} is not a range that lease_range returned. '
+                "Use an R id that lease_range returned.",
+                id=f"{tool} with a range id that no database holds",
+            )
+            for number in ["R9999999999999999999999999"]
+            for tool, rest in [
+                ("commit", {}),
+                ("mark", {"directives": ["text=a"]}),
+                ("resolve", {"decisions": [{"match": {"item": "M1", "entity": "Q3"}}]}),
+            ]
+        ),
+        pytest.param(
+            "revise",
+            {"decisions": [{"match": {"item": "M9999999999999999999999999", "entity": "Q3"}}]},
+            '- decisions[0] is {"match": {"item": "M9999999999999999999999999", "entity": "Q3"}}. '
+            "M9999999999999999999999999 is not an item in the database. Use an M id of an item of a finished range.",
+            id="revise with an item id that no database holds",
         ),
         pytest.param(
             "lease_range",
@@ -441,7 +464,7 @@ def test_a_database_of_another_program_is_one_plain_line(
         pytest.param(UnknownStatement("Q5", ["S9"]), "Q5 has no statements ['S9']", id="unknown-statement"),
         pytest.param(UnknownEntity("Q999"), "Q999 is not an entity in the database", id="unknown-entity"),
         pytest.param(
-            ForeignDatabase(Path("/x.db"), Found(stamp=7, names=frozenset(), atlas_base=False)),
+            ForeignDatabase(Path("/x.db"), DatabaseSigns(stamp=7, names=frozenset(), atlas_base=False)),
             "/x.db is a SQLite database of another program. Its application id is 7 and the Data Atlas id is "
             "1145132108. It has no Data Atlas base setting. It has no tables or indexes",
             id="stamped-empty-database",

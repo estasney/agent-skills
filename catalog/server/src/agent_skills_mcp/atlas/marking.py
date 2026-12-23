@@ -1,5 +1,8 @@
-from agent_skills_mcp.atlas.chunks import ChunkStore
+from datetime import datetime
+
+from agent_skills_mcp.atlas.chunks import ChunkStore, Stage
 from agent_skills_mcp.atlas.directives import find_positions
+from agent_skills_mcp.atlas.finding import RangeFinder
 from agent_skills_mcp.atlas.marks import Marked, MarkStore
 from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.search import Candidate, Search
@@ -19,34 +22,24 @@ class MarkClosed(ValueError):
 
 
 class Marker:
-    def __init__(self, chunks: ChunkStore, marks: MarkStore, search: Search) -> None:
+    def __init__(self, finder: RangeFinder, chunks: ChunkStore, marks: MarkStore, search: Search) -> None:
+        self.finder = finder
         self.chunks = chunks
         self.marks = marks
         self.search = search
 
-    def mark(self, settings: RangeSearchSettings, leased: str, directives: list[str]) -> list[Item]:
-        now = self.chunks.read_clock()
-        found = self.chunks.read_lease(leased, now)
-        if self.chunks.is_mark_committed(found.passage.chunk):
+    def mark(self, settings: RangeSearchSettings, leased: str, directives: list[str], now: datetime) -> list[Item]:
+        found = self.finder.read_held(leased, now)
+        if self.chunks.read_stage(found.passage.chunk) != Stage.MARK:
             raise MarkClosed(leased)
-        names = {
+        numbers = {
             self.marks.store_mark(
                 found, found.passage.chunk.start + each.start, found.passage.chunk.start + each.end
             ): None
             for each in find_positions(found.passage.text, directives)
         }
-        self.chunks.renew_lease(found.lease, now, settings.lease_seconds)
-        return [self.read_item(found.lease, name, settings) for name in names]
+        self.chunks.renew_lease(found.lease, settings.compute_lease_end(now))
+        return [self.build_item(self.marks.read_item(number), settings) for number in numbers]
 
     def build_item(self, marked: Marked, settings: SearchSettings) -> Item:
-        return Item(
-            id=f"M{marked.number}", quotes=marked.quotes, candidates=self.search.find_candidates(marked.name, settings)
-        )
-
-    def read_item(self, lease: int, name: str, settings: SearchSettings) -> Item:
-        number = self.marks.read_item_id(lease, name)
-        return Item(
-            id=f"M{number}",
-            quotes=self.marks.read_quotes(number),
-            candidates=self.search.find_candidates(name, settings),
-        )
+        return Item(id=marked.id, quotes=marked.quotes, candidates=self.search.find_candidates(marked.name, settings))

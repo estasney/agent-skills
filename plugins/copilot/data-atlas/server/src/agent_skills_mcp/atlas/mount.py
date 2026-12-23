@@ -1,3 +1,6 @@
+from datetime import UTC, datetime
+from functools import partial
+
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 
@@ -30,4 +33,4 @@ def read_atlas_settings(settings: ServerSettings) -> RangeSearchSettings:
 
 
 def mount_atlas(mcp: FastMCP, settings: ServerSettings) -> None:
-    mcp.mount(build_atlas_server(lambda: read_atlas_settings(settings)), namespace="atlas")
+    mcp.mount(build_atlas_server(partial(read_atlas_settings, settings), partial(datetime.now, UTC)), namespace="atlas")

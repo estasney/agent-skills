@@ -6,15 +6,14 @@ import pytest
 
 from agent_skills_mcp.atlas.atlas import Atlas
 from agent_skills_mcp.atlas.editing import Create, Terms
-from agent_skills_mcp.atlas.merging import Merge
 from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.refusals import explain_settings
 from agent_skills_mcp.atlas.rows import fetch_rows
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
-from .commands import limit_candidates, open_store, search
-from .reads import rebuild, write_edits
+from .reads import rebuild, write_edits, write_merge
+from .tools import build_tools, limit_candidates, open_store
 
 
 def create_store(folder: Path) -> Atlas:
@@ -266,7 +265,7 @@ def test_a_bad_threshold_is_refused(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadRuntimeSettings) as error:
-        search(store.database.path, sent)
+        build_tools(store.database.path).search_entities(sent)
 
     [problem] = explain_settings(error.value, get_variable_name)
     assert (problem.name, problem.accepted) == (name, accepted)
@@ -285,14 +284,8 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     """
     store = create_store(tmp_path)
     kept, gone = create_entity(store, names), create_entity(store, other)
-    write_edits(
-        store,
-        build_server_agent(),
-        [
-            Terms(entity=kept, add_aliases=[added]),
-            Merge(entities=frozenset({kept, gone})),
-        ],
-    )
+    write_edits(store, build_server_agent(), [Terms(entity=kept, add_aliases=[added])])
+    write_merge(store, build_server_agent(), frozenset({kept, gone}))
     before = read_index(store)
 
     rebuild(store)

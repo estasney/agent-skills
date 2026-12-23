@@ -5,24 +5,23 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
 from agent_skills_mcp.accepted import describe_accepted
-from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, LeaseEnded, RangeDone, UnknownRange
+from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, FileUnreadable, LeaseEnded, RangeDone, UnknownRange
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
 from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
 from agent_skills_mcp.atlas.deciding import CreatedInCall, DecisionsRefused, MarkOpen, Refusal, Repeated, UnknownItem
 from agent_skills_mcp.atlas.directives import Refused
-from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
 from agent_skills_mcp.atlas.git import GitMissing, GitRefused
+from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import NothingLeft
-from agent_skills_mcp.atlas.listing import DatabaseLocation, NoLocation
-from agent_skills_mcp.atlas.log import UnknownEntity
+from agent_skills_mcp.atlas.listing import ClosedRules, DatabaseLocation, NoLocation
 from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, RuntimeSettings, get_setting_name
 from agent_skills_mcp.atlas.tagging import NotSurveyed
-from agent_skills_mcp.atlas.terms import Duplicate
 from agent_skills_mcp.atlas.tools import read_first_sentence
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
@@ -199,6 +198,8 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case DatabaseLocation():
             return build_refusal("location", arguments, error, "a folder or file other than the database")
+        case ClosedRules():
+            return build_refusal("location", arguments, error, "it again after this server can open them")
         case GitRefused() | GitMissing():
             return build_refusal("location", arguments, error, "a folder that git can read")
         case NothingLeft():
@@ -216,6 +217,8 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             )
         case FileChanged() | FileMissing():
             return build_refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
+        case FileUnreadable():
+            return build_refusal("range", arguments, error, "it again after this server can read the file")
         case MarkClosed():
             return build_refusal("range", arguments, error, "a range whose mark stage is not committed")
         case MarkOpen():

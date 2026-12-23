@@ -1,11 +1,12 @@
 import hashlib
 import os
 import sqlite3
+import stat
 from enum import Enum
 from pathlib import Path
 
 from agent_skills_mcp.atlas.places import Places
-from agent_skills_mcp.atlas.records import EntityId
+from agent_skills_mcp.atlas.records import Closed, EntityId
 from agent_skills_mcp.atlas.rows import fetch_rows
 
 
@@ -13,6 +14,12 @@ class State(Enum):
     MISSING = "missing"
     CHANGED = "changed"
     NOT_TEXT = "not text"
+    UNREADABLE = "unreadable"
+
+
+class Contents(Closed):
+    read: dict[str, bytes]
+    unopened: list[str]
 
 
 def find_line_number(whole: str, offset: int) -> int:
@@ -27,6 +34,19 @@ def read_content(path: Path) -> bytes:
             return path.read_bytes()
 
 
+def read_contents(root: Path, entries: list[str]) -> Contents:
+    read: dict[str, bytes] = {}
+    unopened: list[str] = []
+    for entry in entries:
+        try:
+            read[entry] = read_content(root / entry)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            unopened.append(entry)
+    return Contents(read=read, unopened=unopened)
+
+
 def is_utf8(data: bytes) -> bool:
     try:
         data.decode("utf-8")
@@ -39,24 +59,33 @@ def is_text(path: Path, data: bytes) -> bool:
     return not path.is_symlink() and is_utf8(data)
 
 
+class SurveyedFile(Closed):
+    entity: EntityId
+    entry: str
+    data: bytes
+
+
 class FileReader:
     def __init__(self, connection: sqlite3.Connection, places: Places) -> None:
         self.connection = connection
         self.places = places
 
-    def prepare_tables(self) -> None:
-        self.connection.execute(
-            "CREATE TABLE IF NOT EXISTS listed_text (file TEXT NOT NULL, version TEXT NOT NULL, "
-            "text INTEGER NOT NULL CHECK (text IN (0, 1)), PRIMARY KEY (file, version)) STRICT"
-        )
+    def get_schema(self) -> str:
+        return """
+    CREATE TABLE IF NOT EXISTS listed_text (
+        file TEXT NOT NULL,
+        version TEXT NOT NULL,
+        text INTEGER NOT NULL CHECK (text IN (0, 1)),
+        PRIMARY KEY (file, version)
+    ) STRICT;
+    """
 
-    def record_text(self, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
-        self.prepare_tables()
+    def record_text(self, root: Path, files: list[SurveyedFile]) -> None:
         self.connection.executemany(
             "INSERT OR REPLACE INTO listed_text VALUES (?, ?, ?)",
             [
-                (entity, hashlib.sha256(data).hexdigest(), int(is_text(root / entry, data)))
-                for entity, entry, data in files
+                (each.entity, hashlib.sha256(each.data).hexdigest(), int(is_text(root / each.entry, each.data)))
+                for each in files
             ],
         )
 
@@ -72,18 +101,21 @@ class FileReader:
         listed = self.was_listed_as_text(file, version)
         if listed is False:
             return path, State.NOT_TEXT
-        if path is None or (not path.exists() and not path.is_symlink()):
+        if path is None:
             return path, State.MISSING
-        if path.is_symlink():
-            return path, State.NOT_TEXT if listed is None else State.CHANGED
-        if not path.is_file():
-            return path, State.CHANGED
-        found = path.read_bytes()
+        try:
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                return path, State.NOT_TEXT if listed is None else State.CHANGED
+            if not stat.S_ISREG(mode):
+                return path, State.CHANGED
+            found = path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
+            return path, State.MISSING
+        except OSError:
+            return path, State.UNREADABLE
         if hashlib.sha256(found).hexdigest() != version:
             return path, State.CHANGED
-        if listed is None:
-            listed = is_utf8(found)
-            self.connection.execute("INSERT OR IGNORE INTO listed_text VALUES (?, ?, ?)", (file, version, int(listed)))
-            if not listed:
-                return path, State.NOT_TEXT
+        if listed is None and not is_utf8(found):
+            return path, State.NOT_TEXT
         return path, found.decode("utf-8")

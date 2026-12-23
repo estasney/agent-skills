@@ -14,7 +14,10 @@ Add the files at a location to the inventory.
 The reply lists the entries that have no reason yet.
 Call it again to pick up new and changed files.
 A changed file gets new ranges to mark and its old mentions stay.
-A file that is gone or ignored keeps its records and is no longer listed."""
+A file that is gone or ignored keeps its records and is no longer listed.
+The reply names in `unopened` each path that this server cannot open.
+Open the path or put it in `.gitignore`, then call it again.
+Until then `inventory_tag` names the path too."""
 
 [tools.inventory_list.parameters]
 location = "the path of an existing folder or file"
@@ -23,7 +26,10 @@ location = "the path of an existing folder or file"
 description = """
 Give inventory entries their reasons.
 The reply says `done` when no entry is left without a reason.
-Until then it lists the entries that still need a reason."""
+Until then it lists the entries that still need a reason.
+It names in `unopened` the paths that the last survey of this location could not open.
+They stay until the next survey of this location.
+Open them or put them in `.gitignore`, then call `inventory_list` again."""
 
 [tools.inventory_tag.parameters]
 location = "a location that inventory_list has surveyed"
@@ -89,7 +95,7 @@ item = "an M id of an item of a finished range"
 description = """
 Count the ranges in each state.
 The reply names the states.
-It also counts the files that changed or are gone since the survey."""
+It also counts the files that changed or are gone since the survey and the files that cannot be read."""
 
 [tools.get_entities]
 description = """

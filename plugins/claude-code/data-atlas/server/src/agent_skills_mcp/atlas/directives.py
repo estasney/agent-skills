@@ -75,16 +75,12 @@ class Refused(ValueError):
         self.failures = failures
 
 
-def list_reserved_characters() -> frozenset[str]:
-    return frozenset(' "<>`&')
-
-
 def is_noncharacter(each: str) -> bool:
     return "\ufdd0" <= each <= "\ufdef" or ord(each) & 0xFFFE == 0xFFFE
 
 
 def needs_encoding(each: str) -> bool:
-    return each in list_reserved_characters() or unicodedata.category(each) in ("Cc", "Cs") or is_noncharacter(each)
+    return each in ' "<>`&' or unicodedata.category(each) in ("Cc", "Cs") or is_noncharacter(each)
 
 
 def decode_term(raw: str) -> str:

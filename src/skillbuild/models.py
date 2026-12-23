@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -152,22 +151,6 @@ class McpServer(Strict):
         description="`{plugin_root}` becomes the harness's `plugin_root` variable. "
         "`{tool_groups}` becomes the plugin's tool groups, separated by commas.",
     )
-
-    def build_manifest_entry(
-        self,
-        plugin_root: str,
-        tool_groups: list[ToolGroup],
-        extra_env: Mapping[str, str],
-    ) -> dict[str, object]:
-        def expand(text: str) -> str:
-            return text.replace("{plugin_root}", plugin_root).replace("{tool_groups}", ",".join(tool_groups))
-
-        return {
-            "type": self.type,
-            "command": self.command,
-            "args": [expand(arg) for arg in self.args],
-            **({"env": extra_env} if extra_env else {}),
-        }
 
 
 class McpConfig(Strict):

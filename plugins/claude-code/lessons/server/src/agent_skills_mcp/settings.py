@@ -1,7 +1,8 @@
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 
-from platformdirs import user_data_dir
+from platformdirs import user_data_path
 from pydantic import Field, PositiveFloat
 from pydantic_settings import (
     BaseSettings,
@@ -11,12 +12,6 @@ from pydantic_settings import (
 )
 
 from agent_skills_mcp.models.settings import UserSettings
-
-
-def create_default_data_dir() -> Path:
-    path = Path(user_data_dir("agent-skills", appauthor=False))
-    path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 class ToolGroup(StrEnum):
@@ -36,7 +31,7 @@ class ServerSettings(BaseSettings):
         pyproject_toml_table_header=("tool", "agent-skills-mcp"),
     )
 
-    data_dir: Path = Field(default_factory=create_default_data_dir)
+    data_dir: Path = Field(default_factory=partial(user_data_path, "agent-skills", appauthor=False))
     settings_file: Path = Field(default=Path("settings.yaml"), description="Relative to the data directory.")
     handoffs_dir: Path = Field(default=Path("handoffs"), description="Relative to the data directory.")
     vexicon_requirement: str | None = None

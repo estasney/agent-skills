@@ -5,6 +5,16 @@ from collections.abc import Callable
 from itertools import takewhile
 from pathlib import Path
 
+from agent_skills_mcp.atlas.records import Closed
+
+
+class Listing(Closed):
+    top: Path
+    searched: list[Path]
+    files: frozenset[str]
+    repositories: frozenset[Path]
+    ignored: frozenset[Path]
+
 
 class GitRefused(RuntimeError):
     def __init__(self, location: Path, code: int, output: str) -> None:
@@ -54,56 +64,67 @@ def read_git_output(location: Path, *args: str) -> bytes:
             raise GitRefused(location, done.returncode, done.stderr.decode().strip())
 
 
-def read_device(folder: Path) -> int:
-    return folder.stat().st_dev
-
-
-def list_folders_on_device(location: Path, get_device: Callable[[Path], int]) -> list[Path]:
-    device = get_device(location)
-    return list(takewhile(lambda folder: get_device(folder) == device, (location, *location.parents)))
+def list_folders_on_device(location: Path, get_stat: Callable[[Path], os.stat_result]) -> list[Path]:
+    device = get_stat(location).st_dev
+    return list(takewhile(lambda folder: get_stat(folder).st_dev == device, (location, *location.parents)))
 
 
 def is_git_directory(location: Path, candidate: Path) -> bool:
     return run_git(location, "rev-parse", "--resolve-git-dir", str(candidate)).returncode == 0
 
 
-def is_in_repository(location: Path, get_device: Callable[[Path], int]) -> bool:
+def is_in_repository(location: Path, get_stat: Callable[[Path], os.stat_result]) -> bool:
     return any(
         is_git_directory(location, candidate)
-        for folder in list_folders_on_device(location, get_device)
+        for folder in list_folders_on_device(location, get_stat)
         for candidate in (folder / ".git", folder)
     )
 
 
-def is_on_disk(path: Path) -> bool:
-    return path.is_symlink() or path.is_file()
+def read_names(location: Path, *args: str) -> list[str]:
+    return [name for name in read_git_output(location, *args).decode().split("\0") if name]
 
 
-def list_present_entries(location: Path, listed: bytes) -> list[str]:
-    return sorted({entry for entry in listed.decode().split("\0") if entry and is_on_disk(location / entry)})
+def find_top(location: Path) -> Path:
+    return Path(read_git_output(location, "rev-parse", "--show-toplevel").decode().removesuffix("\n"))
 
 
-def list_repository_files(location: Path) -> list[str]:
-    return list_present_entries(
-        location,
-        read_git_output(location, "ls-files", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore"),
+def read_listing(location: Path, top: Path, searched: list[Path], *options: str) -> Listing:
+    rules = "--exclude-per-directory=.gitignore"
+    others = read_names(location, *options, "ls-files", "-z", "--others", rules)
+    tracked = [
+        (entry.partition(" ")[0], entry.partition("\t")[2])
+        for entry in read_names(location, *options, "ls-files", "-z", "--stage")
+    ]
+    ignored = read_names(top, *options, "ls-files", "-z", "--others", "--ignored", "--directory", rules)
+    return Listing(
+        top=top,
+        searched=searched,
+        files=frozenset({*(name for name in others if not name.endswith("/")), *(name for _, name in tracked)}),
+        repositories=frozenset(
+            {
+                *(location / name for name in others if name.endswith("/")),
+                *(location / name for mode, name in tracked if mode == "160000"),
+            }
+        ),
+        ignored=frozenset(top / name for name in ignored),
     )
 
 
-def list_folder_files(location: Path) -> list[str]:
+def read_repository_listing(location: Path) -> Listing:
+    top = find_top(location)
+    return read_listing(
+        location, top, [folder for folder in (location, *location.parents) if folder.is_relative_to(top)]
+    )
+
+
+def read_folder_listing(location: Path, searched: list[Path]) -> Listing:
     with tempfile.TemporaryDirectory() as scratch:
         read_git_output(Path(scratch), "init", "-q", "--bare", ".")
-        listed = read_git_output(
-            location,
-            f"--git-dir={scratch}",
-            f"--work-tree={location}",
-            "ls-files",
-            "-z",
-            "--others",
-            "--exclude-per-directory=.gitignore",
-        )
-    return list_present_entries(location, listed)
+        return read_listing(location, location, searched, f"--git-dir={scratch}", f"--work-tree={location}")
 
 
-def list_files(location: Path, get_device: Callable[[Path], int] = read_device) -> list[str]:
-    return list_repository_files(location) if is_in_repository(location, get_device) else list_folder_files(location)
+def find_listing(location: Path, get_stat: Callable[[Path], os.stat_result] = os.stat) -> Listing:
+    if is_in_repository(location, get_stat):
+        return read_repository_listing(location)
+    return read_folder_listing(location, list_folders_on_device(location, get_stat))

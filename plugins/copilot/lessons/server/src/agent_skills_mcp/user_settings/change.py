@@ -17,6 +17,9 @@ class SettingsChange(Model):
         description="Keys to delete from the file because they are not settings, such as a misspelled one.",
     )
 
+    def list_changes(self) -> dict[str, object]:
+        return self.model_dump(exclude={"remove"}, exclude_none=True)
+
 
 def build_settings_change(groups: Collection[ToolGroup]) -> type[SettingsChange]:
     served = list_served_settings(groups)
