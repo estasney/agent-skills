@@ -117,7 +117,6 @@ def list_repository_parts(marker: Path) -> list[Path]:
         folder / "HEAD",
         shared / "objects" / "HEAD",
         shared / "refs" / "HEAD",
-        shared / "info" / "exclude",
     ]
 
 

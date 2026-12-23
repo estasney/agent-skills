@@ -544,7 +544,7 @@ def test_status_and_a_lease_pass_over_a_closed_path(
     assert build_tools(database).count_ranges().files_unreadable == 1
 
 
-@pytest.mark.parametrize("closed", [".git", ".git/HEAD", ".git/objects", ".git/refs", ".git/info", ".git/info/exclude"])
+@pytest.mark.parametrize("closed", [".git", ".git/HEAD", ".git/objects", ".git/refs"])
 @pytest.mark.parametrize("inner", [".", "x", "x/y"])
 @pytest.mark.parametrize("contents", [{".gitignore": "*.key\n", "x/a.txt": "a", "x/y/s.key": "s"}])
 def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
