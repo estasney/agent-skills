@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = ["agent-skills-mcp", "data-atlas", "jinja2>=3.1", "pydantic>=2.10", "pyyaml>=6"]
 
 [project.scripts]
-skillbuild = "skillbuild.build:main"
+skillbuild = "skillbuild.main:main"
 skillbump = "skillbuild.bump:main"
 
 [dependency-groups]

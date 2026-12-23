@@ -16,7 +16,7 @@ from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.processes import Ended, Outcome
 from agent_skills_mcp.server import build_server
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from agent_skills_mcp.tools.settings import build_settings_file_tools
+from agent_skills_mcp.tools.update_settings import build_settings_file_tools
 from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
 from agent_skills_mcp.user_settings.groups import list_group_settings

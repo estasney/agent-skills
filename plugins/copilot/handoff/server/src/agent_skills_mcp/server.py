@@ -6,14 +6,15 @@ from typing import assert_never
 from fastmcp import FastMCP
 from fastmcp.tools import Tool
 
-from agent_skills_mcp.atlas.provider import build_atlas_provider
+from agent_skills_mcp.atlas.build import build_atlas_provider
 from agent_skills_mcp.deps import build_server_lifespan
 from agent_skills_mcp.handoffs import HandoffStore
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.plain_errors import PlainErrors
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from agent_skills_mcp.tools.get_settings import SETTINGS_TOOLS
 from agent_skills_mcp.tools.handoffs import HANDOFF_TOOLS
-from agent_skills_mcp.tools.settings import SETTINGS_TOOLS, build_settings_file_tools
+from agent_skills_mcp.tools.update_settings import build_settings_file_tools
 from agent_skills_mcp.user_settings.errors import BadSettings
 from agent_skills_mcp.user_settings.find import find_user_settings
 from agent_skills_mcp.vexicon.mount import mount_vexicon

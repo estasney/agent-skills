@@ -1,19 +1,11 @@
 from collections.abc import Sequence
-from dataclasses import dataclass
 from importlib.resources import files
 
 from fastmcp.server.providers import Provider
 from fastmcp.tools import Tool, ToolResult
 from pydantic import TypeAdapter
 
-
-@dataclass(frozen=True)
-class Obstacle:
-    reason: str
-    output: str = ""
-
-    def format_reply(self) -> str:
-        return f"{self.reason}\n\n{self.output}" if self.output else self.reason
+from agent_skills_mcp.atlas.obstacle import Obstacle
 
 
 class StandInTool(Tool):
