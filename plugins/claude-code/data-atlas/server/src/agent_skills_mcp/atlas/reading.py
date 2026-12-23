@@ -6,7 +6,7 @@ from enum import Enum
 from pathlib import Path
 
 from agent_skills_mcp.atlas.places import Places
-from agent_skills_mcp.atlas.records import EntityId
+from agent_skills_mcp.atlas.records import Closed, EntityId
 from agent_skills_mcp.atlas.rows import fetch_rows
 
 
@@ -41,6 +41,12 @@ def is_text(path: Path, data: bytes) -> bool:
     return not path.is_symlink() and is_utf8(data)
 
 
+class SurveyedFile(Closed):
+    entity: EntityId
+    entry: str
+    data: bytes
+
+
 class FileReader:
     def __init__(self, connection: sqlite3.Connection, places: Places) -> None:
         self.connection = connection
@@ -56,12 +62,12 @@ class FileReader:
     ) STRICT;
     """
 
-    def record_text(self, root: Path, files: list[tuple[EntityId, str, bytes]]) -> None:
+    def record_text(self, root: Path, files: list[SurveyedFile]) -> None:
         self.connection.executemany(
             "INSERT OR REPLACE INTO listed_text VALUES (?, ?, ?)",
             [
-                (entity, hashlib.sha256(data).hexdigest(), int(is_text(root / entry, data)))
-                for entity, entry, data in files
+                (each.entity, hashlib.sha256(each.data).hexdigest(), int(is_text(root / each.entry, each.data)))
+                for each in files
             ],
         )
 

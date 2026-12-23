@@ -6,8 +6,16 @@ from agent_skills_mcp.atlas.inventory import Row, build_claim
 from agent_skills_mcp.atlas.listing import ListingStore, list_entries
 from agent_skills_mcp.atlas.log import Log
 from agent_skills_mcp.atlas.places import Places, build_inventory_terms
-from agent_skills_mcp.atlas.reading import FileReader, read_content
-from agent_skills_mcp.atlas.records import Claim, EntityId, EntityValue, Statement, StringValue, build_server_agent
+from agent_skills_mcp.atlas.reading import FileReader, SurveyedFile, read_content
+from agent_skills_mcp.atlas.records import (
+    Claim,
+    Closed,
+    EntityId,
+    EntityValue,
+    Statement,
+    StringValue,
+    build_server_agent,
+)
 from agent_skills_mcp.atlas.statements import StatementStore
 from agent_skills_mcp.atlas.vocabulary import Start
 
@@ -18,6 +26,10 @@ def build_kind_value(start: Start) -> EntityValue:
 
 def build_part_of_claim(parent: EntityId, run: str) -> Claim:
     return build_claim(Start.PART_OF, EntityValue(id=parent), run)
+
+
+def build_location_claim(root: Path, run: str) -> Claim:
+    return build_claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
 
 
 def build_entry_claims(entry: str, run: str, start: Start) -> list[Claim]:
@@ -48,6 +60,11 @@ def list_directories(listed: list[str]) -> list[PurePosixPath]:
     )
 
 
+class Surveyed(Closed):
+    source: EntityId
+    files: list[SurveyedFile]
+
+
 class Surveyor:
     def __init__(
         self,
@@ -67,80 +84,86 @@ class Surveyor:
 
     def survey(self, root: Path, database: Path) -> list[Row]:
         listed = list_entries(root, database)
+        contents = {entry: read_content(root / entry) for entry in listed}
         run = self.log.ensure_reference(build_server_agent(), root.as_uri())
-        blank = self.places.list_untagged(self.write_survey(root, listed, run))
+        match listed:
+            case ["."]:
+                surveyed = self.survey_file(root, contents["."], run)
+            case _:
+                surveyed = self.survey_folder(root, contents, run)
+        self.reader.record_text(root, surveyed.files)
         self.listings.record_listing(root, listed)
+        blank = self.places.list_untagged(surveyed.source)
         return [Row(entry=entry) for entry in listed if entry in blank]
 
-    def write_survey(self, root: Path, listed: list[str], run: str) -> EntityId:
-        located = build_claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
-        read = {entry: read_content(root / entry) for entry in listed}
-        if listed == ["."]:
-            file = self.place_entry(
-                root,
-                ".",
-                Start.FILE,
-                [*add_content_hash(build_entry_claims(".", run, Start.FILE), read["."], run)],
-                [located],
-            )
-            self.reader.record_text(root, [(file, ".", read["."])])
-            return file
+    def survey_file(self, root: Path, data: bytes, run: str) -> Surveyed:
+        file = self.place_entry(
+            root,
+            Start.FILE,
+            add_content_hash(build_entry_claims(".", run, Start.FILE), data, run),
+            [build_location_claim(root, run)],
+        )
+        return Surveyed(source=file, files=[SurveyedFile(entity=file, entry=".", data=data)])
+
+    def survey_folder(self, root: Path, contents: dict[str, bytes], run: str) -> Surveyed:
+        folders = self.place_folders(root, list(contents), run)
+        return Surveyed(source=folders[PurePosixPath(".")], files=self.place_files(root, contents, folders, run))
+
+    def place_folders(self, root: Path, listed: list[str], run: str) -> dict[PurePosixPath, EntityId]:
         source = self.place_entry(
             root,
-            ".",
             Start.DIRECTORY,
             [build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
-            [located],
+            [build_location_claim(root, run)],
         )
-        made: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
+        placed = {PurePosixPath("."): source}
         for folder in list_directories(listed):
-            made[folder] = self.place_entry(
-                root,
-                str(folder),
+            placed[folder] = self.place_entry(
+                root / folder,
                 Start.DIRECTORY,
                 build_entry_claims(str(folder), run, Start.DIRECTORY),
-                [build_part_of_claim(made[folder.parent], run)],
+                [build_part_of_claim(placed[folder.parent], run)],
             )
-        self.reader.record_text(
-            root,
-            [
-                (
-                    self.place_entry(
-                        root,
-                        entry,
-                        Start.FILE,
-                        add_content_hash(build_entry_claims(entry, run, Start.FILE), read[entry], run),
-                        [build_part_of_claim(made[PurePosixPath(entry).parent], run)],
-                    ),
-                    entry,
-                    read[entry],
-                )
-                for entry in listed
-            ],
-        )
-        return source
+        return placed
 
-    def place_entry(self, root: Path, entry: str, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
-        match self.places.find_inventoried(str(root / entry)):
+    def place_files(
+        self, root: Path, contents: dict[str, bytes], folders: dict[PurePosixPath, EntityId], run: str
+    ) -> list[SurveyedFile]:
+        return [
+            SurveyedFile(
+                entity=self.place_entry(
+                    root / entry,
+                    Start.FILE,
+                    add_content_hash(build_entry_claims(entry, run, Start.FILE), data, run),
+                    [build_part_of_claim(folders[PurePosixPath(entry).parent], run)],
+                ),
+                entry=entry,
+                data=data,
+            )
+            for entry, data in contents.items()
+        ]
+
+    def place_entry(self, path: Path, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
+        known = self.places.find_inventoried(str(path))
+        first, *_ = self.editor.apply(build_server_agent(), self.build_entry_edits(known, path, start, made, always))
+        return first
+
+    def build_entry_edits(
+        self, known: EntityId | None, path: Path, start: Start, made: list[Claim], always: list[Claim]
+    ) -> list[Edits]:
+        match known:
             case None:
-                terms = build_inventory_terms(root / entry, start)
-                [entity] = self.editor.apply(
-                    build_server_agent(),
-                    [
-                        Create(
-                            label=terms["label"],
-                            description=terms["description"],
-                            aliases=terms["add_aliases"],
-                            claims=[*made, *always],
-                        )
-                    ],
-                )
-                return entity
-            case found:
-                self.editor.apply(
-                    build_server_agent(), self.build_resurvey_edits(found, root / entry, start, made, always)
-                )
-                return found
+                terms = build_inventory_terms(path, start)
+                return [
+                    Create(
+                        label=terms["label"],
+                        description=terms["description"],
+                        aliases=terms["add_aliases"],
+                        claims=[*made, *always],
+                    )
+                ]
+            case entity:
+                return self.build_resurvey_edits(entity, path, start, made, always)
 
     def build_resurvey_edits(
         self, entity: EntityId, path: Path, start: Start, made: list[Claim], always: list[Claim]

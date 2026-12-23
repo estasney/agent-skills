@@ -6,7 +6,7 @@ from agent_skills_mcp.atlas.inventory import Reason, build_claim
 from agent_skills_mcp.atlas.listing import ListingStore
 from agent_skills_mcp.atlas.log import Log
 from agent_skills_mcp.atlas.places import Places
-from agent_skills_mcp.atlas.records import Closed, StringValue, build_worker_agent
+from agent_skills_mcp.atlas.records import Closed, EntityId, StringValue, build_worker_agent
 from agent_skills_mcp.atlas.vocabulary import Start
 
 
@@ -28,6 +28,26 @@ class NotSurveyed(FileNotFoundError):
         self.location = location
 
 
+def list_repeated(tags: list[Tag]) -> set[str]:
+    return {entry for entry, count in Counter(each.entry for each in tags).items() if count > 1}
+
+
+def choose_tags(tags: list[Tag], blank: set[str]) -> list[Tag]:
+    repeated = list_repeated(tags)
+    return [each for each in tags if each.entry in blank and each.entry not in repeated]
+
+
+def build_checked(tags: list[Tag], chosen: list[Tag], blank: set[str], latest: set[str] | None) -> Checked:
+    left = blank - {each.entry for each in chosen}
+    missing = sorted(left if latest is None else left & latest)
+    return Checked(
+        done=not missing,
+        missing=missing,
+        extra=sorted({each.entry for each in tags} - blank),
+        repeated=sorted(list_repeated(tags)),
+    )
+
+
 class Tagger:
     def __init__(self, log: Log, places: Places, editor: Editor, listings: ListingStore) -> None:
         self.log = log
@@ -36,14 +56,17 @@ class Tagger:
         self.listings = listings
 
     def tag(self, root: Path, tags: list[Tag]) -> Checked:
-        model = build_worker_agent()
         source = self.places.find_source(root)
         if source is None:
             raise NotSurveyed(root)
         listed = {entry: entity for entity, entry, _ in self.places.list_files(source)}
         blank = self.places.list_untagged(source)
-        times = Counter(each.entry for each in tags)
-        filled = [each for each in tags if each.entry in blank and times[each.entry] == 1]
+        chosen = choose_tags(tags, blank)
+        self.write_tags(root, listed, chosen)
+        return build_checked(tags, chosen, blank, self.listings.read_latest_listing(root))
+
+    def write_tags(self, root: Path, listed: dict[str, EntityId], chosen: list[Tag]) -> None:
+        model = build_worker_agent()
         self.editor.apply(
             model,
             [
@@ -57,15 +80,6 @@ class Tagger:
                         )
                     ],
                 )
-                for each in filled
+                for each in chosen
             ],
-        )
-        left = blank - {each.entry for each in filled}
-        latest = self.listings.read_latest_listing(root)
-        missing = sorted(left if latest is None else left & latest)
-        return Checked(
-            done=not missing,
-            missing=missing,
-            extra=sorted({each.entry for each in tags} - blank),
-            repeated=sorted(entry for entry, count in times.items() if count > 1),
         )
