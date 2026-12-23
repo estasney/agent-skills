@@ -1,6 +1,8 @@
 import os
 import subprocess
 import tempfile
+from collections.abc import Callable
+from itertools import takewhile
 from pathlib import Path
 
 
@@ -51,22 +53,25 @@ def git(location: Path, *args: str) -> bytes:
             raise GitRefused(location, done.returncode, done.stderr.decode().strip())
 
 
-def in_repository(location: Path) -> bool:
-    match run_git(location, "rev-parse", "--is-inside-work-tree"):
-        case subprocess.CompletedProcess(returncode=0):
-            return True
-        case subprocess.CompletedProcess(stderr=err) if any(
-            answer in err
-            for answer in (
-                b"not a git repository",
-                b"does not point to a valid repository",
-                b"invalid gitfile format",
-                b"no path in gitfile",
-            )
-        ):
-            return False
-        case done:
-            raise GitRefused(location, done.returncode, done.stderr.decode().strip())
+def read_device(folder: Path) -> int:
+    return folder.stat().st_dev
+
+
+def list_folders_on_device(location: Path, get_device: Callable[[Path], int]) -> list[Path]:
+    device = get_device(location)
+    return list(takewhile(lambda folder: get_device(folder) == device, (location, *location.parents)))
+
+
+def is_git_directory(location: Path, candidate: Path) -> bool:
+    return run_git(location, "rev-parse", "--resolve-git-dir", str(candidate)).returncode == 0
+
+
+def is_in_repository(location: Path, get_device: Callable[[Path], int]) -> bool:
+    return any(
+        is_git_directory(location, candidate)
+        for folder in list_folders_on_device(location, get_device)
+        for candidate in (folder / ".git", folder)
+    )
 
 
 def on_disk(path: Path) -> bool:
@@ -96,5 +101,5 @@ def untracked(location: Path) -> list[str]:
     return kept(location, listed)
 
 
-def listing(location: Path) -> list[str]:
-    return tracked(location) if in_repository(location) else untracked(location)
+def listing(location: Path, get_device: Callable[[Path], int] = read_device) -> list[str]:
+    return tracked(location) if is_in_repository(location, get_device) else untracked(location)
