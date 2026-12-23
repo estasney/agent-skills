@@ -1,0 +1,100 @@
+id: no-empty-default
+language: python
+severity: error
+message: A placeholder stands in for a missing value and hides it from the type checker.
+note: Say in the type that the value can be absent. Use None and handle it.
+ignores:
+  - plugins/**
+utils:
+  blank:
+    any:
+      - kind: string
+        regex: ^[A-Za-z]*(""|''|""""""|'''''')$
+      - pattern: str()
+      - pattern: bytes()
+  empty:
+    any:
+      - matches: blank
+      - kind: parenthesized_expression
+        has:
+          matches: blank
+  placeholder:
+    any:
+      - matches: empty
+      - kind: integer
+        regex: ^0$
+rule:
+  any:
+    - any:
+        - kind: default_parameter
+        - kind: typed_default_parameter
+      has:
+        field: value
+        matches: empty
+    - kind: assignment
+      all:
+        - has:
+            field: right
+            matches: empty
+        - any:
+            - has:
+                field: type
+                kind: type
+            - inside:
+                kind: expression_statement
+                inside:
+                  kind: block
+                  inside:
+                    kind: class_definition
+    - kind: keyword_argument
+      all:
+        - has:
+            field: name
+            regex: ^default$
+        - has:
+            field: value
+            matches: empty
+    - kind: keyword_argument
+      all:
+        - has:
+            field: name
+            regex: ^default_factory$
+        - has:
+            field: value
+            any:
+              - regex: ^(str|bytes)$
+              - kind: lambda
+                has:
+                  field: body
+                  matches: empty
+    - kind: boolean_operator
+      all:
+        - has:
+            field: operator
+            regex: ^or$
+        - has:
+            field: right
+            matches: placeholder
+    - kind: call
+      all:
+        - has:
+            field: function
+            regex: (^|\.)(get|getattr|getenv|next|pop|setdefault)$
+        - has:
+            field: arguments
+            has:
+              matches: empty
+              nthChild: n+2
+    - kind: return_statement
+      has:
+        matches: empty
+    - pattern: $VALUE if $VALUE else $EMPTY
+    - pattern: $OTHER if $VALUE is not None else $EMPTY
+    - pattern: $EMPTY if not $VALUE else $VALUE
+    - pattern: $EMPTY if $VALUE is None else $OTHER
+constraints:
+  EMPTY:
+    matches: empty
+  OTHER:
+    not:
+      kind: string

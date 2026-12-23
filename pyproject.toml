@@ -11,6 +11,7 @@ skillbump = "skillbuild.bump:bump_plugins"
 
 [dependency-groups]
 dev = [
+    "ast-grep-cli>=0.51.4,<0.52.0",
     "basedpyright>=1.40.2",
     "check-jsonschema>=0.40.0,<0.41.0",
     "hypothesis>=6",
