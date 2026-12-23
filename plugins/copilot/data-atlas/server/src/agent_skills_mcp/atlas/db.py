@@ -30,6 +30,13 @@ class BrokenKey(RuntimeError):
         self.row = row
 
 
+class MissingRow(RuntimeError):
+    def __init__(self, table: str, entity: str) -> None:
+        super().__init__(f"The table {table} has no row for {entity}")
+        self.table = table
+        self.entity = entity
+
+
 class DatabaseFailure(Exception):
     def __init__(self, database: str, reason: BaseException) -> None:
         super().__init__(f"{database} cannot be used. {reason}")
@@ -79,6 +86,12 @@ def build_engine(path: Path, mode: Literal["rw", "rwc"], busy_timeout_seconds: f
     event.listen(engine, "begin", begin_transaction)
     event.listen(engine, "handle_error", partial(name_database, str(path)))
     return engine
+
+
+def require_value[T](value: T | None, table: str, entity: str) -> T:
+    if value is None:
+        raise MissingRow(table, entity)
+    return value
 
 
 def execute_each(

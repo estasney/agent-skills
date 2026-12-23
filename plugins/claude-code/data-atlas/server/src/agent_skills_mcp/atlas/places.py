@@ -6,6 +6,7 @@ from typing import TypedDict
 from sqlalchemy import ColumnElement, Connection, Select, and_, exists, select
 
 from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.db import require_value
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.queries.folders import build_files_select
 from agent_skills_mcp.atlas.queries.ordering import build_number_order
@@ -77,7 +78,7 @@ def find_inventoried(connection: Connection, paths: Collection[str]) -> dict[str
 def list_files(connection: Connection, source: str) -> list[tuple[EntityId, str, str | None]]:
     depth = len(read_path(connection, source).parts)
     found = [
-        (entity, "/".join(Path(label).parts[depth:]) or ".", reason)
+        (entity, "/".join(Path(require_value(label, "label", entity)).parts[depth:]) or ".", reason)
         for entity, label, reason in connection.execute(build_files_select(source)).all()
     ]
     return sorted(found, key=lambda each: each[1])

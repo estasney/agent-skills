@@ -1,6 +1,6 @@
 from functools import cache
 
-from sqlalchemy import Select, and_, func, select
+from sqlalchemy import Nullable, Select, and_, func, select
 from sqlalchemy.orm import aliased
 
 from agent_skills_mcp.atlas import orm
@@ -9,7 +9,7 @@ from agent_skills_mcp.atlas.vocabulary import Start
 
 
 @cache
-def build_current_files_select() -> Select[str, str, str, int, int]:
+def build_current_files_select() -> Select[str, str, str | None, int | None, int]:
     kind, content = aliased(orm.Current), aliased(orm.Current)
     has_content = and_(
         content.subject == kind.subject,
@@ -20,12 +20,12 @@ def build_current_files_select() -> Select[str, str, str, int, int]:
         select(
             kind.subject,
             content.value,
-            orm.Label.label,
-            orm.ListedText.text,
+            Nullable(orm.Label.label),
+            Nullable(orm.ListedText.text),
             func.max(build_number_order(content.statement)),
         )
         .join(content, has_content)
-        .join(orm.Label, orm.Label.entity == kind.subject)
+        .outerjoin(orm.Label, orm.Label.entity == kind.subject)
         .outerjoin(orm.ListedText, and_(orm.ListedText.file == kind.subject, orm.ListedText.version == content.value))
         .where(
             kind.property == Start.INSTANCE_OF.value,

@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlalchemy import Connection, insert, select
 
 from agent_skills_mcp.atlas import orm
-from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.db import execute_each, require_value
 from agent_skills_mcp.atlas.queries.files import build_current_files_select
 from agent_skills_mcp.atlas.records import Closed, EntityId
 
@@ -91,7 +91,12 @@ class StoredFile(Closed):
 
 def list_current_files(connection: Connection) -> list[StoredFile]:
     return [
-        StoredFile(entity=entity, version=version, path=Path(label), listed_as_text=bool(text))
+        StoredFile(
+            entity=entity,
+            version=version,
+            path=Path(require_value(label, "label", entity)),
+            listed_as_text=bool(require_value(text, "listed_text", entity)),
+        )
         for entity, version, label, text, _ in connection.execute(build_current_files_select()).all()
     ]
 

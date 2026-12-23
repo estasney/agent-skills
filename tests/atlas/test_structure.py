@@ -473,7 +473,7 @@ def test_a_tool_refuses_a_database_of_another_version(
                 "SEARCH current USING INDEX current_value (property=? AND value_type=? AND value=?)",
                 "SCAN below",
                 "SEARCH current USING INDEX current_subject (subject=? AND property=?)",
-                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?) LEFT-JOIN",
                 "SEARCH current_1 USING INDEX current_subject (subject=? AND property=?)",
             ],
             id="files-below-a-folder",
@@ -482,8 +482,8 @@ def test_a_tool_refuses_a_database_of_another_version(
             build_current_files_select(),
             [
                 "SEARCH current_1 USING INDEX current_value (property=? AND value_type=? AND value=?)",
-                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?)",
                 "SEARCH current_2 USING INDEX current_subject (subject=? AND property=?)",
+                "SEARCH label USING INDEX sqlite_autoindex_label_1 (entity=?) LEFT-JOIN",
                 "SEARCH listed_text USING INDEX sqlite_autoindex_listed_text_1 (file=? AND version=?) LEFT-JOIN",
             ],
             id="current-files",
