@@ -12,7 +12,7 @@ from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
 from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, source_of
-from data_atlas.mcp import lean, server
+from data_atlas.mcp import build_server, lean
 from data_atlas.store import Change, Start, Store, StringValue
 
 from .commands import open_store, survey, tag
@@ -847,7 +847,7 @@ def test_reason_enum(expected: list[str]) -> None:
 
 
 async def tool_schemas() -> dict[str, dict[str, JsonValue]]:
-    async with Client(server()) as client:
+    async with Client(build_server()) as client:
         return {tool.name: tool.input_schema for tool in await client.list_tools()}
 
 
@@ -893,7 +893,7 @@ def test_tool_schema_static_and_closed(tools: set[str], tag_tool: str, closed: s
 async def round_trip(
     repo: Path, bad: list[dict[str, str]], good: list[dict[str, str]]
 ) -> tuple[JsonValue, bool, JsonValue]:
-    async with Client(server()) as client:
+    async with Client(build_server()) as client:
         form = await client.call_tool("inventory_list", {"location": str(repo)})
         refused = await client.call_tool("inventory_tag", {"location": str(repo), "tags": bad}, raise_on_error=False)
         checked = await client.call_tool("inventory_tag", {"location": str(repo), "tags": good})

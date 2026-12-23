@@ -24,6 +24,7 @@ vexicon_requirement = "vexicon[mcp]==0.7.2"
 source = "../../data-atlas"
 include = ["pyproject.toml", "uv.lock", "src"]
 shared = { "src/agent_skills_mcp/problems.py" = "src/data_atlas/problems.py" }
+tools = { texts = "src/data_atlas/tools.toml", names = "src/agent_skills_mcp/atlas/tool_names.json" }
 
 [tool.uv]
 add-bounds = "major"

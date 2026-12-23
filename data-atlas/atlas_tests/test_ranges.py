@@ -12,7 +12,7 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from data_atlas.directives import Refused
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.ranges import (
     Counts,
     FileChanged,
@@ -709,7 +709,7 @@ def test_parallel_workers_each_take_a_range_once(
 
 
 async def mcp_round(directives: list[str]) -> tuple[JsonValue, JsonValue, JsonValue]:
-    async with Client(server()) as client:
+    async with Client(build_server()) as client:
         leased = await client.call_tool("lease_range", {})
         match leased.structured_content:
             case {"range": str(bound)}:

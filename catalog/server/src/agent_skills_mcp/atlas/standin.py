@@ -1,8 +1,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from importlib.resources import files
 
 from fastmcp.server.providers import Provider
 from fastmcp.tools import Tool, ToolResult
+from pydantic import TypeAdapter
 
 
 @dataclass(frozen=True)
@@ -31,21 +33,8 @@ class StandInProvider(Provider):
 
 
 def list_atlas_tool_names() -> list[str]:
-    return [
-        "inventory_list",
-        "inventory_tag",
-        "lease_range",
-        "mark",
-        "resolve",
-        "commit",
-        "revise",
-        "status",
-        "get_entities",
-        "search_entities",
-        "get_mentions",
-        "merge_entities",
-        "edit_entity",
-    ]
+    text = files(__package__).joinpath("tool_names.json").read_text(encoding="utf-8")
+    return TypeAdapter(list[str]).validate_json(text)
 
 
 def build_stand_in_tools(obstacle: Obstacle) -> list[Tool]:

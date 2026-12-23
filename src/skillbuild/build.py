@@ -4,7 +4,7 @@ import shutil
 import sys
 import tempfile
 import tomllib
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, get_args, get_origin
 
@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ToolGroup
 from skillbuild.models import Bundle, Harness, Marketplace, McpConfig, Plugin, ServerUse, UserConfig, load_yaml, schemas
+from skillbuild.tools import check_tool_names, read_tool_names
 
 
 def load_plugin(catalog: Path, name: str) -> Plugin:
@@ -35,7 +36,7 @@ def write_schemas(catalog: Path) -> None:
         write_json(catalog / "schemas" / name, schema)
 
 
-def write_json(path: Path, data: dict[str, object]) -> None:
+def write_json(path: Path, data: Mapping[str, object] | Sequence[object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
@@ -133,6 +134,28 @@ def shared_files(root: Path) -> dict[Path, Path]:
     }
 
 
+def read_group_tools(catalog: Path, server: ServerUse) -> dict[str, list[str]]:
+    return {
+        group: read_tool_names(origin / bundle.tools.texts)
+        for group, (origin, bundle) in group_bundles(catalog, server).items()
+        if bundle.tools is not None
+    }
+
+
+def collect_name_files(catalog: Path) -> dict[Path, list[str]]:
+    server = ServerUse(tool_groups=list(ToolGroup))
+    tools = read_group_tools(catalog, server)
+    return {
+        Path("catalog/server") / bundle.tools.names: tools[group]
+        for group, (_, bundle) in group_bundles(catalog, server).items()
+        if bundle.tools is not None
+    }
+
+
+def list_generated_sources(root: Path) -> set[Path]:
+    return shared_files(root).keys() | collect_name_files(root / "catalog").keys()
+
+
 def find_bundle_folders(catalog: Path, server: ServerUse) -> dict[str, str]:
     return {group: f"server/{group}/{origin.name}" for group, (origin, _) in group_bundles(catalog, server).items()}
 
@@ -183,14 +206,21 @@ def bundle_server(
     return {**hook_fields, **user_config_fields, "mcpServers": mcp_servers(catalog, harness, plugin, server)}
 
 
+def list_prose_files(plugin_root: Path, harness: Harness) -> list[Path]:
+    return sorted(
+        path for folder in ("skills", harness.agents.directory) for path in (plugin_root / folder).rglob("*.md")
+    )
+
+
 def build_plugin(
     env: Environment, catalog: Path, out: Path, marketplace: Marketplace, harness: Harness, plugin: Plugin
 ) -> None:
     plugin_root = out / harness.plugins_dir / plugin.name
+    tool_prefix = harness.variables.tool_prefix.replace("{plugin}", plugin.name)
     context = {
         "harness": harness.name,
         **harness.variables.model_dump(),
-        "tool_prefix": harness.variables.tool_prefix.replace("{plugin}", plugin.name),
+        "tool_prefix": tool_prefix,
         "subagent": harness.variables.subagent.replace("{plugin}", plugin.name),
         "models": harness.agents.models.model_dump(),
     }
@@ -200,6 +230,11 @@ def build_plugin(
         render_agent(
             env, catalog, name, plugin_root / harness.agents.directory / f"{name}{harness.agents.suffix}", context
         )
+    if plugin.server is not None:
+        for group, names in read_group_tools(catalog, plugin.server).items():
+            check_tool_names(
+                list_prose_files(plugin_root, harness), tool_prefix, group, names, UserSettings.model_fields
+            )
     server_fields = (
         {} if plugin.server is None else bundle_server(env, catalog, harness, plugin, plugin.server, plugin_root)
     )
@@ -257,6 +292,8 @@ def build(root: Path, out: Path) -> list[Harness]:
     for target, source in shared_files(root).items():
         (out / target).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, out / target)
+    for target, names in collect_name_files(catalog).items():
+        write_json(out / target, names)
     marketplace = load_yaml(Marketplace, catalog / "marketplace.yaml")
     harnesses = load_harnesses(catalog)
     for harness in harnesses:
@@ -264,7 +301,7 @@ def build(root: Path, out: Path) -> list[Harness]:
     return harnesses
 
 
-def generated_files(base: Path, harnesses: list[Harness], shared: Collection[Path]) -> dict[Path, bytes]:
+def generated_files(base: Path, harnesses: list[Harness], copied: Collection[Path]) -> dict[Path, bytes]:
     plugin_files = {
         path.relative_to(base): path.read_bytes()
         for harness in harnesses
@@ -282,17 +319,17 @@ def generated_files(base: Path, harnesses: list[Harness], shared: Collection[Pat
         for name in schemas()
         if (base / "catalog/schemas" / name).is_file()
     }
-    copies = {path: (base / path).read_bytes() for path in shared if (base / path).is_file()}
+    copies = {path: (base / path).read_bytes() for path in copied if (base / path).is_file()}
     return plugin_files | marketplace_files | schema_files | copies
 
 
 def check(root: Path) -> list[str]:
     """Build into a temporary directory and list the paths that differ from the committed output."""
-    shared = shared_files(root).keys()
+    copied = list_generated_sources(root)
     with tempfile.TemporaryDirectory() as tmp:
         harnesses = build(root, Path(tmp))
-        expected = generated_files(Path(tmp), harnesses, shared)
-    actual = generated_files(root, harnesses, shared)
+        expected = generated_files(Path(tmp), harnesses, copied)
+    actual = generated_files(root, harnesses, copied)
     return sorted(str(path) for path in expected.keys() | actual.keys() if expected.get(path) != actual.get(path))
 
 

@@ -8,7 +8,7 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue
 
-from data_atlas.mcp import server
+from data_atlas.mcp import build_server
 from data_atlas.settings import AtlasSettings
 
 
@@ -60,7 +60,7 @@ def test_one_error_names_every_missing_variable_that_the_tool_uses(
     """
 
     async def call() -> tuple[bool, str]:
-        async with Client(server()) as client:
+        async with Client(build_server()) as client:
             result = await client.call_tool(tool, arguments, raise_on_error=False)
             return result.is_error, " ".join(getattr(each, "text", "") for each in result.content)
 

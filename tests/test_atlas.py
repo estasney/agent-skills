@@ -24,6 +24,7 @@ from agent_skills_mcp.user_settings.find import find_settings_file, find_user_se
 from agent_skills_mcp.uv_commands import build_uv_sync
 from data_atlas import mcp
 from data_atlas.directives import BadDirective, Directive, directive
+from data_atlas.tools import read_tool_texts
 from skillbuild.build import bundle_groups, create_environment, list_server_projects, load_harnesses, render_hooks
 from skillbuild.models import ServerUse
 
@@ -120,7 +121,7 @@ def test_the_stand_in_tools_have_the_names_of_the_data_atlas_tools() -> None:
     """
 
     async def listed() -> list[str]:
-        async with Client(mcp.server()) as client:
+        async with Client(mcp.build_server()) as client:
             return [tool.name for tool in await client.list_tools()]
 
     assert sorted(asyncio.run(listed())) == sorted(list_atlas_tool_names())
@@ -459,20 +460,18 @@ def kept_raw(text: str) -> bool:
 
 
 @pytest.mark.parametrize(
-    ("instruction", "white_space", "around"),
-    [(r"percent-encoded \(encode (.+?); a letter", "white space", "a{}41")],
+    ("tool", "parameter", "white_space", "around"), [("mark", "directives", "white space", "a{}41")]
 )
-def test_worker_instruction_lists_the_characters_to_percent_encode(
-    repo_root: Path, instruction: str, white_space: str, around: str
+def test_the_directives_text_lists_the_characters_to_percent_encode(
+    tool: str, parameter: str, white_space: str, around: str
 ) -> None:
     """
-    Arrange: the worker instruction's list of characters to percent-encode, and each printable ASCII character and
-    white space character raw between two hexadecimal digits, so that a raw percent sign changes the text.
+    Arrange: the single characters in backticks in the text of the directives parameter, and each printable ASCII
+    character raw between two hexadecimal digits, so that a raw percent sign changes the text.
     Act: parse a Text Directive that has each text raw as its start term.
-    Assert: the characters whose text is refused or read as another text are the ones the instruction lists.
+    Assert: the characters whose text is refused or read as another text are white space and the ones in backticks.
     """
-    loop = (repo_root / "catalog" / "partials" / "atlas-loop.md.j2").read_text(encoding="utf-8")
-    [listed] = re.findall(instruction, loop)
+    listed = read_tool_texts().find_tool(tool).parameters[parameter]
     named = {one or other for one, other in re.findall(r"`` (`) ``|`([^`])`", listed)}
 
     refused = {each for each in string.printable if not kept_raw(around.format(each))}

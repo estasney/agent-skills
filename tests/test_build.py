@@ -365,19 +365,160 @@ def test_plugin_user_settings_must_be_server_settings(
         build(tmp_path, tmp_path / "out")
 
 
-@pytest.mark.parametrize(("copy", "addition"), [("data-atlas/src/data_atlas/problems.py", "# edited by hand\n")])
-def test_check_names_an_edited_copy_of_a_shared_file(repo_root: Path, tmp_path: Path, copy: str, addition: str) -> None:
-    """
-    Arrange: a built repository, and an edit to the build's copy of a file that two servers share.
-    Act: check it.
-    Assert: the copy is listed as out of date.
-    """
-    ignored = shutil.ignore_patterns(".venv", "__pycache__")
+@pytest.fixture
+def copied_repo(repo_root: Path, tmp_path: Path) -> Path:
     for folder in ("catalog", "data-atlas"):
-        shutil.copytree(repo_root / folder, tmp_path / folder, ignore=ignored)
-    build(tmp_path, tmp_path)
-    (tmp_path / copy).write_text((tmp_path / copy).read_text() + addition)
+        shutil.copytree(repo_root / folder, tmp_path / folder, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
+    return tmp_path
 
-    stale = check(tmp_path)
+
+@pytest.mark.parametrize(
+    ("copy", "addition"),
+    [
+        pytest.param("data-atlas/src/data_atlas/problems.py", "# edited by hand\n", id="shared-file"),
+        pytest.param("catalog/server/src/agent_skills_mcp/atlas/tool_names.json", "\n", id="tool-names"),
+    ],
+)
+def test_check_names_an_edited_generated_source(copied_repo: Path, copy: str, addition: str) -> None:
+    """
+    Arrange: a built repository, and an edit to a file that the build writes next to the sources.
+    Act: check it.
+    Assert: the file is listed as out of date.
+    """
+    build(copied_repo, copied_repo)
+    (copied_repo / copy).write_text((copied_repo / copy).read_text() + addition)
+
+    stale = check(copied_repo)
 
     assert copy in stale
+
+
+@pytest.mark.parametrize("registry", ["data-atlas/src/data_atlas/tools.toml"])
+@pytest.mark.parametrize("names", ["catalog/server/src/agent_skills_mcp/atlas/tool_names.json"])
+@pytest.mark.parametrize(("addition", "added"), [('\n[tools.probe]\ndescription = "Probe."\n', "probe")])
+def test_a_tool_added_to_the_registry_reaches_the_server(
+    copied_repo: Path, registry: str, names: str, addition: str, added: str
+) -> None:
+    """
+    Arrange: a repository whose tool registry has one more tool.
+    Act: check it, then build it.
+    Assert: the check lists the file of tool names, and the build adds the tool to it.
+    """
+    (copied_repo / registry).write_text((copied_repo / registry).read_text() + addition)
+
+    stale = check(copied_repo)
+    build(copied_repo, copied_repo)
+
+    assert names in stale
+    assert added in json.loads((copied_repo / names).read_text())
+
+
+@pytest.mark.parametrize("registry", ["data-atlas/src/data_atlas/tools.toml"])
+@pytest.mark.parametrize(
+    "addition",
+    [
+        pytest.param("\n[tools.probe]\n", id="no-description"),
+        pytest.param('\n[tools.probe]\ndescription = ""\n', id="empty-description"),
+        pytest.param('\n[tools.probe]\ndescription = "Probe."\nparameters.name = ""\n', id="empty-parameter"),
+    ],
+)
+def test_a_tool_without_text_fails_the_build(copied_repo: Path, registry: str, addition: str) -> None:
+    """
+    Arrange: a tool registry with a tool or a parameter that has no text.
+    Act: build it.
+    Assert: validation fails and names the tool.
+    """
+    (copied_repo / registry).write_text((copied_repo / registry).read_text() + addition)
+
+    with pytest.raises(ValidationError, match="probe"):
+        build(copied_repo, copied_repo)
+
+
+@pytest.mark.parametrize(
+    ("template", "old", "new", "wrong"),
+    [
+        pytest.param(
+            "agents/atlas-worker.md.j2", "}}atlas_mark\n", "}}atlas_marks\n", "names atlas_marks", id="subagent-header"
+        ),
+        pytest.param(
+            "skills/data-atlas/SKILL.md.j2", "}}atlas_mark,", "}}atlas_marks,", "names atlas_marks", id="skill-header"
+        ),
+        pytest.param(
+            "partials/atlas-loop.md.j2", "`atlas_mark`", "`atlas_marks`", "names atlas_marks", id="shared-text"
+        ),
+    ],
+)
+def test_a_tool_that_the_registry_does_not_have_fails_the_build(
+    copied_repo: Path, template: str, old: str, new: str, wrong: str
+) -> None:
+    """
+    Arrange: a skill or a subagent that names a tool which is not in the registry, in its header or in its text.
+    Act: build it.
+    Assert: the build fails and gives the name.
+    """
+    path = copied_repo / "catalog" / template
+    text = path.read_text()
+    assert old in text
+    path.write_text(text.replace(old, new))
+
+    with pytest.raises(ValueError, match=wrong):
+        build(copied_repo, copied_repo)
+
+
+@pytest.mark.parametrize("harness", ["claude-code", "copilot"])
+@pytest.mark.parametrize(("template", "text"), [("skills/data-atlas/SKILL.md.j2", "`atlas_marks`")])
+def test_each_harness_refuses_an_unknown_tool_in_the_text(
+    copied_repo: Path, harness: str, template: str, text: str
+) -> None:
+    """
+    Arrange: a skill that names an unknown tool in its text on one harness only.
+    Act: build it.
+    Assert: the build fails and gives the file of that harness.
+    """
+    path = copied_repo / "catalog" / template
+    path.write_text(path.read_text() + f'{{% if harness == "{harness}" %}}{text}{{% endif %}}\n')
+
+    with pytest.raises(ValueError, match=rf"plugins/{harness}/.*SKILL\.md"):
+        build(copied_repo, copied_repo)
+
+
+@pytest.mark.parametrize(("template", "text"), [("skills/data-atlas/SKILL.md.j2", "`atlas_range_max`\n")])
+def test_a_skill_may_name_a_setting(copied_repo: Path, template: str, text: str) -> None:
+    """
+    Arrange: a skill whose text names a user setting that starts with the name of the tool group.
+    Act: build it.
+    Assert: the build writes the text.
+    """
+    path = copied_repo / "catalog" / template
+    path.write_text(path.read_text() + text)
+
+    harnesses = build(copied_repo, copied_repo)
+
+    assert all(
+        text in (copied_repo / each.plugins_dir / "data-atlas/skills/data-atlas/SKILL.md").read_text()
+        for each in harnesses
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "header", "group"), [("list_handoffs", "agents/atlas-worker.md.j2", "  tool_groups:\n    - atlas\n")]
+)
+def test_a_header_may_list_a_tool_of_another_group(copied_repo: Path, tool: str, header: str, group: str) -> None:
+    """
+    Arrange: a data-atlas plugin that also turns on the handoffs group, and a subagent header with a tool of it.
+    Act: build it.
+    Assert: the build writes the subagent with that tool.
+    """
+    plugin = copied_repo / "catalog/plugins/data-atlas.yaml"
+    assert group in plugin.read_text()
+    plugin.write_text(plugin.read_text().replace(group, f"{group}    - handoffs\n"))
+    path = copied_repo / "catalog" / header
+    path.write_text(path.read_text().replace("tools:\n", f"tools:\n  - {{{{ tool_prefix }}}}{tool}\n"))
+
+    harnesses = build(copied_repo, copied_repo)
+
+    written = [
+        (copied_repo / each.plugins_dir / "data-atlas" / each.agents.directory / f"atlas-worker{each.agents.suffix}")
+        for each in harnesses
+    ]
+    assert all(tool in each.read_text() for each in written)

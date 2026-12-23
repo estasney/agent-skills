@@ -27,6 +27,11 @@ class Marketplace(Strict):
     author: Author
 
 
+class ToolRegistry(Strict):
+    texts: str = Field(description="TOML file of `source` with the texts of each tool under `tools`")
+    names: str = Field(description="JSON file of `catalog/server` that the build writes with the tool names")
+
+
 class Bundle(Strict):
     source: str = Field(description="Folder to copy, relative to `catalog/server`")
     include: list[str] = Field(min_length=1, description="Files and folders of `source` to copy")
@@ -34,6 +39,7 @@ class Bundle(Strict):
         default_factory=dict,
         description="Files of `catalog/server` that the build first copies into `source`, each with its path there",
     )
+    tools: ToolRegistry | None = Field(default=None, description="Where the texts and the names of its tools are")
 
 
 class ServerUse(Strict):

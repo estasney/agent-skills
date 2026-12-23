@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -10,7 +11,7 @@ from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.tools import FunctionTool, ToolResult
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
-from data_atlas.directives import BadDirective, Blank, Refused, Unmatched
+from data_atlas.directives import Refused
 from data_atlas.entities import (
     Barred,
     Found,
@@ -36,7 +37,7 @@ from data_atlas.inventory import (
     survey,
     tag,
 )
-from data_atlas.problems import Problem, Problems, compact, invalid, shown
+from data_atlas.problems import Problem, Problems, compact, described, invalid, shown, walked
 from data_atlas.ranges import (
     Committed,
     Counts,
@@ -93,9 +94,26 @@ from data_atlas.store import (
     Text,
     UnknownEntity,
 )
+from data_atlas.tools import ToolText, describe_parameters, read_first_sentence, read_tool_texts
 
 
-def refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted: str) -> Problem:
+def read_accepted(loc: tuple[int | str, ...], schema: JsonValue) -> str:
+    match walked(schema, loc):
+        case {"description": str(text)}:
+            return read_first_sentence(text)
+        case other:
+            return described(other, schema)
+
+
+def read_choice(decision: JsonValue) -> str:
+    match decision:
+        case {"match": _}:
+            return "match"
+        case _:
+            return "create"
+
+
+def build_refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted: str) -> Problem:
     return Problem(
         name=name,
         sent=shown(arguments.get(name)) if name in arguments else "nothing",
@@ -104,27 +122,14 @@ def refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted:
     )
 
 
-def directive(name: str, sent: str, why: BadDirective | Unmatched | Blank) -> Problem:
+def explain_decision(index: int, sent: JsonValue, why: Refusal, schema: JsonValue) -> Problem:
     match why:
-        case BadDirective():
-            accepted = "a text directive, text=[prefix-,]start[,end][,-suffix], with each term percent-encoded"
-        case Unmatched():
-            accepted = "a text directive that matches exactly one place in the range"
-        case Blank():
-            accepted = "a text directive whose text begins and ends with a character that is not white space"
-    return Problem(name=name, sent=shown(sent), wrong=str(why), accepted=accepted)
-
-
-def decision(name: str, sent: object, why: Refusal) -> Problem:
-    match why:
-        case UnknownItem():
-            wrong, accepted = str(why), "an M id of an item of this range, as lease_range or mark gave it"
-        case NoItem() | NotCommitted():
-            wrong, accepted = str(why), "an M id of an item of a finished range"
-        case NotFinished():
-            wrong, accepted = str(why), "an M id of an item of a finished range, or this decision in a call to resolve"
+        case UnknownItem() | NoItem() | NotCommitted():
+            wrong, accepted = str(why), read_accepted(("decisions", index, read_choice(sent), "item"), schema)
         case Repeated():
-            wrong, accepted = str(why), "one decision per item in a call"
+            wrong, accepted = str(why), read_accepted(("decisions",), schema)
+        case NotFinished():
+            wrong, accepted = str(why), "this decision in a call to resolve"
         case CreatedInCall():
             wrong, accepted = (
                 str(why),
@@ -146,7 +151,7 @@ def decision(name: str, sent: object, why: Refusal) -> Problem:
                 f'a match on {entity}, {{"match":{{"item":…,"entity":"{entity}"}}}}, '
                 "or a create whose label or description tells the new entity apart",
             )
-    return Problem(name=name, sent=shown(sent), wrong=wrong, accepted=accepted)
+    return Problem(name=f"decisions[{index}]", sent=shown(sent), wrong=wrong, accepted=accepted)
 
 
 def barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
@@ -196,7 +201,7 @@ def duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
     )
 
 
-def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
+def explain_error(error: Exception, arguments: dict[str, object], schema: JsonValue) -> Problem | None:
     match error:
         case ForeignDatabase(path=path):
             return Problem(
@@ -217,11 +222,11 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
                 accepted="at least one of label, description and aliases",
             )
         case SameEntity():
-            return refusal("entities", arguments, error, "ids of two different entities")
+            return build_refusal("entities", arguments, error, read_accepted(("entities",), schema))
         case UnknownEntity():
-            return refusal("entities", arguments, error, "ids of entities in the database, such as Q12")
+            return build_refusal("entities", arguments, error, read_accepted(("entities",), schema))
         case NoLine():
-            return refusal(
+            return build_refusal(
                 "entities",
                 arguments,
                 error,
@@ -235,13 +240,13 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
                 accepted="a database that inventory_list has written",
             )
         case NoLocation():
-            return refusal("location", arguments, error, "the path of an existing folder or file")
+            return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case DatabaseLocation():
-            return refusal("location", arguments, error, "a folder or file other than the database")
+            return build_refusal("location", arguments, error, "a folder or file other than the database")
         case NotSurveyed():
-            return refusal("location", arguments, error, "a location that inventory_list has surveyed")
+            return build_refusal("location", arguments, error, read_accepted(("location",), schema))
         case GitRefused():
-            return refusal("location", arguments, error, "a folder that git can read")
+            return build_refusal("location", arguments, error, "a folder that git can read")
         case NothingLeft():
             return Problem(
                 name="lease_range",
@@ -250,28 +255,28 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
                 accepted="a call while status counts a range not leased",
             )
         case UnknownRange():
-            return refusal("range", arguments, error, "an R id that lease_range returned")
+            return build_refusal("range", arguments, error, read_accepted(("range",), schema))
         case LeaseEnded():
-            return refusal(
+            return build_refusal(
                 "range", arguments, error, "the R id of a lease that has not ended; lease_range gives new work"
             )
         case FileChanged() | FileMissing():
-            return refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
+            return build_refusal("range", arguments, error, "a range whose file on disk has the bytes that were read")
         case MarkClosed():
-            return refusal("range", arguments, error, "a range whose mark stage is not committed")
+            return build_refusal("range", arguments, error, "a range whose mark stage is not committed")
         case MarkOpen():
-            return refusal("range", arguments, error, "a range whose mark stage is committed")
+            return build_refusal("range", arguments, error, "a range whose mark stage is committed")
         case RangeDone():
-            return refusal("range", arguments, error, "a range that is not done; lease_range gives new work")
+            return build_refusal("range", arguments, error, "a range that is not done; lease_range gives new work")
         case Undecided():
-            return refusal(
+            return build_refusal(
                 "range", arguments, error, "a commit after resolve has a decision for every item of the range"
             )
         case _:
             return None
 
 
-def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) -> list[Problem]:
+def list_problems(error: Exception, arguments: dict[str, object], schema: JsonValue) -> list[Problem]:
     match error:
         case BadCall(__cause__=ValidationError() as cause):
             return [invalid(each, schema) for each in cause.errors()]
@@ -279,18 +284,19 @@ def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) 
             return found
         case DecisionsRefused(failures=failures):
             sent = TypeAdapter(list[JsonValue]).validate_python(arguments.get("decisions"))
-            return [decision(f"decisions[{index}]", sent[index], why) for index, why in failures.items()]
+            return [explain_decision(index, sent[index], why, schema) for index, why in failures.items()]
         case MergeRefused(failures=failures):
             entities = TypeAdapter(list[str]).validate_python(arguments.get("entities"))
             return [barred(f"entities[{index}]", entities[index], why) for index, why in failures.items()]
         case Refused(failures=failures):
+            accepted = read_accepted(("directives",), schema)
             return [
-                directive(f"directives[{index}]", sent, failures[sent])
+                Problem(name=f"directives[{index}]", sent=shown(sent), wrong=str(failures[sent]), accepted=accepted)
                 for index, sent in enumerate(TypeAdapter(list[str]).validate_python(arguments.get("directives")))
                 if sent in failures
             ]
         case _:
-            return [found] if (found := refused(error, arguments)) else []
+            return [found] if (found := explain_error(error, arguments, schema)) else []
 
 
 class AtlasTool(FunctionTool):
@@ -298,7 +304,7 @@ class AtlasTool(FunctionTool):
         try:
             return await super().run(arguments)
         except Exception as error:
-            match problems(error, arguments, self.parameters):
+            match list_problems(error, arguments, self.parameters):
                 case []:
                     raise
                 case found:
@@ -406,9 +412,16 @@ def edit_entity(
     return edit(load_settings(DatabaseSettings), entity, label, description, aliases)
 
 
-def server() -> FastMCP:
+def build_tool(name: str, function: Callable[..., object], text: ToolText) -> FunctionTool:
+    made = AtlasTool.from_function(function, name=name, description=text.description, output_schema=None)
+    schema = compact(TypeAdapter(JsonValue).validate_python(made.parameters))
+    return made.model_copy(update={"parameters": describe_parameters(schema, text.parameters)})
+
+
+def build_server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
-    for name, tool in (
+    texts = read_tool_texts()
+    for name, function in (
         ("inventory_list", inventory_list),
         ("inventory_tag", inventory_tag),
         ("lease_range", atlas_lease_range),
@@ -423,13 +436,9 @@ def server() -> FastMCP:
         ("merge_entities", merge_entities),
         ("edit_entity", edit_entity),
     ):
-        made = AtlasTool.from_function(tool, name=name, output_schema=None)
-        made.parameters = TypeAdapter(dict[str, JsonValue]).validate_python(
-            compact(TypeAdapter(JsonValue).validate_python(made.parameters))
-        )
-        mcp.add_tool(made)
+        mcp.add_tool(build_tool(name, function, texts.find_tool(name)))
     return mcp
 
 
 def main() -> None:
-    server().run(transport="stdio", show_banner=False)
+    build_server().run(transport="stdio", show_banner=False)
