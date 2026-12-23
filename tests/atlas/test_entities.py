@@ -1,7 +1,6 @@
 import asyncio
 import unicodedata
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -11,33 +10,38 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
+from sqlalchemy import Engine
 
-from agent_skills_mcp.atlas.atlas import Atlas
+from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.editing import Create, Terms
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Redirected
-from agent_skills_mcp.atlas.export import build_schema_org_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity
+from agent_skills_mcp.atlas.export import build_graph, build_schema_org_namespace
+from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
 from agent_skills_mcp.atlas.lookup import Found
+from agent_skills_mcp.atlas.mcp import get_entities, list_inventory, merge_entities
 from agent_skills_mcp.atlas.merging import Inventoried, MergeRefused, SameEntity
 from agent_skills_mcp.atlas.names import normalize, split_words
-from agent_skills_mcp.atlas.records import Agent, Claim, EntityValue, StringValue, build_server_agent
-from agent_skills_mcp.atlas.search import Candidate
+from agent_skills_mcp.atlas.records import Agent, Claim, StringValue, build_server_agent
+from agent_skills_mcp.atlas.search import Candidate, find_candidates
+from agent_skills_mcp.atlas.setting_store import require_setting
+from agent_skills_mcp.atlas.statements import find_subjects, list_statements
+from agent_skills_mcp.atlas.terms import list_aliases, read_description, read_label, read_redirect
 from agent_skills_mcp.atlas.vocabulary import Start
 from tests.replies import join_text
 
-from .reads import apply_edits, read_entity, read_history, read_inventory, rebuild, write_edits, write_merge
-from .tools import build_environment_server, build_tools, limit_candidates, open_store
+from .reads import apply_edits, list_rows, read_entity, read_history, read_inventory, rebuild, write_edits, write_merge
+from .tools import build_environment_server, call_store, find_database, limit_candidates, open_store, run_tool
 
 
 def build_person() -> Agent:
     return Agent(kind="Person", name="tester")
 
 
-def create_store(folder: Path) -> Atlas:
+def create_store(folder: Path) -> Engine:
     return open_store(folder / "atlas.sqlite3", base="urn:test:")
 
 
-def create_entity(store: Atlas, label: str, description: str, aliases: list[str]) -> str:
+def create_entity(store: Engine, label: str, description: str, aliases: list[str]) -> str:
     [entity] = write_edits(store, build_person(), [Create(label=label, description=description, aliases=aliases)])
     return entity
 
@@ -137,11 +141,11 @@ def test_create_with_same_label_and_description_refused(
     """
     store = create_store(tmp_path)
     first = create_entity(store, label, description, [])
-    before = store.log.list_changes()
+    before = call_store(store, log.list_changes)
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Create(label=again_label, description=again_description)])
     assert refused.value.entity == first
-    assert store.log.list_changes() == before
+    assert call_store(store, log.list_changes) == before
 
 
 @pytest.mark.parametrize(
@@ -160,7 +164,7 @@ def test_create_with_same_label_and_other_description_accepted(
     store = create_store(tmp_path)
     first = create_entity(store, label, description, [])
     second = create_entity(store, label, other_description, [])
-    assert [each.id for each in store.search.find_candidates(label, limit_candidates(limit))] == [first, second]
+    assert [each.id for each in call_store(store, find_candidates, label, limit_candidates(limit))] == [first, second]
 
 
 @pytest.mark.parametrize(
@@ -196,8 +200,8 @@ def test_description_rewrites_kept_as_revisions(tmp_path: Path, label: str, desc
     entity = create_entity(store, label, descriptions[0], [])
     for description in descriptions[1:]:
         write_edits(store, build_person(), [Terms(entity=entity, description=description)])
-    assert store.terms.read_description(entity) == descriptions[-1]
-    assert [step.description for step in read_history(store, entity)] == descriptions
+    assert call_store(store, read_description, entity) == descriptions[-1]
+    assert [step.description for step in call_store(store, read_history, entity)] == descriptions
 
 
 @pytest.mark.parametrize(
@@ -218,7 +222,7 @@ def test_rewrite_into_existing_terms_refused(
     with pytest.raises(Duplicate) as refused:
         write_edits(store, build_person(), [Terms(entity=other, description=rewrite)])
     assert refused.value.entity == kept
-    assert store.terms.read_description(other) == second[1]
+    assert call_store(store, read_description, other) == second[1]
 
 
 @pytest.mark.parametrize(
@@ -306,7 +310,7 @@ def test_candidates_in_tier_order(
     """
     store = create_store(tmp_path)
     ids = [create_entity(store, *each) for each in entities]
-    assert store.search.find_candidates(name, limit_candidates(limit)) == [
+    assert call_store(store, find_candidates, name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
     ]
 
@@ -320,7 +324,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     """
     store = create_store(tmp_path)
     ids = [create_entity(store, label, f"{label} {index}", []) for index in range(count)]
-    assert [each.id for each in store.search.find_candidates(label, limit_candidates(limit))] == ids[:limit]
+    assert [each.id for each in call_store(store, find_candidates, label, limit_candidates(limit))] == ids[:limit]
 
 
 def draw_terms() -> st.SearchStrategy[tuple[str, str, list[str]]]:
@@ -343,11 +347,11 @@ def test_merge_keeps_lower_id_and_moves_terms(
     store = create_store(tmp_path_factory.mktemp("merge"))
     ids: list[str] = []
     for label, description, aliases in entities:
-        with store.database.open_transaction():
-            reference = store.ids.ensure_reference(build_person(), f"file:///{len(ids)}")
+        with store.begin() as connection:
+            reference = ensure_reference(connection, build_person(), f"file:///{len(ids)}")
             try:
                 ids += apply_edits(
-                    store,
+                    connection,
                     build_person(),
                     [
                         Create(
@@ -371,54 +375,54 @@ def test_merge_keeps_lower_id_and_moves_terms(
     one, other = data.draw(st.lists(st.sampled_from(ids), min_size=2, max_size=2, unique=True))
     kept, gone = sorted((one, other), key=lambda each: int(each[1:]))
     label, description, aliases = (
-        store.terms.read_label(kept),
-        store.terms.read_description(kept),
-        store.terms.list_aliases(kept),
+        call_store(store, read_label, kept),
+        call_store(store, read_description, kept),
+        call_store(store, list_aliases, kept),
     )
-    gone_names = {*store.terms.list_aliases(gone), store.terms.read_label(gone)}
+    gone_names = {*call_store(store, list_aliases, gone), call_store(store, read_label, gone)}
     paths = {
         each.value.model_dump_json()
-        for each in [*store.statements.list_statements(kept), *store.statements.list_statements(gone)]
+        for each in [*call_store(store, list_statements, kept), *call_store(store, list_statements, gone)]
     }
     assert write_merge(store, build_person(), frozenset({one, other})) == kept
-    assert (store.terms.read_label(kept), store.terms.read_description(kept)) == (label, description)
-    assert set(store.terms.list_aliases(kept)) == ({*aliases, *gone_names} - {label})
-    assert {each.value.model_dump_json() for each in store.statements.list_statements(kept)} == paths
-    assert store.terms.read_redirect(gone) == kept
+    assert (call_store(store, read_label, kept), call_store(store, read_description, kept)) == (label, description)
+    assert set(call_store(store, list_aliases, kept)) == ({*aliases, *gone_names} - {label})
+    assert {each.value.model_dump_json() for each in call_store(store, list_statements, kept)} == paths
+    assert call_store(store, read_redirect, gone) == kept
     assert (
-        store.terms.read_label(gone),
-        store.terms.read_description(gone),
-        store.terms.list_aliases(gone),
-        store.statements.list_statements(gone),
+        call_store(store, read_label, gone),
+        call_store(store, read_description, gone),
+        call_store(store, list_aliases, gone),
+        call_store(store, list_statements, gone),
     ) == (
         None,
         None,
         [],
         [],
     )
-    [found] = build_tools(store.database.path).get_entities([gone])
+    [found] = run_tool(find_database(store), get_entities, [gone])
     assert (found.id, found.redirected_from) == (kept, gone)
     assert all(
-        gone not in [each.id for each in store.search.find_candidates(name, limit_candidates(20))]
+        gone not in [each.id for each in call_store(store, find_candidates, name, limit_candidates(20))]
         for name in gone_names
         if name is not None
     )
     before = [
         (
-            read_entity(store, each),
-            read_history(store, each),
-            store.terms.list_aliases(each),
-            store.terms.read_redirect(each),
+            call_store(store, read_entity, each),
+            call_store(store, read_history, each),
+            call_store(store, list_aliases, each),
+            call_store(store, read_redirect, each),
         )
         for each in ids
     ]
     rebuild(store)
     assert [
         (
-            read_entity(store, each),
-            read_history(store, each),
-            store.terms.list_aliases(each),
-            store.terms.read_redirect(each),
+            call_store(store, read_entity, each),
+            call_store(store, read_history, each),
+            call_store(store, list_aliases, each),
+            call_store(store, read_redirect, each),
         )
         for each in ids
     ] == (before)
@@ -436,14 +440,14 @@ def test_redirects_chain_to_live_entity(tmp_path: Path, label: str, description:
     ids = [create_entity(store, f"{label} {index}", f"{description} {index}", []) for index in range(count)]
     for index in reversed(range(1, count)):
         write_merge(store, build_person(), frozenset({ids[index - 1], ids[index]}))
-    assert [(each.id, each.redirected_from) for each in build_tools(store.database.path).get_entities(ids)] == [
+    assert [(each.id, each.redirected_from) for each in run_tool(find_database(store), get_entities, ids)] == [
         (ids[0], None),
         *[(ids[0], each) for each in ids[1:]],
     ]
     with pytest.raises(Redirected) as edited:
         write_edits(store, build_person(), [Terms(entity=ids[-1], description=description)])
     with pytest.raises(SameEntity) as merged:
-        store.merger.merge_all([ids[0], ids[-1]], datetime.now(UTC))
+        run_tool(find_database(store), merge_entities, [ids[0], ids[-1]])
     assert edited.value.target == merged.value.entity == ids[0]
 
 
@@ -457,7 +461,7 @@ def test_merge_of_one_id_or_a_property_refused(
     Assert: the call is refused and names entities.
     """
     store = create_store(tmp_path)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.database.path))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
     async def call_tool() -> tuple[bool, str]:
         async with Client(build_environment_server()) as client:
@@ -480,7 +484,7 @@ def test_lookup_of_unknown_id_refused(tmp_path: Path, label: str, description: s
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
     with pytest.raises(UnknownEntity, match=unknown):
-        build_tools(store.database.path).get_entities([entity, unknown])
+        run_tool(find_database(store), get_entities, [entity, unknown])
 
 
 @pytest.mark.parametrize(
@@ -525,7 +529,7 @@ def test_get_entities_tool_shape(
     """
     store = create_store(tmp_path)
     first, second = [create_entity(store, *each) for each in entities]
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.database.path))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
     async def call_tool(entity: str) -> object:
         async with Client(build_environment_server()) as client:
@@ -558,75 +562,15 @@ def test_export_has_terms_and_redirects(
     store = create_store(tmp_path)
     first, second = create_entity(store, *kept), create_entity(store, *gone)
     write_merge(store, build_person(), frozenset({first, second}))
-    graph = store.exporter.build_graph()
+    graph = call_store(store, build_graph)
     subject, redirect = (
-        URIRef(f"{store.settings.require_setting('base')}{first}"),
-        URIRef(f"{store.settings.require_setting('base')}{second}"),
+        URIRef(f"{call_store(store, require_setting, 'base')}{first}"),
+        URIRef(f"{call_store(store, require_setting, 'base')}{second}"),
     )
     assert (subject, RDFS.label, Literal(kept[0])) in graph
     assert (subject, build_schema_org_namespace().description, Literal(kept[1])) in graph
     assert set(graph.objects(subject, SKOS.altLabel)) == {Literal(each) for each in [*kept[2], gone[0]]}
     assert list(graph.predicate_objects(redirect)) == [(OWL.sameAs, subject)]
-
-
-@pytest.mark.parametrize(
-    ("label", "description", "dropped"),
-    [
-        (
-            "ledger",
-            "table of postings",
-            ["term", "term_words", "term_grams", "trigram_name", "trigram", "description", "alias", "redirect"],
-        )
-    ],
-)
-@pytest.mark.parametrize("limit", [10])
-def test_older_database_gains_terms_on_open(
-    tmp_path: Path, label: str, description: str, dropped: list[str], limit: int
-) -> None:
-    """
-    Arrange: a database with an entity, from which the term tables and the projection version are dropped, as in a
-    database made before them.
-    Act: open it again.
-    Assert: the tables are made and filled from the change log, so lookups find the entity.
-    """
-    store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
-    for table in dropped:
-        store.database.connection.execute(f"DROP TABLE {table}")
-    store.database.connection.execute("DELETE FROM setting WHERE name = 'projection'")
-    store.database.close()
-    again = open_store(store.database.path)
-    assert [each.id for each in again.search.find_candidates(label, limit_candidates(limit))] == [entity]
-    assert again.terms.read_description(entity) == description
-
-
-@pytest.mark.parametrize(
-    ("label", "description", "name", "tokenizer", "version"),
-    [("company", "a business", "companies", "unicode61 remove_diacritics 2", "terms-3")],
-)
-def test_older_full_text_index_rebuilt_on_open(
-    tmp_path: Path, label: str, description: str, name: str, tokenizer: str, version: str
-) -> None:
-    """
-    Arrange: a database whose full-text index has the tokenizer and projection version from before stemming.
-    Act: open it again.
-    Assert: the full-text index stems words, so the plural finds the entity.
-    """
-    store = create_store(tmp_path)
-    entity = create_entity(store, label, description, [])
-    store.database.connection.execute("DROP TABLE term_words")
-    store.database.connection.execute(
-        f"CREATE VIRTUAL TABLE term_words USING fts5 (entity UNINDEXED, key, tokenize = '{tokenizer}')"
-    )
-    store.database.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
-    store.database.close()
-
-    again = open_store(store.database.path)
-
-    found = again.database.connection.execute(
-        "SELECT entity FROM term_words WHERE term_words MATCH ?", (name,)
-    ).fetchall()
-    assert [each for (each,) in found] == [entity]
 
 
 @pytest.mark.parametrize(
@@ -647,7 +591,7 @@ def test_built_in_entities_never_candidates(
     """
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
-    assert [each.id for each in store.search.find_candidates(name, limit_candidates(limit))] == [entity]
+    assert [each.id for each in call_store(store, find_candidates, name, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
@@ -705,12 +649,14 @@ def test_inventoried_file_found_by_its_name(
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    build_tools(database).list_inventory(str(folder))
+    run_tool(database, list_inventory, str(folder))
     store = open_store(database)
-    found = store.search.find_candidates(name, limit_candidates(limit))[: len(expected)]
+    found = call_store(store, find_candidates, name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
     assert {each.description for each in found} == {description}
-    assert [store.terms.list_aliases(each.id) for each in found] == [[PurePosixPath(path).name] for path in expected]
+    assert [call_store(store, list_aliases, each.id) for each in found] == [
+        [PurePosixPath(path).name] for path in expected
+    ]
 
 
 @pytest.mark.parametrize(
@@ -744,98 +690,12 @@ def test_nested_surveys_reuse_one_entity_per_path(
     database = tmp_path / "atlas.sqlite3"
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
-        build_tools(database).list_inventory(str(location))
+        run_tool(database, list_inventory, str(location))
     store = open_store(database)
     label = str(folder.resolve() / entry)
-    assert [each.label for each in store.search.find_candidates(label, limit_candidates(limit))].count(label) == 1
+    assert [each.label for each in call_store(store, find_candidates, label, limit_candidates(limit))].count(label) == 1
     assert [row.entry for row in read_inventory(database, folder)] == outer_entries
     assert [row.entry for row in read_inventory(database, folder / inner)] == inner_entries
-
-
-@pytest.mark.parametrize(
-    ("entries", "expected"),
-    [
-        pytest.param(
-            ["a.py", "b/c.md"],
-            [
-                ("a.py", "file in the inventory"),
-                ("b", "directory in the inventory"),
-                ("b/c.md", "file in the inventory"),
-            ],
-            id="files-and-folder",
-        )
-    ],
-)
-def test_older_inventory_named_on_open(tmp_path: Path, entries: list[str], expected: list[tuple[str, str]]) -> None:
-    """
-    Arrange: a database with inventory entities written without terms, as before terms existed, and no projection
-    version.
-    Act: open it again.
-    Assert: each file and folder gets its absolute path as label, its name as alias and its fixed description,
-    written through the change log.
-    """
-    root = tmp_path / "repo"
-    store = create_store(tmp_path)
-    with store.database.open_transaction():
-        run = store.ids.ensure_reference(build_server_agent(), root.as_uri())
-
-        def build_claim(prop: Start, value: StringValue | EntityValue) -> Claim:
-            return Claim(property=prop, value=value, references=frozenset({run}))
-
-        [source] = apply_edits(
-            store,
-            build_server_agent(),
-            [
-                Create(
-                    claims=[
-                        build_claim(Start.INSTANCE_OF, EntityValue(id=Start.DIRECTORY)),
-                        build_claim(Start.LOCATION, StringValue(value=root.as_uri())),
-                    ]
-                )
-            ],
-        )
-        made = {".": source}
-        for entry in sorted({str(PurePosixPath(each).parent) for each in entries} - {"."}):
-            [made[entry]] = apply_edits(
-                store,
-                build_server_agent(),
-                [
-                    Create(
-                        claims=[
-                            build_claim(Start.INSTANCE_OF, EntityValue(id=Start.DIRECTORY)),
-                            build_claim(Start.PATH, StringValue(value=entry)),
-                            build_claim(Start.PART_OF, EntityValue(id=source)),
-                        ]
-                    )
-                ],
-            )
-        for entry in entries:
-            [made[entry]] = apply_edits(
-                store,
-                build_server_agent(),
-                [
-                    Create(
-                        claims=[
-                            build_claim(Start.INSTANCE_OF, EntityValue(id=Start.FILE)),
-                            build_claim(Start.PATH, StringValue(value=entry)),
-                            build_claim(Start.PART_OF, EntityValue(id=made[str(PurePosixPath(entry).parent)])),
-                        ]
-                    )
-                ],
-            )
-    store.database.connection.execute("DELETE FROM setting WHERE name = 'projection'")
-    store.database.close()
-    again = open_store(store.database.path)
-    assert [
-        (
-            again.terms.read_label(made[entry]),
-            again.terms.read_description(made[entry]),
-            again.terms.list_aliases(made[entry]),
-        )
-        for entry, _ in expected
-    ] == [(str(root / entry), description, [PurePosixPath(entry).name]) for entry, description in expected]
-    assert again.terms.read_label(source) == str(root)
-    assert all(change.agent == build_server_agent() for change in again.log.list_changes()[-len(made) :])
 
 
 @pytest.mark.parametrize(
@@ -849,12 +709,12 @@ def test_a_create_that_fails_on_its_claims_leaves_nothing(tmp_path: Path, label:
     Assert: it is refused, every table is as it was, also the one that hands out ids.
     """
     store = create_store(tmp_path)
-    before = list(store.database.connection.iterdump())
+    before = call_store(store, list_rows)
 
     with pytest.raises(UnknownEntity):
         write_edits(store, build_person(), [Create(label=label, claims=[statement])])
 
-    assert list(store.database.connection.iterdump()) == before
+    assert call_store(store, list_rows) == before
 
 
 @pytest.mark.parametrize(("built_in", "label", "description"), [("Q1", "file", "a file on disk")])
@@ -866,12 +726,12 @@ def test_merge_with_built_in_refused(tmp_path: Path, built_in: str, label: str, 
     """
     store = create_store(tmp_path)
     entity = create_entity(store, label, description, [])
-    before = store.log.list_changes()
+    before = call_store(store, log.list_changes)
     with pytest.raises(MergeRefused) as refused:
-        store.merger.merge_all([built_in, entity], datetime.now(UTC))
+        run_tool(find_database(store), merge_entities, [built_in, entity])
     [(index, why)] = refused.value.failures.items()
     assert (index, type(why), why.entity) == (0, BuiltIn, built_in)
-    assert store.log.list_changes() == before
+    assert call_store(store, log.list_changes) == before
 
 
 @pytest.mark.parametrize(
@@ -902,21 +762,21 @@ def test_merge_with_inventory_entity_refused(
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
-    build_tools(database).list_inventory(str(folder))
+    run_tool(database, list_inventory, str(folder))
     store = open_store(database)
-    [one] = store.statements.find_subjects(Start.PATH, StringValue(value=first))
+    [one] = call_store(store, find_subjects, Start.PATH, StringValue(value=first))
     other = (
         create_entity(store, label, description, [])
         if second is None
-        else store.statements.find_subjects(Start.PATH, StringValue(value=second))[0]
+        else call_store(store, find_subjects, Start.PATH, StringValue(value=second))[0]
     )
-    before = store.log.list_changes()
+    before = call_store(store, log.list_changes)
     with pytest.raises(MergeRefused) as refused:
-        store.merger.merge_all([one, other], datetime.now(UTC))
+        run_tool(find_database(store), merge_entities, [one, other])
     assert [(type(why), why.entity) for why in refused.value.failures.values()] == [
         (Inventoried, each) for each in ([one] if second is None else [one, other])
     ]
-    assert store.log.list_changes() == before
+    assert call_store(store, log.list_changes) == before
 
 
 @pytest.mark.parametrize(("unknown", "said"), [("Q999", "- entities is")])
@@ -929,7 +789,7 @@ def test_get_entities_unknown_id_plain_error(
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
     store = create_store(tmp_path)
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(store.database.path))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(find_database(store)))
 
     async def call_tool() -> tuple[bool, str]:
         async with Client(build_environment_server()) as client:

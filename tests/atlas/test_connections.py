@@ -1,0 +1,175 @@
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+
+import pytest
+from pydantic import JsonValue
+from pydantic_core import PydanticSerializationError
+from sqlalchemy import Column, Delete, Insert, MetaData, Table, Text, Update, delete, insert, update
+from sqlalchemy.dialects import sqlite
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.columns import JSONSQLAdapter
+from agent_skills_mcp.atlas.db import execute_each, get_atlas_engine
+from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, list_inventory
+from agent_skills_mcp.atlas.preparing import NoDatabase
+from agent_skills_mcp.atlas.records import Agent
+from agent_skills_mcp.atlas.settings import DatabaseSettings
+
+from .reads import list_rows
+from .test_answers import call_tool, survey_files
+from .tools import call_store, open_store, run_tool
+
+
+@pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
+@pytest.mark.parametrize("seconds", ["0.05"])
+@pytest.mark.parametrize(
+    ("tool", "arguments", "said"),
+    [
+        pytest.param("lease_range", {}, "Error calling tool 'lease_range': database is locked", id="lease"),
+        pytest.param(
+            "merge_entities",
+            {"entities": ["Q3", "Q4"]},
+            "Error calling tool 'merge_entities': database is locked",
+            id="merge",
+        ),
+    ],
+)
+def test_a_call_on_a_locked_database_ends_with_the_words_of_sqlite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    contents: dict[str, str],
+    seconds: str,
+    tool: str,
+    arguments: dict[str, JsonValue],
+    said: str,
+) -> None:
+    """
+    Arrange: a surveyed folder, another call that holds the write lock, and a short wait for it.
+    Act: call a writing tool through the MCP server.
+    Assert: the reply is an error that has no SQL in it.
+    """
+    database, _ = survey_files(tmp_path, contents)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+    monkeypatch.setenv("DATA_ATLAS_BUSY_TIMEOUT_SECONDS", seconds)
+
+    with open_store(database).begin():
+        failed, _, message = call_tool(tool, arguments)
+
+    assert (failed, message) == (True, said)
+
+
+@pytest.mark.parametrize(("name", "table", "column"), [("other.sqlite3", "setting", "body")])
+@pytest.mark.parametrize("said", ["Error calling tool 'status': no such column: setting.name"])
+def test_a_foreign_table_with_a_name_of_ours_ends_with_the_words_of_sqlite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, table: str, column: str, said: str
+) -> None:
+    """
+    Arrange: a database of another program that has a table named setting with other columns.
+    Act: call a tool on it through the MCP server.
+    Assert: the reply is an error that has no SQL in it.
+    """
+    settings = DatabaseSettings(database=tmp_path / name)
+    Table(table, MetaData(), Column(column, Text)).create(get_atlas_engine(settings))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(tmp_path / name))
+
+    failed, _, message = call_tool("status", {})
+
+    assert (failed, message) == (True, said)
+
+
+@pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
+def test_a_reading_tool_answers_while_another_call_writes(tmp_path: Path, contents: dict[str, str]) -> None:
+    """
+    Arrange: a surveyed folder, and another call that holds the write lock.
+    Act: count the ranges.
+    Assert: the answer is the one from before the write.
+    """
+    database, _ = survey_files(tmp_path, contents)
+    before = run_tool(database, count_ranges)
+
+    with open_store(database).begin():
+        result = run_tool(database, count_ranges)
+
+    assert result == before
+
+
+@pytest.mark.parametrize("folder", ["a%20b", "what?", "one#two", "with space", "50%", "%s"])
+@pytest.mark.parametrize(("name", "text"), [("f.txt", "see ledger\n")])
+def test_a_folder_name_with_special_characters_holds_a_database(
+    tmp_path: Path, folder: str, name: str, text: str
+) -> None:
+    """
+    Arrange: a folder with one file.
+    Act: survey it with a database whose folder has characters that a URL or a settings file would read.
+    Assert: the database is at that path, and the next call finds the range in it.
+    """
+    location = tmp_path / "repo"
+    location.mkdir()
+    (location / name).write_text(text, encoding="utf-8")
+    database = tmp_path / folder / "atlas.sqlite3"
+
+    run_tool(database, list_inventory, str(location))
+
+    assert database.is_file()
+    assert run_tool(database, lease_range).text == text
+
+
+@pytest.mark.parametrize("tool", [count_ranges, lease_range])
+@pytest.mark.parametrize("folder", ["absent"])
+def test_a_refused_call_makes_no_file_and_no_folder(tmp_path: Path, folder: str, tool: Callable[[], object]) -> None:
+    """
+    Arrange: a database path in a folder that is not there.
+    Act: call a tool that needs a database.
+    Assert: the call is refused, and the folder is still not there.
+    """
+    with pytest.raises(NoDatabase):
+        run_tool(tmp_path / folder / "atlas.sqlite3", tool)
+
+    assert not (tmp_path / folder).exists()
+
+
+@pytest.mark.parametrize("contents", [{"f.txt": "see ledger\n"}])
+@pytest.mark.parametrize("callers", [8])
+def test_calls_at_the_same_time_on_one_engine_all_answer(
+    tmp_path: Path, contents: dict[str, str], callers: int
+) -> None:
+    """
+    Arrange: a surveyed folder.
+    Act: count its ranges from several threads at the same time.
+    Assert: every call has the same answer.
+    """
+    database, _ = survey_files(tmp_path, contents)
+
+    with ThreadPoolExecutor(callers) as pool:
+        counted = list(pool.map(partial(run_tool, function=count_ranges), [database] * callers))
+
+    assert counted == [run_tool(database, count_ranges)] * callers
+
+
+@pytest.mark.parametrize("name", ["atlas.sqlite3"])
+@pytest.mark.parametrize("statement", [insert(orm.Alias), update(orm.Label).values(label="x"), delete(orm.Term)])
+def test_no_rows_change_nothing(tmp_path: Path, name: str, statement: Insert | Update | Delete) -> None:
+    """
+    Arrange: a new database.
+    Act: run an insert, an update and a delete for a list of no rows.
+    Assert: every row is as before.
+    """
+    store = open_store(tmp_path / name)
+    before = call_store(store, list_rows)
+
+    call_store(store, execute_each, statement, [])
+
+    assert call_store(store, list_rows) == before
+
+
+@pytest.mark.parametrize("wrong", ["a name", 7])
+def test_a_column_refuses_a_value_of_another_type(wrong: object) -> None:
+    """
+    Arrange: the column type of an agent.
+    Act: write a value that is no agent.
+    Assert: it is refused.
+    """
+    with pytest.raises(PydanticSerializationError):
+        JSONSQLAdapter[object](Agent).process_bind_param(wrong, sqlite.dialect())

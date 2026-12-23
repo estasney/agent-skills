@@ -2,11 +2,13 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
-from agent_skills_mcp.atlas.editing import Editor, Update
-from agent_skills_mcp.atlas.ids import IdStore
+from sqlalchemy import Connection
+
+from agent_skills_mcp.atlas.editing import Update, apply_edits
+from agent_skills_mcp.atlas.ids import ensure_reference
 from agent_skills_mcp.atlas.inventory import Reason, build_claim
-from agent_skills_mcp.atlas.listing import ListingStore
-from agent_skills_mcp.atlas.places import Places
+from agent_skills_mcp.atlas.listing import read_latest_listing, read_unopened
+from agent_skills_mcp.atlas.places import find_source, list_files, list_untagged
 from agent_skills_mcp.atlas.records import Closed, EntityId, StringValue, build_worker_agent
 from agent_skills_mcp.atlas.vocabulary import Start
 
@@ -53,41 +55,38 @@ def build_checked(
     )
 
 
-class Tagger:
-    def __init__(self, ids: IdStore, places: Places, editor: Editor, listings: ListingStore) -> None:
-        self.ids = ids
-        self.places = places
-        self.editor = editor
-        self.listings = listings
+def tag_entries(connection: Connection, root: Path, tags: list[Tag], now: datetime) -> Checked:
+    source = find_source(connection, root)
+    latest = read_latest_listing(connection, root)
+    if source is None and latest is None:
+        raise NotSurveyed(root)
+    files = [] if source is None else list_files(connection, source)
+    listed = {entry: entity for entity, entry, _ in files}
+    blank = set[str]() if source is None else list_untagged(connection, source)
+    chosen = choose_tags(tags, blank)
+    write_tags(connection, root, listed, chosen, now)
+    return build_checked(tags, chosen, blank, latest, read_unopened(connection, root))
 
-    def tag(self, root: Path, tags: list[Tag], now: datetime) -> Checked:
-        source = self.places.find_source(root)
-        latest = self.listings.read_latest_listing(root)
-        if source is None and latest is None:
-            raise NotSurveyed(root)
-        files = [] if source is None else self.places.list_files(source)
-        listed = {entry: entity for entity, entry, _ in files}
-        blank = set[str]() if source is None else self.places.list_untagged(source)
-        chosen = choose_tags(tags, blank)
-        self.write_tags(root, listed, chosen, now)
-        return build_checked(tags, chosen, blank, latest, self.listings.read_unopened(root))
 
-    def write_tags(self, root: Path, listed: dict[str, EntityId], chosen: list[Tag], now: datetime) -> None:
-        model = build_worker_agent()
-        self.editor.apply(
-            model,
-            [
-                Update(
-                    entity=listed[each.entry],
-                    add=[
-                        build_claim(
-                            Start.INVENTORY_REASON,
-                            StringValue(value=each.reason.value),
-                            self.ids.ensure_reference(model, (root / each.entry).as_uri()),
-                        )
-                    ],
-                )
-                for each in chosen
-            ],
-            now,
-        )
+def write_tags(
+    connection: Connection, root: Path, listed: dict[str, EntityId], chosen: list[Tag], now: datetime
+) -> None:
+    model = build_worker_agent()
+    apply_edits(
+        connection,
+        model,
+        [
+            Update(
+                entity=listed[each.entry],
+                add=[
+                    build_claim(
+                        Start.INVENTORY_REASON,
+                        StringValue(value=each.reason.value),
+                        ensure_reference(connection, model, (root / each.entry).as_uri()),
+                    )
+                ],
+            )
+            for each in chosen
+        ],
+        now,
+    )

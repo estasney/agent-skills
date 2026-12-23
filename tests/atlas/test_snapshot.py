@@ -1,31 +1,35 @@
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
-from agent_skills_mcp.atlas.chunks import ChunkStore
+from agent_skills_mcp.atlas import chunks, counting, lookup, search, terms
 from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.mcp import (
+    count_ranges,
+    get_entities,
+    lease_range,
+    list_inventory,
+    merge_entities,
+    search_entities,
+)
 from agent_skills_mcp.atlas.records import build_server_agent
-from agent_skills_mcp.atlas.search import Search
-from agent_skills_mcp.atlas.terms import TermStore
 
 from .reads import write_edits
-from .tools import build_tools, open_store
+from .tools import open_store, run_tool
 
 
 def create_entities(database: Path, names: list[tuple[str, str]]) -> list[str]:
     store = open_store(database)
-    try:
-        return write_edits(
-            store,
-            build_server_agent(),
-            [Create(label=label, description=description) for label, description in names],
-        )
-    finally:
-        store.database.close()
+    return write_edits(
+        store,
+        build_server_agent(),
+        [Create(label=label, description=description) for label, description in names],
+    )
 
 
-def run_once_after(monkeypatch: pytest.MonkeyPatch, owner: type, name: str, action: Callable[[], object]) -> None:
+def run_once_after(monkeypatch: pytest.MonkeyPatch, owner: ModuleType, name: str, action: Callable[[], object]) -> None:
     original = getattr(owner, name)
     waiting = [action]
 
@@ -51,13 +55,13 @@ def test_entity_merged_during_a_read_is_answered_as_it_was(
     kept, gone = create_entities(database, names)
     run_once_after(
         monkeypatch,
-        TermStore,
-        TermStore.follow_redirects.__name__,
-        lambda: build_tools(database).merge_entities([kept, gone]),
+        lookup,
+        terms.follow_redirects.__name__,
+        lambda: run_tool(database, merge_entities, [kept, gone]),
     )
 
-    [result] = build_tools(database).get_entities([gone])
-    [after] = build_tools(database).get_entities([gone])
+    [result] = run_tool(database, get_entities, [gone])
+    [after] = run_tool(database, get_entities, [gone])
 
     assert (result.id, result.label, result.description) == (gone, *names[1])
     assert (after.id, after.redirected_from) == (kept, gone)
@@ -75,10 +79,10 @@ def test_entity_merged_during_a_search_is_answered_as_it_was(
     database = tmp_path / "atlas.sqlite3"
     kept, gone = create_entities(database, names)
     run_once_after(
-        monkeypatch, Search, Search.find_exact.__name__, lambda: build_tools(database).merge_entities([kept, gone])
+        monkeypatch, search, search.find_exact.__name__, lambda: run_tool(database, merge_entities, [kept, gone])
     )
 
-    [result] = build_tools(database).search_entities(names[1][0])
+    [result] = run_tool(database, search_entities, names[1][0])
 
     assert (result.id, result.label, result.description) == (gone, *names[1])
 
@@ -95,13 +99,11 @@ def test_range_leased_during_status_is_counted_as_it_was(
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / name).write_text(text, encoding="utf-8")
-    build_tools(database).list_inventory(str(location))
-    run_once_after(
-        monkeypatch, ChunkStore, ChunkStore.list_cut_versions.__name__, lambda: build_tools(database).lease_range()
-    )
+    run_tool(database, list_inventory, str(location))
+    run_once_after(monkeypatch, counting, chunks.list_cut_versions.__name__, lambda: run_tool(database, lease_range))
 
-    result = build_tools(database).count_ranges()
-    after = build_tools(database).count_ranges()
+    result = run_tool(database, count_ranges)
+    after = run_tool(database, count_ranges)
 
     assert (result.not_leased, result.held) == (1, 0)
     assert (after.not_leased, after.held) == (0, 1)

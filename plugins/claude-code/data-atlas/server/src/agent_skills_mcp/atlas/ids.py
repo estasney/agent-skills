@@ -1,7 +1,12 @@
-import sqlite3
+from functools import cache
 
+from sqlalchemy import Connection, Select, bindparam, func, select
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.sql.dml import ReturningInsert
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import Agent, Closed, EntityId
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 
 
 class Reference(Closed):
@@ -22,74 +27,72 @@ class UnknownReference(KeyError):
         self.reference = reference
 
 
-class IdStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
+@cache
+def build_counter_insert() -> ReturningInsert[int]:
+    return (
+        insert(orm.Counter)
+        .on_conflict_do_update(index_elements=[orm.Counter.prefix], set_={"last": orm.Counter.last + 1})
+        .returning(orm.Counter.last)
+    )
 
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS counter (prefix TEXT PRIMARY KEY, last INTEGER NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS entity (id TEXT PRIMARY KEY) STRICT;
-    CREATE TABLE IF NOT EXISTS reference (
-        id TEXT PRIMARY KEY,
-        agent TEXT NOT NULL,
-        material TEXT NOT NULL,
-        UNIQUE (agent, material)
-    ) STRICT;
-    CREATE TRIGGER IF NOT EXISTS reference_kept BEFORE UPDATE ON reference
-        BEGIN SELECT RAISE(ABORT, 'references are append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS reference_never_removed BEFORE DELETE ON reference
-        BEGIN SELECT RAISE(ABORT, 'references are append-only'); END;
-    """
 
-    def mint_id(self, prefix: str) -> str:
-        found = fetch_rows(self.connection, "SELECT last FROM counter WHERE prefix = ?", prefix)
-        last = require_number(found[0][0]) + 1 if found else 1
-        self.connection.execute("INSERT OR REPLACE INTO counter VALUES (?, ?)", (prefix, last))
-        return f"{prefix}{last}"
+def mint_id(connection: Connection, prefix: str) -> str:
+    last = connection.scalars(build_counter_insert(), {"prefix": prefix, "last": 1}).one()
+    return f"{prefix}{last}"
 
-    def add_entity(self, prefix: str) -> EntityId:
-        entity = self.mint_id(prefix)
-        self.connection.execute("INSERT INTO entity VALUES (?)", (entity,))
-        return entity
 
-    def check_entity(self, entity: str) -> None:
-        if not fetch_rows(self.connection, "SELECT 1 FROM entity WHERE id = ?", entity):
-            raise UnknownEntity(entity)
+def add_entity(connection: Connection, prefix: str) -> EntityId:
+    entity = mint_id(connection, prefix)
+    connection.execute(insert(orm.Entity), {"id": entity})
+    return entity
 
-    def list_entities(self) -> list[EntityId]:
-        return [
-            require_text(found)
-            for (found,) in fetch_rows(
-                self.connection, "SELECT id FROM entity ORDER BY substr(id, 1, 1), CAST(substr(id, 2) AS INTEGER)"
-            )
-        ]
 
-    def ensure_reference(self, agent: Agent, material: str) -> str:
-        found = fetch_rows(
-            self.connection,
-            "SELECT id FROM reference WHERE agent = ? AND material = ?",
-            agent.model_dump_json(),
-            material,
+@cache
+def build_entity_select() -> Select[str]:
+    return select(orm.Entity.id).where(orm.Entity.id == bindparam("entity"))
+
+
+def check_entity(connection: Connection, entity: str) -> None:
+    if connection.scalar(build_entity_select(), {"entity": entity}) is None:
+        raise UnknownEntity(entity)
+
+
+def list_entities(connection: Connection) -> list[EntityId]:
+    return list(
+        connection.scalars(
+            select(orm.Entity.id).order_by(func.substr(orm.Entity.id, 1, 1), build_number_order(orm.Entity.id))
         )
-        if found:
-            return require_text(found[0][0])
-        made = self.mint_id("R")
-        self.connection.execute("INSERT INTO reference VALUES (?, ?, ?)", (made, agent.model_dump_json(), material))
-        return made
+    )
 
-    def check_reference(self, reference: str) -> None:
-        if not fetch_rows(self.connection, "SELECT 1 FROM reference WHERE id = ?", reference):
-            raise UnknownReference(reference)
 
-    def list_references(self) -> list[Reference]:
-        return [
-            Reference(
-                id=require_text(found),
-                agent=Agent.model_validate_json(require_text(agent)),
-                material=require_text(material),
+def ensure_reference(connection: Connection, agent: Agent, material: str) -> str:
+    match connection.scalar(
+        select(orm.Reference.id).where(orm.Reference.agent == agent, orm.Reference.material == material)
+    ):
+        case None:
+            made = mint_id(connection, "R")
+            connection.execute(insert(orm.Reference), {"id": made, "agent": agent, "material": material})
+            return made
+        case found:
+            return found
+
+
+@cache
+def build_reference_select() -> Select[str]:
+    return select(orm.Reference.id).where(orm.Reference.id == bindparam("reference"))
+
+
+def check_reference(connection: Connection, reference: str) -> None:
+    if connection.scalar(build_reference_select(), {"reference": reference}) is None:
+        raise UnknownReference(reference)
+
+
+def list_references(connection: Connection) -> list[Reference]:
+    return [
+        Reference(id=found, agent=agent, material=material)
+        for found, agent, material in connection.execute(
+            select(orm.Reference.id, orm.Reference.agent, orm.Reference.material).order_by(
+                build_number_order(orm.Reference.id)
             )
-            for found, agent, material in fetch_rows(
-                self.connection, "SELECT id, agent, material FROM reference ORDER BY CAST(substr(id, 2) AS INTEGER)"
-            )
-        ]
+        )
+    ]

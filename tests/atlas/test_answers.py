@@ -1,5 +1,4 @@
 import asyncio
-import sqlite3
 from itertools import permutations
 from pathlib import Path
 
@@ -11,37 +10,37 @@ from agent_skills_mcp.atlas.decisions import Created, Match, Matched, New
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
-from agent_skills_mcp.atlas.lookup import NoLine
+from agent_skills_mcp.atlas.mcp import (
+    commit_range,
+    get_mentions,
+    lease_range,
+    list_inventory,
+    mark_range,
+    resolve_range,
+    search_entities,
+)
 from agent_skills_mcp.atlas.records import build_server_agent
 from tests.replies import join_text
 
 from .reads import write_edits, write_merge
-from .tools import build_environment_server, build_tools, open_store
+from .tools import build_environment_server, open_store, run_tool
 
 
 def create_database(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
-    open_store(database, base="urn:test:").database.close()
+    open_store(database, base="urn:test:")
     return database
 
 
 def create_entity(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
-    try:
-        [entity] = write_edits(
-            store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)]
-        )
-    finally:
-        store.database.close()
+    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)])
     return entity
 
 
 def merge_entities(database: Path, kept: str, gone: str) -> None:
     store = open_store(database)
-    try:
-        write_merge(store, build_server_agent(), frozenset({kept, gone}))
-    finally:
-        store.database.close()
+    write_merge(store, build_server_agent(), frozenset({kept, gone}))
 
 
 def survey_files(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
@@ -50,7 +49,7 @@ def survey_files(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
     for name, data in contents.items():
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_text(data, encoding="utf-8")
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     return database, location
 
 
@@ -58,17 +57,17 @@ def lease_every_range(database: Path) -> list[Leased]:
     found: list[Leased] = []
     while True:
         try:
-            found.append(build_tools(database).lease_range())
+            found.append(run_tool(database, lease_range))
         except NothingLeft:
             return found
 
 
 def resolve_every_range(database: Path, directives: list[str], label: str | None, description: str) -> None:
     for leased in lease_every_range(database):
-        found = build_tools(database).mark_range(
-            leased.range, [each for each in directives if each.split("=")[1] in leased.text]
+        found = run_tool(
+            database, mark_range, leased.range, [each for each in directives if each.split("=")[1] in leased.text]
         )
-        build_tools(database).commit_range(leased.range)
+        run_tool(database, commit_range, leased.range)
         decisions: list[Matched | Created] = []
         for item in found:
             name = label or item.quotes[0]
@@ -77,8 +76,8 @@ def resolve_every_range(database: Path, directives: list[str], label: str | None
                     decisions.append(Matched(match=Match(item=item.id, entity=entity)))
                 case _:
                     decisions.append(Created(create=New(item=item.id, label=name, description=description)))
-        build_tools(database).resolve_range(leased.range, decisions)
-        build_tools(database).commit_range(leased.range)
+        run_tool(database, resolve_range, leased.range, decisions)
+        run_tool(database, commit_range, leased.range)
 
 
 def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
@@ -209,7 +208,7 @@ def test_search_falls_back_when_nothing_matches_exactly(
     for each in entities:
         create_entity(database, *each)
 
-    result = build_tools(database).search_entities(sent)
+    result = run_tool(database, search_entities, sent)
 
     assert [(each.id, each.match) for each in result] == expected
 
@@ -223,7 +222,7 @@ def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent:
     """
     database = create_database(tmp_path)
 
-    result = build_tools(database).search_entities(sent)
+    result = run_tool(database, search_entities, sent)
 
     assert result == []
 
@@ -241,7 +240,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     ids = [create_entity(database, label, f"{description} {index}", []) for index in range(count)]
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = build_tools(database).search_entities(label)
+    result = run_tool(database, search_entities, label)
 
     assert [each.id for each in result] == ids
 
@@ -262,7 +261,7 @@ def test_search_fallback_is_limited(
         create_entity(database, label, f"{description} {index}", [])
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = build_tools(database).search_entities(sent)
+    result = run_tool(database, search_entities, sent)
 
     assert len(result) == limit
 
@@ -324,7 +323,7 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, location = survey_files(tmp_path, contents)
     resolve_every_range(database, directives, label, description)
-    [entity] = [each.id for each in build_tools(database).search_entities(label)]
+    [entity] = [each.id for each in run_tool(database, search_entities, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
@@ -366,9 +365,9 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(data, encoding="utf-8")
     for location in locations:
-        build_tools(database).list_inventory(str(tmp_path / location))
+        run_tool(database, list_inventory, str(tmp_path / location))
     resolve_every_range(database, [directive], label, description)
-    [entity] = [each.id for each in build_tools(database).search_entities(label)]
+    [entity] = [each.id for each in run_tool(database, search_entities, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
@@ -395,10 +394,10 @@ def test_get_mentions_follows_a_merge(
     database, _ = survey_files(tmp_path, {file: text})
     resolve_every_range(database, [directive], label, descriptions[0])
     kept = create_entity(database, label, descriptions[1], [])
-    [first] = [each.id for each in build_tools(database).search_entities(label) if each.description == descriptions[0]]
+    [first] = [each.id for each in run_tool(database, search_entities, label) if each.description == descriptions[0]]
     merge_entities(database, first, kept)
 
-    result = build_tools(database).get_mentions([kept])
+    result = run_tool(database, get_mentions, [kept])
 
     assert [(each.entity, each.redirected_from, each.quote) for each in result] == [
         (first, kept, directive.removeprefix("text="))
@@ -423,120 +422,7 @@ def test_get_mentions_unknown_id_refused(
     assert said in message
     assert unknown in message
     with pytest.raises(UnknownEntity):
-        build_tools(database).get_mentions([unknown])
-
-
-def drop_lines(database: Path) -> None:
-    with sqlite3.connect(database) as connection:
-        connection.execute("ALTER TABLE annotation DROP COLUMN line")
-    connection.close()
-
-
-@pytest.mark.parametrize(
-    ("contents", "directive", "label", "description", "line"),
-    [({"f.txt": "a\nb\nsee ledger\n"}, "text=ledger", "ledger", "table of postings", 3)],
-)
-def test_database_marked_before_lines_gains_them(
-    tmp_path: Path,
-    contents: dict[str, str],
-    directive: str,
-    label: str,
-    description: str,
-    line: int,
-) -> None:
-    """
-    Arrange: a resolved mention in a database whose annotations have no line, as dev wrote them, and an unchanged
-    file.
-    Act: get the mentions of the entity.
-    Assert: the mention has its line, computed from its position in the file.
-    """
-    database, _ = survey_files(tmp_path, contents)
-    resolve_every_range(database, [directive], label, description)
-    [entity] = [each.id for each in build_tools(database).search_entities(label)]
-    drop_lines(database)
-
-    result = build_tools(database).get_mentions([entity])
-
-    assert [each.line for each in result] == [line]
-
-
-@pytest.mark.parametrize(
-    ("kept", "edited", "labels", "description", "line", "added", "said"),
-    [
-        (
-            ("b.sql", "a\nsee ledger\n", "text=ledger"),
-            ("a.sql", "see orders\n", "text=orders"),
-            ("ledger", "orders"),
-            "a database table",
-            2,
-            "-- a new comment line\n",
-            "- entities is",
-        )
-    ],
-)
-def test_database_marked_before_lines_keeps_working_after_a_file_changed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    kept: tuple[str, str, str],
-    edited: tuple[str, str, str],
-    labels: tuple[str, str],
-    description: str,
-    line: int,
-    added: str,
-    said: str,
-) -> None:
-    """
-    Arrange: a database whose annotations have no line, with a resolved mention in each of two files. One file has a
-    new line added since.
-    Act: call status, then get_mentions for the entity of each file.
-    Assert: status answers. The mention in the unchanged file has its line. The call for the changed file fails with a
-    plain-language line that names its file and quote.
-    """
-    database, location = survey_files(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
-    resolve_every_range(database, [kept[2], edited[2]], None, description)
-    first, second = (next(each.id for each in build_tools(database).search_entities(label)) for label in labels)
-    drop_lines(database)
-    (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-
-    counted, _, _ = call_tool("status", {})
-    found, result, _ = call_tool("get_mentions", {"entities": [first]})
-    failed, _, message = call_tool("get_mentions", {"entities": [second]})
-
-    assert not counted
-    assert not found
-    assert [each["line"] for each in TypeAdapter(list[dict[str, JsonValue]]).validate_python(result)] == [line]
-    assert failed
-    assert said in message
-    assert str(location / edited[0]) in message
-    assert edited[2].removeprefix("text=") in message
-
-
-@pytest.mark.parametrize(
-    ("name", "content", "directive", "description", "line", "added"),
-    [("a.sql", "a\nsee ledger\n", "text=ledger", "a database table", 2, "-- a new comment line\n")],
-)
-def test_mention_without_line_gains_it_when_the_file_is_restored(
-    tmp_path: Path, name: str, content: str, directive: str, description: str, line: int, added: str
-) -> None:
-    """
-    Arrange: a database whose annotations have no line, opened while the file had a new line added, then the file
-    restored to the bytes that were marked.
-    Act: get the mentions of the entity.
-    Assert: the mention has its line, computed from the restored file.
-    """
-    database, location = survey_files(tmp_path, {name: content})
-    resolve_every_range(database, [directive], None, description)
-    [entity] = [each.id for each in build_tools(database).search_entities(directive.removeprefix("text="))]
-    drop_lines(database)
-    (location / name).write_text(added + content, encoding="utf-8")
-    with pytest.raises(NoLine):
-        build_tools(database).get_mentions([entity])
-    (location / name).write_text(content, encoding="utf-8")
-
-    result = build_tools(database).get_mentions([entity])
-
-    assert [each.line for each in result] == [line]
+        run_tool(database, get_mentions, [unknown])
 
 
 @pytest.mark.parametrize("empty", ['{"result":[]}'])

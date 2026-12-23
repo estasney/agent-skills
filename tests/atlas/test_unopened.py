@@ -9,12 +9,13 @@ from pydantic import JsonValue
 
 from agent_skills_mcp.atlas.inventory import Reason
 from agent_skills_mcp.atlas.listing import ClosedRules
+from agent_skills_mcp.atlas.mcp import count_ranges, lease_range, list_inventory, tag_inventory
 from agent_skills_mcp.atlas.tagging import Checked, NotSurveyed, Tag
 from tests.replies import join_text
 
 from .reads import read_inventory
 from .test_old_database import get_old_contents, restore_old_database
-from .tools import build_environment_server, build_tools
+from .tools import build_environment_server, run_tool
 
 type Close = Callable[[Path], Callable[[], None]]
 
@@ -50,8 +51,8 @@ def build_checked(missing: list[str], unopened: list[str], extra: list[str]) -> 
 
 
 def tag_entries(database: Path, location: Path, entries: list[str]) -> Checked:
-    return build_tools(database).tag_inventory(
-        str(location), [Tag(entry=entry, reason=Reason.SOURCE) for entry in entries]
+    return run_tool(
+        database, tag_inventory, str(location), [Tag(entry=entry, reason=Reason.SOURCE) for entry in entries]
     )
 
 
@@ -89,7 +90,7 @@ def test_a_survey_lists_what_it_can_read_and_names_the_rest(
     make(location, list(contents))
     close_path(location / closed)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (listed, unopened)
 
@@ -113,7 +114,7 @@ def test_an_empty_closed_folder_is_named(
     (location / closed).mkdir()
     close_path(location / closed)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (list(contents), [closed])
 
@@ -145,7 +146,7 @@ def test_a_closed_path_that_git_ignores_is_not_named(
     make(location, list(contents))
     close_path(location / closed)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == ([".gitignore"], [])
 
@@ -166,7 +167,7 @@ def test_a_tracked_file_in_an_ignored_folder_names_nothing_beside_it(
     make_tracked_repository(location, [tracked])
     close_path(location / closed)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (listed, [])
 
@@ -191,7 +192,7 @@ def test_a_closed_folder_of_another_repository_is_not_named(
     make_repository(location / inner, [])
     close_path(location / closed)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [])
 
@@ -211,7 +212,7 @@ def test_a_tracked_file_that_became_a_folder_names_the_closed_folder_in_it(
     write_files(location, contents)
     close_path(location / closed)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["f/a.txt"], [closed])
 
@@ -227,7 +228,7 @@ def test_a_location_in_an_ignored_folder_holds_nothing(user_path: Path, contents
     location = write_files(user_path / "repo", contents)
     make_repository(location, [])
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location / inner))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location / inner))
 
     assert (result.result, result.unopened) == ([], [])
 
@@ -248,7 +249,7 @@ def test_closed_rules_at_the_location_or_above_it_refuse_the_survey(
     database = user_path / "atlas.sqlite3"
 
     with pytest.raises(ClosedRules) as refused:
-        build_tools(database).list_inventory(str(location / inner))
+        run_tool(database, list_inventory, str(location / inner))
 
     assert refused.value.paths == [location / ".gitignore"]
     assert not database.exists()
@@ -292,14 +293,14 @@ def test_rules_that_are_not_a_file_close_nothing(
     make(location, [])
     write(location / "x" / ".gitignore")
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (listed, [])
 
 
 def survey_new_files(folder: Path) -> tuple[Path, Path, str]:
     database, location = folder / "atlas.sqlite3", write_files(folder / "repo", {"a.sql": "a", "b.sql": "b"})
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     return database, location, "b.sql"
 
 
@@ -324,7 +325,7 @@ def test_a_known_file_that_is_closed_keeps_its_entry_and_a_new_one_gets_none(
     close_path(location / known)
     close_path(location / new)
 
-    result = build_tools(database).list_inventory(str(location))
+    result = run_tool(database, list_inventory, str(location))
 
     assert result.unopened == [known, new]
     assert not {known, new} & {each.entry for each in result.result}
@@ -343,10 +344,10 @@ def test_a_file_that_is_opened_again_is_asked_for(
     database, location, known = prepare(user_path)
     write_files(location, {known: "other text"})
     open_again = close_path(location / known)
-    named = build_tools(database).list_inventory(str(location)).unopened
+    named = run_tool(database, list_inventory, str(location)).unopened
     open_again()
 
-    result = build_tools(database).list_inventory(str(location))
+    result = run_tool(database, list_inventory, str(location))
 
     assert named == [known]
     assert result.unopened == []
@@ -365,7 +366,7 @@ def test_inventory_tag_is_done_and_still_names_the_closed_path(
     location = write_files(user_path / "repo", contents)
     close_path(location / closed)
     database = user_path / "atlas.sqlite3"
-    listed = [each.entry for each in build_tools(database).list_inventory(str(location)).result]
+    listed = [each.entry for each in run_tool(database, list_inventory, str(location)).result]
 
     result = tag_entries(database, location, listed)
 
@@ -384,7 +385,7 @@ def test_a_finished_inventory_still_names_the_closed_path(
     location = write_files(user_path / "repo", contents)
     close_path(location / closed)
     database = user_path / "atlas.sqlite3"
-    listed = [each.entry for each in build_tools(database).list_inventory(str(location)).result]
+    listed = [each.entry for each in run_tool(database, list_inventory, str(location)).result]
     tag_entries(database, location, listed)
 
     result = tag_entries(database, location, [])
@@ -404,7 +405,7 @@ def test_a_new_closed_file_as_the_whole_location_is_named(
     location = write_files(user_path / "repo", {name: text}) / name
     close_path(location)
     database = user_path / "atlas.sqlite3"
-    surveyed = build_tools(database).list_inventory(str(location))
+    surveyed = run_tool(database, list_inventory, str(location))
 
     result = tag_entries(database, location, ["."])
 
@@ -437,10 +438,10 @@ def test_a_survey_of_the_folder_itself_leaves_it_named_above(
     location = write_files(user_path / "repo", contents)
     open_again = close_path(location / closed)
     database = user_path / "atlas.sqlite3"
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     open_again()
 
-    build_tools(database).list_inventory(str(location / closed))
+    run_tool(database, list_inventory, str(location / closed))
 
     assert tag_entries(database, location, []).unopened == [closed]
 
@@ -457,10 +458,10 @@ def test_the_next_survey_of_the_location_clears_its_paths(
     location = write_files(user_path / "repo", contents)
     open_again = close_path(location / closed)
     database = user_path / "atlas.sqlite3"
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     open_again()
 
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
 
     assert tag_entries(database, location, []).unopened == []
 
@@ -535,13 +536,13 @@ def test_status_and_a_lease_pass_over_a_closed_path(
     """
     location = write_files(user_path / "repo", contents)
     database = user_path / "atlas.sqlite3"
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     close_path(location / closed)
 
-    leased = build_tools(database).lease_range()
+    leased = run_tool(database, lease_range)
 
     assert leased.path == str(location / "a.txt")
-    assert build_tools(database).count_ranges().files_unreadable == 1
+    assert run_tool(database, count_ranges).files_unreadable == 1
 
 
 @pytest.mark.parametrize("closed", [".git", ".git/HEAD", ".git/objects", ".git/refs"])
@@ -561,7 +562,7 @@ def test_a_closed_repository_at_the_location_or_above_it_refuses_the_survey(
     database = user_path / "atlas.sqlite3"
 
     with pytest.raises(ClosedRules) as refused:
-        build_tools(database).list_inventory(str(location / inner))
+        run_tool(database, list_inventory, str(location / inner))
 
     assert refused.value.paths == [location / ".git"]
     assert not database.exists()
@@ -585,7 +586,7 @@ def test_a_worktree_of_a_closed_repository_refuses_the_survey(
     close_path(location / closed)
 
     with pytest.raises(ClosedRules) as refused:
-        build_tools(user_path / "atlas.sqlite3").list_inventory(str(worktree / "x"))
+        run_tool(user_path / "atlas.sqlite3", list_inventory, str(worktree / "x"))
 
     assert refused.value.paths == [worktree / ".git"]
 
@@ -609,7 +610,7 @@ def test_a_closed_repository_below_the_location_is_named(
     make_repository(location / inner, [])
     close_path(location / inner / ".git")
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [inner, f"{inner}/.git"])
 
@@ -628,7 +629,7 @@ def test_an_open_repository_inside_a_closed_one_is_surveyed(
     make_repository(outer / "repo", [])
     close_path(outer / ".git")
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(outer / "repo"))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(outer / "repo"))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [])
 
@@ -654,7 +655,7 @@ def test_a_half_closed_folder_is_named_alone(
     close_path(location / closed)
     (location / closed).chmod(mode)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [closed])
 
@@ -674,7 +675,7 @@ def test_a_closed_repository_inside_an_open_one_refuses_its_own_survey(
     close_path(outer / "sub" / ".git")
 
     with pytest.raises(ClosedRules) as refused:
-        build_tools(user_path / "atlas.sqlite3").list_inventory(str(outer / "sub"))
+        run_tool(user_path / "atlas.sqlite3", list_inventory, str(outer / "sub"))
 
     assert refused.value.paths == [outer / "sub" / ".git"]
 
@@ -706,7 +707,7 @@ def test_a_marker_that_is_no_repository_is_not_closed(
     location = write_files(user_path / "repo", contents)
     write(location / inner / ".git")
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (list(contents), [])
 
@@ -735,7 +736,7 @@ def test_a_marker_file_that_leads_nowhere_is_not_closed(
     location = write_files(user_path / "repo", contents)
     (location / inner / ".git").write_text(text)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (list(contents), [])
 
@@ -766,7 +767,7 @@ def test_a_link_to_a_closed_repository_refuses_the_survey(
     close_path(store)
 
     with pytest.raises(ClosedRules) as refused:
-        build_tools(user_path / "atlas.sqlite3").list_inventory(str(location / "x"))
+        run_tool(user_path / "atlas.sqlite3", list_inventory, str(location / "x"))
 
     assert refused.value.paths == [location / ".git"]
 
@@ -789,7 +790,7 @@ def test_a_link_to_a_closed_repository_below_the_location_is_named(
     link(location / inner / ".git", store)
     close_path(store)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == (["a.txt"], [inner, f"{inner}/.git"])
 
@@ -809,6 +810,6 @@ def test_a_repository_that_git_can_enter_is_not_closed(
     close_path(location / ".git")
     (location / ".git").chmod(mode)
 
-    result = build_tools(user_path / "atlas.sqlite3").list_inventory(str(location))
+    result = run_tool(user_path / "atlas.sqlite3", list_inventory, str(location))
 
     assert ([each.entry for each in result.result], result.unopened) == ([".gitignore"], [])

@@ -2,12 +2,14 @@ import hashlib
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from agent_skills_mcp.atlas.editing import Create, Editor, Edits, Terms, Update
-from agent_skills_mcp.atlas.ids import IdStore
+from sqlalchemy import Connection
+
+from agent_skills_mcp.atlas.editing import Create, Edits, Terms, Update, apply_edits
+from agent_skills_mcp.atlas.ids import ensure_reference
 from agent_skills_mcp.atlas.inventory import Row, build_claim
-from agent_skills_mcp.atlas.listing import ListingStore, list_entries
-from agent_skills_mcp.atlas.places import Places, build_inventory_terms
-from agent_skills_mcp.atlas.reading import FileReader, SurveyedFile, read_contents
+from agent_skills_mcp.atlas.listing import list_entries, record_listing
+from agent_skills_mcp.atlas.places import build_inventory_terms, find_inventoried, find_source, list_untagged, read_kind
+from agent_skills_mcp.atlas.reading import SurveyedFile, read_contents, record_text
 from agent_skills_mcp.atlas.records import (
     Claim,
     Closed,
@@ -17,7 +19,7 @@ from agent_skills_mcp.atlas.records import (
     StringValue,
     build_server_agent,
 )
-from agent_skills_mcp.atlas.statements import StatementStore
+from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
 
 
@@ -71,132 +73,138 @@ class Surveyed(Closed):
     files: list[SurveyedFile]
 
 
-class Surveyor:
-    def __init__(
-        self,
-        ids: IdStore,
-        statements: StatementStore,
-        places: Places,
-        editor: Editor,
-        reader: FileReader,
-        listings: ListingStore,
-    ) -> None:
-        self.ids = ids
-        self.statements = statements
-        self.places = places
-        self.editor = editor
-        self.reader = reader
-        self.listings = listings
+def survey_location(connection: Connection, root: Path, database: Path, now: datetime) -> Survey:
+    found = list_entries(root, database)
+    contents = read_contents(root, found.entries)
+    unopened = sorted([*found.unopened, *contents.unopened])
+    run = ensure_reference(connection, build_server_agent(), root.as_uri())
+    match found.entries, contents.read:
+        case ["."], {".": data}:
+            surveyed = survey_file(connection, root, data, run, now)
+        case ["."], _:
+            surveyed = Surveyed(source=find_source(connection, root), files=[])
+        case _:
+            surveyed = survey_folder(connection, root, contents.read, run, now)
+    record_text(connection, root, surveyed.files)
+    record_listing(connection, root, list(contents.read), unopened)
+    blank = set[str]() if surveyed.source is None else list_untagged(connection, surveyed.source)
+    return Survey(result=[Row(entry=entry) for entry in contents.read if entry in blank], unopened=unopened)
 
-    def survey(self, root: Path, database: Path, now: datetime) -> Survey:
-        found = list_entries(root, database)
-        contents = read_contents(root, found.entries)
-        unopened = sorted([*found.unopened, *contents.unopened])
-        run = self.ids.ensure_reference(build_server_agent(), root.as_uri())
-        match found.entries, contents.read:
-            case ["."], {".": data}:
-                surveyed = self.survey_file(root, data, run, now)
-            case ["."], _:
-                surveyed = Surveyed(source=self.places.find_source(root), files=[])
-            case _:
-                surveyed = self.survey_folder(root, contents.read, run, now)
-        self.reader.record_text(root, surveyed.files)
-        self.listings.record_listing(root, list(contents.read), unopened)
-        blank = set[str]() if surveyed.source is None else self.places.list_untagged(surveyed.source)
-        return Survey(result=[Row(entry=entry) for entry in contents.read if entry in blank], unopened=unopened)
 
-    def survey_file(self, root: Path, data: bytes, run: str, now: datetime) -> Surveyed:
-        file = self.place_entry(
-            root,
-            Start.FILE,
-            add_content_hash(build_entry_claims(".", run, Start.FILE), data, run),
-            [build_location_claim(root, run)],
-            now,
-        )
-        return Surveyed(source=file, files=[SurveyedFile(entity=file, entry=".", data=data)])
+def survey_file(connection: Connection, root: Path, data: bytes, run: str, now: datetime) -> Surveyed:
+    file = place_entry(
+        connection,
+        root,
+        Start.FILE,
+        add_content_hash(build_entry_claims(".", run, Start.FILE), data, run),
+        [build_location_claim(root, run)],
+        now,
+    )
+    return Surveyed(source=file, files=[SurveyedFile(entity=file, entry=".", data=data)])
 
-    def survey_folder(self, root: Path, contents: dict[str, bytes], run: str, now: datetime) -> Surveyed:
-        folders = self.place_folders(root, list(contents), run, now)
-        return Surveyed(source=folders[PurePosixPath(".")], files=self.place_files(root, contents, folders, run, now))
 
-    def place_folders(self, root: Path, listed: list[str], run: str, now: datetime) -> dict[PurePosixPath, EntityId]:
-        source = self.place_entry(
-            root,
+def survey_folder(connection: Connection, root: Path, contents: dict[str, bytes], run: str, now: datetime) -> Surveyed:
+    folders = place_folders(connection, root, list(contents), run, now)
+    return Surveyed(
+        source=folders[PurePosixPath(".")], files=place_files(connection, root, contents, folders, run, now)
+    )
+
+
+def place_folders(
+    connection: Connection, root: Path, listed: list[str], run: str, now: datetime
+) -> dict[PurePosixPath, EntityId]:
+    source = place_entry(
+        connection,
+        root,
+        Start.DIRECTORY,
+        [build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
+        [build_location_claim(root, run)],
+        now,
+    )
+    placed = {PurePosixPath("."): source}
+    for folder in list_directories(listed):
+        placed[folder] = place_entry(
+            connection,
+            root / folder,
             Start.DIRECTORY,
-            [build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
-            [build_location_claim(root, run)],
+            build_entry_claims(str(folder), run, Start.DIRECTORY),
+            [build_part_of_claim(placed[folder.parent], run)],
             now,
         )
-        placed = {PurePosixPath("."): source}
-        for folder in list_directories(listed):
-            placed[folder] = self.place_entry(
-                root / folder,
-                Start.DIRECTORY,
-                build_entry_claims(str(folder), run, Start.DIRECTORY),
-                [build_part_of_claim(placed[folder.parent], run)],
+    return placed
+
+
+def place_files(
+    connection: Connection,
+    root: Path,
+    contents: dict[str, bytes],
+    folders: dict[PurePosixPath, EntityId],
+    run: str,
+    now: datetime,
+) -> list[SurveyedFile]:
+    return [
+        SurveyedFile(
+            entity=place_entry(
+                connection,
+                root / entry,
+                Start.FILE,
+                add_content_hash(build_entry_claims(entry, run, Start.FILE), data, run),
+                [build_part_of_claim(folders[PurePosixPath(entry).parent], run)],
                 now,
-            )
-        return placed
-
-    def place_files(
-        self, root: Path, contents: dict[str, bytes], folders: dict[PurePosixPath, EntityId], run: str, now: datetime
-    ) -> list[SurveyedFile]:
-        return [
-            SurveyedFile(
-                entity=self.place_entry(
-                    root / entry,
-                    Start.FILE,
-                    add_content_hash(build_entry_claims(entry, run, Start.FILE), data, run),
-                    [build_part_of_claim(folders[PurePosixPath(entry).parent], run)],
-                    now,
-                ),
-                entry=entry,
-                data=data,
-            )
-            for entry, data in contents.items()
-        ]
-
-    def place_entry(self, path: Path, start: Start, made: list[Claim], always: list[Claim], now: datetime) -> EntityId:
-        known = self.places.find_inventoried(str(path))
-        first, *_ = self.editor.apply(
-            build_server_agent(), self.build_entry_edits(known, path, start, made, always), now
-        )
-        return first
-
-    def build_entry_edits(
-        self, known: EntityId | None, path: Path, start: Start, made: list[Claim], always: list[Claim]
-    ) -> list[Edits]:
-        match known:
-            case None:
-                terms = build_inventory_terms(path, start)
-                return [
-                    Create(
-                        label=terms["label"],
-                        description=terms["description"],
-                        aliases=terms["add_aliases"],
-                        claims=[*made, *always],
-                    )
-                ]
-            case entity:
-                return self.build_resurvey_edits(entity, path, start, made, always)
-
-    def build_resurvey_edits(
-        self, entity: EntityId, path: Path, start: Start, made: list[Claim], always: list[Claim]
-    ) -> list[Edits]:
-        if self.places.read_kind(entity) == start:
-            return [Update(entity=entity, add=always), *self.build_hash_edits(entity, made)]
-        return [
-            Update(
-                entity=entity,
-                add=[*made, *always],
-                remove=[each.id for each in self.statements.list_statements(entity) if depends_on_kind(each)],
             ),
-            Terms(entity=entity, description=build_inventory_terms(path, start)["description"]),
-        ]
+            entry=entry,
+            data=data,
+        )
+        for entry, data in contents.items()
+    ]
 
-    def build_hash_edits(self, entity: EntityId, made: list[Claim]) -> list[Update]:
-        new = [each for each in made if each.property == Start.CONTENT_HASH]
-        held = [each for each in self.statements.list_statements(entity) if each.property == Start.CONTENT_HASH]
-        if [each.value for each in held] == [each.value for each in new]:
-            return []
-        return [Update(entity=entity, add=new, remove=[each.id for each in held])]
+
+def place_entry(
+    connection: Connection, path: Path, start: Start, made: list[Claim], always: list[Claim], now: datetime
+) -> EntityId:
+    known = find_inventoried(connection, str(path))
+    first, *_ = apply_edits(
+        connection, build_server_agent(), build_entry_edits(connection, known, path, start, made, always), now
+    )
+    return first
+
+
+def build_entry_edits(
+    connection: Connection, known: EntityId | None, path: Path, start: Start, made: list[Claim], always: list[Claim]
+) -> list[Edits]:
+    match known:
+        case None:
+            terms = build_inventory_terms(path, start)
+            return [
+                Create(
+                    label=terms["label"],
+                    description=terms["description"],
+                    aliases=terms["add_aliases"],
+                    claims=[*made, *always],
+                )
+            ]
+        case entity:
+            return build_resurvey_edits(connection, entity, path, start, made, always)
+
+
+def build_resurvey_edits(
+    connection: Connection, entity: EntityId, path: Path, start: Start, made: list[Claim], always: list[Claim]
+) -> list[Edits]:
+    if read_kind(connection, entity) == start:
+        return [Update(entity=entity, add=always), *build_hash_edits(connection, entity, made)]
+    return [
+        Update(
+            entity=entity,
+            add=[*made, *always],
+            remove=[each.id for each in list_statements(connection, entity) if depends_on_kind(each)],
+        ),
+        Terms(entity=entity, description=build_inventory_terms(path, start)["description"]),
+    ]
+
+
+def build_hash_edits(connection: Connection, entity: EntityId, made: list[Claim]) -> list[Update]:
+    new = [each for each in made if each.property == Start.CONTENT_HASH]
+    held = [each for each in list_statements(connection, entity) if each.property == Start.CONTENT_HASH]
+    if [each.value for each in held] == [each.value for each in new]:
+        return []
+    return [Update(entity=entity, add=new, remove=[each.id for each in held])]

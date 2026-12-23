@@ -3,10 +3,11 @@ from urllib.parse import quote
 
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, PROV, SKOS
+from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.entities import Entities
-from agent_skills_mcp.atlas.ids import IdStore, Reference
-from agent_skills_mcp.atlas.marks import AnnotatedMention, MarkStore
+from agent_skills_mcp.atlas.entities import is_removed
+from agent_skills_mcp.atlas.ids import Reference, list_entities, list_references
+from agent_skills_mcp.atlas.marks import AnnotatedMention, list_annotated
 from agent_skills_mcp.atlas.records import (
     DateTimeValue,
     DecimalValue,
@@ -15,9 +16,9 @@ from agent_skills_mcp.atlas.records import (
     Statement,
     StringValue,
 )
-from agent_skills_mcp.atlas.setting_store import SettingStore
-from agent_skills_mcp.atlas.statements import StatementStore
-from agent_skills_mcp.atlas.terms import TermStore
+from agent_skills_mcp.atlas.setting_store import require_setting
+from agent_skills_mcp.atlas.statements import list_statements
+from agent_skills_mcp.atlas.terms import list_aliases, list_redirects, read_description, read_label
 
 
 def build_wikibase_namespace() -> Namespace:
@@ -133,52 +134,36 @@ def add_reference(graph: Graph, spaces: Spaces, reference: Reference) -> None:
     graph.add((agent_node, RDFS.label, Literal(reference.agent.name)))
 
 
-class Exporter:
-    def __init__(
-        self,
-        settings: SettingStore,
-        ids: IdStore,
-        statements: StatementStore,
-        terms: TermStore,
-        entities: Entities,
-        marks: MarkStore,
-    ) -> None:
-        self.settings = settings
-        self.ids = ids
-        self.statements = statements
-        self.terms = terms
-        self.entities = entities
-        self.marks = marks
+def add_terms(connection: Connection, graph: Graph, spaces: Spaces, entity: EntityId) -> None:
+    subject = spaces.node[entity]
+    label = read_label(connection, entity)
+    if label is not None:
+        graph.add((subject, RDFS.label, Literal(label)))
+    description = read_description(connection, entity)
+    if description is not None:
+        graph.add((subject, build_schema_org_namespace().description, Literal(description)))
+    for alias in list_aliases(connection, entity):
+        graph.add((subject, SKOS.altLabel, Literal(alias)))
 
-    def add_terms(self, graph: Graph, spaces: Spaces, entity: EntityId) -> None:
-        subject = spaces.node[entity]
-        label = self.terms.read_label(entity)
-        if label is not None:
-            graph.add((subject, RDFS.label, Literal(label)))
-        description = self.terms.read_description(entity)
-        if description is not None:
-            graph.add((subject, build_schema_org_namespace().description, Literal(description)))
-        for alias in self.terms.list_aliases(entity):
-            graph.add((subject, SKOS.altLabel, Literal(alias)))
 
-    def build_graph(self) -> Graph:
-        spaces = Spaces(self.settings.require_setting("base"))
-        graph = Graph()
-        bind_prefixes(graph, spaces)
-        used: set[str] = set()
-        for entity in self.ids.list_entities():
-            if self.entities.is_removed(entity):
-                continue
-            add_kind(graph, spaces, entity)
-            self.add_terms(graph, spaces, entity)
-            for statement in self.statements.list_statements(entity):
-                add_statement(graph, spaces, statement)
-                used |= statement.references
-        for entity, target in self.terms.list_redirects():
-            graph.add((spaces.node[entity], OWL.sameAs, spaces.node[target]))
-        for mention in self.marks.list_annotated():
-            add_mention(graph, spaces.node, mention)
-        for reference in self.ids.list_references():
-            if reference.id in used:
-                add_reference(graph, spaces, reference)
-        return graph
+def build_graph(connection: Connection) -> Graph:
+    spaces = Spaces(require_setting(connection, "base"))
+    graph = Graph()
+    bind_prefixes(graph, spaces)
+    used: set[str] = set()
+    for entity in list_entities(connection):
+        if is_removed(connection, entity):
+            continue
+        add_kind(graph, spaces, entity)
+        add_terms(connection, graph, spaces, entity)
+        for statement in list_statements(connection, entity):
+            add_statement(graph, spaces, statement)
+            used |= statement.references
+    for entity, target in list_redirects(connection):
+        graph.add((spaces.node[entity], OWL.sameAs, spaces.node[target]))
+    for mention in list_annotated(connection):
+        add_mention(graph, spaces.node, mention)
+    for reference in list_references(connection):
+        if reference.id in used:
+            add_reference(graph, spaces, reference)
+    return graph

@@ -1,0 +1,64 @@
+id: no-raw-sql
+language: python
+severity: error
+message: Raw SQL goes around SQLAlchemy.
+note: Build the statement with SQLAlchemy. Raw SQL belongs in the revisions, the pragmas and the owner check.
+ignores:
+  - plugins/**
+  - catalog/skills/jb-db-parser/**
+  - catalog/server/src/agent_skills_mcp/atlas/db.py
+  - catalog/server/src/agent_skills_mcp/atlas/ownership.py
+  - catalog/server/src/agent_skills_mcp/atlas/migrations/**
+  - tests/atlas/test_old_database.py
+  - tests/atlas/test_structure.py
+utils:
+  driver:
+    regex: ^(sqlite3|aiosqlite)(\.|$)
+  raw:
+    regex: ^(text|literal_column|DDL|TextClause)$
+  library:
+    regex: ^(sa|sqlalchemy)(\.|$)
+rule:
+  any:
+    - kind: import_statement
+      has:
+        any:
+          - kind: dotted_name
+            matches: driver
+          - kind: aliased_import
+            has:
+              field: name
+              matches: driver
+    - kind: import_from_statement
+      has:
+        field: module_name
+        matches: driver
+    - kind: import_from_statement
+      all:
+        - has:
+            field: module_name
+            matches: library
+        - any:
+            - has:
+                field: name
+                matches: raw
+            - has:
+                kind: aliased_import
+                has:
+                  field: name
+                  matches: raw
+    - kind: call
+      has:
+        field: function
+        kind: attribute
+        all:
+          - has:
+              field: object
+              matches: library
+          - has:
+              field: attribute
+              matches: raw
+    - kind: attribute
+      has:
+        field: attribute
+        regex: ^(exec_driver_sql|raw_connection|driver_connection|dbapi_connection)$

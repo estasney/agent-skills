@@ -6,9 +6,10 @@ import pytest
 from agent_skills_mcp.atlas.chunks import FileUnreadable
 from agent_skills_mcp.atlas.counting import Counts
 from agent_skills_mcp.atlas.leasing import NothingLeft
+from agent_skills_mcp.atlas.mcp import commit_range, count_ranges, lease_range, list_inventory, mark_range
 from agent_skills_mcp.atlas.refusals import list_problems
 
-from .tools import build_tools
+from .tools import run_tool
 
 type Block = Callable[[Path, pytest.MonkeyPatch], None]
 
@@ -46,7 +47,7 @@ def survey_files(folder: Path, names: list[str], text: str) -> tuple[Path, Path]
     for name in names:
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_text(text, encoding="utf-8")
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     return database, location
 
 
@@ -75,7 +76,7 @@ def test_status_counts_an_unreadable_file_and_the_others(
     database, location = survey_files(tmp_path, names, text)
     block(location / blocked, monkeypatch)
 
-    result = build_tools(database).count_ranges()
+    result = run_tool(database, count_ranges)
 
     assert result == build_counts(1, 1)
 
@@ -93,7 +94,7 @@ def test_an_unreadable_file_is_passed_over_by_a_lease(
     database, location = survey_files(tmp_path, names, text)
     block(location / blocked, monkeypatch)
 
-    result = build_tools(database).lease_range()
+    result = run_tool(database, lease_range)
 
     assert result.path == str(location / names[1])
 
@@ -110,10 +111,10 @@ def test_only_an_unreadable_file_left_is_nothing_to_lease(
     """
     database, location = survey_files(tmp_path, names, text)
     block(location / blocked, monkeypatch)
-    build_tools(database).lease_range()
+    run_tool(database, lease_range)
 
     with pytest.raises(NothingLeft):
-        build_tools(database).lease_range()
+        run_tool(database, lease_range)
 
 
 @pytest.mark.parametrize("block", [block_read, block_check, loop_folder])
@@ -130,22 +131,22 @@ def test_range_of_an_unreadable_file_is_refused_until_it_can_be_read(
     Assert: the call is refused with a line that names the file. The same call works after the file can be read again.
     """
     database, location = survey_files(tmp_path, [name], text)
-    leased = build_tools(database).lease_range().range
+    leased = run_tool(database, lease_range).range
     with monkeypatch.context() as patched:
         block(location / name, patched)
         with pytest.raises(FileUnreadable) as refused:
-            build_tools(database).mark_range(leased, [directive])
+            run_tool(database, mark_range, leased, [directive])
         [problem] = list_problems(refused.value, {"range": leased}, {})
     if (location / name).parent.is_symlink():
         (location / name).parent.unlink()
         (location / name).parent.mkdir()
         (location / name).write_text(text, encoding="utf-8")
 
-    result = build_tools(database).mark_range(leased, [directive])
+    result = run_tool(database, mark_range, leased, [directive])
 
     assert problem.wrong == f"{location / name} {said}"
     assert [each.quotes for each in result] == [[directive.removeprefix("text=")]]
-    assert build_tools(database).commit_range(leased).range == leased
+    assert run_tool(database, commit_range, leased).range == leased
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError, NotADirectoryError])
@@ -165,6 +166,6 @@ def test_file_that_goes_before_it_is_read_is_missing(
 
     monkeypatch.setattr(Path, "read_bytes", lose)
 
-    result = build_tools(database).count_ranges()
+    result = run_tool(database, count_ranges)
 
     assert (result.files_missing, result.files_unreadable) == (1, 0)

@@ -1,0 +1,37 @@
+id: no-unguarded-rows
+language: python
+severity: error
+message: A list of rows can be empty, and SQLAlchemy then runs the statement once without them.
+note: Give the rows to execute_each. Put the values of one row in the statement.
+ignores:
+  - plugins/**
+  - catalog/skills/**
+  - catalog/server/src/agent_skills_mcp/atlas/db.py
+  - catalog/server/src/agent_skills_mcp/atlas/ownership.py
+  - catalog/server/src/agent_skills_mcp/atlas/migrations/**
+  - tests/atlas/test_old_database.py
+  - tests/atlas/test_structure.py
+rule:
+  kind: call
+  all:
+    - has:
+        field: function
+        kind: attribute
+        has:
+          field: attribute
+          regex: ^(execute|scalar|scalars)$
+    - any:
+        - pattern: $CONNECTION.$RUN($STATEMENT, $ROWS)
+        - pattern: $CONNECTION.$RUN($STATEMENT, $ROWS, $$$REST)
+    - not:
+        has:
+          field: arguments
+          has:
+            nthChild: 2
+            any:
+              - kind: dictionary
+              - kind: keyword_argument
+                not:
+                  has:
+                    field: name
+                    regex: ^parameters$

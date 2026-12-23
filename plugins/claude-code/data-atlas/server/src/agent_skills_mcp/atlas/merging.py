@@ -1,15 +1,17 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from agent_skills_mcp.atlas.editing import Editor, choose_claims, has_changes
-from agent_skills_mcp.atlas.entities import BuiltIn, Entities, RemovedEntity
+from sqlalchemy import Connection
+
+from agent_skills_mcp.atlas.editing import choose_claims, has_changes, write_statements
+from agent_skills_mcp.atlas.entities import BuiltIn, RemovedEntity, check_unique, require_changeable
 from agent_skills_mcp.atlas.ids import UnknownEntity
-from agent_skills_mcp.atlas.log import Log
-from agent_skills_mcp.atlas.mentions import MentionStore
-from agent_skills_mcp.atlas.places import Places
-from agent_skills_mcp.atlas.records import Agent, Body, Claim, EntityId, ItemId, Statement, build_worker_agent
-from agent_skills_mcp.atlas.statements import StatementStore
-from agent_skills_mcp.atlas.terms import TermStore
+from agent_skills_mcp.atlas.log import record_change
+from agent_skills_mcp.atlas.mentions import list_annotations
+from agent_skills_mcp.atlas.places import is_inventoried
+from agent_skills_mcp.atlas.records import Agent, Body, Claim, EntityId, ItemId, Statement
+from agent_skills_mcp.atlas.statements import list_statements
+from agent_skills_mcp.atlas.terms import list_aliases, list_descriptions, read_description, read_label
 
 
 class Inventoried(ValueError):
@@ -80,80 +82,64 @@ def build_gain(
     )
 
 
-class Merger:
-    def __init__(
-        self,
-        log: Log,
-        statements: StatementStore,
-        terms: TermStore,
-        mentions: MentionStore,
-        entities: Entities,
-        places: Places,
-        editor: Editor,
-    ) -> None:
-        self.log = log
-        self.statements = statements
-        self.terms = terms
-        self.mentions = mentions
-        self.entities = entities
-        self.places = places
-        self.editor = editor
+def require_mergeable(connection: Connection, entity: ItemId) -> EntityId:
+    target = require_changeable(connection, entity)
+    if is_inventoried(connection, target):
+        raise Inventoried(target)
+    return target
 
-    def require_mergeable(self, entity: ItemId) -> EntityId:
-        target = self.entities.require_changeable(entity)
-        if self.places.is_inventoried(target):
-            raise Inventoried(target)
-        return target
 
-    def require_targets(self, entities: list[ItemId]) -> frozenset[EntityId]:
-        targets: list[EntityId] = []
-        failures: dict[int, Barred] = {}
-        for index, entity in enumerate(entities):
-            try:
-                targets.append(self.require_mergeable(entity))
-            except (UnknownEntity, BuiltIn, RemovedEntity, Inventoried) as why:
-                failures[index] = why
-        if failures:
-            raise MergeRefused(failures)
-        if len(set(targets)) == 1:
-            raise SameEntity(targets[0])
-        return frozenset(targets)
+def require_targets(connection: Connection, entities: list[ItemId]) -> frozenset[EntityId]:
+    targets: list[EntityId] = []
+    failures: dict[int, Barred] = {}
+    for index, entity in enumerate(entities):
+        try:
+            targets.append(require_mergeable(connection, entity))
+        except (UnknownEntity, BuiltIn, RemovedEntity, Inventoried) as why:
+            failures[index] = why
+    if failures:
+        raise MergeRefused(failures)
+    if len(set(targets)) == 1:
+        raise SameEntity(targets[0])
+    return frozenset(targets)
 
-    def merge_all(self, entities: list[ItemId], now: datetime) -> EntityId:
-        return self.merge(build_worker_agent(), self.require_targets(entities), now)
 
-    def read_holding(self, entity: EntityId) -> Holding:
-        return Holding(
-            entity=entity,
-            label=self.terms.read_label(entity),
-            description=self.terms.read_description(entity),
-            aliases=self.terms.list_aliases(entity),
-            descriptions=self.terms.list_descriptions(entity),
-            statements=self.statements.list_statements(entity),
-            mentions=self.mentions.list_annotations(entity),
-        )
+def read_holding(connection: Connection, entity: EntityId) -> Holding:
+    return Holding(
+        entity=entity,
+        label=read_label(connection, entity),
+        description=read_description(connection, entity),
+        aliases=list_aliases(connection, entity),
+        descriptions=list_descriptions(connection, entity),
+        statements=list_statements(connection, entity),
+        mentions=list_annotations(connection, entity),
+    )
 
-    def merge(self, agent: Agent, entities: frozenset[EntityId], now: datetime) -> EntityId:
-        ids = sorted(entities, key=lambda each: int(each[1:]))
-        held = [self.read_holding(entity) for entity in ids]
-        kept, *gone = held
-        label = next((each.label for each in held if each.label is not None), None)
-        description = next((each.description for each in held if each.description is not None), None)
-        if (label, description) != (kept.label, kept.description):
-            self.entities.check_unique(label, description, set(ids))
-        for each in gone:
-            self.log.record_change(agent, now, each.entity, each.build_removal(kept.entity))
-        change = choose_claims([claim for each in gone for claim in each.list_claims()], [], kept.statements)
-        statements = self.editor.write_statements(kept.entity, change.add)
-        gain = build_gain(kept, gone, statements, change.remove, label, description)
-        if has_changes(gain):
-            self.log.record_change(agent, now, kept.entity, gain)
-        self.carry_descriptions(agent, now, kept.entity, [text for each in gone for text in each.descriptions])
-        return kept.entity
 
-    def carry_descriptions(self, agent: Agent, now: datetime, kept: EntityId, descriptions: list[str]) -> None:
-        known = self.terms.list_descriptions(kept)
-        current = self.terms.read_description(kept)
-        if carried := [each for each in dict.fromkeys(descriptions) if each not in known]:
-            for each in [*carried, current]:
-                self.log.record_change(agent, now, kept, Body(description=each, set_description=True))
+def merge_targets(connection: Connection, agent: Agent, entities: frozenset[EntityId], now: datetime) -> EntityId:
+    ids = sorted(entities, key=lambda each: int(each[1:]))
+    held = [read_holding(connection, entity) for entity in ids]
+    kept, *gone = held
+    label = next((each.label for each in held if each.label is not None), None)
+    description = next((each.description for each in held if each.description is not None), None)
+    if (label, description) != (kept.label, kept.description):
+        check_unique(connection, label, description, set(ids))
+    for each in gone:
+        record_change(connection, agent, now, each.entity, each.build_removal(kept.entity))
+    change = choose_claims([claim for each in gone for claim in each.list_claims()], [], kept.statements)
+    statements = write_statements(connection, kept.entity, change.add)
+    gain = build_gain(kept, gone, statements, change.remove, label, description)
+    if has_changes(gain):
+        record_change(connection, agent, now, kept.entity, gain)
+    carry_descriptions(connection, agent, now, kept.entity, [text for each in gone for text in each.descriptions])
+    return kept.entity
+
+
+def carry_descriptions(
+    connection: Connection, agent: Agent, now: datetime, kept: EntityId, descriptions: list[str]
+) -> None:
+    known = list_descriptions(connection, kept)
+    current = read_description(connection, kept)
+    if carried := [each for each in dict.fromkeys(descriptions) if each not in known]:
+        for each in [*carried, current]:
+            record_change(connection, agent, now, kept, Body(description=each, set_description=True))

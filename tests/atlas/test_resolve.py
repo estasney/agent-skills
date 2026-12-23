@@ -1,5 +1,4 @@
 import asyncio
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -9,22 +8,37 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from pydantic import JsonValue
 from rdflib import RDF, Literal, URIRef
+from sqlalchemy import select
 
+from agent_skills_mcp.atlas import log, orm
 from agent_skills_mcp.atlas.chunks import RangeDone, Stage
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.deciding import DecisionsRefused, MarkOpen, Repeated, UnknownItem
 from agent_skills_mcp.atlas.decisions import Created, Decision, Match, Matched, New
 from agent_skills_mcp.atlas.editing import Create, Update
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
-from agent_skills_mcp.atlas.export import build_web_annotation_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity
+from agent_skills_mcp.atlas.export import build_graph, build_web_annotation_namespace
+from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference
 from agent_skills_mcp.atlas.leasing import Leased, NothingLeft
+from agent_skills_mcp.atlas.log import list_changes
 from agent_skills_mcp.atlas.marking import Item, MarkClosed
-from agent_skills_mcp.atlas.records import Claim, StringValue, build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.mcp import (
+    commit_range,
+    count_ranges,
+    get_entities,
+    lease_range,
+    list_inventory,
+    mark_range,
+    resolve_range,
+    search_entities,
+)
+from agent_skills_mcp.atlas.records import Agent, Claim, StringValue, build_server_agent, build_worker_agent
+from agent_skills_mcp.atlas.setting_store import require_setting
+from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.vocabulary import Start
 
 from .reads import find_candidates, write_edits, write_merge
-from .tools import Clock, build_environment_server, build_tools, open_store
+from .tools import Clock, build_environment_server, call_store, open_store, run_tool
 
 
 def survey_files(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path]:
@@ -33,24 +47,21 @@ def survey_files(tmp_path: Path, contents: dict[str, bytes]) -> tuple[Path, Path
     for name, data in contents.items():
         (location / name).parent.mkdir(parents=True, exist_ok=True)
         (location / name).write_bytes(data)
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     return database, location
 
 
 def mark_text(tmp_path: Path, text: str, directives: list[str]) -> tuple[Path, Leased, list[str]]:
     database, _ = survey_files(tmp_path, {"f.txt": text.encode()})
-    leased = build_tools(database).lease_range()
-    found = [each.id for each in build_tools(database).mark_range(leased.range, directives)]
-    build_tools(database).commit_range(leased.range)
+    leased = run_tool(database, lease_range)
+    found = [each.id for each in run_tool(database, mark_range, leased.range, directives)]
+    run_tool(database, commit_range, leased.range)
     return database, leased, found
 
 
 def create_entity(database: Path, label: str, description: str) -> str:
     store = open_store(database)
-    try:
-        [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
-    finally:
-        store.database.close()
+    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
     return entity
 
 
@@ -67,21 +78,19 @@ def list_refusal_types(refused: DecisionsRefused) -> dict[int, type[Exception]]:
 
 
 def read_mentions(database: Path, entity: str) -> list[str]:
-    with sqlite3.connect(database) as connection:
-        found = connection.execute(
-            "SELECT a.exact FROM entity_mention m JOIN annotation a ON a.id = m.annotation WHERE m.entity = ? "
-            "ORDER BY a.start",
-            (entity,),
-        ).fetchall()
-    connection.close()
-    return [str(quote) for (quote,) in found]
+    with open_store(database).begin() as connection:
+        return list(
+            connection.scalars(
+                select(orm.Annotation.exact)
+                .join(orm.EntityMention, orm.EntityMention.annotation == orm.Annotation.id)
+                .where(orm.EntityMention.entity == entity)
+                .order_by(orm.Annotation.start)
+            )
+        )
 
 
 def count_changes(database: Path, entity: str) -> int:
-    with sqlite3.connect(database) as connection:
-        (found,) = connection.execute("SELECT count(*) FROM change WHERE entity = ?", (entity,)).fetchone()
-    connection.close()
-    return int(found)
+    return len([each for each in call_store(open_store(database), list_changes) if each.entity == entity])
 
 
 @pytest.mark.parametrize(
@@ -109,7 +118,7 @@ def test_a_range_whose_lease_ended_after_marking_is_leased_for_resolve(
     entity = create_entity(database, label, description)
     clock.now += timedelta(seconds=later)
 
-    result = build_tools(database, clock).lease_range()
+    result = run_tool(database, lease_range, read_time=clock)
 
     assert (result.stage, result.text, result.path) == (Stage.RESOLVE, first.text, first.path)
     assert result.range != first.range
@@ -139,12 +148,12 @@ def test_a_range_waiting_for_resolve_is_leased_before_new_marking(
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = build_tools(database, clock).lease_range()
-    build_tools(database, clock).mark_range(leased.range, [first])
-    build_tools(database, clock).commit_range(leased.range)
+    leased = run_tool(database, lease_range, read_time=clock)
+    run_tool(database, mark_range, leased.range, [first], read_time=clock)
+    run_tool(database, commit_range, leased.range, read_time=clock)
     clock.now += timedelta(seconds=later)
 
-    result = build_tools(database, clock).lease_range()
+    result = run_tool(database, lease_range, read_time=clock)
 
     assert (result.stage, result.text) == (Stage.RESOLVE, leased.text)
 
@@ -161,11 +170,11 @@ def test_resolve_before_the_mark_commit_is_refused(
     Assert: the call is refused because the mark stage is open.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = build_tools(database).lease_range()
-    [item] = build_tools(database).mark_range(leased.range, [directive])
+    leased = run_tool(database, lease_range)
+    [item] = run_tool(database, mark_range, leased.range, [directive])
 
     with pytest.raises(MarkOpen):
-        build_tools(database).resolve_range(leased.range, [build_create(item.id, label, description)])
+        run_tool(database, resolve_range, leased.range, [build_create(item.id, label, description)])
 
 
 @pytest.mark.parametrize(
@@ -200,11 +209,11 @@ def test_a_match_stores_the_mentions_and_new_spellings(
     database, leased, [item] = mark_text(tmp_path, text, directives)
     entity = create_entity(database, label, description)
 
-    result = build_tools(database).resolve_range(leased.range, [build_match(item, entity)])
+    result = run_tool(database, resolve_range, leased.range, [build_match(item, entity)])
 
     assert [(each.item, each.entity) for each in result.decided] == [(item, entity)]
     assert len(read_mentions(database, entity)) == len(directives)
-    assert build_tools(database).get_entities([entity])[0].aliases == expected
+    assert run_tool(database, get_entities, [entity])[0].aliases == expected
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
@@ -221,9 +230,8 @@ def test_a_match_on_a_merged_id_stores_on_the_kept_entity(
     kept, gone = (create_entity(database, label, each) for each in descriptions)
     store = open_store(database)
     write_merge(store, build_server_agent(), frozenset({kept, gone}))
-    store.database.close()
 
-    result = build_tools(database).resolve_range(leased.range, [build_match(item, gone)])
+    result = run_tool(database, resolve_range, leased.range, [build_match(item, gone)])
 
     assert [(each.entity, each.redirected_from) for each in result.decided] == [(kept, gone)]
     assert read_mentions(database, kept) == [directive.removeprefix("text=")]
@@ -241,7 +249,7 @@ def test_a_match_on_a_built_in_is_refused(tmp_path: Path, text: str, directive: 
     database, leased, [item] = mark_text(tmp_path, text, [directive])
 
     with pytest.raises(DecisionsRefused) as refused:
-        build_tools(database).resolve_range(leased.range, [build_match(item, built_in)])
+        run_tool(database, resolve_range, leased.range, [build_match(item, built_in)])
 
     assert list_refusal_types(refused.value) == {0: BuiltIn}
     assert read_mentions(database, built_in) == []
@@ -261,7 +269,7 @@ def test_a_create_like_an_existing_entity_is_refused_with_its_id(
     entity = create_entity(database, label, description)
 
     with pytest.raises(DecisionsRefused) as refused:
-        build_tools(database).resolve_range(leased.range, [build_create(item, sent, description)])
+        run_tool(database, resolve_range, leased.range, [build_create(item, sent, description)])
 
     match refused.value.failures[0]:
         case Duplicate(entity=found):
@@ -289,9 +297,9 @@ def test_a_create_stores_the_entity_with_its_mentions(
     """
     database, leased, [item] = mark_text(tmp_path, text, directives)
 
-    [result] = build_tools(database).resolve_range(leased.range, [build_create(item, label, description)]).decided
+    [result] = run_tool(database, resolve_range, leased.range, [build_create(item, label, description)]).decided
 
-    [found] = build_tools(database).get_entities([result.entity])
+    [found] = run_tool(database, get_entities, [result.entity])
     assert (found.label, found.description, found.aliases) == (label, description, aliases)
     assert len(read_mentions(database, result.entity)) == len(directives)
 
@@ -309,9 +317,9 @@ def test_a_new_decision_is_a_revision(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     before, after = create_entity(database, label, first), create_entity(database, label, second)
-    build_tools(database).resolve_range(leased.range, [build_match(item, before)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, before)])
 
-    build_tools(database).resolve_range(leased.range, [build_match(item, after)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, after)])
 
     assert (read_mentions(database, before), read_mentions(database, after)) == ([], [directive.removeprefix("text=")])
     assert (count_changes(database, before), count_changes(database, after)) == changes
@@ -319,23 +327,18 @@ def test_a_new_decision_is_a_revision(
 
 def create_aliased_entity(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
-    try:
-        [entity] = write_edits(
-            store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)]
-        )
-    finally:
-        store.database.close()
+    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)])
     return entity
 
 
 def list_removed_aliases(database: Path, entity: str) -> list[str]:
     store = open_store(database)
-    try:
-        return [
-            alias for each in store.log.list_changes() if each.entity == entity for alias in each.body.aliases_removed
-        ]
-    finally:
-        store.database.close()
+    return [
+        alias
+        for each in call_store(store, log.list_changes)
+        if each.entity == entity
+        for alias in each.body.aliases_removed
+    ]
 
 
 @pytest.mark.parametrize(("text", "directives"), [("cust_acct = CUST_ACCT\n", ["text=cust_acct", "text=CUST_ACCT"])])
@@ -368,20 +371,20 @@ def test_a_revised_decision_moves_the_mentions_and_removes_no_alias(
     """
     database, leased, [item] = mark_text(tmp_path, text, directives)
     wrong = create_aliased_entity(database, label, first, before)
-    build_tools(database).resolve_range(leased.range, [build_match(item, wrong)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, wrong)])
     decision = (
         build_match(item, create_entity(database, label, second))
         if revision == "match"
         else build_create(item, label, second)
     )
 
-    [result] = build_tools(database).resolve_range(leased.range, [decision]).decided
+    [result] = run_tool(database, resolve_range, leased.range, [decision]).decided
 
     spellings = [each.removeprefix("text=") for each in directives]
     assert (read_mentions(database, wrong), read_mentions(database, result.entity)) == ([], spellings)
-    assert build_tools(database).get_entities([wrong])[0].aliases == after
+    assert run_tool(database, get_entities, [wrong])[0].aliases == after
     assert list_removed_aliases(database, wrong) == []
-    assert build_tools(database).get_entities([result.entity])[0].aliases == sorted(spellings)
+    assert run_tool(database, get_entities, [result.entity])[0].aliases == sorted(spellings)
 
 
 @pytest.mark.parametrize(
@@ -405,17 +408,17 @@ def test_a_spelling_finds_both_entities_after_a_revision(
     right = create_entity(database, label, second)
     ranges: list[tuple[str, str]] = []
     for directive in directives:
-        leased = build_tools(database).lease_range()
-        [item] = build_tools(database).mark_range(leased.range, [directive])
-        build_tools(database).commit_range(leased.range)
+        leased = run_tool(database, lease_range)
+        [item] = run_tool(database, mark_range, leased.range, [directive])
+        run_tool(database, commit_range, leased.range)
         ranges.append((leased.range, item.id))
     [(held, moved), (other, kept)] = ranges
-    [wrong] = build_tools(database).resolve_range(held, [build_create(moved, label, first)]).decided
-    build_tools(database).resolve_range(other, [build_match(kept, wrong.entity)])
+    [wrong] = run_tool(database, resolve_range, held, [build_create(moved, label, first)]).decided
+    run_tool(database, resolve_range, other, [build_match(kept, wrong.entity)])
 
-    build_tools(database).resolve_range(held, [build_match(moved, right)])
+    run_tool(database, resolve_range, held, [build_match(moved, right)])
 
-    assert [(each.id, each.description, each.match) for each in build_tools(database).search_entities(spelling)] == [
+    assert [(each.id, each.description, each.match) for each in run_tool(database, search_entities, spelling)] == [
         (right, second, spelling),
         (wrong.entity, first, spelling),
     ]
@@ -442,19 +445,18 @@ def test_a_decision_revised_after_a_merge_removes_no_alias(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     low, high, right = (create_entity(database, *each) for each in (kept, gone, other))
-    build_tools(database).resolve_range(leased.range, [build_match(item, high)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, high)])
     store = open_store(database)
     write_merge(store, build_server_agent(), frozenset({low, high}))
-    store.database.close()
 
-    build_tools(database).resolve_range(leased.range, [build_match(item, right)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, right)])
 
-    assert build_tools(database).get_entities([low])[0].aliases == expected
+    assert run_tool(database, get_entities, [low])[0].aliases == expected
 
 
 def find_ids(database: Path, name: str) -> tuple[list[str], list[str]]:
     return [each.id for each in find_candidates(database, name)], [
-        each.id for each in build_tools(database).search_entities(name)
+        each.id for each in run_tool(database, search_entities, name)
     ]
 
 
@@ -472,12 +474,12 @@ def test_a_created_entity_without_mentions_is_not_found(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     right = create_entity(database, label, second)
-    [left] = build_tools(database).resolve_range(leased.range, [build_create(item, label, first)]).decided
+    [left] = run_tool(database, resolve_range, leased.range, [build_create(item, label, first)]).decided
 
-    build_tools(database).resolve_range(leased.range, [build_match(item, right)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, right)])
 
     assert find_ids(database, name) == ([right], [right])
-    [kept] = build_tools(database).get_entities([left.entity])
+    [kept] = run_tool(database, get_entities, [left.entity])
     assert (kept.label, kept.description) == (label, first)
 
 
@@ -493,10 +495,10 @@ def test_a_created_entity_with_a_mention_again_is_found_again(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     right = create_entity(database, label, second)
-    [left] = build_tools(database).resolve_range(leased.range, [build_create(item, label, first)]).decided
-    build_tools(database).resolve_range(leased.range, [build_match(item, right)])
+    [left] = run_tool(database, resolve_range, leased.range, [build_create(item, label, first)]).decided
+    run_tool(database, resolve_range, leased.range, [build_match(item, right)])
 
-    build_tools(database).resolve_range(leased.range, [build_match(item, left.entity)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, left.entity)])
 
     assert find_ids(database, label) == ([right, left.entity], [right, left.entity])
 
@@ -511,7 +513,7 @@ def test_an_inventory_entity_without_mentions_is_found(tmp_path: Path, name: str
     """
     database, location = survey_files(tmp_path, {name: content})
 
-    [candidate, *_], [hit, *_] = find_candidates(database, sent), build_tools(database).search_entities(sent)
+    [candidate, *_], [hit, *_] = find_candidates(database, sent), run_tool(database, search_entities, sent)
 
     path = next(each for each in [location / name, (location / name).parent] if each.name == sent)
     assert (candidate.label, hit.label) == (str(path), str(path))
@@ -537,9 +539,9 @@ def test_a_marked_word_form_has_the_base_word_as_candidate(
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
     entity = create_entity(database, label, description)
-    leased = build_tools(database).lease_range()
+    leased = run_tool(database, lease_range)
 
-    [item] = build_tools(database).mark_range(leased.range, [directive])
+    [item] = run_tool(database, mark_range, leased.range, [directive])
 
     assert [each.id for each in item.candidates] == [entity]
 
@@ -560,7 +562,7 @@ def test_the_same_decision_again_changes_nothing(
     entity = create_entity(database, label, description)
 
     for _ in range(times):
-        build_tools(database).resolve_range(leased.range, [build_match(item, entity)])
+        run_tool(database, resolve_range, leased.range, [build_match(item, entity)])
 
     assert count_changes(database, entity) == changes
 
@@ -576,10 +578,10 @@ def test_commit_is_refused_while_an_item_is_undecided(
     Assert: the commit is refused and names the undecided item.
     """
     database, leased, [first, second] = mark_text(tmp_path, text, directives)
-    build_tools(database).resolve_range(leased.range, [build_create(first, label, description)])
+    run_tool(database, resolve_range, leased.range, [build_create(first, label, description)])
 
     with pytest.raises(Undecided) as refused:
-        build_tools(database).commit_range(leased.range)
+        run_tool(database, commit_range, leased.range)
 
     assert refused.value.undecided == [second]
 
@@ -595,7 +597,9 @@ def test_commit_after_every_decision_finishes_the_range(
     Assert: the range is done, and status counts it as done.
     """
     database, leased, found = mark_text(tmp_path, text, directives)
-    build_tools(database).resolve_range(
+    run_tool(
+        database,
+        resolve_range,
         leased.range,
         [
             build_create(item, directive.removeprefix("text="), description)
@@ -603,10 +607,10 @@ def test_commit_after_every_decision_finishes_the_range(
         ],
     )
 
-    result = build_tools(database).commit_range(leased.range)
+    result = run_tool(database, commit_range, leased.range)
 
     assert result.stage == Stage.DONE
-    assert build_tools(database).count_ranges().done == 1
+    assert run_tool(database, count_ranges).done == 1
 
 
 @pytest.mark.parametrize(("text", "directive"), [("alpha beta\n", "text=alpha")])
@@ -619,18 +623,18 @@ def test_a_done_range_takes_no_more_calls(tmp_path: Path, text: str, directive: 
     Assert: the call is refused.
     """
     database, _ = survey_files(tmp_path, {file: text.encode()})
-    leased = build_tools(database).lease_range()
-    build_tools(database).commit_range(leased.range)
-    build_tools(database).commit_range(leased.range)
+    leased = run_tool(database, lease_range)
+    run_tool(database, commit_range, leased.range)
+    run_tool(database, commit_range, leased.range)
 
     with pytest.raises((MarkClosed, RangeDone)):
         match call:
             case "mark":
-                build_tools(database).mark_range(leased.range, [directive])
+                run_tool(database, mark_range, leased.range, [directive])
             case "resolve":
-                build_tools(database).resolve_range(leased.range, [])
+                run_tool(database, resolve_range, leased.range, [])
             case _:
-                build_tools(database).commit_range(leased.range)
+                run_tool(database, commit_range, leased.range)
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
@@ -645,12 +649,14 @@ def test_a_lease_that_ends_before_commit_keeps_its_work_and_the_next_worker_deci
     Assert: the entity and its mention are kept, and the commit is refused until the new lease decides the item.
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
-    [kept] = build_tools(database, clock).resolve_range(leased.range, [build_create(item, label, description)]).decided
+    [kept] = run_tool(
+        database, resolve_range, leased.range, [build_create(item, label, description)], read_time=clock
+    ).decided
     clock.now += timedelta(seconds=later)
-    again = build_tools(database, clock).lease_range()
+    again = run_tool(database, lease_range, read_time=clock)
 
     with pytest.raises(Undecided):
-        build_tools(database, clock).commit_range(again.range)
+        run_tool(database, commit_range, again.range, read_time=clock)
 
     assert [each.id for each in again.items] == [item]
     assert read_mentions(database, kept.entity) == [directive.removeprefix("text=")]
@@ -679,7 +685,7 @@ def test_one_bad_decision_refuses_the_whole_call(
     bad = build_match(unknown, built_in) if unknown.startswith("M") else build_match(second, unknown)
 
     with pytest.raises(DecisionsRefused) as refused:
-        build_tools(database).resolve_range(leased.range, [build_create(first, label, description), bad])
+        run_tool(database, resolve_range, leased.range, [build_create(first, label, description), bad])
 
     assert list_refusal_types(refused.value) == {1: error}
     assert find_labelled(database, label) == []
@@ -699,8 +705,8 @@ def test_two_decisions_on_one_item_in_a_call_are_refused(
     database, leased, [item] = mark_text(tmp_path, text, [directive])
 
     with pytest.raises(DecisionsRefused) as refused:
-        build_tools(database).resolve_range(
-            leased.range, [build_create(item, label, description), build_match(item, built_in)]
+        run_tool(
+            database, resolve_range, leased.range, [build_create(item, label, description), build_match(item, built_in)]
         )
 
     assert list_refusal_types(refused.value) == {0: Repeated, 1: Repeated}
@@ -718,13 +724,12 @@ def test_the_export_has_each_mention_as_a_web_annotation(
     selectors.
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
-    [kept] = build_tools(database).resolve_range(leased.range, [build_create(item, label, description)]).decided
+    [kept] = run_tool(database, resolve_range, leased.range, [build_create(item, label, description)]).decided
     store = open_store(database)
 
-    graph = store.exporter.build_graph()
+    graph = call_store(store, build_graph)
 
-    base = store.settings.require_setting("base")
-    store.database.close()
+    base = call_store(store, require_setting, "base")
     oa = build_web_annotation_namespace()
     [annotation] = graph.subjects(oa.hasBody, URIRef(f"{base}{kept.entity}"))
     [target] = graph.objects(annotation, oa.hasTarget)
@@ -748,12 +753,11 @@ def test_a_merge_moves_the_mentions_to_the_kept_entity(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     kept, gone = (create_entity(database, label, each) for each in descriptions)
-    build_tools(database).resolve_range(leased.range, [build_match(item, gone)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, gone)])
     store = open_store(database)
 
     write_merge(store, build_server_agent(), frozenset({kept, gone}))
 
-    store.database.close()
     assert (read_mentions(database, kept), read_mentions(database, gone)) == ([directive.removeprefix("text=")], [])
 
 
@@ -781,22 +785,22 @@ def run_worker(database: Path, names: list[str], description: str) -> list[str]:
     done: list[str] = []
     while True:
         try:
-            leased = build_tools(database).lease_range()
+            leased = run_tool(database, lease_range)
         except NothingLeft:
             return done
         found = leased.items
         if leased.stage == Stage.MARK:
-            found = build_tools(database).mark_range(leased.range, [f"text={name}" for name in names])
-            build_tools(database).commit_range(leased.range)
+            found = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
+            run_tool(database, commit_range, leased.range)
         existing: dict[str, str] = {}
         while True:
             sent = build_decisions(found, description, existing)
             try:
-                build_tools(database).resolve_range(leased.range, sent)
+                run_tool(database, resolve_range, leased.range, sent)
                 break
             except DecisionsRefused as refused:
                 existing |= {found[index].quotes[0]: entity for index, entity in list_duplicates(refused).items()}
-        build_tools(database).commit_range(leased.range)
+        run_tool(database, commit_range, leased.range)
         done.append(leased.text)
 
 
@@ -820,7 +824,7 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
     line = " ".join(names) + "\n"
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", str(len(line)))
     database, _ = survey_files(tmp_path, {f"f{file}.txt": (line * lines).encode() for file in range(files)})
-    total = build_tools(database).count_ranges().not_leased
+    total = run_tool(database, count_ranges).not_leased
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         result = [
@@ -831,7 +835,7 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
 
     labelled = {name: find_labelled(database, name) for name in names}
     assert len(result) == total
-    assert build_tools(database).count_ranges().done == total
+    assert run_tool(database, count_ranges).done == total
     assert all(len(found) == 1 for found in labelled.values())
     assert {name: len(read_mentions(database, found[0])) for name, found in labelled.items()} == dict.fromkeys(
         names, total
@@ -839,10 +843,8 @@ def test_parallel_workers_resolve_each_name_to_one_entity(
 
 
 def find_labelled(database: Path, label: str) -> list[str]:
-    with sqlite3.connect(database) as connection:
-        found = connection.execute("SELECT entity FROM label WHERE label = ?", (label,)).fetchall()
-    connection.close()
-    return [str(entity) for (entity,) in found]
+    with open_store(database).begin() as connection:
+        return list(connection.scalars(select(orm.Label.entity).where(orm.Label.label == label)))
 
 
 async def resolve_with_tools(directive: str, decisions: list[JsonValue]) -> tuple[JsonValue, str]:
@@ -921,12 +923,14 @@ def test_status_counts_the_resolve_stage(
     database, _, _ = mark_text(tmp_path, text, [directive])
     clock.now += timedelta(seconds=later)
 
-    waiting = build_tools(database, clock).count_ranges()
-    leased = build_tools(database, clock).lease_range()
-    holding = build_tools(database, clock).count_ranges()
-    build_tools(database, clock).resolve_range(leased.range, [build_create(leased.items[0].id, label, description)])
-    build_tools(database, clock).commit_range(leased.range)
-    done = build_tools(database, clock).count_ranges()
+    waiting = run_tool(database, count_ranges, read_time=clock)
+    leased = run_tool(database, lease_range, read_time=clock)
+    holding = run_tool(database, count_ranges, read_time=clock)
+    run_tool(
+        database, resolve_range, leased.range, [build_create(leased.items[0].id, label, description)], read_time=clock
+    )
+    run_tool(database, commit_range, leased.range, read_time=clock)
+    done = run_tool(database, count_ranges, read_time=clock)
 
     assert [(each.waiting_for_resolve, each.held, each.done) for each in (waiting, holding, done)] == expected
 
@@ -943,25 +947,21 @@ def test_a_match_on_a_removed_entity_is_refused(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     store = open_store(database)
-    references = frozenset({store.ids.ensure_reference(build_server_agent(), material)})
+    references = frozenset({call_store(store, ensure_reference, build_server_agent(), material)})
     stated = Claim(property=Start.PATH, value=StringValue(value=path), references=references)
     [entity] = write_edits(store, build_server_agent(), [Create(claims=[stated])])
-    [statement] = store.statements.list_statements(entity)
+    [statement] = call_store(store, list_statements, entity)
     write_edits(store, build_server_agent(), [Update(entity=entity, remove=[statement.id])])
-    store.database.close()
 
     with pytest.raises(DecisionsRefused) as refused:
-        build_tools(database).resolve_range(leased.range, [build_match(item, entity)])
+        run_tool(database, resolve_range, leased.range, [build_match(item, entity)])
 
     assert list_refusal_types(refused.value) == {0: RemovedEntity}
-    assert (read_mentions(database, entity), build_tools(database).get_entities([entity])[0].aliases) == ([], [])
+    assert (read_mentions(database, entity), run_tool(database, get_entities, [entity])[0].aliases) == ([], [])
 
 
-def read_agents(database: Path, entity: str) -> list[str]:
-    with sqlite3.connect(database) as connection:
-        found = connection.execute("SELECT agent FROM change WHERE entity = ? ORDER BY seq", (entity,)).fetchall()
-    connection.close()
-    return [str(agent) for (agent,) in found]
+def read_agents(database: Path, entity: str) -> list[Agent]:
+    return [each.agent for each in call_store(open_store(database), list_changes) if each.entity == entity]
 
 
 @pytest.mark.parametrize(("text", "directive"), [("see ledger\n", "text=ledger")])
@@ -976,10 +976,10 @@ def test_decisions_are_recorded_under_the_worker(
     """
     database, leased, [item] = mark_text(tmp_path, text, [directive])
     other = create_entity(database, label, descriptions[1])
-    [first] = build_tools(database).resolve_range(leased.range, [build_create(item, label, descriptions[0])]).decided
+    [first] = run_tool(database, resolve_range, leased.range, [build_create(item, label, descriptions[0])]).decided
 
-    build_tools(database).resolve_range(leased.range, [build_match(item, other)])
+    run_tool(database, resolve_range, leased.range, [build_match(item, other)])
 
-    worker = build_worker_agent().model_dump_json()
+    worker = build_worker_agent()
     assert read_agents(database, first.entity) == [worker, worker]
     assert read_agents(database, other)[1:] == [worker]

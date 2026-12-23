@@ -1,14 +1,19 @@
-import sqlite3
+from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TypedDict
 from urllib.parse import unquote, urlparse
 
-from agent_skills_mcp.atlas.entities import Entities
+from sqlalchemy import Connection, Select, and_, bindparam, func, select
+from sqlalchemy.orm import aliased
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.entities import is_removed
 from agent_skills_mcp.atlas.names import normalize
+from agent_skills_mcp.atlas.queries.folders import build_files_select
+from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import EntityId, EntityValue, StringValue
-from agent_skills_mcp.atlas.rows import fetch_rows, require_text
-from agent_skills_mcp.atlas.statements import StatementStore
-from agent_skills_mcp.atlas.terms import TermStore
+from agent_skills_mcp.atlas.statements import find_subjects, list_statements
+from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start
 
 
@@ -27,7 +32,7 @@ def build_inventory_terms(path: Path, start: Start) -> InventoryTerms:
     )
 
 
-def make_relative(top: str | None, label: str | int | None, path: str) -> str:
+def make_relative(top: str | None, label: str | None, path: str) -> str:
     match top, label:
         case str(), str():
             return str(PurePosixPath(label).relative_to(top))
@@ -35,115 +40,101 @@ def make_relative(top: str | None, label: str | int | None, path: str) -> str:
             return path
 
 
-class Places:
-    def __init__(
-        self, connection: sqlite3.Connection, statements: StatementStore, terms: TermStore, entities: Entities
-    ) -> None:
-        self.connection = connection
-        self.statements = statements
-        self.terms = terms
-        self.entities = entities
-
-    def find_path(self, entity: str) -> Path | None:
-        match fetch_rows(
-            self.connection,
-            "SELECT r.material, CASE c.property WHEN ? THEN c.value ELSE NULL END FROM current c "
-            "JOIN current_reference u ON u.statement = c.statement JOIN reference r ON r.id = u.reference "
-            "WHERE c.subject = ? AND c.property IN (?, ?) AND c.value_type = 'string' "
-            "ORDER BY CAST(substr(c.statement, 2) AS INTEGER), CAST(substr(r.id, 2) AS INTEGER) LIMIT 1",
-            Start.PATH.value,
-            entity,
-            Start.PATH.value,
-            Start.LOCATION.value,
-        ):
-            case [(str(survey), str(path))]:
-                return Path(unquote(urlparse(survey).path)) / path
-            case [(str(survey), None)]:
-                return Path(unquote(urlparse(survey).path))
-            case _:
-                return None
-
-    def read_kind(self, entity: str) -> Start:
-        return (
-            Start.FILE
-            if any(
-                each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE)
-                for each in self.statements.list_statements(entity)
-            )
-            else Start.DIRECTORY
+@cache
+def build_path_select() -> Select[str, str, str]:
+    return (
+        select(orm.Reference.material, orm.Current.property, orm.Current.value)
+        .select_from(orm.Current)
+        .join(orm.CurrentReference, orm.CurrentReference.statement == orm.Current.statement)
+        .join(orm.Reference, orm.Reference.id == orm.CurrentReference.reference)
+        .where(
+            orm.Current.subject == bindparam("entity"),
+            orm.Current.property.in_((Start.PATH.value, Start.LOCATION.value)),
+            orm.Current.value_type == "string",
         )
+        .order_by(build_number_order(orm.Current.statement), build_number_order(orm.Reference.id))
+        .limit(1)
+    )
 
-    def find_inventoried(self, path: str) -> EntityId | None:
-        found = [
-            require_text(entity)
-            for (entity,) in fetch_rows(
-                self.connection,
-                "SELECT entity FROM label WHERE label = ? ORDER BY CAST(substr(entity, 2) AS INTEGER)",
-                path,
-            )
-            if self.is_inventoried(require_text(entity))
-        ]
-        return found[0] if found else None
 
-    def is_inventoried(self, entity: str) -> bool:
-        return any(
-            statement.property == Start.INSTANCE_OF
-            and statement.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
-            for statement in self.statements.list_statements(entity)
+def find_path(connection: Connection, entity: str) -> Path | None:
+    match connection.execute(build_path_select(), {"entity": entity}).one_or_none():
+        case None:
+            return None
+        case (survey, Start.PATH, path):
+            return Path(unquote(urlparse(survey).path)) / path
+        case (survey, _, _):
+            return Path(unquote(urlparse(survey).path))
+
+
+def read_kind(connection: Connection, entity: str) -> Start:
+    return (
+        Start.FILE
+        if any(
+            each.property == Start.INSTANCE_OF and each.value == EntityValue(id=Start.FILE)
+            for each in list_statements(connection, entity)
         )
+        else Start.DIRECTORY
+    )
 
-    def list_files(self, source: str) -> list[tuple[EntityId, str, str | None]]:
-        top = self.terms.read_label(source)
-        found = [
-            (
-                require_text(entity),
-                make_relative(top, label, require_text(path)),
-                None if reason is None else require_text(reason),
+
+def find_inventoried(connection: Connection, path: str) -> EntityId | None:
+    found = connection.scalars(
+        select(orm.Label.entity).where(orm.Label.label == path).order_by(build_number_order(orm.Label.entity))
+    ).all()
+    return next((entity for entity in found if is_inventoried(connection, entity)), None)
+
+
+def is_inventoried(connection: Connection, entity: str) -> bool:
+    return any(
+        statement.property == Start.INSTANCE_OF
+        and statement.value in (EntityValue(id=Start.FILE), EntityValue(id=Start.DIRECTORY))
+        for statement in list_statements(connection, entity)
+    )
+
+
+def list_files(connection: Connection, source: str) -> list[tuple[EntityId, str, str | None]]:
+    top = read_label(connection, source)
+    found = [
+        (entity, make_relative(top, label, path), reason)
+        for entity, label, path, reason in connection.execute(build_files_select(source))
+    ]
+    return sorted(found, key=lambda each: each[1])
+
+
+def list_untagged(connection: Connection, source: EntityId) -> set[str]:
+    return {entry for _, entry, reason in list_files(connection, source) if reason is None}
+
+
+def find_source(connection: Connection, root: Path) -> EntityId | None:
+    found = [
+        entity
+        for entity in find_subjects(connection, Start.LOCATION, StringValue(value=root.as_uri()))
+        if not is_removed(connection, entity)
+    ]
+    return found[0] if found else None
+
+
+def list_file_versions(connection: Connection) -> list[tuple[EntityId, str]]:
+    kind, content = aliased(orm.Current), aliased(orm.Current)
+    return [
+        (file, version)
+        for file, version, _ in connection.execute(
+            select(kind.subject, content.value, func.max(build_number_order(content.statement)))
+            .join(
+                content,
+                and_(
+                    content.subject == kind.subject,
+                    content.property == Start.CONTENT_HASH.value,
+                    content.value_type == "string",
+                ),
             )
-            for entity, label, path, reason in fetch_rows(
-                self.connection,
-                "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
-                "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
-                "SELECT b.id, l.label, "
-                "(SELECT p.value FROM current p WHERE p.subject = b.id AND p.property = ? AND p.value_type = 'string' "
-                "ORDER BY CAST(substr(p.statement, 2) AS INTEGER) LIMIT 1), "
-                "(SELECT r.value FROM current r WHERE r.subject = b.id AND r.property = ? "
-                "AND r.value_type = 'string' ORDER BY CAST(substr(r.statement, 2) AS INTEGER) LIMIT 1) "
-                "FROM below b "
-                "CROSS JOIN current k ON k.subject = b.id AND k.property = ? AND +k.value_type = 'entity' AND +k.value = ? "
-                "LEFT JOIN label l ON l.entity = b.id",
-                source,
-                Start.PART_OF.value,
-                Start.PATH.value,
-                Start.INVENTORY_REASON.value,
-                Start.INSTANCE_OF.value,
-                Start.FILE.value,
+            .where(
+                kind.property == Start.INSTANCE_OF.value,
+                kind.value_type == "entity",
+                kind.value == Start.FILE.value,
             )
-        ]
-        return sorted(found, key=lambda each: each[1])
-
-    def list_untagged(self, source: EntityId) -> set[str]:
-        return {entry for _, entry, reason in self.list_files(source) if reason is None}
-
-    def find_source(self, root: Path) -> EntityId | None:
-        found = [
-            entity
-            for entity in self.statements.find_subjects(Start.LOCATION, StringValue(value=root.as_uri()))
-            if not self.entities.is_removed(entity)
-        ]
-        return found[0] if found else None
-
-    def list_file_versions(self) -> list[tuple[EntityId, str]]:
-        return [
-            (require_text(file), require_text(version))
-            for file, version, _ in fetch_rows(
-                self.connection,
-                "SELECT k.subject, h.value, max(CAST(substr(h.statement, 2) AS INTEGER)) FROM current k JOIN current h ON h.subject = k.subject "
-                "AND h.property = ? AND h.value_type = 'string' "
-                "WHERE k.property = ? AND k.value_type = 'entity' AND k.value = ? "
-                "GROUP BY k.subject ORDER BY CAST(substr(k.subject, 2) AS INTEGER)",
-                Start.CONTENT_HASH.value,
-                Start.INSTANCE_OF.value,
-                Start.FILE.value,
-            )
-        ]
+            .group_by(kind.subject)
+            .order_by(build_number_order(kind.subject))
+        )
+    ]

@@ -1,6 +1,5 @@
 import asyncio
 import json
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -9,19 +8,19 @@ from pydantic import JsonValue, TypeAdapter
 
 from agent_skills_mcp.atlas.chunks import RangeDone, Stage
 from agent_skills_mcp.atlas.committing import Undecided
-from agent_skills_mcp.atlas.database import ForeignDatabase
 from agent_skills_mcp.atlas.editing import EmptyEntity, UnknownStatement
 from agent_skills_mcp.atlas.entities import Redirected
 from agent_skills_mcp.atlas.ids import UnknownEntity
 from agent_skills_mcp.atlas.leasing import Leased
-from agent_skills_mcp.atlas.ownership import DatabaseSigns
+from agent_skills_mcp.atlas.mcp import lease_range, list_inventory
+from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase
 from agent_skills_mcp.atlas.tools import read_first_sentence, read_tool_texts
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.problems import Problem
 from tests.replies import join_text
 
-from .reads import list_items, read_inventory
-from .tools import build_environment_server, build_tools
+from .reads import create_foreign_table, list_items, read_inventory
+from .tools import build_environment_server, run_tool
 
 
 def fill_template(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -60,9 +59,9 @@ def arrange_values(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, t
     location.mkdir()
     (location / name).write_text(text)
     (tmp_path / "elsewhere").mkdir()
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
-    got: Leased = build_tools(database).lease_range()
+    got: Leased = run_tool(database, lease_range)
     return {
         "<location>": str(location),
         "<database>": str(database),
@@ -412,7 +411,7 @@ def test_a_bad_database_setting_is_one_plain_line(
 
 
 @pytest.mark.parametrize(("name", "text"), [("f.txt", "alpha beta gamma\n")])
-@pytest.mark.parametrize("table", ["CREATE TABLE notes (body TEXT)"])
+@pytest.mark.parametrize("table", ["notes"])
 @pytest.mark.parametrize(
     "line",
     [
@@ -440,9 +439,7 @@ def test_a_database_of_another_program_is_one_plain_line(
     """
     values = arrange_values(tmp_path, monkeypatch, name, text)
     other = tmp_path / "other.sqlite3"
-    with sqlite3.connect(other) as connection:
-        connection.execute(table)
-    connection.close()
+    create_foreign_table(other, table)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(other))
 
     failed, message = asyncio.run(call_refused_tool(tool, fill_template(arguments, values)))

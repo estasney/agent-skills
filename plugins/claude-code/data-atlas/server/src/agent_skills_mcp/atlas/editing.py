@@ -3,15 +3,16 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import Field
+from sqlalchemy import Connection
 
-from agent_skills_mcp.atlas.entities import Entities
-from agent_skills_mcp.atlas.ids import IdStore
-from agent_skills_mcp.atlas.log import Log
-from agent_skills_mcp.atlas.mentions import MentionStore
+from agent_skills_mcp.atlas.entities import check_live, check_unique
+from agent_skills_mcp.atlas.ids import add_entity, check_entity, check_reference, mint_id
+from agent_skills_mcp.atlas.log import record_change
+from agent_skills_mcp.atlas.mentions import list_annotations
 from agent_skills_mcp.atlas.names import Text
 from agent_skills_mcp.atlas.records import Agent, Body, Claim, Closed, EntityId, EntityValue, Statement
-from agent_skills_mcp.atlas.statements import StatementStore, encode_value
-from agent_skills_mcp.atlas.terms import TermStore
+from agent_skills_mcp.atlas.statements import encode_value, list_statements
+from agent_skills_mcp.atlas.terms import list_aliases, list_names, read_description, read_label
 
 
 class Create(Closed):
@@ -120,122 +121,114 @@ def build_new_body(edit: Create, statements: list[Statement]) -> Body:
     )
 
 
-class Editor:
-    def __init__(
-        self,
-        log: Log,
-        ids: IdStore,
-        statements: StatementStore,
-        terms: TermStore,
-        mentions: MentionStore,
-        entities: Entities,
-    ) -> None:
-        self.log = log
-        self.ids = ids
-        self.statements = statements
-        self.terms = terms
-        self.mentions = mentions
-        self.entities = entities
+def apply_edits(connection: Connection, agent: Agent, edits: Sequence[Edits], now: datetime) -> list[EntityId]:
+    touched: list[EntityId] = []
+    for edit in edits:
+        check_edit(connection, edit)
+        entity = ensure_entity(connection, edit)
+        change = choose_edit_claims(connection, edit)
+        statements = write_statements(connection, entity, change.add)
+        body = build_body(connection, edit, statements, change.remove)
+        if has_changes(body):
+            record_change(connection, agent, now, entity, body)
+        touched.append(entity)
+    return touched
 
-    def apply(self, agent: Agent, edits: Sequence[Edits], now: datetime) -> list[EntityId]:
-        touched: list[EntityId] = []
-        for edit in edits:
-            self.check_edit(edit)
-            entity = self.ensure_entity(edit)
-            change = self.choose_edit_claims(edit)
-            statements = self.write_statements(entity, change.add)
-            body = self.build_body(edit, statements, change.remove)
-            if has_changes(body):
-                self.log.record_change(agent, now, entity, body)
-            touched.append(entity)
-        return touched
 
-    def check_edit(self, edit: Edits) -> None:
-        match edit:
-            case Create():
-                if edit.label is None and edit.description is None and not edit.aliases and not edit.claims:
-                    raise EmptyEntity
-                self.entities.check_unique(edit.label, edit.description, set())
-            case Update():
-                self.entities.check_live(edit.entity)
-                held = {each.id for each in self.statements.list_statements(edit.entity)}
-                if unknown := [each for each in edit.remove if each not in held]:
-                    raise UnknownStatement(edit.entity, unknown)
-            case Terms():
-                self.entities.check_live(edit.entity)
-                chosen = self.choose_terms(edit)
-                if (chosen.label, chosen.description) != (
-                    self.terms.read_label(edit.entity),
-                    self.terms.read_description(edit.entity),
-                ):
-                    self.entities.check_unique(chosen.label, chosen.description, {edit.entity})
-            case Mentions():
-                self.entities.check_live(edit.entity)
+def check_edit(connection: Connection, edit: Edits) -> None:
+    match edit:
+        case Create():
+            if edit.label is None and edit.description is None and not edit.aliases and not edit.claims:
+                raise EmptyEntity
+            check_unique(connection, edit.label, edit.description, set())
+        case Update():
+            check_live(connection, edit.entity)
+            held = {each.id for each in list_statements(connection, edit.entity)}
+            if unknown := [each for each in edit.remove if each not in held]:
+                raise UnknownStatement(edit.entity, unknown)
+        case Terms():
+            check_live(connection, edit.entity)
+            chosen = choose_terms(connection, edit)
+            if (chosen.label, chosen.description) != (
+                read_label(connection, edit.entity),
+                read_description(connection, edit.entity),
+            ):
+                check_unique(connection, chosen.label, chosen.description, {edit.entity})
+        case Mentions():
+            check_live(connection, edit.entity)
 
-    def ensure_entity(self, edit: Edits) -> EntityId:
-        match edit:
-            case Create(prefix=prefix):
-                return self.ids.add_entity(prefix)
-            case Update(entity=entity) | Terms(entity=entity) | Mentions(entity=entity):
-                return entity
 
-    def choose_edit_claims(self, edit: Edits) -> ClaimChange:
-        match edit:
-            case Create(claims=claims):
-                return choose_claims(claims, [], [])
-            case Update(entity=entity, add=add, remove=remove):
-                return choose_claims(add, remove, self.statements.list_statements(entity))
-            case Terms() | Mentions():
-                return ClaimChange(add=[], remove=[])
+def ensure_entity(connection: Connection, edit: Edits) -> EntityId:
+    match edit:
+        case Create(prefix=prefix):
+            return add_entity(connection, prefix)
+        case Update(entity=entity) | Terms(entity=entity) | Mentions(entity=entity):
+            return entity
 
-    def check_claims(self, claims: list[Claim]) -> None:
-        for claim in claims:
-            self.ids.check_entity(claim.property)
-            match claim.value:
-                case EntityValue(id=value):
-                    self.ids.check_entity(value)
-                case _:
-                    pass
-            for reference in claim.references:
-                self.ids.check_reference(reference)
 
-    def write_statements(self, entity: EntityId, claims: list[Claim]) -> list[Statement]:
-        self.check_claims(claims)
-        return [Statement(id=self.ids.mint_id("S"), subject=entity, **claim.model_dump()) for claim in claims]
+def choose_edit_claims(connection: Connection, edit: Edits) -> ClaimChange:
+    match edit:
+        case Create(claims=claims):
+            return choose_claims(claims, [], [])
+        case Update(entity=entity, add=add, remove=remove):
+            return choose_claims(add, remove, list_statements(connection, entity))
+        case Terms() | Mentions():
+            return ClaimChange(add=[], remove=[])
 
-    def choose_terms(self, edit: Terms) -> ChosenTerms:
-        return ChosenTerms(
-            label=self.terms.read_label(edit.entity) if edit.label is None else edit.label,
-            description=self.terms.read_description(edit.entity) if edit.description is None else edit.description,
-        )
 
-    def build_body(self, edit: Edits, statements: list[Statement], removed: list[str]) -> Body:
-        match edit:
-            case Create():
-                return build_new_body(edit, statements)
-            case Update():
-                return Body(added=statements, removed=removed)
-            case Terms():
-                return self.build_term_body(edit)
-            case Mentions():
-                return self.build_mention_body(edit)
+def check_claims(connection: Connection, claims: list[Claim]) -> None:
+    for claim in claims:
+        check_entity(connection, claim.property)
+        match claim.value:
+            case EntityValue(id=value):
+                check_entity(connection, value)
+            case _:
+                pass
+        for reference in claim.references:
+            check_reference(connection, reference)
 
-    def build_mention_body(self, edit: Mentions) -> Body:
-        held = set(self.mentions.list_annotations(edit.entity))
-        names = self.terms.list_names(edit.entity)
-        return Body(
-            aliases_added=sorted({each for each in edit.add_aliases if each not in names}),
-            mentions_added=sorted(set(edit.add) - held),
-            mentions_removed=sorted(set(edit.remove) & held),
-        )
 
-    def build_term_body(self, edit: Terms) -> Body:
-        held = self.terms.list_aliases(edit.entity)
-        chosen = self.choose_terms(edit)
-        return Body(
-            label=chosen.label,
-            set_label=chosen.label != self.terms.read_label(edit.entity),
-            description=chosen.description,
-            set_description=chosen.description != self.terms.read_description(edit.entity),
-            aliases_added=sorted({each for each in edit.add_aliases if each not in held and each != chosen.label}),
-        )
+def write_statements(connection: Connection, entity: EntityId, claims: list[Claim]) -> list[Statement]:
+    check_claims(connection, claims)
+    return [Statement(id=mint_id(connection, "S"), subject=entity, **claim.model_dump()) for claim in claims]
+
+
+def choose_terms(connection: Connection, edit: Terms) -> ChosenTerms:
+    return ChosenTerms(
+        label=read_label(connection, edit.entity) if edit.label is None else edit.label,
+        description=read_description(connection, edit.entity) if edit.description is None else edit.description,
+    )
+
+
+def build_body(connection: Connection, edit: Edits, statements: list[Statement], removed: list[str]) -> Body:
+    match edit:
+        case Create():
+            return build_new_body(edit, statements)
+        case Update():
+            return Body(added=statements, removed=removed)
+        case Terms():
+            return build_term_body(connection, edit)
+        case Mentions():
+            return build_mention_body(connection, edit)
+
+
+def build_mention_body(connection: Connection, edit: Mentions) -> Body:
+    held = set(list_annotations(connection, edit.entity))
+    names = list_names(connection, edit.entity)
+    return Body(
+        aliases_added=sorted({each for each in edit.add_aliases if each not in names}),
+        mentions_added=sorted(set(edit.add) - held),
+        mentions_removed=sorted(set(edit.remove) & held),
+    )
+
+
+def build_term_body(connection: Connection, edit: Terms) -> Body:
+    held = list_aliases(connection, edit.entity)
+    chosen = choose_terms(connection, edit)
+    return Body(
+        label=chosen.label,
+        set_label=chosen.label != read_label(connection, edit.entity),
+        description=chosen.description,
+        set_description=chosen.description != read_description(connection, edit.entity),
+        aliases_added=sorted({each for each in edit.add_aliases if each not in held and each != chosen.label}),
+    )

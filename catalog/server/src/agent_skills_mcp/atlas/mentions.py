@@ -1,45 +1,40 @@
-import sqlite3
+from sqlalchemy import Connection, bindparam, delete, insert, select
 
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.records import Change, EntityId
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 
 
-class MentionStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
+def apply_mention_change(connection: Connection, change: Change) -> None:
+    execute_each(
+        connection,
+        delete(orm.EntityMention).where(
+            orm.EntityMention.annotation == bindparam("removed"), orm.EntityMention.entity == change.entity
+        ),
+        [{"removed": each} for each in change.body.mentions_removed],
+    )
+    execute_each(
+        connection,
+        insert(orm.EntityMention),
+        [{"annotation": each, "entity": change.entity} for each in change.body.mentions_added],
+    )
 
-    def list_tables(self) -> list[str]:
-        return ["entity_mention"]
 
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS entity_mention (annotation INTEGER PRIMARY KEY, entity TEXT NOT NULL) STRICT;
-    CREATE INDEX IF NOT EXISTS entity_mention_entity ON entity_mention (entity);
-    """
-
-    def apply_change(self, change: Change) -> None:
-        body = change.body
-        self.connection.executemany(
-            "DELETE FROM entity_mention WHERE annotation = ? AND entity = ?",
-            [(each, change.entity) for each in body.mentions_removed],
+def list_annotations(connection: Connection, entity: str) -> list[int]:
+    return list(
+        connection.scalars(
+            select(orm.EntityMention.annotation)
+            .where(orm.EntityMention.entity == entity)
+            .order_by(orm.EntityMention.annotation)
         )
-        self.connection.executemany(
-            "INSERT INTO entity_mention VALUES (?, ?)", [(each, change.entity) for each in body.mentions_added]
-        )
+    )
 
-    def list_annotations(self, entity: str) -> list[int]:
-        return [
-            require_number(found)
-            for (found,) in fetch_rows(
-                self.connection, "SELECT annotation FROM entity_mention WHERE entity = ? ORDER BY annotation", entity
-            )
-        ]
 
-    def find_holders(self, annotations: list[int]) -> dict[EntityId, list[int]]:
-        held: dict[EntityId, list[int]] = {}
-        for annotation in annotations:
-            for (entity,) in fetch_rows(
-                self.connection, "SELECT entity FROM entity_mention WHERE annotation = ?", annotation
-            ):
-                held.setdefault(require_text(entity), []).append(annotation)
-        return held
+def find_holders(connection: Connection, annotations: list[int]) -> dict[EntityId, list[int]]:
+    held: dict[EntityId, list[int]] = {}
+    for annotation in annotations:
+        for entity in connection.scalars(
+            select(orm.EntityMention.entity).where(orm.EntityMention.annotation == annotation)
+        ):
+            held.setdefault(entity, []).append(annotation)
+    return held
