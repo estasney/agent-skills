@@ -18,7 +18,7 @@
     "embedding_repo_id": {
       "type": "string",
       "title": "Embedding model",
-      "description": "Model a skill uses when it creates a space. With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better.",
+      "description": "Model a skill uses when it creates a space. With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better. A space keeps the model it was created with.",
       "required": true,
       "default": "sentence-transformers/multi-qa-MiniLM-L6-cos-v1"
     },

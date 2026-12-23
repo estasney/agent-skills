@@ -1,5 +1,4 @@
 import hashlib
-import os
 import time
 from collections.abc import Callable
 from enum import Enum, StrEnum
@@ -10,8 +9,8 @@ from pydantic import Discriminator, JsonValue, StringConstraints, Tag
 
 from data_atlas.directives import positions
 from data_atlas.inventory import decodes, text_table
+from data_atlas.settings import DatabaseSettings, RangeSearchSettings, SearchSettings, StoredRangeSettings
 from data_atlas.store import (
-    BadLimit,
     BuiltIn,
     Candidate,
     Closed,
@@ -29,7 +28,6 @@ from data_atlas.store import (
     normalized,
     number,
     rows,
-    setting,
     text,
     worker_agent,
 )
@@ -307,17 +305,6 @@ def moment() -> float:
     return time.time()
 
 
-def range_max() -> int:
-    value = setting("DATA_ATLAS_RANGE_MAX", "20000")
-    if not value.is_integer():
-        raise BadLimit("DATA_ATLAS_RANGE_MAX", os.environ["DATA_ATLAS_RANGE_MAX"], "it is not a whole number")
-    return int(value)
-
-
-def lease_seconds() -> float:
-    return setting("DATA_ATLAS_LEASE_SECONDS", "600")
-
-
 def line_at(whole: str, offset: int) -> int:
     return whole.count("\n", 0, offset) + 1
 
@@ -481,19 +468,23 @@ def first_new(store: Store, size: int) -> Held | None:
     return None
 
 
-def lease_range(database: Path, limit: int = 10) -> Leased:
-    size, seconds = range_max(), lease_seconds()
-    store = existing(database)
+def lease_range(settings: RangeSearchSettings) -> Leased:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
             now = moment()
-            match first_held(store, resolve_chunks(store, now)) or reopened(store, now) or first_new(store, size):
+            match (
+                first_held(store, resolve_chunks(store, now))
+                or reopened(store, now)
+                or first_new(store, settings.range_max)
+            ):
                 case None:
                     raise NothingLeft("no range is left to lease: every range of a text file is held or done")
                 case found:
                     lease = store.connection.execute(
-                        "INSERT INTO lease (chunk, held_until) VALUES (?, ?)", (found.chunk.id, now + seconds)
+                        "INSERT INTO lease (chunk, held_until) VALUES (?, ?)",
+                        (found.chunk.id, now + settings.lease_seconds),
                     ).lastrowid
             if mark_committed(store, found.chunk):
                 return Leased(
@@ -501,7 +492,7 @@ def lease_range(database: Path, limit: int = 10) -> Leased:
                     stage=Stage.RESOLVE,
                     path=str(found.path),
                     text=found.text,
-                    items=[shown(store, each, limit) for each in chunk_items(store, found.chunk)],
+                    items=[shown(store, each, settings) for each in chunk_items(store, found.chunk)],
                 )
     finally:
         store.close()
@@ -579,8 +570,8 @@ def chunk_items(store: Store, chunk: Chunk) -> list[Marked]:
     return list(found.values())
 
 
-def shown(store: Store, marked: Marked, limit: int) -> Item:
-    return Item(id=f"M{marked.number}", quotes=marked.quotes, candidates=store.candidates(marked.name, limit))
+def shown(store: Store, marked: Marked, settings: SearchSettings) -> Item:
+    return Item(id=f"M{marked.number}", quotes=marked.quotes, candidates=store.candidates(marked.name, settings))
 
 
 def undecided(store: Store, now: Held) -> list[str]:
@@ -621,7 +612,7 @@ def stored(store: Store, now: Held, start: int, end: int) -> str:
     return name
 
 
-def item(store: Store, lease: int, name: str, limit: int) -> Item:
+def item(store: Store, lease: int, name: str, settings: SearchSettings) -> Item:
     number = one_id(store, "SELECT id FROM item WHERE range = ? AND name = ?", lease, name)
     return Item(
         id=f"M{number}",
@@ -633,13 +624,12 @@ def item(store: Store, lease: int, name: str, limit: int) -> Item:
                 number,
             )
         ),
-        candidates=store.candidates(name, limit),
+        candidates=store.candidates(name, settings),
     )
 
 
-def mark(database: Path, leased: str, directives: list[str], limit: int = 10) -> list[Item]:
-    seconds = lease_seconds()
-    store = existing(database)
+def mark(settings: RangeSearchSettings, leased: str, directives: list[str]) -> list[Item]:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
@@ -651,15 +641,14 @@ def mark(database: Path, leased: str, directives: list[str], limit: int = 10) ->
                 stored(store, found, found.chunk.start + each.start, found.chunk.start + each.end): None
                 for each in positions(found.text, directives)
             }
-            renewed(store, found.lease, now, seconds)
-            return [item(store, found.lease, name, limit) for name in names]
+            renewed(store, found.lease, now, settings.lease_seconds)
+            return [item(store, found.lease, name, settings) for name in names]
     finally:
         store.close()
 
 
-def commit(database: Path, leased: str) -> Committed:
-    seconds = lease_seconds()
-    store = existing(database)
+def commit(settings: StoredRangeSettings, leased: str) -> Committed:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
@@ -674,7 +663,7 @@ def commit(database: Path, leased: str) -> Committed:
             else:
                 stage, after = Stage.MARK, Stage.RESOLVE
             store.connection.execute("INSERT INTO stage_commit VALUES (?, ?, ?)", (found.chunk.id, stage, found.lease))
-            renewed(store, found.lease, now, seconds)
+            renewed(store, found.lease, now, settings.lease_seconds)
     finally:
         store.close()
     return Committed(range=leased, stage=after)
@@ -809,9 +798,8 @@ def finished(store: Store, name: str) -> Marked:
             raise TypeError(other)
 
 
-def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
-    seconds = lease_seconds()
-    store = existing(database)
+def resolve(settings: StoredRangeSettings, leased: str, decisions: list[Decision]) -> Resolved:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
@@ -827,14 +815,14 @@ def resolve(database: Path, leased: str, decisions: list[Decision]) -> Resolved:
                 "INSERT OR REPLACE INTO decision VALUES (?, ?, ?)",
                 [(found.lease, known[each.item].number, each.entity) for each in made],
             )
-            renewed(store, found.lease, now, seconds)
+            renewed(store, found.lease, now, settings.lease_seconds)
             return Resolved(decided=made, undecided=undecided(store, found))
     finally:
         store.close()
 
 
-def revise(database: Path, decisions: list[Decision]) -> list[Decided]:
-    store = existing(database)
+def revise(settings: DatabaseSettings, decisions: list[Decision]) -> list[Decided]:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
@@ -889,22 +877,24 @@ def file_counts(store: Store, file: str, version: str, done: set[tuple[str, str]
             return Counts(not_leased=0, held=0, waiting_for_resolve=0, done=0, files_changed=0, files_missing=0)
 
 
-def status(database: Path) -> Counts:
-    size = range_max()
-    store = existing(database)
+def status(settings: StoredRangeSettings) -> Counts:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
             now = moment()
             done = chunked(store)
-            each = [file_counts(store, file, version, done, size, now) for file, version in inventory_files(store)]
+            each = [
+                file_counts(store, file, version, done, settings.range_max, now)
+                for file, version in inventory_files(store)
+            ]
     finally:
         store.close()
     return Counts(**{name: sum(getattr(counted, name) for counted in each) for name in Counts.model_fields})
 
 
-def items(database: Path) -> list[Kept]:
-    store = existing(database)
+def items(settings: DatabaseSettings) -> list[Kept]:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)

@@ -1,15 +1,11 @@
 from typing import Literal
 
-from pydantic import ConfigDict, Field, PositiveInt, SerializerFunctionWrapHandler, model_serializer
+from pydantic import ConfigDict, Field, PositiveInt, field_validator
 
 from agent_skills_mcp.models.base import Model
 
 
-class UserSettings(Model):
-    """`settings.yaml` in the data directory. Every harness reads the same file."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class VexiconSettings(Model):
     lessons_space: str = Field(
         default="lessons", title="Lessons space", description="Vexicon space where the learn skill stores lessons."
     )
@@ -17,7 +13,8 @@ class UserSettings(Model):
         default="sentence-transformers/multi-qa-MiniLM-L6-cos-v1",
         title="Embedding model",
         description="Model a skill uses when it creates a space. "
-        "With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better.",
+        "With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better. "
+        "A space keeps the model it was created with.",
     )
     device: Literal["auto", "cpu", "cuda"] = Field(
         default="auto",
@@ -27,11 +24,14 @@ class UserSettings(Model):
     vexicon: bool = Field(
         default=True, title="Vexicon", description="Mount the vexicon knowledge store. Takes effect on restart."
     )
-    atlas_database: str | None = Field(
-        default=None,
+
+
+class AtlasSettings(Model):
+    atlas_database: str = Field(
+        default="data-atlas.sqlite3",
         title="Atlas database",
         description="Data Atlas database file. A relative path is relative to the data directory. "
-        "Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
+        "Takes effect on restart.",
     )
     atlas_range_max: PositiveInt = Field(
         default=20_000,
@@ -54,31 +54,13 @@ class UserSettings(Model):
         "name. A higher value gives fewer names. Takes effect on restart.",
     )
 
-
-class UsedSettings(UserSettings):
-    @model_serializer(mode="wrap")
-    def given(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
-        dumped: dict[str, object] = handler(self)
-        return {name: value for name, value in dumped.items() if name in self.model_fields_set}
+    @field_validator("atlas_database", mode="before")
+    @classmethod
+    def replace_null(cls, sent: object) -> object:
+        return cls.model_fields["atlas_database"].default if sent is None else sent
 
 
-class VexiconPaths(Model):
-    requirement: str | None = Field(description="Pinned vexicon release, for `uvx --from` or `uv run --with`.")
-    chroma: str
-    index_db: str
+class UserSettings(AtlasSettings, VexiconSettings):
+    """`settings.yaml` in the data directory. Every harness reads the same file."""
 
-
-class SettingsReport(Model):
-    settings_file: str | None = Field(
-        description="Edit this YAML file to change a setting. Missing keys use the defaults. None: the harness "
-        "stores the settings."
-    )
-    data_dir: str
-    settings: UsedSettings = Field(
-        description="The user's settings that this server uses: those of the tool groups it serves, and on a harness "
-        "that stores the settings, only those the harness passes."
-    )
-    vexicon: VexiconPaths
-    atlas_database: str | None = Field(
-        description="Data Atlas database file in use. None: this server does not serve Data Atlas."
-    )
+    model_config = ConfigDict(extra="forbid", frozen=True)

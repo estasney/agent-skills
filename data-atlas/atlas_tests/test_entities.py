@@ -11,8 +11,7 @@ from pydantic import ValidationError
 from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
-from data_atlas.entities import Found, lookup
-from data_atlas.inventory import inventory, survey
+from data_atlas.entities import Found
 from data_atlas.mcp import server
 from data_atlas.rdf import exported, schema_org
 from data_atlas.store import (
@@ -37,13 +36,17 @@ from data_atlas.store import (
     words,
 )
 
+from .commands import find_entities as lookup
+from .commands import limit_candidates, open_store, survey
+from .commands import read_inventory as inventory
+
 
 def person() -> Agent:
     return Agent(kind="Person", name="tester")
 
 
 def fresh(folder: Path) -> Store:
-    return Store(folder / "atlas.sqlite3", base="urn:test:")
+    return open_store(folder / "atlas.sqlite3", base="urn:test:")
 
 
 def made(store: Store, label: str, description: str, aliases: list[str]) -> str:
@@ -169,7 +172,7 @@ def test_create_with_same_label_and_other_description_accepted(
     store = fresh(tmp_path)
     first = made(store, label, description, [])
     second = made(store, label, other_description, [])
-    assert [each.id for each in store.candidates(label, limit)] == [first, second]
+    assert [each.id for each in store.candidates(label, limit_candidates(limit))] == [first, second]
 
 
 @pytest.mark.parametrize(
@@ -333,7 +336,7 @@ def test_candidates_in_tier_order(
     """
     store = fresh(tmp_path)
     ids = [made(store, *each) for each in entities]
-    assert store.candidates(name, limit) == [
+    assert store.candidates(name, limit_candidates(limit)) == [
         Candidate(id=ids[index], label=entities[index][0], description=entities[index][1]) for index in expected
     ]
 
@@ -347,7 +350,7 @@ def test_candidates_limited(tmp_path: Path, label: str, count: int, limit: int) 
     """
     store = fresh(tmp_path)
     ids = [made(store, label, f"{label} {index}", []) for index in range(count)]
-    assert [each.id for each in store.candidates(label, limit)] == ids[:limit]
+    assert [each.id for each in store.candidates(label, limit_candidates(limit))] == ids[:limit]
 
 
 def terms() -> st.SearchStrategy[tuple[str, str, list[str]]]:
@@ -412,7 +415,9 @@ def test_merge_keeps_lower_id_and_moves_terms(
     )
     [found] = lookup(store.path, [gone])
     assert (found.id, found.redirected_from) == (kept, gone)
-    assert all(gone not in [each.id for each in store.candidates(name or "", 20)] for name in gone_names)
+    assert all(
+        gone not in [each.id for each in store.candidates(name or "", limit_candidates(20))] for name in gone_names
+    )
     before = [(store.entity(each), store.history(each), store.aliases(each), store.redirect(each)) for each in ids]
     store.rebuild()
     assert [(store.entity(each), store.history(each), store.aliases(each), store.redirect(each)) for each in ids] == (
@@ -578,8 +583,8 @@ def test_older_database_gains_terms_on_open(
         store.connection.execute(f"DROP TABLE {table}")
     store.connection.execute("DELETE FROM setting WHERE name = 'projection'")
     store.close()
-    again = Store(store.path)
-    assert [each.id for each in again.candidates(label, limit)] == [entity]
+    again = open_store(store.path)
+    assert [each.id for each in again.candidates(label, limit_candidates(limit))] == [entity]
     assert again.description(entity) == description
 
 
@@ -604,7 +609,7 @@ def test_older_full_text_index_rebuilt_on_open(
     store.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
     store.close()
 
-    again = Store(store.path)
+    again = open_store(store.path)
 
     found = again.connection.execute("SELECT entity FROM term_words WHERE term_words MATCH ?", (name,)).fetchall()
     assert [each for (each,) in found] == [entity]
@@ -628,7 +633,7 @@ def test_built_in_entities_never_candidates(
     """
     store = fresh(tmp_path)
     entity = made(store, label, description, [])
-    assert [each.id for each in store.candidates(name, limit)] == [entity]
+    assert [each.id for each in store.candidates(name, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "description"), [("ledger", "table of postings")])
@@ -687,8 +692,8 @@ def test_inventoried_file_found_by_its_name(
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
     survey(database, folder)
-    store = Store(database)
-    found = store.candidates(name, limit)[: len(expected)]
+    store = open_store(database)
+    found = store.candidates(name, limit_candidates(limit))[: len(expected)]
     assert [each.label for each in found] == [str(folder.resolve() / path) for path in expected]
     assert {each.description for each in found} == {description}
     assert [store.aliases(each.id) for each in found] == [[PurePosixPath(path).name] for path in expected]
@@ -726,9 +731,9 @@ def test_nested_surveys_reuse_one_entity_per_path(
     order = [folder / inner, folder] if first == "inner" else [folder, folder / inner]
     for location in order:
         survey(database, location)
-    store = Store(database)
+    store = open_store(database)
     label = str(folder.resolve() / entry)
-    assert [each.label for each in store.candidates(label, limit)].count(label) == 1
+    assert [each.label for each in store.candidates(label, limit_candidates(limit))].count(label) == 1
     assert [row.entry for row in inventory(database, folder)] == outer_entries
     assert [row.entry for row in inventory(database, folder / inner)] == inner_entries
 
@@ -803,7 +808,7 @@ def test_older_inventory_named_on_open(tmp_path: Path, entries: list[str], expec
             )
     store.connection.execute("DELETE FROM setting WHERE name = 'projection'")
     store.close()
-    again = Store(store.path)
+    again = open_store(store.path)
     assert [
         (again.label(made[entry]), again.description(made[entry]), again.aliases(made[entry])) for entry, _ in expected
     ] == [(str(root / entry), description, [PurePosixPath(entry).name]) for entry, description in expected]
@@ -856,7 +861,7 @@ def test_merge_with_inventory_entity_refused(
         (folder / path).write_text(content)
     database = tmp_path / "atlas.sqlite3"
     survey(database, folder)
-    store = Store(database)
+    store = open_store(database)
     [one] = store.with_value(Start.PATH, StringValue(value=first))
     other = (
         made(store, label, description, [])

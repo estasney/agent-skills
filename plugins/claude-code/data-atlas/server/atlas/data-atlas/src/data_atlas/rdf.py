@@ -5,6 +5,7 @@ from urllib.parse import quote
 from rdflib import RDF, RDFS, XSD, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, PROV, SKOS
 
+from data_atlas.settings import BadSettings, DatabaseSettings, get_variable_name, load_settings
 from data_atlas.store import (
     Closed,
     DateTimeValue,
@@ -13,7 +14,6 @@ from data_atlas.store import (
     EntityValue,
     Store,
     StringValue,
-    database_path,
     number,
     opened,
     rows,
@@ -178,13 +178,16 @@ def exported(store: Store) -> Graph:
 def main() -> None:
     match sys.argv[1:]:
         case []:
-            store = opened(database_path())
+            try:
+                store = opened(load_settings(DatabaseSettings))
+            except BadSettings as error:
+                sys.exit(str(error))
             try:
                 sys.stdout.write(exported(store).serialize(format="turtle"))
             finally:
                 store.close()
         case _:
-            sys.exit("usage: data-atlas-export, with DATA_ATLAS_DATABASE set")
+            sys.exit(f"usage: data-atlas-export, with {get_variable_name('database')} set")
 
 
 if __name__ == "__main__":

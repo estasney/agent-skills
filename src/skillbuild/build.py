@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal, get_args, get_origin
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
-from pydantic import JsonValue, TypeAdapter
+from pydantic import TypeAdapter
 
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ToolGroup
@@ -101,7 +101,11 @@ def mcp_servers(catalog: Path, harness: Harness, plugin: Plugin, server: ServerU
     extra_env = {} if harness.user_config is None else user_settings_env(harness.user_config, plugin.user_settings)
     return {
         name.replace("{plugin}", plugin.name): entry.build_manifest_entry(
-            harness.variables.plugin_root, server.tool_groups, harness.result_limits, extra_env
+            harness.variables.plugin_root,
+            server.tool_groups,
+            find_bundle_folders(catalog, server),
+            harness.result_limits,
+            extra_env,
         )
         for name, entry in config.servers.items()
     }
@@ -129,38 +133,17 @@ def shared_files(root: Path) -> dict[Path, Path]:
     }
 
 
-def server_projects(catalog: Path, server: ServerUse) -> list[str]:
-    return [
-        "server",
-        *(f"server/{group}/{origin.name}" for group, (origin, _) in group_bundles(catalog, server).items()),
-    ]
+def find_bundle_folders(catalog: Path, server: ServerUse) -> dict[str, str]:
+    return {group: f"server/{group}/{origin.name}" for group, (origin, _) in group_bundles(catalog, server).items()}
 
 
-def expand_hook(hook: JsonValue, projects: list[str]) -> list[JsonValue]:
-    match hook:
-        case {"type": "command"}:
-            text = json.dumps(hook)
-            return [
-                json.loads(text.replace("{project}", project))
-                for project in (projects if "{project}" in text else projects[:1])
-            ]
-        case _:
-            return [expand_hooks(hook, projects)]
+def list_server_projects(catalog: Path, server: ServerUse) -> list[str]:
+    return ["server", *find_bundle_folders(catalog, server).values()]
 
 
-def expand_hooks(value: JsonValue, projects: list[str]) -> JsonValue:
-    match value:
-        case list():
-            return [hook for each in value for hook in expand_hook(each, projects)]
-        case dict():
-            return {key: expand_hooks(each, projects) for key, each in value.items()}
-        case _:
-            return value
-
-
-def load_hooks(path: Path, projects: list[str]) -> dict[str, object]:
-    hooks = TypeAdapter(JsonValue).validate_json(path.read_bytes())
-    return TypeAdapter(dict[str, object]).validate_python(expand_hooks(hooks, projects))
+def render_hooks(env: Environment, source: Path, projects: list[str]) -> dict[str, object]:
+    text = env.get_template(source.as_posix()).render(projects=projects)
+    return TypeAdapter(dict[str, object]).validate_json(text)
 
 
 def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
@@ -175,7 +158,7 @@ def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
 
 
 def bundle_server(
-    catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse, plugin_root: Path
+    env: Environment, catalog: Path, harness: Harness, plugin: Plugin, server: ServerUse, plugin_root: Path
 ) -> dict[str, object]:
     """Copy the server and its hooks into the plugin and return the manifest fields that start it."""
     shutil.copytree(
@@ -188,7 +171,7 @@ def bundle_server(
     if harness.server_hooks is not None:
         write_json(
             plugin_root / "hooks" / "hooks.json",
-            load_hooks(catalog / harness.server_hooks.source, server_projects(catalog, server)),
+            render_hooks(env, harness.server_hooks.source, list_server_projects(catalog, server)),
         )
         if harness.server_hooks.manifest_field is not None:
             hook_fields[harness.server_hooks.manifest_field] = "hooks/hooks.json"
@@ -217,7 +200,9 @@ def build_plugin(
         render_agent(
             env, catalog, name, plugin_root / harness.agents.directory / f"{name}{harness.agents.suffix}", context
         )
-    server_fields = {} if plugin.server is None else bundle_server(catalog, harness, plugin, plugin.server, plugin_root)
+    server_fields = (
+        {} if plugin.server is None else bundle_server(env, catalog, harness, plugin, plugin.server, plugin_root)
+    )
     write_json(
         plugin_root / harness.manifest,
         {
@@ -255,15 +240,19 @@ def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marke
     )
 
 
-def build(root: Path, out: Path) -> list[Harness]:
-    catalog = root / "catalog"
-    env = Environment(
+def create_environment(catalog: Path) -> Environment:
+    return Environment(
         loader=FileSystemLoader(catalog, encoding="utf-8"),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
         trim_blocks=True,
         lstrip_blocks=True,
     )
+
+
+def build(root: Path, out: Path) -> list[Harness]:
+    catalog = root / "catalog"
+    env = create_environment(catalog)
     write_schemas(out / "catalog")
     for target, source in shared_files(root).items():
         (out / target).parent.mkdir(parents=True, exist_ok=True)

@@ -66,7 +66,10 @@ class Plugin(Strict):
 
 
 class ServerHooks(Strict):
-    source: Path = Field(description="Hooks file in this harness's own format, relative to `catalog/`")
+    source: Path = Field(
+        description="Template of the hooks file in this harness's own format, relative to `catalog/`. "
+        "`projects` holds the bundled uv projects, relative to the plugin's directory."
+    )
     manifest_field: str | None = Field(
         default=None,
         description="Manifest key that points at `hooks/hooks.json`, for a harness that does not find it there itself",
@@ -159,12 +162,18 @@ class McpServer(Strict):
         "`{tool_groups}` becomes the plugin's tool groups, separated by commas. "
         "`{result_limits}` becomes the harness's result limits as JSON.",
     )
+    group_args: dict[ToolGroup, list[str]] = Field(
+        default_factory=dict,
+        description="More arguments for a plugin that turns on the tool group. Takes the same placeholders as "
+        "`args`, and `{bundle}` becomes the folder of the group's bundled project, relative to the plugin's directory.",
+    )
     env: dict[str, str] = Field(default_factory=dict, description="Takes the same placeholders as `args`")
 
     def build_manifest_entry(
         self,
         plugin_root: str,
         tool_groups: list[ToolGroup],
+        bundles: Mapping[str, str],
         result_limits: list[ResultLimit],
         extra_env: Mapping[str, str],
     ) -> dict[str, object]:
@@ -180,7 +189,15 @@ class McpServer(Strict):
         return {
             "type": self.type,
             "command": self.command,
-            "args": [expand(arg) for arg in self.args],
+            "args": [
+                *(expand(arg) for arg in self.args),
+                *(
+                    expand(arg.replace("{bundle}", bundles[group]))
+                    for group in tool_groups
+                    if group in bundles
+                    for arg in self.group_args.get(group, [])
+                ),
+            ],
             **(
                 {"env": env}
                 if (env := {**{key: expand(value) for key, value in self.env.items()}, **extra_env})

@@ -1,9 +1,0 @@
-  × Failed to download `packaging==26.4`
-  ├─▶ Failed to fetch:
-  │   `https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl`
-  ├─▶ error sending request for url
-  │   (https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl)
-  ├─▶ client error (Connect)
-  ╰─▶ invalid peer certificate: UnknownIssuer
-
-hint: `packaging` (v26.4) was included because `data-atlas` (v0.1.0) depends on `fastmcp` (v4.2.9) which depends on `fastmcp-slim[server]` (v4.2.9) which depends on `packaging`

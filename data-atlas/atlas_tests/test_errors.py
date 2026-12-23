@@ -7,9 +7,12 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.inventory import inventory, survey
 from data_atlas.mcp import server
-from data_atlas.ranges import Leased, items, lease_range
+from data_atlas.ranges import Leased
+
+from .commands import lease_range, survey
+from .commands import list_items as items
+from .commands import read_inventory as inventory
 
 
 def filled(template: JsonValue, values: dict[str, JsonValue]) -> JsonValue:
@@ -311,8 +314,8 @@ def test_a_call_with_several_problems_lists_each_and_changes_nothing(
     [
         pytest.param(
             "",
-            "- DATA_ATLAS_DATABASE: sent nothing. Problem: DATA_ATLAS_DATABASE is not set; it names the database "
-            "file. Accepted: the path of a Data Atlas database file, or of one that does not exist yet.",
+            "- DATA_ATLAS_DATABASE: sent nothing. Problem: DATA_ATLAS_DATABASE is not set. "
+            "Accepted: the path of a Data Atlas database file, or of one that does not exist yet.",
             id="not set",
         ),
         pytest.param(

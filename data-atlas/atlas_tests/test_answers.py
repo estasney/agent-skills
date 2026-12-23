@@ -7,21 +7,23 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.entities import NoLine, mentions, search
-from data_atlas.inventory import survey
+from data_atlas.entities import NoLine
 from data_atlas.mcp import server
-from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft, commit, lease_range, mark, resolve
-from data_atlas.store import Create, Merge, Store, UnknownEntity, server_agent
+from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft
+from data_atlas.store import Create, Merge, UnknownEntity, server_agent
+
+from .commands import commit, lease_range, mark, open_store, resolve, search, survey
+from .commands import find_mentions as mentions
 
 
 def fresh(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
-    Store(database, base="urn:test:").close()
+    open_store(database, base="urn:test:").close()
     return database
 
 
 def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
@@ -30,7 +32,7 @@ def made(database: Path, label: str, description: str, aliases: list[str]) -> st
 
 
 def merged(database: Path, kept: str, gone: str) -> None:
-    store = Store(database)
+    store = open_store(database)
     try:
         store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
     finally:
@@ -221,7 +223,7 @@ def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent:
 
 @pytest.mark.parametrize(("label", "description", "count", "limit"), [("account", "table number", 4, 2)])
 def test_search_gives_every_exact_match_past_the_limit(
-    tmp_path: Path, label: str, description: str, count: int, limit: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, description: str, count: int, limit: int
 ) -> None:
     """
     Arrange: more entities with one label than the limit.
@@ -230,8 +232,9 @@ def test_search_gives_every_exact_match_past_the_limit(
     """
     database = fresh(tmp_path)
     ids = [made(database, label, f"{description} {index}", []) for index in range(count)]
+    monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = search(database, label, limit)
+    result = search(database, label)
 
     assert [each.id for each in result] == ids
 
@@ -240,7 +243,7 @@ def test_search_gives_every_exact_match_past_the_limit(
     ("label", "description", "count", "sent", "limit"), [("customer account", "table number", 4, "account", 2)]
 )
 def test_search_fallback_is_limited(
-    tmp_path: Path, label: str, description: str, count: int, sent: str, limit: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, description: str, count: int, sent: str, limit: int
 ) -> None:
     """
     Arrange: more entities than the limit whose label contains the search as a word but does not equal it.
@@ -250,8 +253,9 @@ def test_search_fallback_is_limited(
     database = fresh(tmp_path)
     for index in range(count):
         made(database, label, f"{description} {index}", [])
+    monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
-    result = search(database, sent, limit)
+    result = search(database, sent)
 
     assert len(result) == limit
 

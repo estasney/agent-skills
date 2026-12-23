@@ -70,12 +70,20 @@ from data_atlas.ranges import (
     status,
 )
 from data_atlas.ranges import resolve as resolve_range
+from data_atlas.settings import (
+    BadSettings,
+    DatabaseSettings,
+    RangeSearchSettings,
+    StoredRangeSettings,
+    StoredSearchSettings,
+    get_variable_name,
+    load_settings,
+)
 from data_atlas.store import (
-    BadLimit,
-    BadSetting,
     BuiltIn,
     Duplicate,
     EntityId,
+    ForeignDatabase,
     Hit,
     Inventoried,
     ItemId,
@@ -84,7 +92,6 @@ from data_atlas.store import (
     RemovedEntity,
     Text,
     UnknownEntity,
-    database_path,
 )
 
 
@@ -191,12 +198,12 @@ def duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
 
 def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
     match error:
-        case BadSetting(value=value):
+        case ForeignDatabase(path=path):
             return Problem(
-                name="DATA_ATLAS_DATABASE",
-                sent="nothing" if value is None else shown(value),
+                name=get_variable_name("database"),
+                sent=shown(str(path)),
                 wrong=str(error),
-                accepted="the path of a Data Atlas database file, or of one that does not exist yet",
+                accepted=DatabaseSettings.model_fields["database"].description or "",
             )
         case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
             return barred("entity", arguments["entity"], error)
@@ -222,13 +229,11 @@ def refused(error: Exception, arguments: dict[str, object]) -> Problem | None:
             )
         case NoDatabase(path=path):
             return Problem(
-                name="DATA_ATLAS_DATABASE",
+                name=get_variable_name("database"),
                 sent=shown(str(path)),
                 wrong=str(error),
                 accepted="a database that inventory_list has written",
             )
-        case BadLimit(name=name, value=value, accepted=accepted):
-            return Problem(name=name, sent=shown(value), wrong=str(error), accepted=accepted)
         case NoLocation():
             return refusal("location", arguments, error, "the path of an existing folder or file")
         case DatabaseLocation():
@@ -270,6 +275,8 @@ def problems(error: Exception, arguments: dict[str, object], schema: JsonValue) 
     match error:
         case BadCall(__cause__=ValidationError() as cause):
             return [invalid(each, schema) for each in cause.errors()]
+        case BadSettings(problems=found):
+            return found
         case DecisionsRefused(failures=failures):
             sent = TypeAdapter(list[JsonValue]).validate_python(arguments.get("decisions"))
             return [decision(f"decisions[{index}]", sent[index], why) for index, why in failures.items()]
@@ -346,57 +353,57 @@ class Lean(Middleware):
 
 
 def inventory_list(location: str) -> list[Row]:
-    return survey(database_path(), Path(location))
+    return survey(load_settings(DatabaseSettings), Path(location))
 
 
 def inventory_tag(location: str, tags: list[Tag]) -> Checked:
-    return tag(database_path(), Path(location), tags)
+    return tag(load_settings(DatabaseSettings), Path(location), tags)
 
 
 def atlas_lease_range() -> Leased:
-    return lease_range(database_path())
+    return lease_range(load_settings(RangeSearchSettings))
 
 
 def atlas_mark(range: RangeId, directives: list[str]) -> list[Item]:
-    return mark(database_path(), range, directives)
+    return mark(load_settings(RangeSearchSettings), range, directives)
 
 
 def atlas_commit(range: RangeId) -> Committed:
-    return commit(database_path(), range)
+    return commit(load_settings(StoredRangeSettings), range)
 
 
 def atlas_resolve(range: RangeId, decisions: list[Decision]) -> Resolved:
-    return resolve_range(database_path(), range, decisions)
+    return resolve_range(load_settings(StoredRangeSettings), range, decisions)
 
 
 def atlas_revise(decisions: list[Decision]) -> list[Decided]:
-    return revise(database_path(), decisions)
+    return revise(load_settings(DatabaseSettings), decisions)
 
 
 def atlas_status() -> Counts:
-    return status(database_path())
+    return status(load_settings(StoredRangeSettings))
 
 
 def get_entities(entities: list[EntityId]) -> list[Found]:
-    return lookup(database_path(), entities)
+    return lookup(load_settings(DatabaseSettings), entities)
 
 
 def search_entities(search: Text) -> list[Hit]:
-    return find(database_path(), search)
+    return find(load_settings(StoredSearchSettings), search)
 
 
 def get_mentions(entities: list[EntityId]) -> list[Mentioned]:
-    return mentions(database_path(), entities)
+    return mentions(load_settings(DatabaseSettings), entities)
 
 
 def merge_entities(entities: Annotated[list[ItemId], Field(min_length=2, max_length=2)]) -> Found:
-    return merge(database_path(), entities)
+    return merge(load_settings(DatabaseSettings), entities)
 
 
 def edit_entity(
     entity: ItemId, label: Text | None = None, description: Text | None = None, aliases: list[Text] | None = None
 ) -> Found:
-    return edit(database_path(), entity, label, description, aliases)
+    return edit(load_settings(DatabaseSettings), entity, label, description, aliases)
 
 
 def server() -> FastMCP:

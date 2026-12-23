@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from data_atlas.ranges import ItemRef, current, line_at, prepared
+from data_atlas.settings import DatabaseSettings, StoredSearchSettings
 from data_atlas.store import (
     BuiltIn,
     Candidate,
@@ -84,26 +85,26 @@ def found(store: Store, entity: EntityId) -> Found:
     )
 
 
-def lookup(database: Path, entities: list[EntityId]) -> list[Found]:
-    store = existing(database)
+def lookup(settings: DatabaseSettings, entities: list[EntityId]) -> list[Found]:
+    store = existing(settings)
     try:
         return [found(store, entity) for entity in entities]
     finally:
         store.close()
 
 
-def candidates(database: Path, name: str, limit: int = 10) -> list[Candidate]:
-    store = existing(database)
+def candidates(settings: StoredSearchSettings, name: str) -> list[Candidate]:
+    store = existing(settings)
     try:
-        return store.candidates(name, limit)
+        return store.candidates(name, settings)
     finally:
         store.close()
 
 
-def search(database: Path, name: str, limit: int = 10) -> list[Hit]:
-    store = existing(database)
+def search(settings: StoredSearchSettings, name: str) -> list[Hit]:
+    store = existing(settings)
     try:
-        return store.search(name, limit)
+        return store.search(name, settings)
     finally:
         store.close()
 
@@ -153,8 +154,8 @@ def restored(store: Store, annotation: int, file: EntityId, version: str, start:
             return None
 
 
-def mentions(database: Path, entities: list[EntityId]) -> list[Mentioned]:
-    store = existing(database)
+def mentions(settings: DatabaseSettings, entities: list[EntityId]) -> list[Mentioned]:
+    store = existing(settings)
     try:
         with store.transaction():
             prepared(store)
@@ -183,8 +184,8 @@ def mergeable(store: Store, entity: ItemId) -> EntityId:
     return target
 
 
-def merge(database: Path, entities: list[ItemId]) -> Found:
-    store = existing(database)
+def merge(settings: DatabaseSettings, entities: list[ItemId]) -> Found:
+    store = existing(settings)
     try:
         with store.transaction():
             targets: list[EntityId] = []
@@ -213,7 +214,7 @@ def revised(
 
 
 def edit(
-    database: Path,
+    settings: DatabaseSettings,
     entity: ItemId,
     label: Text | None = None,
     description: Text | None = None,
@@ -221,7 +222,7 @@ def edit(
 ) -> Found:
     if label is None and description is None and not aliases:
         raise NothingToEdit("an edit needs a label, a description or aliases")
-    store = existing(database)
+    store = existing(settings)
     try:
         with store.transaction():
             target = changeable(store, entity)

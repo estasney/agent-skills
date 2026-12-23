@@ -12,7 +12,7 @@ plugins:
 manifest_fields:
   skills: skills/
 server_hooks:
-  source: hooks/copilot.json
+  source: hooks/copilot.json.j2
   manifest_field: hooks
 agents:
   # docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference: the plugin.json agents field

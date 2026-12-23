@@ -6,22 +6,24 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue
 
-from data_atlas.entities import edit, lookup, mentions, merge, search
-from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.problems import shown
-from data_atlas.ranges import Created, New, commit, lease_range, mark, resolve
-from data_atlas.store import Change, Create, Start, Store, StringValue, server_agent, worker_agent
+from data_atlas.ranges import Created, New
+from data_atlas.store import Change, Create, Start, StringValue, server_agent, worker_agent
+
+from .commands import commit, edit, lease_range, mark, merge, open_store, resolve, search, survey
+from .commands import find_entities as lookup
+from .commands import find_mentions as mentions
 
 
 def fresh(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
-    Store(database, base="urn:test:").close()
+    open_store(database, base="urn:test:").close()
     return database
 
 
 def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
@@ -30,7 +32,7 @@ def made(database: Path, label: str, description: str, aliases: list[str]) -> st
 
 
 def log(database: Path) -> list[Change]:
-    store = Store(database)
+    store = open_store(database)
     try:
         return store.log()
     finally:
@@ -38,7 +40,7 @@ def log(database: Path) -> list[Change]:
 
 
 def descriptions_of(database: Path, entity: str) -> list[str | None]:
-    store = Store(database)
+    store = open_store(database)
     try:
         return [step.description for step in store.history(entity)]
     finally:
@@ -50,7 +52,7 @@ def surveyed(tmp_path: Path, name: str, text: str) -> tuple[Path, str]:
     location.mkdir()
     (location / name).write_text(text, encoding="utf-8")
     survey(database, location)
-    store = Store(database)
+    store = open_store(database)
     try:
         [file] = store.with_value(Start.PATH, StringValue(value=name))
     finally:
@@ -235,7 +237,7 @@ def test_merge_keeps_every_description_on_the_kept_entity(
     held = descriptions_of(database, ids[0])
     assert held[-1] == lookup(database, [ids[0]])[0].description == current
     assert set(held) == {rewrite, *(description for _, description in entities)}
-    store = Store(database)
+    store = open_store(database)
     store.rebuild()
     store.close()
     assert descriptions_of(database, ids[0]) == held
@@ -528,7 +530,7 @@ def test_merge_into_the_terms_of_a_third_entity_refused(
     Assert: the error names the entities sent and the third entity, and nothing is stored.
     """
     database = fresh(tmp_path)
-    store = Store(database)
+    store = open_store(database)
     first, second, third = store.write(
         server_agent(),
         [
