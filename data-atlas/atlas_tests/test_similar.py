@@ -4,10 +4,16 @@ from pathlib import Path
 
 import pytest
 
+from data_atlas.editing import Create, Terms
+from data_atlas.merging import Merge
+from data_atlas.names import grams
+from data_atlas.records import server_agent
+from data_atlas.refusals import explain_settings
+from data_atlas.rows import rows
 from data_atlas.settings import BadSettings, SearchSettings, load_settings
-from data_atlas.store import Create, Merge, Store, Terms, grams, rows, server_agent
 
 from .commands import limit_candidates, open_store, search
+from .store import Store
 
 
 def fresh(folder: Path) -> Store:
@@ -257,7 +263,7 @@ def test_a_bad_threshold_is_refused(
     with pytest.raises(BadSettings) as error:
         search(store.path, sent)
 
-    [problem] = error.value.problems
+    [problem] = explain_settings(error.value)
     assert (problem.name, problem.accepted) == (name, accepted)
     assert value in problem.sent
 

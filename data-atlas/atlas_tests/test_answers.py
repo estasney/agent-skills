@@ -7,10 +7,14 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.entities import NoLine
+from data_atlas.decisions import Created, Match, Matched, New
+from data_atlas.editing import Create
+from data_atlas.leasing import Leased, NothingLeft
+from data_atlas.log import UnknownEntity
+from data_atlas.lookup import NoLine
 from data_atlas.mcp import build_server
-from data_atlas.ranges import Created, Leased, Match, Matched, New, NothingLeft
-from data_atlas.store import Create, Merge, UnknownEntity, server_agent
+from data_atlas.merging import Merge
+from data_atlas.records import server_agent
 
 from .commands import commit, lease_range, mark, open_store, resolve, search, survey
 from .commands import find_mentions as mentions

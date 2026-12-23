@@ -7,8 +7,8 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from data_atlas.leasing import Leased
 from data_atlas.mcp import build_server
-from data_atlas.ranges import Leased
 from data_atlas.tools import read_first_sentence, read_tool_texts
 
 from .commands import lease_range, survey

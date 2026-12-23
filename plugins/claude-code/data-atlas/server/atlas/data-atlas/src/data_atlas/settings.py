@@ -1,10 +1,8 @@
 from pathlib import Path
 
-from pydantic import Field, JsonValue, PositiveFloat, PositiveInt, TypeAdapter, ValidationError, field_validator
+from pydantic import Field, PositiveFloat, PositiveInt, ValidationError, field_validator
 from pydantic_core import ErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from data_atlas.problems import Problem, compact, invalid
 
 
 class AtlasSettings(BaseSettings):
@@ -60,9 +58,10 @@ class RangeSearchSettings(StoredRangeSettings, StoredSearchSettings):
 
 
 class BadSettings(ValueError):
-    def __init__(self, problems: list[Problem]) -> None:
-        self.problems = problems
-        super().__init__("\n".join(each.line() for each in problems))
+    def __init__(self, kind: type[AtlasSettings], errors: list[ErrorDetails]) -> None:
+        super().__init__(kind, errors)
+        self.kind = kind
+        self.errors = errors
 
 
 def is_database_file(path: Path) -> bool:
@@ -76,19 +75,8 @@ def get_variable_name(field: str) -> str:
     return f"{AtlasSettings.model_config.get('env_prefix', '')}{field}".upper()
 
 
-def describe_problem(kind: type[AtlasSettings], error: ErrorDetails) -> Problem:
-    problem = invalid(error, compact(TypeAdapter(JsonValue).validate_python(kind.model_json_schema())))
-    name = get_variable_name(problem.name)
-    changes = {
-        "name": name,
-        "wrong": f"{name} is not set" if error["type"] == "missing" else problem.wrong,
-        "accepted": kind.model_fields[problem.name].description or problem.accepted,
-    }
-    return problem.model_copy(update=changes)
-
-
 def load_settings[Kind: AtlasSettings](kind: type[Kind]) -> Kind:
     try:
         return kind()
     except ValidationError as error:
-        raise BadSettings([describe_problem(kind, each) for each in error.errors()]) from error
+        raise BadSettings(kind, error.errors()) from error

@@ -7,10 +7,11 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from data_atlas.decisions import Created, Decided, Decision, Match, Matched, New
+from data_atlas.editing import Create
 from data_atlas.mcp import build_server
 from data_atlas.problems import shown
-from data_atlas.ranges import Created, Decided, Decision, Match, Matched, New
-from data_atlas.store import Change, Create, server_agent, worker_agent
+from data_atlas.records import Change, server_agent, worker_agent
 
 from .commands import commit, lease_range, mark, merge, open_store, resolve, revise, survey
 from .commands import count_ranges as status
@@ -233,9 +234,9 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     database = surveyed(tmp_path, text)
     wrong, right = made(database, terms)
     for lease in range(abandoned):
-        monkeypatch.setattr("data_atlas.ranges.moment", partial(float, lease * later))
+        monkeypatch.setattr("data_atlas.chunks.moment", partial(float, lease * later))
         mark(database, lease_range(database).range, [f"text={name}"])
-    monkeypatch.setattr("data_atlas.ranges.moment", partial(float, abandoned * later))
+    monkeypatch.setattr("data_atlas.chunks.moment", partial(float, abandoned * later))
     item = finished(database, [name], wrong)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 

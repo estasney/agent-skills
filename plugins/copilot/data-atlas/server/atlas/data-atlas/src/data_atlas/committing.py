@@ -1,0 +1,37 @@
+from data_atlas.chunks import ChunkStore, RangeDone, RangeId, Stage
+from data_atlas.decisions import DecisionStore
+from data_atlas.records import Closed
+from data_atlas.settings import RangeSettings
+
+
+class Committed(Closed):
+    range: RangeId
+    stage: Stage
+
+
+class Undecided(ValueError):
+    def __init__(self, leased: str, undecided: list[str]) -> None:
+        super().__init__(leased, undecided)
+        self.leased = leased
+        self.undecided = undecided
+
+
+class Committer:
+    def __init__(self, chunks: ChunkStore, decisions: DecisionStore) -> None:
+        self.chunks = chunks
+        self.decisions = decisions
+
+    def commit(self, settings: RangeSettings, leased: str) -> Committed:
+        now = self.chunks.read_clock()
+        found = self.chunks.held(leased, now)
+        if self.chunks.resolve_committed(found.chunk):
+            raise RangeDone(leased, (Stage.MARK, Stage.RESOLVE))
+        if self.chunks.mark_committed(found.chunk):
+            if left := self.decisions.undecided(found):
+                raise Undecided(leased, left)
+            stage, after = Stage.RESOLVE, Stage.DONE
+        else:
+            stage, after = Stage.MARK, Stage.RESOLVE
+        self.chunks.commit_stage(found, stage)
+        self.chunks.renewed(found.lease, now, settings.lease_seconds)
+        return Committed(range=leased, stage=after)

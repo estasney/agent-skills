@@ -6,10 +6,12 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue
 
+from data_atlas.decisions import Created, New
+from data_atlas.editing import Create
 from data_atlas.mcp import build_server
 from data_atlas.problems import shown
-from data_atlas.ranges import Created, New
-from data_atlas.store import Change, Create, Start, StringValue, server_agent, worker_agent
+from data_atlas.records import Change, StringValue, server_agent, worker_agent
+from data_atlas.vocabulary import Start
 
 from .commands import commit, edit, lease_range, mark, merge, open_store, resolve, search, survey
 from .commands import find_entities as lookup

@@ -7,16 +7,22 @@ from threading import Event
 
 import pytest
 
-from data_atlas import inventory
-from data_atlas.entities import Found
-from data_atlas.inventory import Checked, Reason, Row, Tag
-from data_atlas.ranges import FileChanged, Match, Matched, NothingLeft, Stage
-from data_atlas.store import Create, EntityValue, Start, Statement, Step, server_agent
+from data_atlas import git
+from data_atlas.chunks import FileChanged, Stage
+from data_atlas.decisions import Match, Matched
+from data_atlas.editing import Create
+from data_atlas.inventory import Reason, Row
+from data_atlas.leasing import NothingLeft
+from data_atlas.lookup import Found
+from data_atlas.records import EntityValue, Statement, server_agent
+from data_atlas.tagging import Checked, Tag
+from data_atlas.vocabulary import Start
 
 from .commands import commit, edit, lease_range, mark, open_store, resolve, survey, tag
 from .commands import count_ranges as status
 from .commands import find_entities as lookup
 from .commands import find_mentions as mentions
+from .reads import Step
 
 type Content = str | dict[str, str]
 
@@ -131,7 +137,7 @@ def lister(name: str) -> pytest.MarkDecorator:
     return pytest.mark.parametrize("lister", [name])
 
 
-@lister(inventory.listing.__name__)
+@lister(git.listing.__name__)
 @pytest.mark.parametrize(
     ("files", "ignored", "expected", "blocked", "limit"),
     [
@@ -157,7 +163,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
     """
     database, repo = surveyed(tmp_path, files)
     listed, released = Event(), Event()
-    original = inventory.listing
+    original = git.listing
 
     def held(location: Path) -> list[str]:
         found = original(location)
@@ -166,7 +172,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
             assert released.wait(limit)
         return found
 
-    monkeypatch.setattr(inventory, lister, held)
+    monkeypatch.setattr(git, lister, held)
     with ThreadPoolExecutor() as running:
         first = running.submit(survey, database, repo)
         try:

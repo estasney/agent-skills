@@ -11,34 +11,23 @@ from pydantic import ValidationError
 from rdflib import Literal, URIRef
 from rdflib.namespace import OWL, RDFS, SKOS
 
-from data_atlas.entities import Found
+from data_atlas.editing import Create, Terms, UnknownAlias
+from data_atlas.entities import BuiltIn, Redirected
+from data_atlas.export import schema_org
+from data_atlas.log import UnknownEntity
+from data_atlas.lookup import Found
 from data_atlas.mcp import build_server
-from data_atlas.rdf import exported, schema_org
-from data_atlas.store import (
-    Agent,
-    BuiltIn,
-    Candidate,
-    Claim,
-    Create,
-    Duplicate,
-    EntityValue,
-    Inventoried,
-    Merge,
-    Redirected,
-    Start,
-    Store,
-    StringValue,
-    Terms,
-    UnknownAlias,
-    UnknownEntity,
-    normalized,
-    server_agent,
-    words,
-)
+from data_atlas.merging import Inventoried, Merge
+from data_atlas.names import normalized, words
+from data_atlas.records import Agent, Claim, EntityValue, StringValue, server_agent
+from data_atlas.search import Candidate
+from data_atlas.terms import Duplicate
+from data_atlas.vocabulary import Start
 
 from .commands import find_entities as lookup
 from .commands import limit_candidates, open_store, survey
 from .commands import read_inventory as inventory
+from .store import Store, exported
 
 
 def person() -> Agent:

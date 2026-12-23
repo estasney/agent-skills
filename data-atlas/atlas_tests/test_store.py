@@ -23,35 +23,31 @@ from rdflib import Literal, URIRef
 from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
 
-from data_atlas.inventory import Reason, Row, Tag
-from data_atlas.rdf import exported, wikibase
-from data_atlas.settings import BadSettings, DatabaseSettings, load_settings
-from data_atlas.store import (
+from data_atlas.database import ForeignDatabase
+from data_atlas.editing import Create, EmptyEntity, UnknownStatement, Update
+from data_atlas.export import wikibase
+from data_atlas.inventory import Reason, Row
+from data_atlas.log import UnknownEntity
+from data_atlas.ownership import application_id
+from data_atlas.records import (
     Agent,
     Change,
     Claim,
-    Create,
     DateTimeValue,
     DecimalValue,
-    EmptyEntity,
-    Entity,
     EntityValue,
-    ForeignDatabase,
-    Ref,
-    Start,
     Statement,
-    Step,
-    Store,
     StringValue,
-    UnknownEntity,
-    UnknownStatement,
-    Update,
-    application_id,
-    in_scope,
     server_agent,
 )
+from data_atlas.refusals import explain_settings
+from data_atlas.settings import BadSettings, DatabaseSettings, load_settings
+from data_atlas.tagging import Tag
+from data_atlas.vocabulary import Start, in_scope
 
 from .commands import open_store, survey, tag
+from .reads import Entity, Ref, Step
+from .store import Store, exported
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar
@@ -913,10 +909,10 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
 @pytest.mark.parametrize(
     ("files", "command", "syntax", "variable"),
     [
-        pytest.param({"a.py": "a"}, ["-m", "data_atlas.rdf"], "turtle", "DATA_ATLAS_DATABASE", id="one-file"),
+        pytest.param({"a.py": "a"}, ["-m", "data_atlas.export_command"], "turtle", "DATA_ATLAS_DATABASE", id="one-file"),
         pytest.param(
             {"a b/c.md": "c", "d.py": "d"},
-            ["-m", "data_atlas.rdf"],
+            ["-m", "data_atlas.export_command"],
             "turtle",
             "DATA_ATLAS_DATABASE",
             id="space-in-path",
@@ -1010,8 +1006,9 @@ def test_database_setting_unset_refused(monkeypatch: pytest.MonkeyPatch, variabl
     Assert: it raises BadSettings that names the setting.
     """
     monkeypatch.setenv(variable, value)
-    with pytest.raises(BadSettings, match=variable):
+    with pytest.raises(BadSettings) as refused:
         load_settings(DatabaseSettings)
+    assert [each.name for each in explain_settings(refused.value)] == [variable]
 
 
 @pytest.mark.parametrize(
