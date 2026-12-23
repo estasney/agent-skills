@@ -1,7 +1,12 @@
-import sqlite3
 from datetime import datetime
 from decimal import Decimal
+from functools import cache
 
+from sqlalchemy import Connection, Select, bindparam, delete, exists, insert, select, update
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import (
     Change,
     DateTimeValue,
@@ -11,7 +16,6 @@ from agent_skills_mcp.atlas.records import (
     Statement,
     StringValue,
 )
-from agent_skills_mcp.atlas.rows import fetch_rows, require_text
 
 
 def encode_value(value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> tuple[str, str]:
@@ -38,100 +42,89 @@ def decode_value(kind: str, text: str) -> EntityValue | StringValue | DecimalVal
             return DateTimeValue(value=datetime.fromisoformat(text))
 
 
-class StatementStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
+def remove_statement(connection: Connection, statement: str, seq: int) -> None:
+    connection.execute(delete(orm.Current).where(orm.Current.statement == statement))
+    connection.execute(delete(orm.CurrentReference).where(orm.CurrentReference.statement == statement))
+    connection.execute(update(orm.History).where(orm.History.statement == statement).values(to_seq=seq))
 
-    def list_tables(self) -> list[str]:
-        return ["current", "current_reference", "history"]
 
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS current (
-        statement TEXT PRIMARY KEY,
-        subject TEXT NOT NULL,
-        property TEXT NOT NULL,
-        value_type TEXT NOT NULL,
-        value TEXT NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS current_subject ON current (subject, property);
-    CREATE INDEX IF NOT EXISTS current_value ON current (property, value_type, value);
-    CREATE TABLE IF NOT EXISTS current_reference (
-        statement TEXT NOT NULL,
-        reference TEXT NOT NULL,
-        PRIMARY KEY (statement, reference)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS history (
-        statement TEXT PRIMARY KEY,
-        body TEXT NOT NULL,
-        subject TEXT NOT NULL,
-        from_seq INTEGER NOT NULL,
-        to_seq INTEGER
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS history_subject ON history (subject, from_seq);
-    """
+def add_statement(connection: Connection, statement: Statement, seq: int) -> None:
+    kind, value = encode_value(statement.value)
+    connection.execute(
+        insert(orm.Current),
+        {
+            "statement": statement.id,
+            "subject": statement.subject,
+            "property": statement.property,
+            "value_type": kind,
+            "value": value,
+        },
+    )
+    execute_each(
+        connection,
+        insert(orm.CurrentReference),
+        [{"statement": statement.id, "reference": reference} for reference in sorted(statement.references)],
+    )
+    connection.execute(
+        insert(orm.History),
+        {"statement": statement.id, "body": statement, "subject": statement.subject, "from_seq": seq, "to_seq": None},
+    )
 
-    def apply_change(self, change: Change) -> None:
-        body = change.body
-        for statement in body.removed:
-            self.connection.execute("DELETE FROM current WHERE statement = ?", (statement,))
-            self.connection.execute("DELETE FROM current_reference WHERE statement = ?", (statement,))
-            self.connection.execute("UPDATE history SET to_seq = ? WHERE statement = ?", (change.seq, statement))
-        for statement in body.added:
-            kind, value = encode_value(statement.value)
-            self.connection.execute(
-                "INSERT INTO current VALUES (?, ?, ?, ?, ?)",
-                (statement.id, statement.subject, statement.property, kind, value),
-            )
-            self.connection.executemany(
-                "INSERT INTO current_reference VALUES (?, ?)",
-                [(statement.id, reference) for reference in sorted(statement.references)],
-            )
-            self.connection.execute(
-                "INSERT INTO history VALUES (?, ?, ?, ?, NULL)",
-                (statement.id, statement.model_dump_json(), statement.subject, change.seq),
-            )
 
-    def has_statements(self, entity: str) -> bool:
-        return bool(fetch_rows(self.connection, "SELECT 1 FROM current WHERE subject = ?", entity))
+def apply_statement_change(connection: Connection, change: Change) -> None:
+    for removed in change.body.removed:
+        remove_statement(connection, removed, change.seq)
+    for added in change.body.added:
+        add_statement(connection, added, change.seq)
 
-    def list_statements(self, entity: str) -> list[Statement]:
-        references: dict[str, set[str]] = {}
-        for statement, reference in fetch_rows(
-            self.connection,
-            "SELECT r.statement, r.reference FROM current_reference r JOIN current c ON c.statement = r.statement "
-            "WHERE c.subject = ?",
-            entity,
-        ):
-            references.setdefault(require_text(statement), set()).add(require_text(reference))
-        return [
-            Statement(
-                id=require_text(statement),
-                subject=entity,
-                property=require_text(prop),
-                value=decode_value(require_text(kind), require_text(value)),
-                references=frozenset(references[require_text(statement)]),
-            )
-            for statement, prop, kind, value in fetch_rows(
-                self.connection,
-                "SELECT statement, property, value_type, value FROM current WHERE subject = ? "
-                "ORDER BY CAST(substr(statement, 2) AS INTEGER)",
-                entity,
-            )
-        ]
 
-    def find_subjects(
-        self, prop: str, value: EntityValue | StringValue | DecimalValue | DateTimeValue
-    ) -> list[EntityId]:
-        kind, encoded_value = encode_value(value)
-        return [
-            require_text(subject)
-            for (subject,) in fetch_rows(
-                self.connection,
-                "SELECT DISTINCT subject FROM current WHERE property = ? AND value_type = ? AND value = ? "
-                "ORDER BY CAST(substr(subject, 2) AS INTEGER)",
-                prop,
-                kind,
-                encoded_value,
-            )
-        ]
+def has_statements(connection: Connection, entity: str) -> bool:
+    return connection.execute(select(exists().where(orm.Current.subject == entity))).scalar_one()
+
+
+@cache
+def build_statement_references_select() -> Select[str, str]:
+    return (
+        select(orm.CurrentReference.statement, orm.CurrentReference.reference)
+        .join(orm.Current, orm.Current.statement == orm.CurrentReference.statement)
+        .where(orm.Current.subject == bindparam("subject"))
+    )
+
+
+@cache
+def build_statements_select() -> Select[str, str, str, str]:
+    return (
+        select(orm.Current.statement, orm.Current.property, orm.Current.value_type, orm.Current.value)
+        .where(orm.Current.subject == bindparam("subject"))
+        .order_by(build_number_order(orm.Current.statement))
+    )
+
+
+def list_statements(connection: Connection, entity: str) -> list[Statement]:
+    references: dict[str, set[str]] = {}
+    for statement, reference in connection.execute(build_statement_references_select(), {"subject": entity}):
+        references.setdefault(statement, set()).add(reference)
+    return [
+        Statement(
+            id=statement,
+            subject=entity,
+            property=prop,
+            value=decode_value(kind, value),
+            references=frozenset(references[statement]),
+        )
+        for statement, prop, kind, value in connection.execute(build_statements_select(), {"subject": entity})
+    ]
+
+
+def find_subjects(
+    connection: Connection, prop: str, value: EntityValue | StringValue | DecimalValue | DateTimeValue
+) -> list[EntityId]:
+    kind, encoded_value = encode_value(value)
+    return list(
+        connection.scalars(
+            select(orm.Current.subject)
+            .distinct()
+            .where(orm.Current.property == prop, orm.Current.value_type == kind, orm.Current.value == encoded_value)
+            .order_by(build_number_order(orm.Current.subject))
+        )
+    )

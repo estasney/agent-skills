@@ -1,16 +1,23 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from functools import partial
+from itertools import groupby
 from pathlib import Path
 
 from pydantic import AwareDatetime
+from sqlalchemy import Column, Connection, Engine, MetaData, Table, Text, and_, select
 
-from agent_skills_mcp.atlas.atlas import Atlas
-from agent_skills_mcp.atlas.chunks import RangeId
+from agent_skills_mcp.atlas import editing, orm, search
+from agent_skills_mcp.atlas.chunks import RangeId, Stage
+from agent_skills_mcp.atlas.db import get_atlas_engine
 from agent_skills_mcp.atlas.editing import Edits
+from agent_skills_mcp.atlas.entities import is_removed
+from agent_skills_mcp.atlas.ids import check_entity
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.listing import resolve_location
-from agent_skills_mcp.atlas.opening import open_atlas, open_existing_atlas, read_atlas
+from agent_skills_mcp.atlas.merging import merge_targets
+from agent_skills_mcp.atlas.places import find_source, list_files
+from agent_skills_mcp.atlas.queries.folders import build_folder_walk
+from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import (
     Agent,
     Closed,
@@ -21,12 +28,15 @@ from agent_skills_mcp.atlas.records import (
     Statement,
     StringValue,
 )
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 from agent_skills_mcp.atlas.search import Candidate
 from agent_skills_mcp.atlas.settings import DatabaseSettings, SearchSettings, load_settings
+from agent_skills_mcp.atlas.statements import list_statements
 from agent_skills_mcp.atlas.tagging import NotSurveyed
-from agent_skills_mcp.atlas.upgrading import replay_changes
+from agent_skills_mcp.atlas.terms import read_label
+from agent_skills_mcp.atlas.upgrading import rebuild_projections
 from agent_skills_mcp.atlas.vocabulary import Start
+
+from .tools import call_store, open_store
 
 
 class Ref(Closed):
@@ -66,91 +76,72 @@ def is_alive(start: int, end: int | None, seq: int) -> bool:
     return start <= seq and (end is None or end > seq)
 
 
-def build_ref(atlas: Atlas, entity: str) -> Ref:
-    return Ref(id=entity, removed=atlas.entities.is_removed(entity))
+def build_ref(connection: Connection, entity: str) -> Ref:
+    return Ref(id=entity, removed=is_removed(connection, entity))
 
 
-def build_read(atlas: Atlas, statement: Statement) -> Read:
+def build_read(connection: Connection, statement: Statement) -> Read:
     match statement.value:
         case EntityValue(id=value):
-            shown: Ref | StringValue | DecimalValue | DateTimeValue = build_ref(atlas, value)
+            shown: Ref | StringValue | DecimalValue | DateTimeValue = build_ref(connection, value)
         case other:
             shown = other
     return Read(
         id=statement.id,
-        property=build_ref(atlas, statement.property),
+        property=build_ref(connection, statement.property),
         value=shown,
         references=sorted(statement.references, key=lambda each: int(each[1:])),
     )
 
 
-def read_entity(atlas: Atlas, entity: str) -> Entity:
-    atlas.ids.check_entity(entity)
+def read_entity(connection: Connection, entity: str) -> Entity:
+    check_entity(connection, entity)
     return Entity(
         id=entity,
-        label=atlas.terms.read_label(entity),
-        removed=atlas.entities.is_removed(entity),
-        statements=[build_read(atlas, statement) for statement in atlas.statements.list_statements(entity)],
+        label=read_label(connection, entity),
+        removed=is_removed(connection, entity),
+        statements=[build_read(connection, statement) for statement in list_statements(connection, entity)],
     )
 
 
-def read_history(atlas: Atlas, entity: str) -> list[Step]:
-    atlas.ids.check_entity(entity)
-    added = [
-        (
-            require_number(start),
-            require_number(end) if end is not None else None,
-            Statement.model_validate_json(require_text(body)),
+def read_history(connection: Connection, entity: str) -> list[Step]:
+    check_entity(connection, entity)
+    added = connection.execute(
+        select(orm.History.body, orm.History.from_seq, orm.History.to_seq).where(orm.History.subject == entity)
+    ).all()
+    labels = connection.execute(
+        select(orm.LabelHistory.label, orm.LabelHistory.from_seq, orm.LabelHistory.to_seq).where(
+            orm.LabelHistory.entity == entity
         )
-        for body, start, end in fetch_rows(
-            atlas.database.connection, "SELECT body, from_seq, to_seq FROM history WHERE subject = ?", entity
-        )
-    ]
-    labels = [
-        (
-            require_number(start),
-            require_number(end) if end is not None else None,
-            None if label is None else require_text(label),
-        )
-        for label, start, end in fetch_rows(
-            atlas.database.connection, "SELECT label, from_seq, to_seq FROM label_history WHERE entity = ?", entity
-        )
-    ]
-    descriptions = [
-        (
-            require_number(start),
-            require_number(end) if end is not None else None,
-            None if found is None else require_text(found),
-        )
-        for found, start, end in fetch_rows(
-            atlas.database.connection,
-            "SELECT description, from_seq, to_seq FROM description_history WHERE entity = ?",
-            entity,
-        )
-    ]
+    ).all()
+    descriptions = connection.execute(
+        select(
+            orm.DescriptionHistory.description, orm.DescriptionHistory.from_seq, orm.DescriptionHistory.to_seq
+        ).where(orm.DescriptionHistory.entity == entity)
+    ).all()
+    changes = connection.execute(
+        select(orm.Change.seq, orm.Change.at, orm.Change.agent)
+        .where(orm.Change.entity == entity)
+        .order_by(orm.Change.seq)
+    )
     return [
         Step(
             seq=seq,
-            at=datetime.fromisoformat(require_text(at)),
-            agent=Agent.model_validate_json(require_text(agent)),
-            label=next((label for start, end, label in labels if is_alive(start, end, seq)), None),
-            description=next((found for start, end, found in descriptions if is_alive(start, end, seq)), None),
+            at=datetime.fromisoformat(at),
+            agent=agent,
+            label=next((label for label, start, end in labels if is_alive(start, end, seq)), None),
+            description=next((found for found, start, end in descriptions if is_alive(start, end, seq)), None),
             statements=sorted(
-                (statement for start, end, statement in added if is_alive(start, end, seq)),
+                (statement for statement, start, end in added if is_alive(start, end, seq)),
                 key=lambda each: int(each.id[1:]),
             ),
         )
-        for seq, at, agent in [
-            (require_number(seq), at, agent)
-            for seq, at, agent in fetch_rows(
-                atlas.database.connection, "SELECT seq, at, agent FROM change WHERE entity = ? ORDER BY seq", entity
-            )
-        ]
+        for seq, at, agent in changes
     ]
 
 
-def find_parent(atlas: Atlas, entity: str) -> EntityId | None:
-    for statement in atlas.statements.list_statements(entity):
+def find_parent(connection: Connection, entity: str) -> EntityId | None:
+    for statement in list_statements(connection, entity):
         match statement:
             case Statement(property=Start.PART_OF, value=EntityValue(id=found)):
                 return found
@@ -159,35 +150,27 @@ def find_parent(atlas: Atlas, entity: str) -> EntityId | None:
     return None
 
 
-def read_scopes(atlas: Atlas, entity: str) -> list[Scoped]:
-    atlas.ids.check_entity(entity)
+def read_scopes(connection: Connection, entity: str) -> list[Scoped]:
+    check_entity(connection, entity)
     seen: list[str] = []
     at: str | None = entity
-    while at is not None and at not in seen and not atlas.entities.is_removed(at):
+    while at is not None and at not in seen and not is_removed(connection, at):
         seen.append(at)
-        at = find_parent(atlas, at)
+        at = find_parent(connection, at)
     return [
         Scoped(
             scope=scope,
-            statements=[build_read(atlas, statement) for statement in atlas.statements.list_statements(scope)],
+            statements=[build_read(connection, statement) for statement in list_statements(connection, scope)],
         )
         for scope in seen
     ]
 
 
-def list_inside(atlas: Atlas, entity: str) -> list[EntityId]:
-    return [
-        require_text(found)
-        for (found,) in fetch_rows(
-            atlas.database.connection,
-            "WITH RECURSIVE below(id) AS (SELECT ? UNION SELECT c.subject FROM below b CROSS JOIN current c "
-            "ON c.property = ? AND c.value_type = 'entity' AND c.value = b.id) "
-            "SELECT id FROM below WHERE id != ? ORDER BY CAST(substr(id, 2) AS INTEGER)",
-            entity,
-            Start.PART_OF.value,
-            entity,
-        )
-    ]
+def list_inside(connection: Connection, entity: str) -> list[EntityId]:
+    below = build_folder_walk(entity)
+    return list(
+        connection.scalars(select(below.c.id).where(below.c.id != entity).order_by(build_number_order(below.c.id)))
+    )
 
 
 class Mention(Closed):
@@ -205,63 +188,86 @@ class Kept(Closed):
     mentions: list[Mention]
 
 
-def list_items(database: Path) -> list[Kept]:
-    with read_atlas(open_existing_atlas(DatabaseSettings(database=database), partial(datetime.now, UTC))) as atlas:
-        found = fetch_rows(
-            atlas.database.connection,
-            "SELECT i.id, i.range, i.name, a.file, a.version, a.start, a.stop, a.exact FROM item i "
-            "JOIN stage_commit s ON s.lease = i.range AND s.stage = 'mark' "
-            "JOIN mention m ON m.item = i.id JOIN annotation a ON a.id = m.annotation "
-            "ORDER BY i.id, a.start, a.stop",
+def select_items(connection: Connection) -> list[Kept]:
+    found = connection.execute(
+        select(
+            orm.Item.id,
+            orm.Item.range,
+            orm.Item.name,
+            orm.Annotation.file,
+            orm.Annotation.version,
+            orm.Annotation.start,
+            orm.Annotation.stop,
+            orm.Annotation.exact,
         )
-    kept: dict[int, Kept] = {}
-    for kept_id, lease, name, file, version, start, stop, quote in found:
-        match kept_id, lease, name, file, version, start, stop, quote:
-            case int(), int(), str(), str(), str(), int(), int(), str():
-                mention = Mention(file=file, version=version, start=start, end=stop, quote=quote)
-                before = kept.get(kept_id)
-                kept[kept_id] = Kept(
-                    id=f"M{kept_id}",
-                    range=f"R{lease}",
-                    name=name,
-                    mentions=[*(before.mentions if before else []), mention],
-                )
-            case _:
-                raise TypeError(kept_id)
-    return list(kept.values())
+        .join(orm.StageCommit, and_(orm.StageCommit.lease == orm.Item.range, orm.StageCommit.stage == Stage.MARK))
+        .join(orm.Mention, orm.Mention.item == orm.Item.id)
+        .join(orm.Annotation, orm.Annotation.id == orm.Mention.annotation)
+        .order_by(orm.Item.id, orm.Annotation.start, orm.Annotation.stop)
+    )
+    return [
+        Kept(
+            id=f"M{item}",
+            range=f"R{lease}",
+            name=name,
+            mentions=[
+                Mention(file=row.file, version=row.version, start=row.start, end=row.stop, quote=row.exact)
+                for row in rows
+            ],
+        )
+        for (item, lease, name), rows in groupby(found, key=lambda row: (row.id, row.range, row.name))
+    ]
+
+
+def list_items(database: Path) -> list[Kept]:
+    return call_store(open_store(database), select_items)
+
+
+def select_inventory(connection: Connection, root: Path) -> list[Row]:
+    source = find_source(connection, root)
+    if source is None:
+        raise NotSurveyed(root)
+    return [
+        Row(entry=entry, reason=None if reason is None else Reason(reason))
+        for _, entry, reason in list_files(connection, source)
+    ]
 
 
 def read_inventory(database: Path, location: Path) -> list[Row]:
-    root = resolve_location(location)
-    with read_atlas(open_atlas(DatabaseSettings(database=database), partial(datetime.now, UTC))) as atlas:
-        source = atlas.places.find_source(root)
-        if source is None:
-            raise NotSurveyed(root)
-        return [
-            Row(entry=entry, reason=None if reason is None else Reason(reason))
-            for _, entry, reason in atlas.places.list_files(source)
-        ]
+    return call_store(open_store(database), select_inventory, resolve_location(location))
 
 
 def find_candidates(database: Path, name: str) -> list[Candidate]:
-    with read_atlas(open_existing_atlas(DatabaseSettings(database=database), partial(datetime.now, UTC))) as atlas:
-        return atlas.search.find_candidates(name, load_settings(SearchSettings))
+    return call_store(open_store(database), search.find_candidates, name, load_settings(SearchSettings))
 
 
-def apply_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    return atlas.editor.apply(agent, edits, datetime.now(UTC))
+def list_rows(connection: Connection) -> dict[str, list[tuple[object, ...]]]:
+    return {
+        table.name: sorted((tuple(row) for row in connection.execute(select(table))), key=repr)
+        for table in (*orm.Base.metadata.sorted_tables, *orm.SearchBase.metadata.sorted_tables)
+    }
 
 
-def write_edits(atlas: Atlas, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
-    with atlas.database.open_transaction():
-        return apply_edits(atlas, agent, edits)
+def drop_tables(connection: Connection, *names: str) -> None:
+    for name in names:
+        Table(name, MetaData()).drop(connection)
 
 
-def write_merge(atlas: Atlas, agent: Agent, entities: frozenset[EntityId]) -> EntityId:
-    with atlas.database.open_transaction():
-        return atlas.merger.merge(agent, entities, datetime.now(UTC))
+def create_foreign_table(database: Path, name: str) -> None:
+    Table(name, MetaData(), Column("body", Text)).create(get_atlas_engine(DatabaseSettings(database=database)))
 
 
-def rebuild(atlas: Atlas) -> None:
-    with atlas.database.open_transaction():
-        replay_changes(atlas)
+def apply_edits(connection: Connection, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
+    return editing.apply_edits(connection, agent, edits, datetime.now(UTC))
+
+
+def write_edits(store: Engine, agent: Agent, edits: Sequence[Edits]) -> list[EntityId]:
+    return call_store(store, apply_edits, agent, edits)
+
+
+def write_merge(store: Engine, agent: Agent, entities: frozenset[EntityId]) -> EntityId:
+    return call_store(store, merge_targets, agent, entities, datetime.now(UTC))
+
+
+def rebuild(store: Engine) -> None:
+    call_store(store, rebuild_projections)

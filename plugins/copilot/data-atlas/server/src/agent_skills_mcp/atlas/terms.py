@@ -1,137 +1,140 @@
-import sqlite3
+from functools import cache
 
+from sqlalchemy import Connection, Select, bindparam, delete, insert, select, update
+
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.names import normalize
+from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.records import Change, EntityId
-from agent_skills_mcp.atlas.rows import fetch_rows, require_text
 
 
-class TermStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
+def apply_term_change(connection: Connection, change: Change) -> None:
+    body = change.body
+    if body.set_label:
+        set_label(connection, change.entity, change.seq, body.label)
+    if body.set_description:
+        set_description(connection, change.entity, change.seq, body.description)
+    change_aliases(connection, change.entity, body.aliases_removed, body.aliases_added)
+    if body.redirect is not None:
+        add_redirect(connection, change.entity, body.redirect)
 
-    def list_tables(self) -> list[str]:
-        return ["label", "label_history", "description", "description_history", "alias", "redirect"]
 
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS label (entity TEXT PRIMARY KEY, label TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS label_history (
-        entity TEXT NOT NULL,
-        label TEXT,
-        from_seq INTEGER NOT NULL,
-        to_seq INTEGER,
-        PRIMARY KEY (entity, from_seq)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS description (entity TEXT PRIMARY KEY, description TEXT NOT NULL, key TEXT NOT NULL) STRICT;
-    CREATE INDEX IF NOT EXISTS description_key ON description (key);
-    CREATE TABLE IF NOT EXISTS description_history (
-        entity TEXT NOT NULL,
-        description TEXT,
-        from_seq INTEGER NOT NULL,
-        to_seq INTEGER,
-        PRIMARY KEY (entity, from_seq)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS alias (entity TEXT NOT NULL, alias TEXT NOT NULL, PRIMARY KEY (entity, alias)) STRICT;
-    CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT;
-    """
+def set_label(connection: Connection, entity: EntityId, seq: int, label: str | None) -> None:
+    connection.execute(delete(orm.Label).where(orm.Label.entity == entity))
+    if label is not None:
+        connection.execute(insert(orm.Label), {"entity": entity, "label": label})
+    connection.execute(
+        update(orm.LabelHistory)
+        .where(orm.LabelHistory.entity == entity, orm.LabelHistory.to_seq.is_(None))
+        .values(to_seq=seq)
+    )
+    connection.execute(insert(orm.LabelHistory), {"entity": entity, "label": label, "from_seq": seq, "to_seq": None})
 
-    def apply_change(self, change: Change) -> None:
-        body = change.body
-        if body.set_label:
-            self.set_label(change.entity, change.seq, body.label)
-        if body.set_description:
-            self.set_description(change.entity, change.seq, body.description)
-        self.change_aliases(change.entity, body.aliases_removed, body.aliases_added)
-        if body.redirect is not None:
-            self.add_redirect(change.entity, body.redirect)
 
-    def set_label(self, entity: EntityId, seq: int, label: str | None) -> None:
-        self.connection.execute("DELETE FROM label WHERE entity = ?", (entity,))
-        if label is not None:
-            self.connection.execute("INSERT INTO label VALUES (?, ?)", (entity, label))
-        self.connection.execute(
-            "UPDATE label_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL", (seq, entity)
+def set_description(connection: Connection, entity: EntityId, seq: int, description: str | None) -> None:
+    connection.execute(delete(orm.Description).where(orm.Description.entity == entity))
+    if description is not None:
+        connection.execute(
+            insert(orm.Description), {"entity": entity, "description": description, "key": normalize(description)}
         )
-        self.connection.execute("INSERT INTO label_history VALUES (?, ?, ?, NULL)", (entity, label, seq))
+    connection.execute(
+        update(orm.DescriptionHistory)
+        .where(orm.DescriptionHistory.entity == entity, orm.DescriptionHistory.to_seq.is_(None))
+        .values(to_seq=seq)
+    )
+    connection.execute(
+        insert(orm.DescriptionHistory), {"entity": entity, "description": description, "from_seq": seq, "to_seq": None}
+    )
 
-    def set_description(self, entity: EntityId, seq: int, description: str | None) -> None:
-        self.connection.execute("DELETE FROM description WHERE entity = ?", (entity,))
-        if description is not None:
-            self.connection.execute(
-                "INSERT INTO description VALUES (?, ?, ?)", (entity, description, normalize(description))
+
+def change_aliases(connection: Connection, entity: EntityId, removed: list[str], added: list[str]) -> None:
+    execute_each(
+        connection,
+        delete(orm.Alias).where(orm.Alias.entity == entity, orm.Alias.alias == bindparam("removed")),
+        [{"removed": each} for each in removed],
+    )
+    execute_each(connection, insert(orm.Alias), [{"entity": entity, "alias": each} for each in added])
+
+
+def add_redirect(connection: Connection, entity: EntityId, target: EntityId) -> None:
+    connection.execute(insert(orm.Redirect), {"entity": entity, "target": target})
+
+
+def list_names(connection: Connection, entity: str) -> list[str]:
+    label = read_label(connection, entity)
+    return [*([label] if label is not None else []), *list_aliases(connection, entity)]
+
+
+def list_descriptions(connection: Connection, entity: EntityId) -> list[str]:
+    return list(
+        dict.fromkeys(
+            found
+            for found in connection.scalars(
+                select(orm.DescriptionHistory.description)
+                .where(orm.DescriptionHistory.entity == entity)
+                .order_by(orm.DescriptionHistory.from_seq)
             )
-        self.connection.execute(
-            "UPDATE description_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL", (seq, entity)
+            if found is not None
         )
-        self.connection.execute("INSERT INTO description_history VALUES (?, ?, ?, NULL)", (entity, description, seq))
+    )
 
-    def change_aliases(self, entity: EntityId, removed: list[str], added: list[str]) -> None:
-        self.connection.executemany(
-            "DELETE FROM alias WHERE entity = ? AND alias = ?", [(entity, each) for each in removed]
+
+@cache
+def build_described_select() -> Select[str, str]:
+    return (
+        select(orm.Description.entity, orm.Label.label)
+        .join(orm.Label, orm.Label.entity == orm.Description.entity)
+        .where(orm.Description.key == bindparam("key"))
+        .order_by(build_number_order(orm.Description.entity))
+    )
+
+
+def list_described(connection: Connection, description: str) -> list[tuple[EntityId, str]]:
+    return list(connection.execute(build_described_select(), {"key": normalize(description)}))
+
+
+@cache
+def build_label_select() -> Select[str]:
+    return select(orm.Label.label).where(orm.Label.entity == bindparam("entity"))
+
+
+def read_label(connection: Connection, entity: str) -> str | None:
+    return connection.scalar(build_label_select(), {"entity": entity})
+
+
+@cache
+def build_description_select() -> Select[str]:
+    return select(orm.Description.description).where(orm.Description.entity == bindparam("entity"))
+
+
+def read_description(connection: Connection, entity: str) -> str | None:
+    return connection.scalar(build_description_select(), {"entity": entity})
+
+
+@cache
+def build_aliases_select() -> Select[str]:
+    return select(orm.Alias.alias).where(orm.Alias.entity == bindparam("entity")).order_by(orm.Alias.alias)
+
+
+def list_aliases(connection: Connection, entity: str) -> list[str]:
+    return list(connection.scalars(build_aliases_select(), {"entity": entity}))
+
+
+def read_redirect(connection: Connection, entity: str) -> EntityId | None:
+    return connection.scalar(select(orm.Redirect.target).where(orm.Redirect.entity == entity))
+
+
+def list_redirects(connection: Connection) -> list[tuple[EntityId, EntityId]]:
+    return list(
+        connection.execute(
+            select(orm.Redirect.entity, orm.Redirect.target).order_by(build_number_order(orm.Redirect.entity))
         )
-        self.connection.executemany("INSERT INTO alias VALUES (?, ?)", [(entity, each) for each in added])
+    )
 
-    def add_redirect(self, entity: EntityId, target: EntityId) -> None:
-        self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (entity, target))
 
-    def list_names(self, entity: str) -> list[str]:
-        label = self.read_label(entity)
-        return [*([label] if label is not None else []), *self.list_aliases(entity)]
-
-    def list_descriptions(self, entity: EntityId) -> list[str]:
-        return list(
-            dict.fromkeys(
-                require_text(found)
-                for (found,) in fetch_rows(
-                    self.connection,
-                    "SELECT description FROM description_history WHERE entity = ? AND description IS NOT NULL "
-                    "ORDER BY from_seq",
-                    entity,
-                )
-            )
-        )
-
-    def list_described(self, description: str) -> list[tuple[EntityId, str]]:
-        return [
-            (require_text(entity), require_text(label))
-            for entity, label in fetch_rows(
-                self.connection,
-                "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
-                "WHERE d.key = ? ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
-                normalize(description),
-            )
-        ]
-
-    def read_label(self, entity: str) -> str | None:
-        found = fetch_rows(self.connection, "SELECT label FROM label WHERE entity = ?", entity)
-        return require_text(found[0][0]) if found else None
-
-    def read_description(self, entity: str) -> str | None:
-        found = fetch_rows(self.connection, "SELECT description FROM description WHERE entity = ?", entity)
-        return require_text(found[0][0]) if found else None
-
-    def list_aliases(self, entity: str) -> list[str]:
-        return [
-            require_text(alias)
-            for (alias,) in fetch_rows(
-                self.connection, "SELECT alias FROM alias WHERE entity = ? ORDER BY alias", entity
-            )
-        ]
-
-    def read_redirect(self, entity: str) -> EntityId | None:
-        found = fetch_rows(self.connection, "SELECT target FROM redirect WHERE entity = ?", entity)
-        return require_text(found[0][0]) if found else None
-
-    def list_redirects(self) -> list[tuple[EntityId, EntityId]]:
-        return [
-            (require_text(entity), require_text(target))
-            for entity, target in fetch_rows(
-                self.connection, "SELECT entity, target FROM redirect ORDER BY CAST(substr(entity, 2) AS INTEGER)"
-            )
-        ]
-
-    def follow_redirects(self, entity: str) -> EntityId:
-        seen = [entity]
-        while (found := self.read_redirect(seen[-1])) is not None and found not in seen:
-            seen.append(found)
-        return seen[-1]
+def follow_redirects(connection: Connection, entity: str) -> EntityId:
+    seen = [entity]
+    while (found := read_redirect(connection, seen[-1])) is not None and found not in seen:
+        seen.append(found)
+    return seen[-1]

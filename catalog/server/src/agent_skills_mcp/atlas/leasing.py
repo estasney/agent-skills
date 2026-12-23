@@ -1,9 +1,21 @@
 from datetime import datetime
 
-from agent_skills_mcp.atlas.chunks import ChunkStore, Passage, RangeId, Stage, build_passage, split_text
-from agent_skills_mcp.atlas.finding import CurrentFile, RangeFinder
-from agent_skills_mcp.atlas.marking import Item, Marker
-from agent_skills_mcp.atlas.marks import MarkStore
+from sqlalchemy import Connection
+
+from agent_skills_mcp.atlas.chunks import (
+    Passage,
+    RangeId,
+    Stage,
+    add_chunks,
+    add_lease,
+    build_passage,
+    list_chunks,
+    read_stage,
+    split_text,
+)
+from agent_skills_mcp.atlas.finding import CurrentFile, find_passage, find_uncut_file
+from agent_skills_mcp.atlas.marking import Item, build_item
+from agent_skills_mcp.atlas.marks import read_chunk_items
 from agent_skills_mcp.atlas.records import Closed
 from agent_skills_mcp.atlas.settings import RangeSearchSettings
 
@@ -20,36 +32,31 @@ class NothingLeft(LookupError):
     pass
 
 
-class Leaser:
-    def __init__(self, chunks: ChunkStore, finder: RangeFinder, marks: MarkStore, marker: Marker) -> None:
-        self.chunks = chunks
-        self.finder = finder
-        self.marks = marks
-        self.marker = marker
+def lease_next_range(connection: Connection, settings: RangeSearchSettings, now: datetime) -> Leased:
+    found = prepare_passage(connection, settings.range_max, now)
+    if found is None:
+        raise NothingLeft
+    lease = add_lease(connection, found.chunk, settings.compute_lease_end(now))
+    return Leased(
+        range=f"R{lease}",
+        stage=read_stage(connection, found.chunk),
+        path=str(found.path),
+        text=found.text,
+        items=[build_item(connection, each, settings) for each in read_chunk_items(connection, found.chunk)],
+    )
 
-    def lease_range(self, settings: RangeSearchSettings, now: datetime) -> Leased:
-        found = self.prepare_passage(settings.range_max, now)
-        if found is None:
-            raise NothingLeft
-        lease = self.chunks.add_lease(found.chunk, settings.compute_lease_end(now))
-        return Leased(
-            range=f"R{lease}",
-            stage=self.chunks.read_stage(found.chunk),
-            path=str(found.path),
-            text=found.text,
-            items=[self.marker.build_item(each, settings) for each in self.marks.read_chunk_items(found.chunk)],
-        )
 
-    def prepare_passage(self, size: int, now: datetime) -> Passage | None:
-        for stage in (Stage.RESOLVE, Stage.MARK):
-            if found := self.finder.find_passage(self.chunks.list_chunks(stage, now)):
-                return found
-        match self.finder.find_uncut_file():
-            case None:
-                return None
-            case file:
-                return self.cut_file(file, size)
+def prepare_passage(connection: Connection, size: int, now: datetime) -> Passage | None:
+    for stage in (Stage.RESOLVE, Stage.MARK):
+        if found := find_passage(connection, list_chunks(connection, stage, now)):
+            return found
+    match find_uncut_file(connection):
+        case None:
+            return None
+        case file:
+            return cut_file(connection, file, size)
 
-    def cut_file(self, file: CurrentFile, size: int) -> Passage:
-        first, *_ = self.chunks.add_chunks(file.entity, file.version, split_text(file.text, size))
-        return build_passage(first, file.path, file.text)
+
+def cut_file(connection: Connection, file: CurrentFile, size: int) -> Passage:
+    first, *_ = add_chunks(connection, file.entity, file.version, split_text(file.text, size))
+    return build_passage(first, file.path, file.text)

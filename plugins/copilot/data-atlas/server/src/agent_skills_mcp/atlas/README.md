@@ -71,7 +71,9 @@ uv run --frozen --no-dev python -m agent_skills_mcp.atlas.export_command
 
 ## Older databases
 
-A database from an older version is updated when it is opened.
+A database from an older version is updated when it is opened. An update that fails leaves every table and row as it was.
+
+A database from a newer version is refused and stays unchanged.
 
 Older mentions have no line number. They get one when the file still has the same bytes. `get_mentions` refuses an entity whose mentions cannot get one.
 

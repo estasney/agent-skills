@@ -1,16 +1,16 @@
 import errno
 import json
 import os
-import sqlite3
 import stat
 from collections.abc import Sequence
 from pathlib import Path
 
 from pydantic import TypeAdapter
+from sqlalchemy import Connection, delete, insert, select
 
-from agent_skills_mcp.atlas import git
+from agent_skills_mcp.atlas import git, orm
+from agent_skills_mcp.atlas.db import execute_each
 from agent_skills_mcp.atlas.records import Closed
-from agent_skills_mcp.atlas.rows import fetch_rows, require_text
 from agent_skills_mcp.models.base import expand_home
 
 
@@ -171,39 +171,26 @@ def list_entries(root: Path, database: Path) -> Entries:
             raise NoLocation(root)
 
 
-class ListingStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
+def record_listing(connection: Connection, root: Path, listed: list[str], unopened: list[str]) -> None:
+    connection.execute(
+        insert(orm.LatestListing).prefix_with("OR REPLACE"),
+        {"location": root.as_uri(), "entries": json.dumps(listed, ensure_ascii=False)},
+    )
+    connection.execute(delete(orm.Unopened).where(orm.Unopened.location == root.as_uri()))
+    execute_each(connection, insert(orm.Unopened), [{"location": root.as_uri(), "path": path} for path in unopened])
 
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS latest_listing (location TEXT PRIMARY KEY, entries TEXT NOT NULL) STRICT;
-    CREATE TABLE IF NOT EXISTS unopened (
-        location TEXT NOT NULL,
-        path TEXT NOT NULL,
-        PRIMARY KEY (location, path)
-    ) STRICT;
-    """
 
-    def record_listing(self, root: Path, listed: list[str], unopened: list[str]) -> None:
-        self.connection.execute(
-            "INSERT OR REPLACE INTO latest_listing VALUES (?, ?)",
-            (root.as_uri(), json.dumps(listed, ensure_ascii=False)),
+def read_latest_listing(connection: Connection, root: Path) -> set[str] | None:
+    match connection.scalar(select(orm.LatestListing.entries).where(orm.LatestListing.location == root.as_uri())):
+        case None:
+            return None
+        case found:
+            return set(TypeAdapter(list[str]).validate_json(found))
+
+
+def read_unopened(connection: Connection, root: Path) -> list[str]:
+    return list(
+        connection.scalars(
+            select(orm.Unopened.path).where(orm.Unopened.location == root.as_uri()).order_by(orm.Unopened.path)
         )
-        self.connection.execute("DELETE FROM unopened WHERE location = ?", (root.as_uri(),))
-        self.connection.executemany("INSERT INTO unopened VALUES (?, ?)", [(root.as_uri(), path) for path in unopened])
-
-    def read_latest_listing(self, root: Path) -> set[str] | None:
-        match fetch_rows(self.connection, "SELECT entries FROM latest_listing WHERE location = ?", root.as_uri()):
-            case [(found,)]:
-                return set(TypeAdapter(list[str]).validate_json(require_text(found)))
-            case _:
-                return None
-
-    def read_unopened(self, root: Path) -> list[str]:
-        return [
-            require_text(path)
-            for (path,) in fetch_rows(
-                self.connection, "SELECT path FROM unopened WHERE location = ? ORDER BY path", root.as_uri()
-            )
-        ]
+    )

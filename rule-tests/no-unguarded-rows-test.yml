@@ -1,0 +1,18 @@
+id: no-unguarded-rows
+valid:
+  - connection.execute(insert(Label).values(entity=entity, label=label))
+  - 'connection.execute(statement, {"entity": entity})'
+  - 'connection.execute(statement, execution_options=options)'
+  - execute_each(connection, insert(Label), rows)
+  - connection.scalar(select(Label.label))
+invalid:
+  - connection.execute(insert(Label), [])
+  - connection.execute(insert(Label), rows)
+  - 'connection.execute(insert(Label), [{"entity": each} for each in entities])'
+  - connection.execute(insert(Label), rows, execution_options=options)
+  - 'connection.execute(insert(Label), parameters=rows)'
+  - |
+    connection.execute(
+        delete(Label).where(Label.entity == bindparam("gone")),
+        rows,
+    )

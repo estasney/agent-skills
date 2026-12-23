@@ -1,38 +1,47 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
+from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.decisions import Created, Decided, Decision, Match, Matched, New
 from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.mcp import (
+    commit_range,
+    count_ranges,
+    get_entities,
+    get_mentions,
+    lease_range,
+    list_inventory,
+    mark_range,
+    merge_entities,
+    resolve_range,
+    revise_decisions,
+)
 from agent_skills_mcp.atlas.records import Change, build_server_agent, build_worker_agent
 from agent_skills_mcp.problems import format_value
 from tests.replies import join_text
 
 from .reads import rebuild, write_edits
-from .tools import Clock, build_environment_server, build_tools, open_store
+from .tools import Clock, build_environment_server, call_store, open_store, run_tool
 
 
 def survey_text(tmp_path: Path, text: str) -> Path:
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     location.mkdir()
     (location / "f.txt").write_text(text, encoding="utf-8")
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     return database
 
 
 def create_entities(database: Path, terms: list[tuple[str, str]]) -> list[str]:
     store = open_store(database)
-    try:
-        return write_edits(
-            store, build_server_agent(), [Create(label=label, description=each) for label, each in terms]
-        )
-    finally:
-        store.database.close()
+    return write_edits(store, build_server_agent(), [Create(label=label, description=each) for label, each in terms])
 
 
 def build_match(item: str, entity: str) -> Matched:
@@ -40,24 +49,21 @@ def build_match(item: str, entity: str) -> Matched:
 
 
 def finish_range(database: Path, names: list[str], entity: str) -> str:
-    leased = build_tools(database).lease_range()
-    [item] = build_tools(database).mark_range(leased.range, [f"text={name}" for name in names])
-    build_tools(database).commit_range(leased.range)
-    build_tools(database).resolve_range(leased.range, [build_match(item.id, entity)])
-    build_tools(database).commit_range(leased.range)
+    leased = run_tool(database, lease_range)
+    [item] = run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])
+    run_tool(database, commit_range, leased.range)
+    run_tool(database, resolve_range, leased.range, [build_match(item.id, entity)])
+    run_tool(database, commit_range, leased.range)
     return item.id
 
 
 def read_quotes(database: Path, entity: str) -> list[str]:
-    return [each.quote for each in build_tools(database).get_mentions([entity])]
+    return [each.quote for each in run_tool(database, get_mentions, [entity])]
 
 
 def list_changes(database: Path) -> list[Change]:
     store = open_store(database)
-    try:
-        return store.log.list_changes()
-    finally:
-        store.database.close()
+    return call_store(store, log.list_changes)
 
 
 def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
@@ -86,11 +92,11 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
     start = len(list_changes(database))
     item = finish_range(database, names, first)
 
-    replies = [build_tools(database).revise_decisions([build_match(item, entity)]) for entity in (second, first)]
+    replies = [run_tool(database, revise_decisions, [build_match(item, entity)]) for entity in (second, first)]
 
     assert replies == [[Decided(item=item, entity=second)], [Decided(item=item, entity=first)]]
     assert (read_quotes(database, first), read_quotes(database, second)) == (names, [])
-    assert [each.aliases for each in build_tools(database).get_entities([first, second])] == [
+    assert [each.aliases for each in run_tool(database, get_entities, [first, second])] == [
         sorted(names),
         sorted(names),
     ]
@@ -109,7 +115,6 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
     ]
     store = open_store(database)
     rebuild(store)
-    store.database.close()
     assert (read_quotes(database, first), read_quotes(database, second)) == (names, [])
 
 
@@ -128,17 +133,17 @@ def test_a_create_after_a_match_moves_the_mentions_to_the_new_entity(
     database = survey_text(tmp_path, text)
     [wrong] = create_entities(database, terms)
     item = finish_range(database, [name], wrong)
-    before = build_tools(database).count_ranges()
+    before = run_tool(database, count_ranges)
 
-    [result] = build_tools(database).revise_decisions(
-        [Created(create=New(item=item, label=label, description=description))]
+    [result] = run_tool(
+        database, revise_decisions, [Created(create=New(item=item, label=label, description=description))]
     )
 
-    [found, old] = build_tools(database).get_entities([result.entity, wrong])
+    [found, old] = run_tool(database, get_entities, [result.entity, wrong])
     assert (found.label, found.description, found.aliases) == (label, description, [name])
     assert (read_quotes(database, result.entity), read_quotes(database, wrong)) == ([name], [])
     assert old.aliases == [name]
-    assert build_tools(database).count_ranges() == before
+    assert run_tool(database, count_ranges) == before
 
 
 @pytest.mark.parametrize(("text", "name"), [("see acct\n", "acct")])
@@ -156,7 +161,7 @@ def test_a_match_on_a_merged_id_lands_on_the_kept_entity(
     database = survey_text(tmp_path, text)
     wrong, kept, gone = create_entities(database, terms)
     item = finish_range(database, [name], wrong)
-    build_tools(database).merge_entities([kept, gone])
+    run_tool(database, merge_entities, [kept, gone])
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
     failed, result, _ = call_tool("revise", {"decisions": [{"match": {"item": item, "entity": gone}}]})
@@ -182,7 +187,7 @@ def test_a_match_is_corrected_after_its_file_is_gone(
     item = finish_range(database, [name], wrong)
     (tmp_path / file).unlink()
 
-    build_tools(database).revise_decisions([build_match(item, right)])
+    run_tool(database, revise_decisions, [build_match(item, right)])
 
     assert (read_quotes(database, wrong), read_quotes(database, right)) == ([], [name])
 
@@ -206,7 +211,7 @@ def test_two_agents_revising_one_item_both_stay_in_the_history(
     sent: list[list[Decision]] = [[build_match(item, entity)] for entity in others]
 
     with ThreadPoolExecutor(len(others)) as pool:
-        replies = list(pool.map(build_tools(database).revise_decisions, sent))
+        replies = list(pool.map(partial(run_tool, database, revise_decisions), sent))
 
     gained = [each.entity for each in list_changes(database)[start:] if each.body.mentions_added]
     assert [each.entity for reply in replies for each in reply] == others
@@ -239,8 +244,9 @@ def test_a_mention_found_with_get_mentions_is_corrected_with_revise(
     database = survey_text(tmp_path, text)
     wrong, right = create_entities(database, terms)
     for lease in range(abandoned):
-        earlier = build_tools(database, Clock(datetime.now(UTC) - timedelta(seconds=(abandoned - lease) * later)))
-        earlier.mark_range(earlier.lease_range().range, [f"text={name}"])
+        clock = Clock(datetime.now(UTC) - timedelta(seconds=(abandoned - lease) * later))
+        leased = run_tool(database, lease_range, read_time=clock)
+        run_tool(database, mark_range, leased.range, [f"text={name}"], read_time=clock)
     item = finish_range(database, [name], wrong)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
@@ -335,17 +341,17 @@ def test_refused_revision_says_why_and_changes_nothing(
     database = survey_text(tmp_path, text)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     finish_range(database, [done], create_entities(database, terms)[0])
-    second = build_tools(database).lease_range()
-    build_tools(database).mark_range(second.range, [f"text={waiting}"])
-    build_tools(database).commit_range(second.range)
-    build_tools(database).mark_range(build_tools(database).lease_range().range, [f"text={open_mark}"])
-    before = list_changes(database), build_tools(database).count_ranges()
+    second = run_tool(database, lease_range)
+    run_tool(database, mark_range, second.range, [f"text={waiting}"])
+    run_tool(database, commit_range, second.range)
+    run_tool(database, mark_range, run_tool(database, lease_range).range, [f"text={open_mark}"])
+    before = list_changes(database), run_tool(database, count_ranges)
 
     failed, _, message = call_tool("revise", {"decisions": decisions})
 
     assert failed
     assert message.splitlines()[1:] == lines
-    assert (list_changes(database), build_tools(database).count_ranges()) == before
+    assert (list_changes(database), run_tool(database, count_ranges)) == before
 
 
 @pytest.mark.parametrize(("text", "names"), [("ledger ledgers\n", ["ledger,-%20", "ledgers"])])
@@ -369,12 +375,12 @@ def test_one_entity_created_twice_in_a_call_names_the_other_decision(
     """
     database = survey_text(tmp_path, text)
     [entity] = create_entities(database, terms)
-    leased = build_tools(database).lease_range()
-    items = [each.id for each in build_tools(database).mark_range(leased.range, [f"text={name}" for name in names])]
-    build_tools(database).commit_range(leased.range)
+    leased = run_tool(database, lease_range)
+    items = [each.id for each in run_tool(database, mark_range, leased.range, [f"text={name}" for name in names])]
+    run_tool(database, commit_range, leased.range)
     if tool == "revise":
-        build_tools(database).resolve_range(leased.range, [build_match(item, entity) for item in items])
-        build_tools(database).commit_range(leased.range)
+        run_tool(database, resolve_range, leased.range, [build_match(item, entity) for item in items])
+        run_tool(database, commit_range, leased.range)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
     decisions: list[JsonValue] = [
         {"create": {"item": item, "label": label, "description": description}} for item in items

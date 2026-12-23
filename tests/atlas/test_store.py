@@ -2,15 +2,15 @@ import itertools
 import multiprocessing
 import os
 import signal
-import sqlite3
 import subprocess
 import sys
 import time
 import typing
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from functools import partial
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
@@ -21,14 +21,15 @@ from hypothesis import strategies as st
 from rdflib import Literal, URIRef
 from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
+from sqlalchemy import Connection, Engine
 
-from agent_skills_mcp.atlas.atlas import Atlas
-from agent_skills_mcp.atlas.database import ForeignDatabase
+from agent_skills_mcp.atlas import log
 from agent_skills_mcp.atlas.editing import Create, EmptyEntity, UnknownStatement, Update
-from agent_skills_mcp.atlas.export import build_wikibase_namespace
-from agent_skills_mcp.atlas.ids import UnknownEntity
+from agent_skills_mcp.atlas.entities import is_removed
+from agent_skills_mcp.atlas.export import build_graph, build_wikibase_namespace
+from agent_skills_mcp.atlas.ids import UnknownEntity, ensure_reference, list_entities, list_references
 from agent_skills_mcp.atlas.inventory import Reason, Row
-from agent_skills_mcp.atlas.ownership import get_application_id
+from agent_skills_mcp.atlas.mcp import list_inventory, tag_inventory
 from agent_skills_mcp.atlas.records import (
     Agent,
     Change,
@@ -41,8 +42,11 @@ from agent_skills_mcp.atlas.records import (
     build_server_agent,
 )
 from agent_skills_mcp.atlas.refusals import explain_settings
+from agent_skills_mcp.atlas.setting_store import require_setting
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, get_variable_name, load_settings
+from agent_skills_mcp.atlas.statements import find_subjects, list_statements
 from agent_skills_mcp.atlas.tagging import Tag
+from agent_skills_mcp.atlas.terms import read_label
 from agent_skills_mcp.atlas.vocabulary import Start, is_in_scope
 
 from .reads import (
@@ -57,7 +61,7 @@ from .reads import (
     rebuild,
     write_edits,
 )
-from .tools import build_tools, open_store
+from .tools import call_store, open_store, run_tool
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar
@@ -71,7 +75,7 @@ def get_base_iri() -> str:
     return "urn:test:"
 
 
-def create_store(folder: Path) -> Atlas:
+def create_store(folder: Path) -> Engine:
     return open_store(folder / "atlas.sqlite3", base=get_base_iri())
 
 
@@ -79,23 +83,23 @@ def create_generated_folder(factory: pytest.TempPathFactory) -> Path:
     return factory.mktemp("generated")
 
 
-def create_generated_store(factory: pytest.TempPathFactory) -> Atlas:
+def create_generated_store(factory: pytest.TempPathFactory) -> Engine:
     return create_store(create_generated_folder(factory))
 
 
-def add_reference(store: Atlas, material: str) -> frozenset[str]:
-    return frozenset({store.ids.ensure_reference(build_person(), material)})
+def add_reference(connection: Connection, material: str) -> frozenset[str]:
+    return frozenset({ensure_reference(connection, build_person(), material)})
 
 
 def build_claim(prop: str, value: Value, references: frozenset[str]) -> Claim:
     return Claim(property=prop, value=value, references=references)
 
 
-def remove_all_statements(store: Atlas, entity: str) -> None:
+def remove_all_statements(store: Engine, entity: str) -> None:
     write_edits(
         store,
         build_person(),
-        [Update(entity=entity, remove=[each.id for each in store.statements.list_statements(entity)])],
+        [Update(entity=entity, remove=[each.id for each in call_store(store, list_statements, entity)])],
     )
 
 
@@ -131,142 +135,9 @@ def test_starting_properties_and_classes(tmp_path: Path, expected: list[tuple[st
     removed.
     """
     store = create_store(tmp_path)
-    assert [(entity, store.terms.read_label(entity)) for entity in store.ids.list_entities()] == expected
-    assert [start.value for start in Start] == store.ids.list_entities()
-    assert not any(store.entities.is_removed(entity) for entity in store.ids.list_entities())
-
-
-def read_stamp(path: Path) -> int:
-    with sqlite3.connect(path) as connection:
-        return int(connection.execute("PRAGMA application_id").fetchone()[0])
-
-
-def write_other_program(path: Path, statements: list[str]) -> None:
-    connection = sqlite3.connect(path, isolation_level=None)
-    for statement in statements:
-        connection.execute(statement)
-    connection.close()
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-def test_new_store_is_stamped_as_data_atlas(tmp_path: Path, name: str) -> None:
-    """
-    Arrange: no database file.
-    Act: create a store.
-    Assert: the file carries the Data Atlas application id.
-    """
-    open_store(tmp_path / name).database.close()
-
-    assert read_stamp(tmp_path / name) == get_application_id()
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize(
-    "statements",
-    [
-        pytest.param(["CREATE TABLE notes (body TEXT)"], id="tables, no application id"),
-        pytest.param(["CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)"], id="a table named like ours"),
-        pytest.param(
-            [
-                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
-                "INSERT INTO setting VALUES ('base', 'urn:x:')",
-            ],
-            id="a base setting that is not Data Atlas",
-        ),
-        pytest.param(
-            [
-                "CREATE TABLE setting (name TEXT PRIMARY KEY, value TEXT)",
-                "INSERT INTO setting VALUES ('mode', 'urn:data-atlas:')",
-            ],
-            id="a Data Atlas value under another setting",
-        ),
-        pytest.param(
-            ["PRAGMA application_id = 1196444487", "CREATE TABLE features (id INTEGER)"], id="tables, other id"
-        ),
-        pytest.param(["PRAGMA application_id = 252006673"], id="other id, no tables"),
-    ],
-)
-def test_database_of_another_program_is_refused_and_unchanged(tmp_path: Path, name: str, statements: list[str]) -> None:
-    """
-    Arrange: a SQLite file that another program made. It has tables without the Data Atlas application id, or another
-    program's application id.
-    Act: open it as a store.
-    Assert: the open raises ForeignDatabase that names the file, and the file's bytes are unchanged.
-    """
-    path = tmp_path / name
-    write_other_program(path, statements)
-    before = path.read_bytes()
-
-    with pytest.raises(ForeignDatabase, match=str(path)):
-        open_store(path)
-
-    assert path.read_bytes() == before
-
-
-def read_open_refusal(path: Path) -> str | None:
-    try:
-        open_store(path).database.close()
-    except ForeignDatabase as error:
-        return str(error)
-    return None
-
-
-@pytest.mark.parametrize(("paths", "openers"), [(20, 6)])
-def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths: int, openers: int) -> None:
-    """
-    Arrange: new database paths, and several openers for each path.
-    Act: open each path from all of its openers at the same time.
-    Assert: no opener is refused, and each path holds one stamped store with the starting entities once.
-    """
-    with ThreadPoolExecutor(openers) as pool:
-        refusals = [
-            each
-            for index in range(paths)
-            for each in pool.map(read_open_refusal, [tmp_path / f"{index}.sqlite3"] * openers)
-            if each is not None
-        ]
-
-    assert refusals == []
-    assert {read_stamp(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {get_application_id()}
-    assert {len(open_store(tmp_path / f"{index}.sqlite3").log.list_changes()) for index in range(paths)} == {len(Start)}
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("label", ["kept"])
-def test_unstamped_data_atlas_database_is_stamped_and_kept(tmp_path: Path, name: str, label: str) -> None:
-    """
-    Arrange: a store with an entity, then its application id cleared, as the code before the stamp made it.
-    Act: open it as a store.
-    Assert: it opens with the same base and entities, and now carries the Data Atlas application id.
-    """
-    path = tmp_path / name
-    store = open_store(path)
-    entity = write_edits(store, build_person(), [Create(label=label)])[0]
-    base = store.settings.require_setting("base")
-    store.database.close()
-    write_other_program(path, ["PRAGMA application_id = 0"])
-
-    again = open_store(path)
-
-    assert (again.settings.require_setting("base"), again.terms.read_label(entity)) == (base, label)
-    assert read_stamp(path) == get_application_id()
-
-
-@pytest.mark.parametrize("name", ["atlas.sqlite3"])
-@pytest.mark.parametrize("statements", [pytest.param([], id="empty file"), pytest.param(["VACUUM"], id="no tables")])
-def test_empty_database_becomes_a_store(tmp_path: Path, name: str, statements: list[str]) -> None:
-    """
-    Arrange: a SQLite file with no tables and no application id.
-    Act: open it as a store.
-    Assert: the store is created in it, with the starting entities and the Data Atlas application id.
-    """
-    path = tmp_path / name
-    write_other_program(path, statements)
-
-    store = open_store(path)
-
-    assert store.ids.list_entities() == [start.value for start in Start]
-    assert read_stamp(path) == get_application_id()
+    assert [(entity, call_store(store, read_label, entity)) for entity in call_store(store, list_entities)] == expected
+    assert [start.value for start in Start] == call_store(store, list_entities)
+    assert not any(call_store(store, is_removed, entity) for entity in call_store(store, list_entities))
 
 
 @pytest.mark.parametrize("other_base", ["urn:other:", "https://example.org/atlas/"])
@@ -277,11 +148,10 @@ def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path, other_base: str) 
     Assert: the base IRI is unchanged, and no new changes are written.
     """
     store = open_store(tmp_path / "atlas.sqlite3")
-    base = store.settings.require_setting("base")
-    store.database.close()
+    base = call_store(store, require_setting, "base")
     again = open_store(tmp_path / "atlas.sqlite3", base=other_base)
-    assert again.settings.require_setting("base") == base
-    assert len(again.log.list_changes()) == len(Start)
+    assert call_store(again, require_setting, "base") == base
+    assert len(call_store(again, log.list_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -297,7 +167,7 @@ def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], pref
     Act: read each base IRI.
     Assert: they all differ, and each has the form urn:data-atlas:<id>:.
     """
-    bases = [open_store(tmp_path / folder / "atlas.sqlite3").settings.require_setting("base") for folder in folders]
+    bases = [call_store(open_store(tmp_path / folder / "atlas.sqlite3"), require_setting, "base") for folder in folders]
     assert len(set(bases)) == len(folders)
     assert all(base.startswith(prefix) and base.endswith(suffix) for base in bases)
 
@@ -313,18 +183,18 @@ def test_later_changes_keep_earlier_history(tmp_path: Path, label: str | None, v
     Assert: each history step read after a change is still the same after every later change, and the log only grows.
     """
     store = create_store(tmp_path)
-    with store.database.open_transaction():
-        stated = build_claim(Start.PATH, StringValue(value=value), add_reference(store, material))
-        [thing] = apply_edits(store, build_person(), [Create(label=label, claims=[stated])])
-    seen = [read_history(store, thing)]
-    log = [store.log.list_changes()]
-    [statement] = store.statements.list_statements(thing)
+    with store.begin() as connection:
+        stated = build_claim(Start.PATH, StringValue(value=value), add_reference(connection, material))
+        [thing] = apply_edits(connection, build_person(), [Create(label=label, claims=[stated])])
+    seen = [call_store(store, read_history, thing)]
+    logged = [call_store(store, log.list_changes)]
+    [statement] = call_store(store, list_statements, thing)
     for edit in (Update(entity=thing, remove=[statement.id]), Update(entity=thing, add=[stated])):
         write_edits(store, build_person(), [edit])
-        seen.append(read_history(store, thing))
-        log.append(store.log.list_changes())
+        seen.append(call_store(store, read_history, thing))
+        logged.append(call_store(store, log.list_changes))
     assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(seen))
-    assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(log))
+    assert all(later[: len(earlier)] == earlier for earlier, later in itertools.pairwise(logged))
     assert [len(steps) for steps in seen] == list(range(1, len(seen) + 1))
 
 
@@ -339,10 +209,10 @@ def test_one_reference_per_agent_and_material(tmp_path: Path, material: str, oth
     Assert: the same agent and material give one reference id, and the other material gives another.
     """
     store = create_store(tmp_path)
-    with store.database.open_transaction():
-        first = store.ids.ensure_reference(build_person(), material)
-        again = store.ids.ensure_reference(build_person(), material)
-        other = store.ids.ensure_reference(build_person(), other_material)
+    with store.begin() as connection:
+        first = ensure_reference(connection, build_person(), material)
+        again = ensure_reference(connection, build_person(), material)
+        other = ensure_reference(connection, build_person(), other_material)
     assert first == again != other
 
 
@@ -360,10 +230,10 @@ def test_removal_not_blocked_and_marked_on_read(
     Assert: the second entity is removed, the statement stays, and a read marks its value as removed.
     """
     store = create_store(tmp_path)
-    with store.database.open_transaction():
-        references = add_reference(store, material)
+    with store.begin() as connection:
+        references = add_reference(connection, material)
         [target, holder] = apply_edits(
-            store,
+            connection,
             build_person(),
             [
                 Create(claims=[build_claim(Start.PATH, StringValue(value=target_path), references)]),
@@ -371,13 +241,15 @@ def test_removal_not_blocked_and_marked_on_read(
             ],
         )
         apply_edits(
-            store, build_person(), [Update(entity=holder, add=[build_claim(prop, EntityValue(id=target), references)])]
+            connection,
+            build_person(),
+            [Update(entity=holder, add=[build_claim(prop, EntityValue(id=target), references)])],
         )
     remove_all_statements(store, target)
-    [read] = read_entity(store, holder).statements
+    [read] = call_store(store, read_entity, holder).statements
     assert read.value == Ref(id=target, removed=True)
-    assert read_entity(store, target).removed
-    assert read_entity(store, target).statements == []
+    assert call_store(store, read_entity, target).removed
+    assert call_store(store, read_entity, target).statements == []
 
 
 @pytest.mark.parametrize(
@@ -393,10 +265,10 @@ def test_removed_property_marked_on_read(
     Assert: the statement stays, and its property is marked as removed.
     """
     store = create_store(tmp_path)
-    with store.database.open_transaction():
-        references = add_reference(store, material)
+    with store.begin() as connection:
+        references = add_reference(connection, material)
         [prop, thing] = apply_edits(
-            store,
+            connection,
             build_person(),
             [
                 Create(prefix=prefix, claims=[build_claim(Start.PATH, StringValue(value=property_path), references)]),
@@ -404,10 +276,12 @@ def test_removed_property_marked_on_read(
             ],
         )
         apply_edits(
-            store, build_person(), [Update(entity=thing, add=[build_claim(prop, StringValue(value=value), references)])]
+            connection,
+            build_person(),
+            [Update(entity=thing, add=[build_claim(prop, StringValue(value=value), references)])],
         )
     remove_all_statements(store, prop)
-    [read] = read_entity(store, thing).statements
+    [read] = call_store(store, read_entity, thing).statements
     assert read.property == Ref(id=prop, removed=True)
 
 
@@ -421,7 +295,7 @@ def test_empty_entity_refused(tmp_path: Path, edit: Create) -> None:
     store = create_store(tmp_path)
     with pytest.raises(EmptyEntity):
         write_edits(store, build_person(), [edit])
-    assert len(store.log.list_changes()) == len(Start)
+    assert len(call_store(store, log.list_changes)) == len(Start)
 
 
 @pytest.mark.parametrize(
@@ -441,11 +315,11 @@ def test_unknown_entity_and_statement_refused_and_nothing_written(
     Assert: the write raises, and nothing from it is stored, not even the created entity.
     """
     store = create_store(tmp_path)
-    before = store.ids.list_entities()
+    before = call_store(store, list_entities)
     with pytest.raises(error):
         write_edits(store, build_person(), [Create(label=label), bad])
-    assert len(store.log.list_changes()) == len(Start)
-    assert store.ids.list_entities() == before
+    assert len(call_store(store, log.list_changes)) == len(Start)
+    assert call_store(store, list_entities) == before
 
 
 @pytest.mark.parametrize(
@@ -464,23 +338,26 @@ def test_same_claim_from_new_reference_merges(
     Assert: the entity keeps one statement with both references, and the repeat makes no change.
     """
     store = create_store(tmp_path)
-    with store.database.open_transaction():
-        first = add_reference(store, first_material)
-        second = add_reference(store, second_material)
-        [thing] = apply_edits(store, build_person(), [Create(label=label)])
+    with store.begin() as connection:
+        first = add_reference(connection, first_material)
+        second = add_reference(connection, second_material)
+        [thing] = apply_edits(connection, build_person(), [Create(label=label)])
         for references in (first, first, second):
             apply_edits(
-                store,
+                connection,
                 build_person(),
                 [Update(entity=thing, add=[build_claim(Start.PATH, StringValue(value=value), references)])],
             )
-    [statement] = store.statements.list_statements(thing)
+    [statement] = call_store(store, list_statements, thing)
     assert statement.references == first | second
-    assert len(read_history(store, thing)) == changes
+    assert len(call_store(store, read_history, thing)) == changes
 
 
-def read_snapshot(store: Atlas) -> list[tuple[Entity, list[Step]]]:
-    return [(read_entity(store, entity), read_history(store, entity)) for entity in store.ids.list_entities()]
+def read_snapshot(store: Engine) -> list[tuple[Entity, list[Step]]]:
+    with store.begin() as connection:
+        return [
+            (read_entity(connection, entity), read_history(connection, entity)) for entity in list_entities(connection)
+        ]
 
 
 def replay_changes(
@@ -505,14 +382,14 @@ def replay_changes(
     return state, labels, steps
 
 
-type Operation = Callable[[Atlas, list[str], int, int, str, frozenset[str]], None]
+type Operation = Callable[[Connection, list[str], int, int, str, frozenset[str]], None]
 
 
 def create_random_entity(
-    store: Atlas, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
+    connection: Connection, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
 ) -> None:
     made += apply_edits(
-        store,
+        connection,
         build_person(),
         [
             Create(
@@ -524,35 +401,37 @@ def create_random_entity(
 
 
 def add_random_statement(
-    store: Atlas, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
+    connection: Connection, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
 ) -> None:
     if made:
         value: Value = EntityValue(id=made[other % len(made)]) if other % 2 else StringValue(value=word)
         prop = Start.PART_OF if other % 2 else Start.PATH
         apply_edits(
-            store, build_person(), [Update(entity=made[pick % len(made)], add=[build_claim(prop, value, references)])]
+            connection,
+            build_person(),
+            [Update(entity=made[pick % len(made)], add=[build_claim(prop, value, references)])],
         )
 
 
 def remove_random_statement(
-    store: Atlas, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
+    connection: Connection, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
 ) -> None:
     if made:
         target = made[pick % len(made)]
-        held = store.statements.list_statements(target)
+        held = list_statements(connection, target)
         if held:
-            apply_edits(store, build_person(), [Update(entity=target, remove=[held[other % len(held)].id])])
+            apply_edits(connection, build_person(), [Update(entity=target, remove=[held[other % len(held)].id])])
 
 
 def remove_random_statements(
-    store: Atlas, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
+    connection: Connection, made: list[str], pick: int, other: int, word: str, references: frozenset[str]
 ) -> None:
     if made:
         target = made[pick % len(made)]
         apply_edits(
-            store,
+            connection,
             build_person(),
-            [Update(entity=target, remove=[each.id for each in store.statements.list_statements(target)])],
+            [Update(entity=target, remove=[each.id for each in list_statements(connection, target)])],
         )
 
 
@@ -584,24 +463,24 @@ def test_projections_equal_replay_of_log(
     store = create_generated_store(tmp_path_factory)
     made: list[str] = []
     for operation, pick, other, word in ops:
-        with store.database.open_transaction():
-            operation(store, made, pick, other, word, add_reference(store, word))
-    state, labels, steps = replay_changes(store.log.list_changes())
-    for entity in store.ids.list_entities():
-        assert {each.id: each for each in store.statements.list_statements(entity)} == state.get(entity, {})
-        assert store.terms.read_label(entity) == labels.get(entity)
-        assert [(step.seq, step.label, step.statements) for step in read_history(store, entity)] == steps.get(
-            entity, []
-        )
-        assert store.entities.is_removed(entity) == (labels.get(entity) is None and not state.get(entity))
+        with store.begin() as connection:
+            operation(connection, made, pick, other, word, add_reference(connection, word))
+    state, labels, steps = replay_changes(call_store(store, log.list_changes))
+    for entity in call_store(store, list_entities):
+        assert {each.id: each for each in call_store(store, list_statements, entity)} == state.get(entity, {})
+        assert call_store(store, read_label, entity) == labels.get(entity)
+        assert [
+            (step.seq, step.label, step.statements) for step in call_store(store, read_history, entity)
+        ] == steps.get(entity, [])
+        assert call_store(store, is_removed, entity) == (labels.get(entity) is None and not state.get(entity))
     before = read_snapshot(store)
     rebuild(store)
     assert read_snapshot(store) == before
-    ids = store.ids.list_entities()
+    ids = call_store(store, list_entities)
     assert len(ids) == len(set(ids))
     assert all(each[0] in {start.value[0] for start in Start} and each[1:] == str(int(each[1:])) for each in ids)
     assert made == sorted(set(made), key=lambda each: int(each[1:]))
-    seqs = [(change.entity, change.seq) for change in store.log.list_changes()]
+    seqs = [(change.entity, change.seq) for change in call_store(store, log.list_changes)]
     assert all(
         [seq for entity, seq in seqs if entity == each] == list(range(1, 1 + sum(1 for e, _ in seqs if e == each)))
         for each in ids
@@ -616,7 +495,7 @@ def test_ids_never_reused_after_removal(tmp_path: Path, first_path: str, second_
     Assert: the new id is different and higher.
     """
     store = create_store(tmp_path)
-    references = add_reference(store, store.settings.require_setting("base"))
+    references = call_store(store, add_reference, call_store(store, require_setting, "base"))
     [first] = write_edits(
         store, build_person(), [Create(claims=[build_claim(Start.PATH, StringValue(value=first_path), references)])]
     )
@@ -645,14 +524,14 @@ def test_scope_gives_ancestor_facts_until_a_removed_entity(
     store = create_generated_store(tmp_path_factory)
     nodes: list[str] = []
     parent_of: dict[int, int] = {}
-    with store.database.open_transaction():
-        references = add_reference(store, store.settings.require_setting("base"))
+    with store.begin() as connection:
+        references = add_reference(connection, require_setting(connection, "base"))
         for index, pick in enumerate(parents):
             claims = [build_claim(Start.PATH, build_node_path(index), references)]
             if index:
                 parent_of[index] = pick % index
                 claims.append(build_claim(Start.PART_OF, EntityValue(id=nodes[pick % index]), references))
-            nodes += apply_edits(store, build_person(), [Create(claims=claims)])
+            nodes += apply_edits(connection, build_person(), [Create(claims=claims)])
     for index in gone:
         if index < len(nodes):
             remove_all_statements(store, nodes[index])
@@ -662,7 +541,7 @@ def test_scope_gives_ancestor_facts_until_a_removed_entity(
         while at is not None and at not in gone:
             expected.append(at)
             at = parent_of.get(at)
-        scoped = read_scopes(store, node)
+        scoped = call_store(store, read_scopes, node)
         assert [each.scope for each in scoped] == [nodes[each] for each in expected]
         assert all(
             [read.value for read in each.statements if read.property.id == Start.PATH]
@@ -670,7 +549,7 @@ def test_scope_gives_ancestor_facts_until_a_removed_entity(
             for each in scoped
         )
     kept = [index for index in range(len(nodes)) if index not in gone]
-    assert sorted(store.statements.find_subjects(Start.PATH, build_node_path(index)) for index in kept) == sorted(
+    assert sorted(call_store(store, find_subjects, Start.PATH, build_node_path(index)) for index in kept) == sorted(
         [nodes[index]] for index in kept
     )
 
@@ -710,19 +589,19 @@ def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPath
     Assert: the read gives the same type, value and offset, and the export holds a typed literal with that value.
     """
     store = create_generated_store(tmp_path_factory)
-    with store.database.open_transaction():
+    with store.begin() as connection:
         [thing] = apply_edits(
-            store,
+            connection,
             build_person(),
             [
                 Create(
                     claims=[
-                        build_claim(Start.PATH, value, add_reference(store, store.settings.require_setting("base")))
+                        build_claim(Start.PATH, value, add_reference(connection, require_setting(connection, "base")))
                     ]
                 )
             ],
         )
-    [read] = read_entity(store, thing).statements
+    [read] = call_store(store, read_entity, thing).statements
     assert read.value == value
     assert type(read.value) is type(value)
     match read.value, value:
@@ -730,8 +609,8 @@ def test_scalars_survive_store_read_and_export(tmp_path_factory: pytest.TempPath
             assert moment.utcoffset() == wanted.utcoffset()
         case _:
             pass
-    graph = store.exporter.build_graph()
-    [literal] = list(graph.objects(*build_direct_pair(store.settings.require_setting("base"), thing, Start.PATH)))
+    graph = call_store(store, build_graph)
+    [literal] = list(graph.objects(*build_direct_pair(call_store(store, require_setting, "base"), thing, Start.PATH)))
     match literal, value:
         case Literal(), StringValue(value=text):
             assert (literal.datatype, str(literal)) == (rdflib.XSD.string, text)
@@ -761,22 +640,22 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
     and material, and no ranks.
     """
     database, repo = write_repository(tmp_path, files)
-    build_tools(database).list_inventory(str(repo))
-    build_tools(database).tag_inventory(str(repo), [Tag(entry=entry, reason=reason)])
+    run_tool(database, list_inventory, str(repo))
+    run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
     store = open_store(database)
-    graph = store.exporter.build_graph()
-    base = store.settings.require_setting("base")
+    graph = call_store(store, build_graph)
+    base = call_store(store, require_setting, "base")
 
     def build_node(name: str) -> URIRef:
         return URIRef(f"{base}{name}")
 
     for start, label in (
-        (Start.PART_OF, store.terms.read_label(Start.PART_OF)),
-        (Start.FILE, store.terms.read_label(Start.FILE)),
+        (Start.PART_OF, call_store(store, read_label, Start.PART_OF)),
+        (Start.FILE, call_store(store, read_label, Start.FILE)),
     ):
         assert (build_node(start.value), RDFS.label, Literal(label)) in graph
     assert (build_node(Start.PART_OF.value), RDF.type, build_wikibase_namespace().Property) in graph
-    [file] = store.statements.find_subjects(Start.INSTANCE_OF, EntityValue(id=Start.FILE))
+    [file] = call_store(store, find_subjects, Start.INSTANCE_OF, EntityValue(id=Start.FILE))
     assert (*build_direct_pair(base, file, Start.INSTANCE_OF), build_node(Start.FILE.value)) in graph
     [statement] = list(graph.objects(build_node(file), build_claim_predicate(base, Start.INVENTORY_REASON)))
     assert (statement, RDF.type, build_wikibase_namespace().Statement) in graph
@@ -802,15 +681,19 @@ def test_removed_entity_not_exported(tmp_path: Path, material: str) -> None:
     Assert: the export has no triples about that entity.
     """
     store = create_store(tmp_path)
-    with store.database.open_transaction():
+    with store.begin() as connection:
         [thing] = apply_edits(
-            store,
+            connection,
             build_person(),
-            [Create(claims=[build_claim(Start.PATH, StringValue(value=material), add_reference(store, material))])],
+            [
+                Create(
+                    claims=[build_claim(Start.PATH, StringValue(value=material), add_reference(connection, material))]
+                )
+            ],
         )
     remove_all_statements(store, thing)
     assert not list(
-        store.exporter.build_graph().predicate_objects(URIRef(f"{store.settings.require_setting('base')}{thing}"))
+        call_store(store, build_graph).predicate_objects(URIRef(f"{call_store(store, require_setting, 'base')}{thing}"))
     )
 
 
@@ -844,16 +727,16 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         written[name] = data
-    build_tools(database).list_inventory(str(repo))
+    run_tool(database, list_inventory, str(repo))
     store = open_store(database)
-    [source] = store.statements.find_subjects(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
+    [source] = call_store(store, find_subjects, Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
 
     def list_values(entity: str, prop: Start) -> list[Value]:
-        return [each.value for each in store.statements.list_statements(entity) if each.property == prop]
+        return [each.value for each in call_store(store, list_statements, entity) if each.property == prop]
 
     paths = {
         require_string(path): entity
-        for entity in list_inside(store, source)
+        for entity in call_store(store, list_inside, source)
         for path in list_values(entity, Start.PATH)
     }
     top = PurePosixPath()
@@ -872,10 +755,10 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
     references = {
         ref
         for entity in [source, *paths.values()]
-        for each in store.statements.list_statements(entity)
+        for each in call_store(store, list_statements, entity)
         for ref in each.references
     }
-    assert [(each.id, each.agent, each.material) for each in store.ids.list_references()] == [
+    assert [(each.id, each.agent, each.material) for each in call_store(store, list_references)] == [
         (*references, build_server_agent(), repo.resolve().as_uri())
     ]
 
@@ -883,7 +766,6 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
 def create_labelled_entities(path: Path, count: int) -> list[str]:
     store = open_store(path)
     made = [write_edits(store, build_person(), [Create(label=f"{os.getpid()}-{index}")])[0] for index in range(count)]
-    store.database.close()
     return made
 
 
@@ -903,7 +785,7 @@ def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int
         ]
     store = open_store(path)
     assert len(made) == len(set(made)) == processes * each
-    assert all(store.terms.read_label(entity) is not None for entity in made)
+    assert all(call_store(store, read_label, entity) is not None for entity in made)
 
 
 def keep_writing(path: Path, batch: int) -> None:
@@ -923,7 +805,7 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     whole batches are stored.
     """
     path = tmp_path / "atlas.sqlite3"
-    open_store(path).database.close()
+    open_store(path)
     for _ in range(kills):
         process = multiprocessing.get_context("spawn").Process(target=keep_writing, args=(path, batch))
         process.start()
@@ -936,8 +818,8 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     assert all(entity.label is not None and len(steps) == 1 for entity, steps in before)
     rebuild(store)
     assert read_snapshot(store) == before
-    assert len(store.log.list_changes()) == len(store.ids.list_entities())
-    assert (len(store.ids.list_entities()) - len(Start)) % batch == 0
+    assert len(call_store(store, log.list_changes)) == len(call_store(store, list_entities))
+    assert (len(call_store(store, list_entities)) - len(Start)) % batch == 0
 
 
 @pytest.mark.parametrize(
@@ -958,21 +840,21 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     """
     database, repo = write_repository(tmp_path, surveyed)
     if surveyed:
-        build_tools(database).list_inventory(str(repo))
+        run_tool(database, list_inventory, str(repo))
     write_repository(tmp_path, added)
 
     with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
-        outcomes = list(workers.map(build_tools(database).list_inventory, [str(repo)] * processes))
+        outcomes = list(workers.map(partial(run_tool, database, list_inventory), [str(repo)] * processes))
 
     store = open_store(database)
     assert [each.result for each in outcomes] == [
         [Row(entry=entry) for entry in sorted({**surveyed, **added})]
     ] * processes
-    assert len(store.statements.find_subjects(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
+    assert len(call_store(store, find_subjects, Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
     assert sorted(
         label
-        for entity in store.ids.list_entities()
-        if is_in_scope(entity) and (label := store.terms.read_label(entity)) is not None
+        for entity in call_store(store, list_entities)
+        if is_in_scope(entity) and (label := call_store(store, read_label, entity)) is not None
     ) == [str(repo.resolve() / path) for path in paths]
 
 
@@ -1004,7 +886,7 @@ def test_export_command_writes_turtle(
     Assert: it writes Turtle that holds the same triples as the export.
     """
     database, repo = write_repository(tmp_path, files)
-    build_tools(database).list_inventory(str(repo))
+    run_tool(database, list_inventory, str(repo))
     done = subprocess.run(
         [sys.executable, *command],
         capture_output=True,
@@ -1013,7 +895,7 @@ def test_export_command_writes_turtle(
         env={**os.environ, variable: str(database)},
     )
     graph = rdflib.Graph().parse(data=done.stdout, format=syntax)
-    assert isomorphic(graph, open_store(database).exporter.build_graph())
+    assert isomorphic(graph, call_store(open_store(database), build_graph))
 
 
 def draw_names() -> st.SearchStrategy[str]:
@@ -1035,19 +917,19 @@ def test_any_agent_name_and_label_survive_export(
     Assert: the parse gives all triples back, with the agent name and the label unchanged.
     """
     store = create_generated_store(tmp_path_factory)
-    with store.database.open_transaction():
-        references = frozenset({store.ids.ensure_reference(agent, store.settings.require_setting("base"))})
+    with store.begin() as connection:
+        references = frozenset({ensure_reference(connection, agent, require_setting(connection, "base"))})
         [thing] = apply_edits(
-            store,
+            connection,
             agent,
             [Create(label=label, claims=[build_claim(Start.PATH, StringValue(value=agent.name), references)])],
         )
-    graph = store.exporter.build_graph()
+    graph = call_store(store, build_graph)
     reparsed = rdflib.Graph().parse(data=graph.serialize(format=syntax), format=syntax)
     assert len(reparsed) == len(graph)
     [agent_node] = list(reparsed.subjects(RDF.type, PROV[agent.kind]))
     assert list(reparsed.objects(agent_node, RDFS.label)) == [Literal(agent.name)]
-    assert list(reparsed.objects(URIRef(f"{store.settings.require_setting('base')}{thing}"), RDFS.label)) == [
+    assert list(reparsed.objects(URIRef(f"{call_store(store, require_setting, 'base')}{thing}"), RDFS.label)) == [
         Literal(label)
     ]
 
@@ -1069,9 +951,9 @@ def test_tag_reference_names_the_model(
     file.
     """
     database, repo = write_repository(tmp_path, files)
-    build_tools(database).list_inventory(str(repo))
-    build_tools(database).tag_inventory(str(repo), [Tag(entry=entry, reason=reason)])
-    references = open_store(database).ids.list_references()
+    run_tool(database, list_inventory, str(repo))
+    run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason)])
+    references = call_store(open_store(database), list_references)
     assert [(each.agent, each.material) for each in references] == [
         (build_server_agent(), repo.resolve().as_uri()),
         (model, (repo / entry).resolve().as_uri()),

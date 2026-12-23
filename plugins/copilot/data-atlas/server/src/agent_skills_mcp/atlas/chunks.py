@@ -1,15 +1,30 @@
-import sqlite3
 from collections import Counter
 from datetime import datetime
 from enum import StrEnum
+from functools import cache
 from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import StringConstraints
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Select,
+    Text,
+    bindparam,
+    case,
+    exists,
+    func,
+    insert,
+    literal,
+    select,
+    update,
+)
 
+from agent_skills_mcp.atlas import orm
+from agent_skills_mcp.atlas.queries.ordering import build_number_order
 from agent_skills_mcp.atlas.reading import find_line_number
 from agent_skills_mcp.atlas.records import Closed, EntityId
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 
 RangeId = Annotated[str, StringConstraints(pattern=r"^R[1-9][0-9]*$")]
 
@@ -113,130 +128,110 @@ def split_text(whole: str, size: int) -> list[tuple[int, int]]:
     return found
 
 
-def parse_chunk(found: tuple[str | int | None, ...]) -> Chunk:
-    match found:
-        case (int(number), str(file), str(version), int(start), int(stop)):
-            return Chunk(id=number, file=file, version=version, start=start, stop=stop)
-        case _:
-            raise TypeError(found)
-
-
-class ChunkStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
-        self.connection = connection
-
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS chunk (
-        id INTEGER PRIMARY KEY,
-        file TEXT NOT NULL,
-        version TEXT NOT NULL,
-        start INTEGER NOT NULL,
-        stop INTEGER NOT NULL,
-        UNIQUE (file, version, start)
-    ) STRICT;
-    CREATE TABLE IF NOT EXISTS lease (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        chunk INTEGER NOT NULL REFERENCES chunk (id),
-        held_until REAL NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS lease_chunk ON lease (chunk, held_until);
-    CREATE TABLE IF NOT EXISTS stage_commit (
-        chunk INTEGER NOT NULL REFERENCES chunk (id),
-        stage TEXT NOT NULL CHECK (stage IN ('mark', 'resolve')),
-        lease INTEGER NOT NULL REFERENCES lease (id),
-        PRIMARY KEY (chunk, stage)
-    ) STRICT;
-    """
-
-    def add_chunks(self, file: EntityId, version: str, spans: list[tuple[int, int]]) -> list[Chunk]:
-        return [
-            Chunk(
-                id=require_number(
-                    self.connection.execute(
-                        "INSERT INTO chunk (file, version, start, stop) VALUES (?, ?, ?, ?)",
-                        (file, version, start, stop),
-                    ).lastrowid
-                ),
-                file=file,
-                version=version,
-                start=start,
-                stop=stop,
-            )
-            for start, stop in spans
-        ]
-
-    def list_chunks(self, stage: OpenStage, now: datetime) -> list[Chunk]:
-        return [
-            parse_chunk(found)
-            for found in fetch_rows(
-                self.connection,
-                "SELECT c.id, c.file, c.version, c.start, c.stop FROM chunk c "
-                "LEFT JOIN stage_commit m ON m.chunk = c.id AND m.stage = 'mark' "
-                "LEFT JOIN stage_commit r ON r.chunk = c.id AND r.stage = 'resolve' "
-                "WHERE r.chunk IS NULL AND ? = CASE WHEN m.chunk IS NULL THEN 'mark' ELSE 'resolve' END "
-                "AND NOT EXISTS (SELECT 1 FROM lease l WHERE l.chunk = c.id AND l.held_until > ?) "
-                "ORDER BY CAST(substr(c.file, 2) AS INTEGER), c.start",
-                stage,
-                now.timestamp(),
-            )
-        ]
-
-    def list_cut_versions(self) -> set[tuple[EntityId, str]]:
-        return {
-            (require_text(file), require_text(version))
-            for file, version in fetch_rows(self.connection, "SELECT DISTINCT file, version FROM chunk")
-        }
-
-    def count_chunks(self, file: EntityId, version: str, now: datetime) -> Counter[str]:
-        return Counter(
-            {
-                require_text(state): require_number(count)
-                for state, count in fetch_rows(
-                    self.connection,
-                    "SELECT CASE "
-                    "WHEN EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'resolve') THEN 'done' "
-                    "WHEN EXISTS (SELECT 1 FROM lease l WHERE l.chunk = c.id AND l.held_until > ?) THEN 'held' "
-                    "WHEN EXISTS (SELECT 1 FROM stage_commit s WHERE s.chunk = c.id AND s.stage = 'mark') "
-                    "THEN 'waiting_for_resolve' ELSE 'not_leased' END AS state, count(*) "
-                    "FROM chunk c WHERE c.file = ? AND c.version = ? GROUP BY state",
-                    now.timestamp(),
-                    file,
-                    version,
-                )
-            }
+def add_chunks(connection: Connection, file: EntityId, version: str, spans: list[tuple[int, int]]) -> list[Chunk]:
+    return [
+        Chunk(
+            id=connection.execute(
+                insert(orm.Chunk).returning(orm.Chunk.id),
+                {"file": file, "version": version, "start": start, "stop": stop},
+            ).scalar_one(),
+            file=file,
+            version=version,
+            start=start,
+            stop=stop,
         )
+        for start, stop in spans
+    ]
 
-    def add_lease(self, chunk: Chunk, until: float) -> int:
-        return require_number(
-            self.connection.execute("INSERT INTO lease (chunk, held_until) VALUES (?, ?)", (chunk.id, until)).lastrowid
+
+def build_held_condition() -> ColumnElement[bool]:
+    return exists().where(orm.Lease.chunk == orm.Chunk.id, orm.Lease.held_until > bindparam("now"))
+
+
+def build_committed_condition(stage: OpenStage) -> ColumnElement[bool]:
+    return exists().where(orm.StageCommit.chunk == orm.Chunk.id, orm.StageCommit.stage == stage.value)
+
+
+def list_chunks(connection: Connection, stage: OpenStage, now: datetime) -> list[Chunk]:
+    marked = build_committed_condition(Stage.MARK)
+    return [
+        Chunk(id=number, file=file, version=version, start=start, stop=stop)
+        for number, file, version, start, stop in connection.execute(
+            select(orm.Chunk.id, orm.Chunk.file, orm.Chunk.version, orm.Chunk.start, orm.Chunk.stop)
+            .where(
+                ~build_committed_condition(Stage.RESOLVE),
+                marked if stage == Stage.RESOLVE else ~marked,
+                ~build_held_condition(),
+            )
+            .order_by(build_number_order(orm.Chunk.file), orm.Chunk.start),
+            {"now": now.timestamp()},
         )
+    ]
 
-    def read_lease(self, leased: str) -> Lease:
-        found: list[tuple[object, ...]] = self.connection.execute(
-            "SELECT l.id, l.held_until, c.id, c.file, c.version, c.start, c.stop FROM lease l "
-            "JOIN chunk c ON c.id = l.chunk WHERE l.id = ?",
-            (leased.removeprefix("R"),),
-        ).fetchall()
-        match found:
-            case [(int(number), float(until), int(chunk), str(file), str(version), int(start), int(stop))]:
-                return Lease(
-                    number=number,
-                    chunk=Chunk(id=chunk, file=file, version=version, start=start, stop=stop),
-                    until=until,
-                )
-            case _:
-                raise UnknownRange(leased)
 
-    def renew_lease(self, number: int, until: float) -> None:
-        self.connection.execute("UPDATE lease SET held_until = ? WHERE id = ?", (until, number))
+def list_cut_versions(connection: Connection) -> set[tuple[EntityId, str]]:
+    return set(connection.execute(select(orm.Chunk.file, orm.Chunk.version).distinct()))
 
-    def read_stage(self, chunk: Chunk) -> Stage:
-        committed = {
-            stage
-            for (stage,) in fetch_rows(self.connection, "SELECT stage FROM stage_commit WHERE chunk = ?", chunk.id)
-        }
-        return next((stage for stage in (Stage.MARK, Stage.RESOLVE) if stage not in committed), Stage.DONE)
 
-    def commit_stage(self, held: Held, stage: OpenStage) -> None:
-        self.connection.execute("INSERT INTO stage_commit VALUES (?, ?, ?)", (held.passage.chunk.id, stage, held.lease))
+@cache
+def build_states_select() -> Select[str, int]:
+    state = case(
+        (build_committed_condition(Stage.RESOLVE), "done"),
+        (build_held_condition(), "held"),
+        (build_committed_condition(Stage.MARK), "waiting_for_resolve"),
+        else_="not_leased",
+    ).label("state")
+    return (
+        select(state, func.count())
+        .select_from(orm.Chunk)
+        .where(orm.Chunk.file == bindparam("file"), orm.Chunk.version == bindparam("version"))
+        .group_by(state)
+    )
+
+
+def count_chunks(connection: Connection, file: EntityId, version: str, now: datetime) -> Counter[str]:
+    found = connection.execute(build_states_select(), {"file": file, "version": version, "now": now.timestamp()})
+    return Counter(dict(found.all()))
+
+
+def add_lease(connection: Connection, chunk: Chunk, until: float) -> int:
+    return connection.execute(
+        insert(orm.Lease).returning(orm.Lease.id), {"chunk": chunk.id, "held_until": until}
+    ).scalar_one()
+
+
+def read_lease(connection: Connection, leased: str) -> Lease:
+    match connection.execute(
+        select(
+            orm.Lease.id,
+            orm.Lease.held_until,
+            orm.Chunk.id,
+            orm.Chunk.file,
+            orm.Chunk.version,
+            orm.Chunk.start,
+            orm.Chunk.stop,
+        )
+        .join(orm.Chunk, orm.Chunk.id == orm.Lease.chunk)
+        .where(orm.Lease.id == literal(leased.removeprefix("R"), Text))
+    ).one_or_none():
+        case None:
+            raise UnknownRange(leased)
+        case (number, until, chunk, file, version, start, stop):
+            return Lease(
+                number=number, chunk=Chunk(id=chunk, file=file, version=version, start=start, stop=stop), until=until
+            )
+
+
+def renew_lease(connection: Connection, number: int, until: float) -> None:
+    connection.execute(update(orm.Lease).where(orm.Lease.id == number).values(held_until=until))
+
+
+def read_stage(connection: Connection, chunk: Chunk) -> Stage:
+    committed = set(connection.scalars(select(orm.StageCommit.stage).where(orm.StageCommit.chunk == chunk.id)))
+    return next((stage for stage in (Stage.MARK, Stage.RESOLVE) if stage not in committed), Stage.DONE)
+
+
+def commit_stage(connection: Connection, held: Held, stage: OpenStage) -> None:
+    connection.execute(
+        insert(orm.StageCommit), {"chunk": held.passage.chunk.id, "stage": stage.value, "lease": held.lease}
+    )

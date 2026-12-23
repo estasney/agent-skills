@@ -1,25 +1,27 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from agent_skills_mcp.atlas.chunks import ChunkStore, RangeDone, Stage
-from agent_skills_mcp.atlas.database import Database
+from sqlalchemy import Connection
+
+from agent_skills_mcp.atlas.chunks import RangeDone, Stage, read_stage, renew_lease
 from agent_skills_mcp.atlas.decisions import (
     Created,
     Decided,
     Decision,
-    DecisionStore,
     Match,
     Matched,
     New,
     Resolved,
     get_item,
+    list_undecided,
+    save_decisions,
 )
-from agent_skills_mcp.atlas.editing import Create, Editor, Edits, Mentions
-from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, Entities, RemovedEntity
-from agent_skills_mcp.atlas.finding import RangeFinder
+from agent_skills_mcp.atlas.editing import Create, Edits, Mentions, apply_edits
+from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity, require_changeable
+from agent_skills_mcp.atlas.finding import read_held_range
 from agent_skills_mcp.atlas.ids import UnknownEntity
-from agent_skills_mcp.atlas.marks import Marked, MarkStore, NoItem, NotCommitted, NotFinished
-from agent_skills_mcp.atlas.mentions import MentionStore
+from agent_skills_mcp.atlas.marks import Marked, NoItem, NotCommitted, NotFinished, read_chunk_items
+from agent_skills_mcp.atlas.mentions import find_holders
 from agent_skills_mcp.atlas.records import EntityId, build_worker_agent
 from agent_skills_mcp.atlas.settings import RangeSettings
 
@@ -108,85 +110,65 @@ def build_create_edits(marked: Marked, new: New, holders: dict[EntityId, list[in
     ]
 
 
-class Decider:
-    def __init__(
-        self,
-        database: Database,
-        finder: RangeFinder,
-        chunks: ChunkStore,
-        marks: MarkStore,
-        mentions: MentionStore,
-        entities: Entities,
-        editor: Editor,
-        decisions: DecisionStore,
-    ) -> None:
-        self.database = database
-        self.finder = finder
-        self.chunks = chunks
-        self.marks = marks
-        self.mentions = mentions
-        self.entities = entities
-        self.editor = editor
-        self.decisions = decisions
+def resolve_items(
+    connection: Connection, settings: RangeSettings, leased: str, decisions: list[Decision], now: datetime
+) -> Resolved:
+    found = read_held_range(connection, leased, now)
+    match read_stage(connection, found.passage.chunk):
+        case Stage.DONE:
+            raise RangeDone(leased, (Stage.RESOLVE,))
+        case Stage.MARK:
+            raise MarkOpen(leased)
+        case Stage.RESOLVE:
+            pass
+    known = {each.id: each for each in read_chunk_items(connection, found.passage.chunk)}
+    made = apply_decisions(connection, decisions, lambda name: find_marked(known, name, leased), now)
+    save_decisions(connection, found.lease, [(known[each.item].number, each.entity) for each in made])
+    renew_lease(connection, found.lease, settings.compute_lease_end(now))
+    return Resolved(decided=made, undecided=list_undecided(connection, found))
 
-    def resolve(self, settings: RangeSettings, leased: str, decisions: list[Decision], now: datetime) -> Resolved:
-        found = self.finder.read_held(leased, now)
-        match self.chunks.read_stage(found.passage.chunk):
-            case Stage.DONE:
-                raise RangeDone(leased, (Stage.RESOLVE,))
-            case Stage.MARK:
-                raise MarkOpen(leased)
-            case Stage.RESOLVE:
-                pass
-        known = {each.id: each for each in self.marks.read_chunk_items(found.passage.chunk)}
-        made = self.apply_decisions(decisions, lambda name: find_marked(known, name, leased), now)
-        self.decisions.save_decisions(found.lease, [(known[each.item].number, each.entity) for each in made])
-        self.chunks.renew_lease(found.lease, settings.compute_lease_end(now))
-        return Resolved(decided=made, undecided=self.decisions.list_undecided(found))
 
-    def revise(self, decisions: list[Decision], now: datetime) -> list[Decided]:
-        return self.apply_decisions(decisions, self.marks.read_finished_item, now)
+def apply_decision(connection: Connection, marked: Marked, decision: Decision, now: datetime) -> Decided:
+    holders = find_holders(connection, marked.annotations)
+    match decision:
+        case Matched(match=Match(entity=entity)):
+            target = require_changeable(connection, entity)
+            apply_edits(connection, build_worker_agent(), build_match_edits(marked, target, holders), now)
+            return Decided(item=marked.id, entity=target, redirected_from=None if target == entity else entity)
+        case Created(create=new):
+            touched = apply_edits(connection, build_worker_agent(), build_create_edits(marked, new, holders), now)
+            return Decided(item=marked.id, entity=touched[-1])
 
-    def apply_decision(self, marked: Marked, decision: Decision, now: datetime) -> Decided:
-        holders = self.mentions.find_holders(marked.annotations)
-        match decision:
-            case Matched(match=Match(entity=entity)):
-                target = self.entities.require_changeable(entity)
-                self.editor.apply(build_worker_agent(), build_match_edits(marked, target, holders), now)
-                return Decided(item=marked.id, entity=target, redirected_from=None if target == entity else entity)
-            case Created(create=new):
-                touched = self.editor.apply(build_worker_agent(), build_create_edits(marked, new, holders), now)
-                return Decided(item=marked.id, entity=touched[-1])
 
-    def apply_decisions(
-        self, decisions: list[Decision], marked: Callable[[str], Marked], now: datetime
-    ) -> list[Decided]:
-        sent = [get_item(each) for each in decisions]
-        failures: dict[int, Refusal] = {}
-        made: list[Decided] = []
-        creators: dict[EntityId, int] = {}
-        for index, (name, decision) in enumerate(zip(sent, decisions, strict=True)):
-            try:
-                with self.database.open_savepoint():
-                    done = self.apply_decision(marked(refuse_repeat(sent, name)), decision, now)
-                made.append(done)
-                match decision:
-                    case Created():
-                        creators[done.entity] = index
-                    case Matched():
-                        pass
-            except (
-                UnknownItem,
-                NoItem,
-                NotCommitted,
-                NotFinished,
-                Repeated,
-                UnknownEntity,
-                BuiltIn,
-                RemovedEntity,
-                Duplicate,
-            ) as why:
-                failures[index] = replace_duplicate(why, creators)
-        if failures:
-            raise DecisionsRefused(failures)
-        return made
+def apply_decisions(
+    connection: Connection, decisions: list[Decision], marked: Callable[[str], Marked], now: datetime
+) -> list[Decided]:
+    sent = [get_item(each) for each in decisions]
+    failures: dict[int, Refusal] = {}
+    made: list[Decided] = []
+    creators: dict[EntityId, int] = {}
+    for index, (name, decision) in enumerate(zip(sent, decisions, strict=True)):
+        try:
+            with connection.begin_nested():
+                done = apply_decision(connection, marked(refuse_repeat(sent, name)), decision, now)
+            made.append(done)
+            match decision:
+                case Created():
+                    creators[done.entity] = index
+                case Matched():
+                    pass
+        except (
+            UnknownItem,
+            NoItem,
+            NotCommitted,
+            NotFinished,
+            Repeated,
+            UnknownEntity,
+            BuiltIn,
+            RemovedEntity,
+            Duplicate,
+        ) as why:
+            failures[index] = replace_duplicate(why, creators)
+    if failures:
+        raise DecisionsRefused(failures)
+    return made

@@ -1,8 +1,17 @@
-from agent_skills_mcp.atlas.ids import IdStore
+from sqlalchemy import Connection
+
+from agent_skills_mcp.atlas.ids import check_entity
 from agent_skills_mcp.atlas.names import normalize
 from agent_skills_mcp.atlas.records import EntityId
-from agent_skills_mcp.atlas.statements import StatementStore
-from agent_skills_mcp.atlas.terms import TermStore
+from agent_skills_mcp.atlas.statements import has_statements
+from agent_skills_mcp.atlas.terms import (
+    follow_redirects,
+    list_aliases,
+    list_described,
+    read_description,
+    read_label,
+    read_redirect,
+)
 from agent_skills_mcp.atlas.vocabulary import is_built_in
 
 
@@ -33,38 +42,35 @@ class Duplicate(ValueError):
         self.description = description
 
 
-class Entities:
-    def __init__(self, ids: IdStore, statements: StatementStore, terms: TermStore) -> None:
-        self.ids = ids
-        self.statements = statements
-        self.terms = terms
+def check_live(connection: Connection, entity: str) -> None:
+    check_entity(connection, entity)
+    target = read_redirect(connection, entity)
+    if target is not None:
+        raise Redirected(entity, follow_redirects(connection, entity))
 
-    def check_live(self, entity: str) -> None:
-        self.ids.check_entity(entity)
-        target = self.terms.read_redirect(entity)
-        if target is not None:
-            raise Redirected(entity, self.terms.follow_redirects(entity))
 
-    def check_unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
-        if label is None or description is None:
-            return
-        for entity, found in self.terms.list_described(description):
-            if entity not in besides and not is_built_in(entity) and normalize(found) == normalize(label):
-                raise Duplicate(entity, label, description)
+def check_unique(connection: Connection, label: str | None, description: str | None, besides: set[str]) -> None:
+    if label is None or description is None:
+        return
+    for entity, found in list_described(connection, description):
+        if entity not in besides and not is_built_in(entity) and normalize(found) == normalize(label):
+            raise Duplicate(entity, label, description)
 
-    def is_removed(self, entity: str) -> bool:
-        return (
-            self.terms.read_label(entity) is None
-            and self.terms.read_description(entity) is None
-            and not self.terms.list_aliases(entity)
-            and not self.statements.has_statements(entity)
-        )
 
-    def require_changeable(self, entity: EntityId) -> EntityId:
-        self.ids.check_entity(entity)
-        target = self.terms.follow_redirects(entity)
-        if is_built_in(target):
-            raise BuiltIn(target)
-        if self.is_removed(target):
-            raise RemovedEntity(target)
-        return target
+def is_removed(connection: Connection, entity: str) -> bool:
+    return (
+        read_label(connection, entity) is None
+        and read_description(connection, entity) is None
+        and not list_aliases(connection, entity)
+        and not has_statements(connection, entity)
+    )
+
+
+def require_changeable(connection: Connection, entity: EntityId) -> EntityId:
+    check_entity(connection, entity)
+    target = follow_redirects(connection, entity)
+    if is_built_in(target):
+        raise BuiltIn(target)
+    if is_removed(connection, target):
+        raise RemovedEntity(target)
+    return target

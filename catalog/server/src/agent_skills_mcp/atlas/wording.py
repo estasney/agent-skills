@@ -11,7 +11,6 @@ from agent_skills_mcp.atlas.chunks import (
 )
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
-from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
 from agent_skills_mcp.atlas.deciding import CreatedInCall, MarkOpen, Repeated, UnknownItem
 from agent_skills_mcp.atlas.directives import (
     BadDirective,
@@ -36,7 +35,8 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Inventoried, SameEntity
-from agent_skills_mcp.atlas.ownership import DatabaseSigns, get_application_id
+from agent_skills_mcp.atlas.ownership import DatabaseSigns, ForeignDatabase, get_application_id
+from agent_skills_mcp.atlas.preparing import NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.records import EntityId
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.models.base import UnknownHome
@@ -67,6 +67,8 @@ def describe_database(error: Exception) -> str | None:
             )
         case NoDatabase(path=path):
             return f"There is no database at {path}"
+        case UnknownRevision(path=path, revision=revision):
+            return f"A newer version of Data Atlas wrote {path}. This version does not know its revision {revision}"
         case _:
             return None
 

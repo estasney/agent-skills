@@ -8,7 +8,6 @@ from agent_skills_mcp.accepted import describe_accepted
 from agent_skills_mcp.atlas.chunks import FileChanged, FileMissing, FileUnreadable, LeaseEnded, RangeDone, UnknownRange
 from agent_skills_mcp.atlas.committing import Undecided
 from agent_skills_mcp.atlas.correcting import NothingToEdit, PathNamed
-from agent_skills_mcp.atlas.database import ForeignDatabase, NoDatabase
 from agent_skills_mcp.atlas.deciding import CreatedInCall, DecisionsRefused, MarkOpen, Refusal, Repeated, UnknownItem
 from agent_skills_mcp.atlas.directives import Refused
 from agent_skills_mcp.atlas.entities import BuiltIn, Duplicate, RemovedEntity
@@ -20,12 +19,14 @@ from agent_skills_mcp.atlas.lookup import NoLine
 from agent_skills_mcp.atlas.marking import MarkClosed
 from agent_skills_mcp.atlas.marks import NoItem, NotCommitted, NotFinished
 from agent_skills_mcp.atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
+from agent_skills_mcp.atlas.ownership import ForeignDatabase
+from agent_skills_mcp.atlas.preparing import NoDatabase, UnknownRevision
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, DatabaseSettings, RuntimeSettings, get_setting_name
 from agent_skills_mcp.atlas.tagging import NotSurveyed
 from agent_skills_mcp.atlas.tools import read_first_sentence
 from agent_skills_mcp.atlas.wording import describe_error
 from agent_skills_mcp.models.base import UnknownHome
-from agent_skills_mcp.problems import Problem, format_value
+from agent_skills_mcp.problems import Problem, Problems, format_value
 from agent_skills_mcp.schema import compact_schema, find_schema_at
 from agent_skills_mcp.validation import explain_validation_error
 
@@ -167,6 +168,13 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
                     ("database",), TypeAdapter(JsonValue).validate_python(DatabaseSettings.model_json_schema())
                 ),
             )
+        case UnknownRevision(path=path):
+            return Problem(
+                name=get_setting_name("database"),
+                sent=format_value(str(path)),
+                wrong=describe_error(error),
+                accepted="this database again after an update of the data-atlas plugin",
+            )
         case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
             return explain_barred("entity", arguments["entity"], error)
         case Duplicate():
@@ -235,6 +243,10 @@ def list_problems(error: Exception, arguments: dict[str, object], schema: JsonVa
     match error:
         case BadCall(__cause__=ValidationError() as cause):
             return [explain_validation_error(each, schema) for each in cause.errors()]
+        case RuntimeError(__cause__=BadRuntimeSettings() as cause):
+            return explain_settings(cause, get_setting_name)
+        case RuntimeError(__cause__=Problems(problems=found)):
+            return found
         case BadRuntimeSettings():
             return explain_settings(error, get_setting_name)
         case DecisionsRefused(failures=failures):

@@ -1,8 +1,10 @@
-import sqlite3
 from enum import StrEnum
+from pathlib import Path
 
+from sqlalchemy import Connection, Text, column, func, select, table
+
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.records import Closed
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number, require_text
 
 
 def get_application_id() -> int:
@@ -37,29 +39,40 @@ class DatabaseSigns(Closed):
                 return Owner.OTHER
 
 
-def inspect_database(connection: sqlite3.Connection) -> DatabaseSigns:
-    began = not connection.in_transaction
-    if began:
-        connection.execute("BEGIN")
-    try:
-        names = frozenset(require_text(name) for (name,) in fetch_rows(connection, "SELECT name FROM sqlite_master"))
-        return DatabaseSigns(
-            stamp=require_number(fetch_rows(connection, "PRAGMA application_id")[0][0]),
-            names=names,
-            atlas_base="setting" in names
-            and bool(
-                fetch_rows(
-                    connection,
-                    "SELECT 1 FROM setting WHERE name = 'base' AND substr(value, 1, length(?)) = ?",
-                    get_default_base(),
-                    get_default_base(),
-                )
-            ),
+class ForeignDatabase(LookupError):
+    def __init__(self, path: Path, found: DatabaseSigns) -> None:
+        super().__init__(path, found)
+        self.path = path
+        self.found = found
+
+
+def has_atlas_base(connection: Connection) -> bool:
+    prefix = get_default_base()
+    found = connection.scalar(
+        select(orm.Setting.name).where(
+            orm.Setting.name == "base", func.substr(orm.Setting.value, 1, len(prefix)) == prefix
         )
-    finally:
-        if began:
-            connection.execute("COMMIT")
+    )
+    return found is not None
 
 
-def write_stamp(connection: sqlite3.Connection) -> None:
-    connection.execute(f"PRAGMA application_id = {get_application_id()}")
+def inspect_database(connection: Connection) -> DatabaseSigns:
+    names = frozenset(connection.scalars(select(column("name", Text)).select_from(table("sqlite_master"))))
+    return DatabaseSigns(
+        stamp=connection.exec_driver_sql("PRAGMA application_id").scalar_one(),
+        names=names,
+        atlas_base="setting" in names and has_atlas_base(connection),
+    )
+
+
+def require_owner(path: Path, connection: Connection) -> Owner:
+    signs = inspect_database(connection)
+    match signs.identify_owner():
+        case Owner.OTHER:
+            raise ForeignDatabase(path, signs)
+        case owner:
+            return owner
+
+
+def write_stamp(connection: Connection) -> None:
+    connection.exec_driver_sql(f"PRAGMA application_id = {get_application_id()}")

@@ -3,36 +3,43 @@ import time
 from pathlib import Path
 
 import pytest
+from sqlalchemy import Engine, select
 
-from agent_skills_mcp.atlas.atlas import Atlas
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.editing import Create, Terms
+from agent_skills_mcp.atlas.mcp import search_entities
 from agent_skills_mcp.atlas.names import split_trigrams
 from agent_skills_mcp.atlas.records import build_server_agent
 from agent_skills_mcp.atlas.refusals import explain_settings
-from agent_skills_mcp.atlas.rows import fetch_rows
+from agent_skills_mcp.atlas.search import find_by_trigrams, find_candidates, search_names
 from agent_skills_mcp.atlas.settings import BadRuntimeSettings, SearchSettings, get_variable_name, load_settings
 
 from .reads import rebuild, write_edits, write_merge
-from .tools import build_tools, limit_candidates, open_store
+from .tools import call_store, find_database, limit_candidates, open_store, run_tool
 
 
-def create_store(folder: Path) -> Atlas:
+def create_store(folder: Path) -> Engine:
     return open_store(folder / "atlas.sqlite3", base="urn:test:")
 
 
-def create_entity(store: Atlas, names: list[str]) -> str:
+def create_entity(store: Engine, names: list[str]) -> str:
     [entity] = write_edits(
         store, build_server_agent(), [Create(label=names[0], description=names[0], aliases=names[1:])]
     )
     return entity
 
 
-def read_index(store: Atlas) -> list[tuple[str | int | None, ...]]:
-    return fetch_rows(
-        store.database.connection,
-        "SELECT n.entity, n.key, n.size, t.gram FROM trigram t LEFT JOIN trigram_name n ON n.id = t.name "
-        "ORDER BY n.entity, n.key, t.gram",
-    )
+def read_index(store: Engine) -> list[tuple[str | int, ...]]:
+    name = orm.TrigramName
+    with store.begin() as connection:
+        return [
+            tuple(row)
+            for row in connection.execute(
+                select(name.entity, name.key, name.size, orm.Trigram.gram)
+                .outerjoin_from(orm.Trigram, name, name.id == orm.Trigram.name)
+                .order_by(name.entity, name.key, orm.Trigram.gram)
+            )
+        ]
 
 
 @pytest.mark.parametrize(
@@ -79,10 +86,10 @@ def test_a_similar_name_is_found(tmp_path: Path, sent: str, label: str, other: s
     entity = create_entity(store, [label])
     create_entity(store, [other])
 
-    result = store.search.search(sent, limit_candidates(limit))
+    result = call_store(store, search_names, sent, limit_candidates(limit))
 
     assert [(each.id, each.match) for each in result] == [(entity, label)]
-    assert [each.id for each in store.search.find_candidates(sent, limit_candidates(limit))] == [entity]
+    assert [each.id for each in call_store(store, find_candidates, sent, limit_candidates(limit))] == [entity]
 
 
 @pytest.mark.parametrize(("label", "sent"), [("ledger", "invoice"), ("status", "--"), ("status", "ta")])
@@ -96,7 +103,7 @@ def test_a_name_that_is_not_similar_is_not_found(tmp_path: Path, label: str, sen
     store = create_store(tmp_path)
     create_entity(store, [label])
 
-    assert store.search.search(sent, limit_candidates(limit)) == []
+    assert call_store(store, search_names, sent, limit_candidates(limit)) == []
 
 
 @pytest.mark.parametrize(
@@ -128,7 +135,7 @@ def test_the_threshold_decides_what_is_similar(
     for label in labels:
         create_entity(store, [label])
 
-    result = store.search.search(sent, limit_candidates(limit))
+    result = call_store(store, search_names, sent, limit_candidates(limit))
 
     assert [each.label for each in result] == expected
 
@@ -169,7 +176,7 @@ def test_a_word_inside_a_joined_name_finds_it(tmp_path: Path, inside: dict[str, 
         (word, label)
         for label, words in inside.items()
         for word in words
-        if label not in [each.label for each in store.search.search(word, limit_candidates(limit))]
+        if label not in [each.label for each in call_store(store, search_names, word, limit_candidates(limit))]
     ]
 
     assert missed == []
@@ -191,9 +198,11 @@ def test_names_that_contain_the_search_come_before_similar_names(
     store = create_store(tmp_path)
     ids = [create_entity(store, [label]) for label in labels]
 
-    result = [each.label for each in store.search.search(sent, limit_candidates(limit))]
+    result = [each.label for each in call_store(store, search_names, sent, limit_candidates(limit))]
 
-    assert store.search.find_by_trigrams(sent, load_settings(SearchSettings).trigram_threshold) == [(ids[0], labels[0])]
+    assert call_store(store, find_by_trigrams, sent, load_settings(SearchSettings).trigram_threshold) == [
+        (ids[0], labels[0])
+    ]
     assert {*result[: len(expected)]} == expected
     assert result[len(expected) :] == [labels[0]]
 
@@ -210,7 +219,7 @@ def test_equally_similar_names_come_lowest_id_first(tmp_path: Path, labels: list
     store = create_store(tmp_path)
     ids = [create_entity(store, [label]) for label in labels]
 
-    assert [each.id for each in store.search.search(sent, limit_candidates(limit))] == ids
+    assert [each.id for each in call_store(store, search_names, sent, limit_candidates(limit))] == ids
 
 
 @pytest.mark.parametrize(
@@ -229,7 +238,7 @@ def test_trigrams_of_two_names_are_not_added_up(tmp_path: Path, names: list[str]
     together = {gram for name in names for gram in split_trigrams(name)}
 
     assert len(wanted & together) / len(wanted) >= load_settings(SearchSettings).trigram_threshold
-    assert store.search.search(sent, limit_candidates(limit)) == []
+    assert call_store(store, search_names, sent, limit_candidates(limit)) == []
 
 
 @pytest.mark.parametrize(("names", "sent"), [(["station", "status"], "statuses")])
@@ -245,7 +254,7 @@ def test_the_most_similar_name_of_an_entity_is_the_match(
     store = create_store(tmp_path)
     entity = create_entity(store, names)
 
-    assert [(each.id, each.match) for each in store.search.search(sent, limit_candidates(limit))] == [
+    assert [(each.id, each.match) for each in call_store(store, search_names, sent, limit_candidates(limit))] == [
         (entity, names[1])
     ]
 
@@ -265,7 +274,7 @@ def test_a_bad_threshold_is_refused(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(BadRuntimeSettings) as error:
-        build_tools(store.database.path).search_entities(sent)
+        run_tool(find_database(store), search_entities, sent)
 
     [problem] = explain_settings(error.value, get_variable_name)
     assert (problem.name, problem.accepted) == (name, accepted)
@@ -295,27 +304,6 @@ def test_the_index_follows_the_change_log(tmp_path: Path, names: list[str], adde
     assert [row for row in before if row[0] in {kept, gone, None}] == [
         (kept, name, len(split_trigrams(name)), gram) for name in sorted(left) for gram in sorted(split_trigrams(name))
     ]
-
-
-@pytest.mark.parametrize(("label", "sent", "version"), [("status", "statuses", "terms-4")])
-@pytest.mark.parametrize("limit", [10])
-def test_a_database_from_before_similarity_finds_similar_names_on_open(
-    tmp_path: Path, label: str, sent: str, version: str, limit: int
-) -> None:
-    """
-    Arrange: a database with the projection version from before similarity and no table for it.
-    Act: open it again.
-    Assert: the similar name is found.
-    """
-    store = create_store(tmp_path)
-    entity = create_entity(store, [label])
-    store.database.connection.executescript("DROP TABLE trigram; DROP TABLE trigram_name;")
-    store.database.connection.execute("UPDATE setting SET value = ? WHERE name = 'projection'", (version,))
-    store.database.close()
-
-    again = open_store(store.database.path)
-
-    assert [each.id for each in again.search.search(sent, limit_candidates(limit))] == [entity]
 
 
 def generate_names(seed: int, count: int) -> list[str]:
@@ -359,7 +347,7 @@ def generate_names(seed: int, count: int) -> list[str]:
 
 
 @pytest.fixture(name="large", scope="module")
-def create_large_store(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
+def create_large_store(tmp_path_factory: pytest.TempPathFactory) -> Engine:
     store = create_store(tmp_path_factory.mktemp("large"))
     names = generate_names(7, 100_000)
     write_edits(
@@ -385,7 +373,7 @@ def create_large_store(tmp_path_factory: pytest.TempPathFactory) -> Atlas:
     ],
 )
 @pytest.mark.parametrize("limit", [10])
-def test_one_search_of_100_000_terms_is_fast(large: Atlas, sent: str, count: int, seconds: float, limit: int) -> None:
+def test_one_search_of_100_000_terms_is_fast(large: Engine, sent: str, count: int, seconds: float, limit: int) -> None:
     """
     Arrange: an atlas of 100,000 generated terms, and a name that none of them equals.
     Act: search for the name once.
@@ -393,7 +381,58 @@ def test_one_search_of_100_000_terms_is_fast(large: Atlas, sent: str, count: int
     """
     began = time.perf_counter()
 
-    result = large.search.search(sent, limit_candidates(limit))
+    result = call_store(large, search_names, sent, limit_candidates(limit))
 
     assert time.perf_counter() - began < seconds
     assert len(result) == count
+
+
+@pytest.mark.parametrize(("seed", "count", "each"), [(7, 300, 10)])
+@pytest.mark.parametrize(
+    ("sent", "total", "expected"),
+    [
+        (
+            "custmoer_acount",
+            3,
+            [
+                ("Q22", "customer account hash 199"),
+                ("Q24", "customer account date 214"),
+                ("Q23", "address customer count 204"),
+            ],
+        ),
+        (
+            "ledger posting name",
+            12,
+            [
+                ("Q4", "posting ledger name 16"),
+                ("Q20", "ledger posting owner 173"),
+                ("Q13", "ledger posting target 105"),
+                ("Q3", "posting customer name 4"),
+                ("Q3", "contract posting name 5"),
+                ("Q17", "payment posting name 146"),
+            ],
+        ),
+    ],
+)
+def test_similar_names_have_the_order_of_the_version_before_sqlalchemy(
+    tmp_path: Path, seed: int, count: int, each: int, sent: str, total: int, expected: list[tuple[str, str]]
+) -> None:
+    """
+    Arrange: generated names, and the first results that the version before SQLAlchemy gave for them.
+    Act: search by trigrams.
+    Assert: the names and their order are the same.
+    """
+    store = create_store(tmp_path)
+    names = generate_names(seed, count)
+    write_edits(
+        store,
+        build_server_agent(),
+        [
+            Create(label=names[at], description=names[at], aliases=names[at + 1 : at + each])
+            for at in range(0, count, each)
+        ],
+    )
+
+    found = call_store(store, find_by_trigrams, sent, load_settings(SearchSettings).trigram_threshold)
+
+    assert (len(found), found[: len(expected)]) == (total, expected)

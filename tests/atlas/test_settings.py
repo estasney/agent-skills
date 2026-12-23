@@ -1,5 +1,4 @@
 import os
-import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -7,6 +6,8 @@ from pathlib import Path
 import pytest
 
 from agent_skills_mcp.atlas.settings import get_variable_prefix
+
+from .reads import create_foreign_table
 
 
 @pytest.fixture
@@ -50,7 +51,8 @@ def test_the_export_without_a_database_names_the_variable(module: str, variable:
 
 
 @pytest.mark.parametrize(
-    ("module", "variable", "name"), [("agent_skills_mcp.atlas.export_command", "DATA_ATLAS_DATABASE", "x.db")]
+    ("module", "variable", "name", "table"),
+    [("agent_skills_mcp.atlas.export_command", "DATA_ATLAS_DATABASE", "x.db", "zed")],
 )
 @pytest.mark.parametrize(
     ("arguments", "said"),
@@ -60,16 +62,14 @@ def test_the_export_without_a_database_names_the_variable(module: str, variable:
     ],
 )
 def test_the_export_says_what_is_wrong_in_full_sentences(
-    tmp_path: Path, module: str, variable: str, name: str, arguments: list[str], said: str
+    tmp_path: Path, module: str, variable: str, name: str, table: str, arguments: list[str], said: str
 ) -> None:
     """
     Arrange: a database that another program made.
     Act: run the export command on it, with and without an argument that it does not take.
     Assert: it fails and its message ends with a full stop.
     """
-    with sqlite3.connect(tmp_path / name) as connection:
-        connection.execute("CREATE TABLE zed (body TEXT)")
-    connection.close()
+    create_foreign_table(tmp_path / name, table)
 
     done = subprocess.run(
         [sys.executable, "-m", module, *arguments],

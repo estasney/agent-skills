@@ -1,6 +1,6 @@
 import shutil
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor, wait
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from threading import Event
@@ -13,13 +13,27 @@ from agent_skills_mcp.atlas.decisions import Match, Matched
 from agent_skills_mcp.atlas.editing import Create
 from agent_skills_mcp.atlas.inventory import Reason, Row
 from agent_skills_mcp.atlas.leasing import NothingLeft
+from agent_skills_mcp.atlas.log import list_changes
 from agent_skills_mcp.atlas.lookup import Found
+from agent_skills_mcp.atlas.mcp import (
+    commit_range,
+    count_ranges,
+    edit_entity,
+    get_entities,
+    get_mentions,
+    lease_range,
+    list_inventory,
+    mark_range,
+    resolve_range,
+    tag_inventory,
+)
+from agent_skills_mcp.atlas.places import find_inventoried
 from agent_skills_mcp.atlas.records import EntityValue, Statement, build_server_agent
 from agent_skills_mcp.atlas.tagging import Checked, Tag
 from agent_skills_mcp.atlas.vocabulary import Start
 
-from .reads import Step, read_history, write_edits
-from .tools import build_tools, open_store
+from .reads import Step, drop_tables, read_history, write_edits
+from .tools import call_store, open_store, run_tool
 
 type Content = str | dict[str, str]
 
@@ -27,7 +41,7 @@ type Content = str | dict[str, str]
 def survey_files(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]:
     database, repo = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     write_files(repo, files)
-    build_tools(database).list_inventory(str(repo))
+    run_tool(database, list_inventory, str(repo))
     return database, repo
 
 
@@ -64,20 +78,14 @@ def describe_content(content: Content) -> tuple[Start, str]:
 
 def find_entity(database: Path, path: Path) -> str:
     store = open_store(database)
-    try:
-        found = store.places.find_inventoried(str(path.resolve()))
-        assert found is not None
-        return found
-    finally:
-        store.database.close()
+    found = call_store(store, find_inventoried, str(path.resolve()))
+    assert found is not None
+    return found
 
 
 def read_steps(database: Path, entity: str) -> list[Step]:
     store = open_store(database)
-    try:
-        return read_history(store, entity)
-    finally:
-        store.database.close()
+    return call_store(store, read_history, entity)
 
 
 def list_kinds(step: Step) -> list[Start]:
@@ -98,34 +106,29 @@ def filter_statements(step: Step, prop: Start) -> list[Statement]:
 
 def create_entity(database: Path, label: str, description: str) -> str:
     store = open_store(database)
-    try:
-        [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
-        return entity
-    finally:
-        store.database.close()
+    [entity] = write_edits(store, build_server_agent(), [Create(label=label, description=description)])
+    return entity
 
 
 def finish_range(database: Path, directive: str, entity: str) -> None:
-    leased = build_tools(database).lease_range()
-    items = build_tools(database).mark_range(leased.range, [directive])
-    build_tools(database).commit_range(leased.range)
-    build_tools(database).resolve_range(
-        leased.range, [Matched(match=Match(item=each.id, entity=entity)) for each in items]
+    leased = run_tool(database, lease_range)
+    items = run_tool(database, mark_range, leased.range, [directive])
+    run_tool(database, commit_range, leased.range)
+    run_tool(
+        database, resolve_range, leased.range, [Matched(match=Match(item=each.id, entity=entity)) for each in items]
     )
-    build_tools(database).commit_range(leased.range)
+    run_tool(database, commit_range, leased.range)
 
 
 def read_aliases(database: Path, entity: str) -> list[str]:
-    [found] = build_tools(database).get_entities([entity])
+    [found] = run_tool(database, get_entities, [entity])
     match found:
         case Found(aliases=held):
             return held
 
 
 def drop_listings(database: Path) -> None:
-    with sqlite3.connect(database) as connection:
-        connection.execute("DROP TABLE latest_listing")
-    connection.close()
+    call_store(open_store(database), drop_tables, "latest_listing", "alembic_version")
 
 
 def build_reply(missing: list[str]) -> Checked:
@@ -173,11 +176,11 @@ def test_an_older_listing_never_replaces_a_newer_one(
 
     monkeypatch.setattr(git, lister, hold_listing)
     with ThreadPoolExecutor() as running:
-        first = running.submit(build_tools(database).list_inventory, str(repo))
+        first = running.submit(partial(run_tool, database, list_inventory), str(repo))
         try:
             started = listed.wait(limit)
             write_files(repo, ignored)
-            second = running.submit(build_tools(database).list_inventory, str(repo))
+            second = running.submit(partial(run_tool, database, list_inventory), str(repo))
             waiting = wait([second], timeout=blocked).not_done
         finally:
             released.set()
@@ -186,7 +189,7 @@ def test_an_older_listing_never_replaces_a_newer_one(
 
     assert started
     assert waiting == {second}
-    assert build_tools(database).tag_inventory(str(repo), []) == build_reply(expected)
+    assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
 
 
 @pytest.mark.parametrize(
@@ -217,13 +220,13 @@ def test_a_path_that_changes_kind_keeps_its_entity_and_history(
     """
     database, path, location = tmp_path / "atlas.sqlite3", tmp_path / "repo" / name, tmp_path / place
     replace_path(path, contents[0])
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     entity = find_entity(database, path)
-    build_tools(database).edit_entity(entity, aliases=[alias])
+    run_tool(database, edit_entity, entity, aliases=[alias])
 
     for content in contents[1:]:
         replace_path(path, content)
-        build_tools(database).list_inventory(str(location))
+        run_tool(database, list_inventory, str(location))
 
     history = read_steps(database, entity)
     expected = [found for found, _ in groupby(describe_content(each) for each in contents)]
@@ -262,25 +265,25 @@ def test_a_file_that_was_a_folder_for_a_while_goes_on_with_its_ranges(
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
     database, repo = survey_files(tmp_path, {f"{name}/{each}": found for each, found in folder.items()})
     replace_path(repo / name, text)
-    build_tools(database).list_inventory(str(repo))
+    run_tool(database, list_inventory, str(repo))
     entity = create_entity(database, label, description)
     finish_range(database, directive, entity)
-    before = build_tools(database).get_mentions([entity])
+    before = run_tool(database, get_mentions, [entity])
 
     replace_path(repo / name, folder)
-    build_tools(database).list_inventory(str(repo))
-    as_folder = build_tools(database).get_mentions([entity])
+    run_tool(database, list_inventory, str(repo))
+    as_folder = run_tool(database, get_mentions, [entity])
     with pytest.raises(NothingLeft):
-        build_tools(database).lease_range()
+        run_tool(database, lease_range)
     replace_path(repo / name, text)
-    build_tools(database).list_inventory(str(repo))
-    leased = build_tools(database).lease_range()
+    run_tool(database, list_inventory, str(repo))
+    leased = run_tool(database, lease_range)
 
     assert before
-    assert (as_folder, build_tools(database).get_mentions([entity])) == (before, before)
+    assert (as_folder, run_tool(database, get_mentions, [entity])) == (before, before)
     assert (leased.stage, leased.text) == (Stage.MARK, rest)
     with pytest.raises(NothingLeft):
-        build_tools(database).lease_range()
+        run_tool(database, lease_range)
 
 
 @pytest.mark.parametrize(
@@ -301,15 +304,15 @@ def test_a_location_that_changes_kind_asks_only_for_what_is_there(
     """
     database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
     replace_path(location, first)
-    build_tools(database).list_inventory(str(location))
+    run_tool(database, list_inventory, str(location))
     replace_path(location, second)
 
-    rows = build_tools(database).list_inventory(str(location)).result
+    rows = run_tool(database, list_inventory, str(location)).result
 
     assert rows == [Row(entry=entry) for entry in listed]
-    assert build_tools(database).tag_inventory(str(location), []) == build_reply(listed)
-    assert build_tools(database).tag_inventory(
-        str(location), [Tag(entry=entry, reason=reason) for entry in listed]
+    assert run_tool(database, tag_inventory, str(location), []) == build_reply(listed)
+    assert run_tool(
+        database, tag_inventory, str(location), [Tag(entry=entry, reason=reason) for entry in listed]
     ) == build_reply([])
 
 
@@ -344,16 +347,16 @@ def test_a_file_that_left_the_listing_is_not_asked_for_and_keeps_its_records(
     entity = create_entity(database, label, description)
     finish_range(database, directive, entity)
     file = find_entity(database, repo / name)
-    before = (build_tools(database).get_mentions([entity]), read_steps(database, file)[-1].statements)
+    before = (run_tool(database, get_mentions, [entity]), read_steps(database, file)[-1].statements)
     write_files(repo, {**others, **ignored})
     if not ignored:
         (repo / name).unlink()
 
-    build_tools(database).list_inventory(str(repo))
+    run_tool(database, list_inventory, str(repo))
 
-    assert build_tools(database).tag_inventory(str(repo), []) == build_reply(expected)
-    assert (build_tools(database).get_mentions([entity]), read_steps(database, file)[-1].statements) == before
-    assert build_tools(database).count_ranges().files_missing == int(not ignored)
+    assert run_tool(database, tag_inventory, str(repo), []) == build_reply(expected)
+    assert (run_tool(database, get_mentions, [entity]), read_steps(database, file)[-1].statements) == before
+    assert run_tool(database, count_ranges).files_missing == int(not ignored)
 
 
 @pytest.mark.parametrize(("files", "gone", "reason"), [({"a.py": "a", "b.py": "b"}, "b.py", Reason.SOURCE)])
@@ -366,18 +369,16 @@ def test_a_file_that_comes_back_is_asked_for_again_or_keeps_its_reason(
     Assert: it is asked for the first time it is back, and not the second time, because its reason stayed.
     """
     database, repo = survey_files(tmp_path, files)
-    build_tools(database).tag_inventory(
-        str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone]
-    )
+    run_tool(database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files if entry != gone])
     asks: list[list[Row]] = []
 
     for _ in files:
         (repo / gone).unlink()
-        assert build_tools(database).list_inventory(str(repo)).result == []
-        assert build_tools(database).tag_inventory(str(repo), []) == build_reply([])
+        assert run_tool(database, list_inventory, str(repo)).result == []
+        assert run_tool(database, tag_inventory, str(repo), []) == build_reply([])
         write_files(repo, files)
-        asks.append(build_tools(database).list_inventory(str(repo)).result)
-        build_tools(database).tag_inventory(str(repo), [Tag(entry=row.entry, reason=reason) for row in asks[-1]])
+        asks.append(run_tool(database, list_inventory, str(repo)).result)
+        run_tool(database, tag_inventory, str(repo), [Tag(entry=row.entry, reason=reason) for row in asks[-1]])
 
     assert asks == [[Row(entry=gone)], []]
 
@@ -395,14 +396,14 @@ def test_a_database_without_a_listing_answers_for_every_file_until_the_next_surv
     drop_listings(database)
     (repo / gone).unlink()
 
-    before = build_tools(database).tag_inventory(str(repo), [])
-    build_tools(database).list_inventory(str(repo))
-    after = build_tools(database).tag_inventory(str(repo), [])
+    before = run_tool(database, tag_inventory, str(repo), [])
+    run_tool(database, list_inventory, str(repo))
+    after = run_tool(database, tag_inventory, str(repo), [])
 
     assert before == build_reply(sorted(files))
     assert after == build_reply(sorted(set(files) - {gone}))
-    assert build_tools(database).tag_inventory(
-        str(repo), [Tag(entry=entry, reason=reason) for entry in after.missing]
+    assert run_tool(
+        database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in after.missing]
     ) == build_reply([])
 
 
@@ -416,8 +417,8 @@ def test_a_tagged_database_without_a_listing_is_done(tmp_path: Path, files: dict
     database, repo = survey_files(tmp_path, files)
     drop_listings(database)
 
-    assert build_tools(database).tag_inventory(
-        str(repo), [Tag(entry=entry, reason=reason) for entry in files]
+    assert run_tool(
+        database, tag_inventory, str(repo), [Tag(entry=entry, reason=reason) for entry in files]
     ) == build_reply([])
 
 
@@ -429,15 +430,15 @@ def test_each_location_keeps_its_own_listing(tmp_path: Path, files: dict[str, st
     Assert: only the survey of the inner folder changes what it asks for.
     """
     database, repo = survey_files(tmp_path, files)
-    first = [row.entry for row in build_tools(database).list_inventory(str(repo / inner)).result]
+    first = [row.entry for row in run_tool(database, list_inventory, str(repo / inner)).result]
     (repo / inner / gone).unlink()
 
-    build_tools(database).list_inventory(str(repo))
-    outer = build_tools(database).tag_inventory(str(repo / inner), [])
-    build_tools(database).list_inventory(str(repo / inner))
+    run_tool(database, list_inventory, str(repo))
+    outer = run_tool(database, tag_inventory, str(repo / inner), [])
+    run_tool(database, list_inventory, str(repo / inner))
 
     assert outer == build_reply(first)
-    assert build_tools(database).tag_inventory(str(repo / inner), []) == build_reply(
+    assert run_tool(database, tag_inventory, str(repo / inner), []) == build_reply(
         [entry for entry in first if entry != gone]
     )
 
@@ -452,15 +453,15 @@ def test_a_range_held_while_its_file_turns_into_a_folder_goes_on_when_the_file_i
     Assert: the first mark is refused because the file changed, and the second one is stored.
     """
     database, repo = survey_files(tmp_path, {name: text})
-    leased = build_tools(database).lease_range()
+    leased = run_tool(database, lease_range)
     replace_path(repo / name, folder)
-    build_tools(database).list_inventory(str(repo))
+    run_tool(database, list_inventory, str(repo))
 
     with pytest.raises(FileChanged):
-        build_tools(database).mark_range(leased.range, [directive])
+        run_tool(database, mark_range, leased.range, [directive])
     replace_path(repo / name, text)
-    build_tools(database).list_inventory(str(repo))
-    [item] = build_tools(database).mark_range(leased.range, [directive])
+    run_tool(database, list_inventory, str(repo))
+    [item] = run_tool(database, mark_range, leased.range, [directive])
 
     assert leased.text == text
     assert "".join(item.quotes) in directive
@@ -475,15 +476,13 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
     """
     repo = tmp_path / "repo"
     write_files(repo, files)
-    first = build_tools(repo / database).list_inventory(str(repo)).result
-    asks = [build_tools(repo / database).tag_inventory(str(repo), [])]
-    store = open_store(repo / database)
-    try:
+    first = run_tool(repo / database, list_inventory, str(repo)).result
+    asks = [run_tool(repo / database, tag_inventory, str(repo), [])]
+    with open_store(repo / database).connect().execution_options(begin="BEGIN") as other:
+        list_changes(other)
         side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
-        second = build_tools(repo / database).list_inventory(str(repo)).result
-    finally:
-        store.database.close()
-    asks.append(build_tools(repo / database).tag_inventory(str(repo), []))
+        second = run_tool(repo / database, list_inventory, str(repo)).result
+    asks.append(run_tool(repo / database, tag_inventory, str(repo), []))
 
     assert side
     assert first == second == [Row(entry=entry) for entry in files]

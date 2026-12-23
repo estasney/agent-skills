@@ -1,13 +1,14 @@
-import sqlite3
 from typing import Annotated
 
 from pydantic import Discriminator, JsonValue, Tag
+from sqlalchemy import Connection, insert, select
 
+from agent_skills_mcp.atlas import orm
 from agent_skills_mcp.atlas.chunks import Held
-from agent_skills_mcp.atlas.marks import ItemRef, MarkStore
+from agent_skills_mcp.atlas.db import execute_each
+from agent_skills_mcp.atlas.marks import ItemRef, read_chunk_items
 from agent_skills_mcp.atlas.names import Text
 from agent_skills_mcp.atlas.records import Closed, EntityId
-from agent_skills_mcp.atlas.rows import fetch_rows, require_number
 
 
 class Match(Closed):
@@ -72,29 +73,14 @@ def get_item(decision: Decision) -> str:
             return item
 
 
-class DecisionStore:
-    def __init__(self, connection: sqlite3.Connection, marks: MarkStore) -> None:
-        self.connection = connection
-        self.marks = marks
+def save_decisions(connection: Connection, lease: int, decided: list[tuple[int, EntityId]]) -> None:
+    execute_each(
+        connection,
+        insert(orm.Decision).prefix_with("OR REPLACE"),
+        [{"lease": lease, "item": item, "entity": entity} for item, entity in decided],
+    )
 
-    def get_schema(self) -> str:
-        return """
-    CREATE TABLE IF NOT EXISTS decision (
-        lease INTEGER NOT NULL REFERENCES lease (id),
-        item INTEGER NOT NULL REFERENCES item (id),
-        entity TEXT NOT NULL,
-        PRIMARY KEY (lease, item)
-    ) STRICT;
-    """
 
-    def save_decisions(self, lease: int, decided: list[tuple[int, EntityId]]) -> None:
-        self.connection.executemany(
-            "INSERT OR REPLACE INTO decision VALUES (?, ?, ?)", [(lease, item, entity) for item, entity in decided]
-        )
-
-    def list_undecided(self, held: Held) -> list[str]:
-        decided = {
-            require_number(found)
-            for (found,) in fetch_rows(self.connection, "SELECT item FROM decision WHERE lease = ?", held.lease)
-        }
-        return [each.id for each in self.marks.read_chunk_items(held.passage.chunk) if each.number not in decided]
+def list_undecided(connection: Connection, held: Held) -> list[str]:
+    decided = set(connection.scalars(select(orm.Decision.item).where(orm.Decision.lease == held.lease)))
+    return [each.id for each in read_chunk_items(connection, held.passage.chunk) if each.number not in decided]
