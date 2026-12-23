@@ -4,10 +4,26 @@ from pathlib import Path
 from jinja2 import Environment
 
 from skillbuild.catalog import load_harnesses, load_plugin
-from skillbuild.models import Harness, Marketplace, load_yaml
+from skillbuild.models import Harness, Marketplace, Plugin, load_yaml
 from skillbuild.output import write_json, write_schemas
 from skillbuild.plugin import build_plugin
 from skillbuild.render import create_environment
+
+
+def build_marketplace(marketplace: Marketplace, harness: Harness, plugins: list[Plugin]) -> dict[str, object]:
+    return {
+        "name": marketplace.name,
+        "owner": {"name": marketplace.author.name},
+        "plugins": [
+            {
+                "name": plugin.name,
+                "source": f"./{(harness.plugins_dir / plugin.name).as_posix()}",
+                "description": plugin.description,
+                "version": plugin.version,
+            }
+            for plugin in plugins
+        ],
+    }
 
 
 def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marketplace, harness: Harness) -> None:
@@ -15,22 +31,7 @@ def build_harness(env: Environment, catalog: Path, out: Path, marketplace: Marke
     plugins = [load_plugin(catalog, name) for name in harness.plugins]
     for plugin in plugins:
         build_plugin(env, catalog, out, marketplace, harness, plugin)
-    write_json(
-        out / harness.marketplace,
-        {
-            "name": marketplace.name,
-            "owner": {"name": marketplace.author.name},
-            "plugins": [
-                {
-                    "name": plugin.name,
-                    "source": f"./{(harness.plugins_dir / plugin.name).as_posix()}",
-                    "description": plugin.description,
-                    "version": plugin.version,
-                }
-                for plugin in plugins
-            ],
-        },
-    )
+    write_json(out / harness.marketplace, build_marketplace(marketplace, harness, plugins))
 
 
 def build_catalog(root: Path, out: Path) -> list[Harness]:

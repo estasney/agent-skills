@@ -25,22 +25,25 @@ def list_skill_files(skill: Path) -> list[Path]:
     )
 
 
+def check_skill(skill: Path) -> None:
+    if not (skill / "SKILL.md.j2").is_file() and not (skill / "SKILL.md").is_file():
+        raise FileNotFoundError(f"skill {skill.name!r} has no SKILL.md or SKILL.md.j2 in {skill}")
+
+
+def write_rendered(env: Environment, catalog: Path, source: Path, target: Path, context: Mapping[str, object]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
+
+
 def render_skill(env: Environment, catalog: Path, name: str, dest: Path, context: Mapping[str, object]) -> None:
     skill = catalog / "skills" / name
-    if not (skill / "SKILL.md.j2").is_file() and not (skill / "SKILL.md").is_file():
-        raise FileNotFoundError(f"skill {name!r} has no SKILL.md or SKILL.md.j2 in {skill}")
+    check_skill(skill)
     for source in list_skill_files(skill):
-        relative = source.relative_to(skill)
+        target = dest / source.relative_to(skill)
         match source.suffix:
             case ".j2":
-                target = dest / relative.with_suffix("")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(
-                    env.get_template(source.relative_to(catalog).as_posix()).render(context),
-                    encoding="utf-8",
-                )
+                write_rendered(env, catalog, source, target.with_suffix(""), context)
             case _:
-                target = dest / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, target)
 
@@ -49,8 +52,7 @@ def render_agent(env: Environment, catalog: Path, name: str, dest: Path, context
     source = catalog / "agents" / f"{name}.md.j2"
     if not source.is_file():
         raise FileNotFoundError(f"subagent {name!r} has no {source}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(env.get_template(source.relative_to(catalog).as_posix()).render(context), encoding="utf-8")
+    write_rendered(env, catalog, source, dest, context)
 
 
 def render_hooks(env: Environment, hooks: ServerHooks) -> dict[str, object]:
