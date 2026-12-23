@@ -8,21 +8,15 @@ from threading import Event
 import pytest
 
 from data_atlas import inventory
-from data_atlas.entities import Found, edit, lookup, mentions
-from data_atlas.inventory import Checked, Reason, Row, Tag, survey, tag
-from data_atlas.ranges import (
-    FileChanged,
-    Match,
-    Matched,
-    NothingLeft,
-    Stage,
-    commit,
-    lease_range,
-    mark,
-    resolve,
-    status,
-)
-from data_atlas.store import Create, EntityValue, Start, Statement, Step, Store, server_agent
+from data_atlas.entities import Found
+from data_atlas.inventory import Checked, Reason, Row, Tag
+from data_atlas.ranges import FileChanged, Match, Matched, NothingLeft, Stage
+from data_atlas.store import Create, EntityValue, Start, Statement, Step, server_agent
+
+from .commands import commit, edit, lease_range, mark, open_store, resolve, survey, tag
+from .commands import count_ranges as status
+from .commands import find_entities as lookup
+from .commands import find_mentions as mentions
 
 type Content = str | dict[str, str]
 
@@ -66,7 +60,7 @@ def described(content: Content) -> tuple[Start, str]:
 
 
 def entity_at(database: Path, path: Path) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         found = store.inventoried_at(str(path.resolve()))
         assert found is not None
@@ -76,7 +70,7 @@ def entity_at(database: Path, path: Path) -> str:
 
 
 def steps(database: Path, entity: str) -> list[Step]:
-    store = Store(database)
+    store = open_store(database)
     try:
         return store.history(entity)
     finally:
@@ -100,7 +94,7 @@ def with_property(step: Step, prop: Start) -> list[Statement]:
 
 
 def named(database: Path, label: str, description: str) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         [entity] = store.write(server_agent(), [Create(label=label, description=description)])
         return entity
@@ -468,7 +462,7 @@ def test_an_open_database_in_the_location_is_never_listed(tmp_path: Path, files:
     written(repo, files)
     first = survey(repo / database, repo)
     asks = [tag(repo / database, repo, [])]
-    store = Store(repo / database)
+    store = open_store(repo / database)
     try:
         side = sorted(path.name for path in (repo / database).parent.glob(f"{Path(database).name}-*"))
         second = survey(repo / database, repo)

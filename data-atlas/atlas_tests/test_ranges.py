@@ -12,7 +12,6 @@ from hypothesis import strategies as st
 from pydantic import JsonValue
 
 from data_atlas.directives import Refused
-from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.ranges import (
     Counts,
@@ -24,13 +23,12 @@ from data_atlas.ranges import (
     NothingLeft,
     Stage,
     UnknownRange,
-    commit,
-    items,
-    lease_range,
-    mark,
-    status,
 )
-from data_atlas.store import BadLimit
+from data_atlas.settings import BadSettings
+
+from .commands import commit, lease_range, mark, survey
+from .commands import count_ranges as status
+from .commands import list_items as items
 
 
 class Clock:
@@ -666,10 +664,10 @@ def test_a_bad_limit_is_refused(
     database, _ = surveyed(tmp_path, {file: data})
     monkeypatch.setenv(name, value)
 
-    with pytest.raises(BadLimit) as refused:
+    with pytest.raises(BadSettings) as refused:
         lease_range(database)
 
-    assert refused.value.name == name
+    assert [each.name for each in refused.value.problems] == [name]
 
 
 def worker(database: Path) -> list[str]:

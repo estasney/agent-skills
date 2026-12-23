@@ -9,8 +9,6 @@ from fastmcp.exceptions import ToolError
 from pydantic import JsonValue
 from rdflib import RDF, Literal, URIRef
 
-from data_atlas.entities import candidates, lookup, search
-from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.ranges import (
     Created,
@@ -29,11 +27,6 @@ from data_atlas.ranges import (
     Stage,
     Undecided,
     UnknownItem,
-    commit,
-    lease_range,
-    mark,
-    resolve,
-    status,
 )
 from data_atlas.rdf import exported, web_annotation
 from data_atlas.store import (
@@ -44,13 +37,17 @@ from data_atlas.store import (
     Merge,
     RemovedEntity,
     Start,
-    Store,
     StringValue,
     UnknownEntity,
     Update,
     server_agent,
     worker_agent,
 )
+
+from .commands import commit, lease_range, mark, open_store, resolve, search, survey
+from .commands import count_ranges as status
+from .commands import find_candidates as candidates
+from .commands import find_entities as lookup
 
 
 class Clock:
@@ -87,7 +84,7 @@ def marked(tmp_path: Path, text: str, directives: list[str]) -> tuple[Path, Leas
 
 
 def made(database: Path, label: str, description: str) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         [entity] = store.write(server_agent(), [Create(label=label, description=description)])
     finally:
@@ -260,7 +257,7 @@ def test_a_match_on_a_merged_id_stores_on_the_kept_entity(
     """
     database, leased, [item] = marked(tmp_path, text, [directive])
     kept, gone = (made(database, label, each) for each in descriptions)
-    store = Store(database)
+    store = open_store(database)
     store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
     store.close()
 
@@ -359,7 +356,7 @@ def test_a_new_decision_is_a_revision(
 
 
 def aliased(database: Path, label: str, description: str, aliases: list[str]) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         [entity] = store.write(server_agent(), [Create(label=label, description=description, aliases=aliases)])
     finally:
@@ -368,7 +365,7 @@ def aliased(database: Path, label: str, description: str, aliases: list[str]) ->
 
 
 def aliases_removed(database: Path, entity: str) -> list[str]:
-    store = Store(database)
+    store = open_store(database)
     try:
         return [alias for each in store.log() if each.entity == entity for alias in each.body.aliases_removed]
     finally:
@@ -476,7 +473,7 @@ def test_a_decision_revised_after_a_merge_removes_no_alias(
     database, leased, [item] = marked(tmp_path, text, [directive])
     low, high, right = (made(database, *each) for each in (kept, gone, other))
     resolve(database, leased.range, [matched(item, high)])
-    store = Store(database)
+    store = open_store(database)
     store.write(server_agent(), [Merge(entities=frozenset({low, high}))])
     store.close()
 
@@ -749,7 +746,7 @@ def test_the_export_has_each_mention_as_a_web_annotation(
     """
     database, leased, [item] = marked(tmp_path, text, [directive])
     [kept] = resolve(database, leased.range, [created(item, label, description)]).decided
-    store = Store(database)
+    store = open_store(database)
 
     graph = exported(store)
 
@@ -779,7 +776,7 @@ def test_a_merge_moves_the_mentions_to_the_kept_entity(
     database, leased, [item] = marked(tmp_path, text, [directive])
     kept, gone = (made(database, label, each) for each in descriptions)
     resolve(database, leased.range, [matched(item, gone)])
-    store = Store(database)
+    store = open_store(database)
 
     store.write(server_agent(), [Merge(entities=frozenset({kept, gone}))])
 
@@ -972,7 +969,7 @@ def test_a_match_on_a_removed_entity_is_refused(
     Assert: the call is refused for that decision, and nothing is stored on the entity.
     """
     database, leased, [item] = marked(tmp_path, text, [directive])
-    store = Store(database)
+    store = open_store(database)
     references = frozenset({store.reference(server_agent(), material)})
     stated = Claim(property=Start.PATH, value=StringValue(value=path), references=references)
     [entity] = store.write(server_agent(), [Create(claims=[stated])])

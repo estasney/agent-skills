@@ -7,24 +7,13 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from data_atlas.entities import Mentioned, mentions
-from data_atlas.inventory import survey
-from data_atlas.ranges import (
-    Decided,
-    FileChanged,
-    Leased,
-    Match,
-    Matched,
-    NothingLeft,
-    Stage,
-    commit,
-    lease_range,
-    mark,
-    resolve,
-    revise,
-    status,
-)
-from data_atlas.store import Create, Start, Store, StringValue, Value, server_agent
+from data_atlas.entities import Mentioned
+from data_atlas.ranges import Decided, FileChanged, Leased, Match, Matched, NothingLeft, Stage
+from data_atlas.store import Create, Start, StringValue, Value, server_agent
+
+from .commands import commit, lease_range, mark, open_store, resolve, revise, survey
+from .commands import count_ranges as status
+from .commands import find_mentions as mentions
 
 
 def surveyed(tmp_path: Path, name: str, data: bytes) -> tuple[Path, Path]:
@@ -48,7 +37,7 @@ def linked(database: Path, file: Path, target: str) -> None:
 
 
 def made(database: Path, label: str, description: str) -> str:
-    store = Store(database)
+    store = open_store(database)
     try:
         [entity] = store.write(server_agent(), [Create(label=label, description=description)])
         return entity
@@ -104,7 +93,7 @@ def string(value: Value) -> str:
 
 
 def hashes(database: Path, file: Path) -> tuple[list[str], list[str]]:
-    store = Store(database)
+    store = open_store(database)
     try:
         entity = store.inventoried_at(str(file.resolve()))
         assert entity is not None

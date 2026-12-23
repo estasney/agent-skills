@@ -1,15 +1,21 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, PositiveInt, SerializerFunctionWrapHandler, model_serializer
+from pydantic import (
+    ConfigDict,
+    Field,
+    PositiveInt,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 from agent_skills_mcp.models.base import Model
 
+Device = Literal["auto", "cpu", "cuda"]
+TrigramThreshold = Annotated[float, Field(gt=0, le=1)]
 
-class UserSettings(Model):
-    """`settings.yaml` in the data directory. Every harness reads the same file."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
+class VexiconSettings(Model):
     lessons_space: str = Field(
         default="lessons", title="Lessons space", description="Vexicon space where the learn skill stores lessons."
     )
@@ -19,7 +25,7 @@ class UserSettings(Model):
         description="Model a skill uses when it creates a space. "
         "With a GPU, sentence-transformers/multi-qa-mpnet-base-cos-v1 is better.",
     )
-    device: Literal["auto", "cpu", "cuda"] = Field(
+    device: Device = Field(
         default="auto",
         title="Device",
         description="Device that runs the embedding model. Auto uses a GPU when one is present.",
@@ -27,11 +33,14 @@ class UserSettings(Model):
     vexicon: bool = Field(
         default=True, title="Vexicon", description="Mount the vexicon knowledge store. Takes effect on restart."
     )
-    atlas_database: str | None = Field(
-        default=None,
+
+
+class AtlasSettings(Model):
+    atlas_database: str = Field(
+        default="data-atlas.sqlite3",
         title="Atlas database",
         description="Data Atlas database file. A relative path is relative to the data directory. "
-        "Unset: data-atlas.sqlite3 in the data directory. Takes effect on restart.",
+        "Takes effect on restart.",
     )
     atlas_range_max: PositiveInt = Field(
         default=20_000,
@@ -45,19 +54,28 @@ class UserSettings(Model):
         description="Seconds that a Data Atlas range stays held after each successful call on it. "
         "Takes effect on restart.",
     )
-    atlas_trigram_threshold: float = Field(
+    atlas_trigram_threshold: TrigramThreshold = Field(
         default=0.3,
-        gt=0,
-        le=1,
         title="Atlas trigram threshold",
         description="Lowest trigram similarity, above 0 and at most 1, at which Data Atlas search gives a similar "
         "name. A higher value gives fewer names. Takes effect on restart.",
     )
 
+    @field_validator("atlas_database", mode="before")
+    @classmethod
+    def replace_null(cls, sent: object) -> object:
+        return cls.model_fields["atlas_database"].default if sent is None else sent
+
+
+class UserSettings(AtlasSettings, VexiconSettings):
+    """`settings.yaml` in the data directory. Every harness reads the same file."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
 
 class UsedSettings(UserSettings):
     @model_serializer(mode="wrap")
-    def given(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+    def dump_given(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         dumped: dict[str, object] = handler(self)
         return {name: value for name, value in dumped.items() if name in self.model_fields_set}
 

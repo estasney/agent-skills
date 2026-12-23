@@ -23,8 +23,9 @@ from rdflib import Literal, URIRef
 from rdflib.compare import isomorphic
 from rdflib.namespace import PROV, RDF, RDFS
 
-from data_atlas.inventory import Reason, Row, Tag, survey, tag
+from data_atlas.inventory import Reason, Row, Tag
 from data_atlas.rdf import exported, wikibase
+from data_atlas.settings import BadSettings, DatabaseSettings, load_settings
 from data_atlas.store import (
     Agent,
     Change,
@@ -46,11 +47,11 @@ from data_atlas.store import (
     UnknownStatement,
     Update,
     application_id,
-    database_path,
     in_scope,
-    opened,
     server_agent,
 )
+
+from .commands import open_store, survey, tag
 
 type Scalar = StringValue | DecimalValue | DateTimeValue
 type Value = EntityValue | Scalar
@@ -65,7 +66,7 @@ def base_iri() -> str:
 
 
 def fresh(folder: Path) -> Store:
-    return Store(folder / "atlas.sqlite3", base=base_iri())
+    return open_store(folder / "atlas.sqlite3", base=base_iri())
 
 
 def generated_folder(factory: pytest.TempPathFactory) -> Path:
@@ -148,7 +149,7 @@ def test_new_store_is_stamped_as_data_atlas(tmp_path: Path, name: str) -> None:
     Act: create a store.
     Assert: the file carries the Data Atlas application id.
     """
-    Store(tmp_path / name).close()
+    open_store(tmp_path / name).close()
 
     assert stamped(tmp_path / name) == application_id()
 
@@ -191,14 +192,14 @@ def test_database_of_another_program_is_refused_and_unchanged(tmp_path: Path, na
     before = path.read_bytes()
 
     with pytest.raises(ForeignDatabase, match=str(path)):
-        Store(path)
+        open_store(path)
 
     assert path.read_bytes() == before
 
 
 def opened_or_refused(path: Path) -> str | None:
     try:
-        Store(path).close()
+        open_store(path).close()
     except ForeignDatabase as error:
         return str(error)
     return None
@@ -221,7 +222,7 @@ def test_parallel_openers_of_a_new_path_are_never_refused(tmp_path: Path, paths:
 
     assert refusals == []
     assert {stamped(tmp_path / f"{index}.sqlite3") for index in range(paths)} == {application_id()}
-    assert {len(Store(tmp_path / f"{index}.sqlite3").log()) for index in range(paths)} == {len(Start)}
+    assert {len(open_store(tmp_path / f"{index}.sqlite3").log()) for index in range(paths)} == {len(Start)}
 
 
 @pytest.mark.parametrize("name", ["atlas.sqlite3"])
@@ -233,13 +234,13 @@ def test_unstamped_data_atlas_database_is_stamped_and_kept(tmp_path: Path, name:
     Assert: it opens with the same base and entities, and now carries the Data Atlas application id.
     """
     path = tmp_path / name
-    store = Store(path)
+    store = open_store(path)
     entity = store.write(person(), [Create(label=label)])[0]
     base = store.base
     store.close()
     other_program(path, ["PRAGMA application_id = 0"])
 
-    again = Store(path)
+    again = open_store(path)
 
     assert (again.base, again.label(entity)) == (base, label)
     assert stamped(path) == application_id()
@@ -256,7 +257,7 @@ def test_empty_database_becomes_a_store(tmp_path: Path, name: str, statements: l
     path = tmp_path / name
     other_program(path, statements)
 
-    store = Store(path)
+    store = open_store(path)
 
     assert store.entities() == [start.value for start in Start]
     assert stamped(path) == application_id()
@@ -269,10 +270,10 @@ def test_reopen_keeps_base_and_creates_nothing(tmp_path: Path, other_base: str) 
     Act: open it again and pass a different base IRI.
     Assert: the base IRI is unchanged, and no new changes are written.
     """
-    store = Store(tmp_path / "atlas.sqlite3")
+    store = open_store(tmp_path / "atlas.sqlite3")
     base = store.base
     store.close()
-    again = Store(tmp_path / "atlas.sqlite3", base=other_base)
+    again = open_store(tmp_path / "atlas.sqlite3", base=other_base)
     assert again.base == base
     assert len(again.log()) == len(Start)
 
@@ -290,7 +291,7 @@ def test_default_base_differs_per_store(tmp_path: Path, folders: list[str], pref
     Act: read each base IRI.
     Assert: they all differ, and each has the form urn:data-atlas:<id>:.
     """
-    bases = [Store(tmp_path / folder / "atlas.sqlite3").base for folder in folders]
+    bases = [open_store(tmp_path / folder / "atlas.sqlite3").base for folder in folders]
     assert len(set(bases)) == len(folders)
     assert all(base.startswith(prefix) and base.endswith(suffix) for base in bases)
 
@@ -717,7 +718,7 @@ def test_export_shape(tmp_path: Path, files: dict[str, str], entry: str, reason:
     database, repo = repository(tmp_path, files)
     survey(database, repo)
     tag(database, repo, [Tag(entry=entry, reason=reason)])
-    store = opened(database)
+    store = open_store(database)
     graph = exported(store)
     base = store.base
 
@@ -793,7 +794,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
         target.write_bytes(data)
         written[name] = data
     survey(database, repo)
-    store = opened(database)
+    store = open_store(database)
     [source] = store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))
 
     def values(entity: str, prop: Start) -> list[Value]:
@@ -822,7 +823,7 @@ def test_listing_into_store(tmp_path_factory: pytest.TempPathFactory, files: dic
 
 
 def make(path: Path, count: int) -> list[str]:
-    store = Store(path)
+    store = open_store(path)
     made = [store.write(person(), [Create(label=f"{os.getpid()}-{index}")])[0] for index in range(count)]
     store.close()
     return made
@@ -838,13 +839,13 @@ def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int
     path = tmp_path / "atlas.sqlite3"
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
         made = [entity for batch in workers.map(make, [path] * processes, [each] * processes) for entity in batch]
-    store = Store(path)
+    store = open_store(path)
     assert len(made) == len(set(made)) == processes * each
     assert all(store.label(entity) is not None for entity in made)
 
 
 def keep_writing(path: Path, batch: int) -> None:
-    store = Store(path)
+    store = open_store(path)
     while True:
         store.write(person(), [Create(label=str(index)) for index in range(batch)])
 
@@ -860,7 +861,7 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     whole batches are stored.
     """
     path = tmp_path / "atlas.sqlite3"
-    Store(path).close()
+    open_store(path).close()
     for _ in range(kills):
         process = spawned().Process(target=keep_writing, args=(path, batch))
         process.start()
@@ -868,7 +869,7 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
         assert process.pid is not None
         os.kill(process.pid, signal.SIGKILL)
         process.join()
-    store = Store(path)
+    store = open_store(path)
     before = snapshot(store)
     assert all(entity.label is not None and len(steps) == 1 for entity, steps in before)
     store.rebuild()
@@ -901,7 +902,7 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
     with ProcessPoolExecutor(max_workers=processes, mp_context=spawned()) as workers:
         outcomes = list(workers.map(survey, [database] * processes, [repo] * processes))
 
-    store = opened(database)
+    store = open_store(database)
     assert outcomes == [[Row(entry=entry) for entry in sorted({**surveyed, **added})]] * processes
     assert len(store.with_value(Start.LOCATION, StringValue(value=repo.resolve().as_uri()))) == 1
     assert sorted(
@@ -940,7 +941,7 @@ def test_export_command_writes_turtle(
         env={**os.environ, variable: str(database)},
     )
     graph = rdflib.Graph().parse(data=done.stdout, format=syntax)
-    assert isomorphic(graph, exported(opened(database)))
+    assert isomorphic(graph, exported(open_store(database)))
 
 
 def names() -> st.SearchStrategy[str]:
@@ -994,7 +995,7 @@ def test_tag_reference_names_the_model(
     database, repo = repository(tmp_path, files)
     survey(database, repo)
     tag(database, repo, [Tag(entry=entry, reason=reason)])
-    references = opened(database).references()
+    references = open_store(database).references()
     assert [(each.agent, each.material) for each in references] == [
         (server_agent(), repo.resolve().as_uri()),
         (model, (repo / entry).resolve().as_uri()),
@@ -1006,11 +1007,11 @@ def test_database_setting_unset_refused(monkeypatch: pytest.MonkeyPatch, variabl
     """
     Arrange: DATA_ATLAS_DATABASE empty or blank.
     Act: read the database setting.
-    Assert: it raises LookupError that names the setting.
+    Assert: it raises BadSettings that names the setting.
     """
     monkeypatch.setenv(variable, value)
-    with pytest.raises(LookupError, match=variable):
-        database_path()
+    with pytest.raises(BadSettings, match=variable):
+        load_settings(DatabaseSettings)
 
 
 @pytest.mark.parametrize(
@@ -1025,4 +1026,4 @@ def test_database_setting_names_the_file(
     Assert: it gives that path, resolved.
     """
     monkeypatch.setenv(variable, str(tmp_path / name))
-    assert database_path() == (tmp_path / name).resolve()
+    assert load_settings(DatabaseSettings).database == (tmp_path / name).resolve()

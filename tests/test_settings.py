@@ -10,11 +10,18 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import FastMCPProxy
 from mcp.types import TextContent
 
-from agent_skills_mcp import server, vexicon
 from agent_skills_mcp.models.settings import UserSettings
+from agent_skills_mcp.processes import Ended, Outcome
 from agent_skills_mcp.server import build_server
-from agent_skills_mcp.settings import BadSettings, ServerSettings, ToolGroup, load_user_settings, save_user_settings
-from agent_skills_mcp.vexicon import VexiconCommand, build_vexicon_command, vexicon_paths
+from agent_skills_mcp.settings import ServerSettings, ToolGroup
+from agent_skills_mcp.user_settings.errors import BadSettings
+from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
+from agent_skills_mcp.user_settings.load import load_user_settings
+from agent_skills_mcp.user_settings.save import save_user_settings
+from agent_skills_mcp.vexicon import mount, proxy
+from agent_skills_mcp.vexicon.command import VexiconCommand, build_vexicon_command
+from agent_skills_mcp.vexicon.install import create_vexicon_folders
+from agent_skills_mcp.vexicon.paths import build_vexicon_paths
 
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
@@ -25,7 +32,7 @@ def test_missing_file_gives_defaults(tmp_path: Path) -> None:
     Act: load the settings.
     Assert: every value is the default.
     """
-    settings = load_user_settings(tmp_path / "settings.yaml")
+    settings = load_user_settings(tmp_path / "settings.yaml", ToolGroup)
 
     assert settings == UserSettings()
 
@@ -39,7 +46,7 @@ def test_file_overrides_only_the_keys_it_names(tmp_path: Path) -> None:
     path = tmp_path / "settings.yaml"
     path.write_text("device: cuda\n")
 
-    settings = load_user_settings(path)
+    settings = load_user_settings(path, ToolGroup)
 
     assert (settings.device, settings.lessons_space) == ("cuda", "lessons")
 
@@ -55,7 +62,7 @@ def test_unknown_key_or_value_fails(tmp_path: Path, text: str) -> None:
     path.write_text(text)
 
     with pytest.raises(BadSettings):
-        load_user_settings(path)
+        load_user_settings(path, ToolGroup)
 
 
 def test_settings_come_from_pyproject_and_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -71,7 +78,7 @@ def test_settings_come_from_pyproject_and_the_environment(tmp_path: Path, monkey
 
     assert settings.vexicon_requirement is not None
     assert settings.vexicon_requirement.startswith("vexicon[mcp]==")
-    assert (settings.data_dir, settings.settings_file) == (tmp_path, tmp_path / "settings.yaml")
+    assert (settings.data_dir, find_settings_file(settings)) == (tmp_path, tmp_path / "settings.yaml")
 
 
 def test_get_settings_tool_reports_file_and_values(data_dir: Path, call_tool: ToolCaller) -> None:
@@ -96,7 +103,7 @@ def test_update_settings_changes_only_the_keys_given(data_dir: Path, call_tool: 
     """
     call_tool("update_settings", {"lessons_space": "notes", "embedding_repo_id": "org/model"})
 
-    settings = load_user_settings(data_dir / "settings.yaml")
+    settings = load_user_settings(data_dir / "settings.yaml", ToolGroup)
 
     assert (settings.vexicon, settings.lessons_space, settings.embedding_repo_id, settings.device) == (
         False,
@@ -130,7 +137,7 @@ def test_save_keeps_an_invalid_file(tmp_path: Path) -> None:
     path.write_text("devise: cpu\n")
 
     with pytest.raises(BadSettings):
-        save_user_settings(path, {"lessons_space": "notes"})
+        save_user_settings(path, {"lessons_space": "notes"}, (), ToolGroup)
 
     assert path.read_text() == "devise: cpu\n"
 
@@ -171,7 +178,7 @@ def test_empty_harness_value_keeps_the_default(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__LESSONS_SPACE", "notes")
     monkeypatch.setenv("AGENT_SKILLS_USER_SETTINGS__DEVICE", "")
 
-    settings = ServerSettings(data_dir=tmp_path).current_user_settings()
+    settings = find_user_settings(ServerSettings(data_dir=tmp_path))
 
     assert (settings.lessons_space, settings.device) == ("notes", "auto")
 
@@ -218,14 +225,14 @@ def test_vexicon_not_installed_starts_the_install_and_mounts_nothing(
     """
     started: list[str] = []
 
-    def not_installed(command: VexiconCommand) -> bool:
-        return False
+    def report_not_installed(command: VexiconCommand, seconds: float) -> Outcome:
+        return Ended(1, "")
 
     def record(command: VexiconCommand) -> None:
         started.append(command.requirement)
 
-    monkeypatch.setattr(server, "vexicon_installed", not_installed)
-    monkeypatch.setattr(server, "start_vexicon_install", record)
+    monkeypatch.setattr(mount, "check_vexicon_install", report_not_installed)
+    monkeypatch.setattr(mount, "start_vexicon_install", record)
 
     names = tool_names(tmp_path, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.vexicon}))
 
@@ -266,12 +273,12 @@ def test_handoffs_group_alone_does_not_start_vexicon(tmp_path: Path) -> None:
         pytest.param({"HF_HUB_CACHE": "hub-cache", "HF_HOME": "hf"}, ("hub-cache",), id="HF_HUB_CACHE"),
     ],
 )
-def test_vexicon_command_makes_the_hugging_face_cache_folder(
+def test_vexicon_folders_include_the_hugging_face_cache_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variables: dict[str, str], expected: tuple[str, ...]
 ) -> None:
     """
     Arrange: a temporary home and the Hugging Face variables of one rule, each a folder below the temporary path.
-    Act: build the vexicon command.
+    Act: create the folders of the vexicon command.
     Assert: the hub cache folder of that rule exists, and the other candidates do not.
     """
     for name in ("HF_HUB_CACHE", "HF_HOME", "XDG_CACHE_HOME"):
@@ -282,7 +289,9 @@ def test_vexicon_command_makes_the_hugging_face_cache_folder(
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     settings = ServerSettings(data_dir=tmp_path / "data", vexicon_requirement="vexicon[mcp]==0.0.0")
 
-    build_vexicon_command("vexicon[mcp]==0.0.0", vexicon_paths(settings), UserSettings())
+    paths = build_vexicon_paths(settings)
+
+    create_vexicon_folders(build_vexicon_command("vexicon[mcp]==0.0.0", paths, UserSettings()), paths)
 
     made = sorted(path.relative_to(tmp_path).parts for path in tmp_path.rglob("hub*") if path.is_dir())
     assert made == [expected]
@@ -405,7 +414,7 @@ def test_update_settings_saves_the_atlas_settings(
     """
     call_tool("update_settings", changes)
 
-    settings = load_user_settings(data_dir / "settings.yaml")
+    settings = load_user_settings(data_dir / "settings.yaml", ToolGroup)
 
     assert {name: getattr(settings, name) for name in changes} == changes
 
@@ -452,11 +461,72 @@ def test_a_repair_keeps_the_file_that_is_not_yaml(tmp_path: Path, wrong: str, ch
     path = tmp_path / "settings.yaml"
     path.write_text(wrong)
 
-    kept = save_user_settings(path, changes)
+    kept = save_user_settings(path, changes, (), ToolGroup)
 
     assert kept is not None
     assert kept.read_text() == wrong
-    assert load_user_settings(path) == UserSettings.model_validate(changes)
+    assert load_user_settings(path, ToolGroup) == UserSettings.model_validate(changes)
+
+
+@pytest.mark.parametrize(
+    ("wrong", "changes", "taken", "expected"),
+    [
+        pytest.param("device: [cpu\n", {"device": "cpu"}, {}, "settings.yaml.broken", id="first"),
+        pytest.param(
+            "device: [cpu\n",
+            {"device": "cpu"},
+            {"settings.yaml.broken": "older\n", "settings.yaml.broken1": "old\n"},
+            "settings.yaml.broken2",
+            id="two-names-taken",
+        ),
+    ],
+)
+def test_a_repair_takes_the_first_free_name(
+    tmp_path: Path, wrong: str, changes: dict[str, object], taken: dict[str, str], expected: str
+) -> None:
+    """
+    Arrange: a settings file that is not valid YAML, and files that earlier repairs kept.
+    Act: save a setting.
+    Assert: the old text is under the first free name, and the files of earlier repairs hold the same text as before.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text(wrong)
+    for name, text in taken.items():
+        (tmp_path / name).write_text(text)
+
+    kept = save_user_settings(path, changes, (), ToolGroup)
+
+    assert kept == tmp_path / expected
+    assert (tmp_path / expected).read_text() == wrong
+    assert {name: (tmp_path / name).read_text() for name in taken} == taken
+
+
+@pytest.mark.parametrize(("text", "expected"), [("atlas_database: null\n", UserSettings())])
+def test_a_null_atlas_database_means_the_default(tmp_path: Path, text: str, expected: UserSettings) -> None:
+    """
+    Arrange: a settings file whose atlas_database is null.
+    Act: load the settings.
+    Assert: they are the defaults.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text(text)
+
+    assert load_user_settings(path, ToolGroup) == expected
+
+
+@pytest.mark.parametrize("name", ["atlas_range_max", "atlas_lease_seconds", "atlas_trigram_threshold"])
+@pytest.mark.parametrize("text", ["{name}: null\n"])
+def test_a_null_atlas_number_is_refused(tmp_path: Path, name: str, text: str) -> None:
+    """
+    Arrange: a settings file with null for a Data Atlas number.
+    Act: load the settings.
+    Assert: validation fails and names the key.
+    """
+    path = tmp_path / "settings.yaml"
+    path.write_text(text.format(name=name))
+
+    with pytest.raises(BadSettings, match=name):
+        load_user_settings(path, ToolGroup)
 
 
 @pytest.mark.parametrize(
@@ -491,14 +561,14 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
     def answer() -> str:
         return "ran"
 
-    def is_installed(command: VexiconCommand) -> bool:
-        return True
+    def report_installed(command: VexiconCommand, seconds: float) -> Outcome:
+        return Ended(0, "")
 
     def local(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
         return create_proxy(probe, name=name, middleware=middleware)
 
-    monkeypatch.setattr(server, "vexicon_installed", is_installed)
-    monkeypatch.setattr(vexicon, "create_proxy", local)
+    monkeypatch.setattr(mount, "check_vexicon_install", report_installed)
+    monkeypatch.setattr(proxy, "create_proxy", local)
     settings = ServerSettings(
         data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", tool_groups=frozenset({ToolGroup.vexicon})
     )

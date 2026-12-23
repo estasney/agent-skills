@@ -1,85 +1,68 @@
-import re
 import subprocess
-from itertools import takewhile
 from pathlib import Path
 
-
-def failure(text: str) -> str | None:
-    lines = [
-        line.strip() for line in takewhile(lambda line: not line.startswith("hint:"), text.splitlines()) if line.strip()
-    ]
-    match [index for index, line in enumerate(lines) if re.match(r"error:|× ", line)]:
-        case [*_, start] if lines[start].startswith("error:"):
-            return " ".join(lines[start:])
-        case [*_, start]:
-            told = [re.sub(r"^[×│|├╰`─▶>\s-]+", "", line) for line in (lines[start], lines[-1])]
-            return ": ".join(dict.fromkeys(told))
-        case _:
-            return lines[-1] if lines else None
+from agent_skills_mcp.atlas.standin import Obstacle
+from agent_skills_mcp.processes import (
+    Ended,
+    NotStarted,
+    Outcome,
+    describe_failure,
+    get_output,
+    run_command,
+    start_command,
+)
+from agent_skills_mcp.uv_commands import build_empty_program, build_uv_run, build_uv_sync
 
 
-def atlas_installed(root: Path) -> bool:
-    try:
-        result = subprocess.run(
-            [
-                "uv",
-                "run",
-                "--offline",
-                "--directory",
-                str(root),
-                "--frozen",
-                "--no-dev",
-                "--no-python-downloads",
-                "python",
-                "-c",
-                "pass",
-            ],
-            check=False,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
+class AtlasInstaller:
+    def __init__(self, root: Path, log: Path, check_seconds: float) -> None:
+        self.root = root
+        self.log = log
+        self.check_seconds = check_seconds
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def find_missing_files(self) -> Obstacle | None:
+        if (self.root / "pyproject.toml").is_file():
+            return None
+        return Obstacle(f"Data Atlas cannot start. Its files are missing from {self.root}. Install the plugin again.")
+
+    def find_install_problem(self) -> Obstacle | None:
+        return self.read_progress() or self.check_install()
+
+    def read_progress(self) -> Obstacle | None:
+        match self.process and (self.process, self.process.poll()):
+            case (_, None):
+                return Obstacle("Data Atlas is being installed. Call the tool again in a minute.")
+            case (_, int(code)) if code != 0:
+                self.process = None
+                ended = Ended(code, self.log.read_text(encoding="utf-8", errors="replace"))
+                return Obstacle(
+                    f"Data Atlas could not be installed. {describe_failure('uv', ended)}. "
+                    f"The full output is in {self.log}. The next call tries the install again.",
+                    ended.output,
+                )
+            case _:
+                return None
+
+    def check_install(self) -> Obstacle | None:
+        command = build_uv_run(self.root, build_empty_program(), offline=True)
+        match run_command(command, self.check_seconds):
+            case Ended(code=0):
+                return None
+            case NotStarted() as outcome:
+                return Obstacle(f"Data Atlas could not be installed. {describe_failure('uv', outcome)}.")
+            case outcome:
+                return self.start_install(outcome)
+
+    def start_install(self, checked: Outcome) -> Obstacle:
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with self.log.open("wb") as log:
+                self.process = start_command(build_uv_sync(self.root), log=log)
+        except OSError as error:
+            return Obstacle(f"Data Atlas could not be installed. {error}.")
+        return Obstacle(
+            f"Data Atlas is not installed yet. In the install check, {describe_failure('uv', checked)}. "
+            "The install has started. Call the tool again in a minute.",
+            get_output(checked),
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
-
-
-def start_atlas_install(root: Path, log: Path) -> subprocess.Popen[bytes]:
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("wb") as output:
-        return subprocess.Popen(
-            [
-                "uv",
-                "sync",
-                "--quiet",
-                "--project",
-                str(root),
-                "--frozen",
-                "--no-dev",
-                "--no-python-downloads",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=output,
-            start_new_session=True,
-        )
-
-
-def start_problem(command: list[str], variables: dict[str, str]) -> str | None:
-    try:
-        result = subprocess.run(
-            command,
-            check=False,
-            env=variables,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return str(error)
-    return failure(result.stderr) if result.returncode else None

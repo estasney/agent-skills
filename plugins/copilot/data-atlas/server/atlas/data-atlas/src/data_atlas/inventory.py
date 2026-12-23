@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
+from data_atlas.settings import DatabaseSettings
 from data_atlas.store import (
     Claim,
     Create,
@@ -274,12 +275,12 @@ def untagged(store: Store, source: EntityId) -> set[str]:
     return {entry for _, entry, reason in store.files(source) if reason is None}
 
 
-def survey(database: Path, location: Path) -> list[Row]:
+def survey(settings: DatabaseSettings, location: Path) -> list[Row]:
     root = resolved(location)
-    own = resolved(database)
+    own = settings.database
     if not own.exists():
         entries(root, own)
-    store = opened(database)
+    store = opened(settings)
     try:
         with store.transaction():
             listed = entries(root, own)
@@ -401,10 +402,10 @@ def described(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
     return [*claims, claim(Start.CONTENT_HASH, StringValue(value=hashlib.sha256(data).hexdigest()), run)]
 
 
-def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
+def tag(settings: DatabaseSettings, location: Path, tags: list[Tag]) -> Checked:
     root = resolved(location)
     model = worker_agent()
-    store = opened(database)
+    store = opened(settings)
     try:
         with store.transaction():
             source = source_of(store, root)
@@ -443,9 +444,9 @@ def tag(database: Path, location: Path, tags: list[Tag]) -> Checked:
     )
 
 
-def inventory(database: Path, location: Path) -> list[Row]:
+def inventory(settings: DatabaseSettings, location: Path) -> list[Row]:
     root = resolved(location)
-    store = opened(database)
+    store = opened(settings)
     try:
         source = source_of(store, root)
         if source is None:

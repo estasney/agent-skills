@@ -115,7 +115,7 @@
       "additionalProperties": false,
       "properties": {
         "source": {
-          "description": "Hooks file in this harness's own format, relative to `catalog/`",
+          "description": "Template of the hooks file in this harness's own format, relative to `catalog/`. `projects` holds the bundled uv projects, relative to the plugin's directory.",
           "format": "path",
           "title": "Source",
           "type": "string"

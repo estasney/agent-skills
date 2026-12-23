@@ -1,115 +1,83 @@
 import asyncio
 import os
-import subprocess
 from collections.abc import Callable, Sequence
-from pathlib import Path
 
 import mcp.types as mt
 from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
 from fastmcp.server.dependencies import get_context
+from fastmcp.server.providers import Provider
 from fastmcp.server.providers.proxy import ProxyProvider
-from fastmcp.tools import Tool, ToolResult
+from fastmcp.tools import Tool
 
-from agent_skills_mcp.atlas.install import atlas_installed, failure, start_atlas_install, start_problem
-from agent_skills_mcp.atlas.proxy import atlas_command, atlas_root, atlas_variables, build_atlas_proxy
-from agent_skills_mcp.settings import BadSettings, ServerSettings
-
-
-def atlas_tool_names() -> list[str]:
-    return [
-        "inventory_list",
-        "inventory_tag",
-        "lease_range",
-        "mark",
-        "resolve",
-        "commit",
-        "revise",
-        "status",
-        "get_entities",
-        "search_entities",
-        "get_mentions",
-        "merge_entities",
-        "edit_entity",
-    ]
-
-
-class Unavailable(Tool):
-    reason: str
-
-    async def run(self, arguments: dict[str, object]) -> ToolResult:
-        return ToolResult(content=self.reason, is_error=True)
-
-
-def unavailable(reason: str) -> list[Tool]:
-    return [
-        Unavailable(
-            name=name,
-            description=f"Not available. {reason}",
-            parameters={"type": "object", "additionalProperties": True},
-            reason=reason,
-        )
-        for name in atlas_tool_names()
-    ]
+from agent_skills_mcp.atlas.install import AtlasInstaller
+from agent_skills_mcp.atlas.proxy import build_atlas_command, build_atlas_proxy
+from agent_skills_mcp.atlas.standin import Obstacle, StandInProvider, build_stand_in_tools
+from agent_skills_mcp.atlas.variables import build_atlas_variables
+from agent_skills_mcp.processes import describe_failure, get_output, run_command
+from agent_skills_mcp.settings import ServerSettings
+from agent_skills_mcp.user_settings.errors import BadSettings
+from agent_skills_mcp.user_settings.find import find_user_settings
 
 
 class AtlasProvider(ProxyProvider):
-    def __init__(self, root: Path, command: list[str], variables: Callable[[], dict[str, str]], log: Path) -> None:
+    def __init__(
+        self,
+        command: list[str],
+        read_variables: Callable[[], dict[str, str]],
+        installer: AtlasInstaller,
+        start_seconds: float,
+    ) -> None:
         super().__init__(build_atlas_proxy(command, {}).client_factory)
-        self.root = root
         self.command = command
-        self.read_variables = variables
+        self.read_variables = read_variables
+        self.installer = installer
+        self.start_seconds = start_seconds
         self.variables: dict[str, str] = {}
-        self.log = log
-        self.installed = False
+        self.connected = False
         self.replaced = False
-        self.install: subprocess.Popen[bytes] | None = None
-        self.checking = asyncio.Lock()
+        self.preparing = asyncio.Lock()
 
-    def missing(self) -> str | None:
-        if not (self.root / "pyproject.toml").is_file():
-            return f"Data Atlas cannot start: its files are missing from {self.root}. Install the plugin again."
+    def prepare(self) -> Obstacle | None:
+        if (missing := self.installer.find_missing_files()) is not None:
+            return missing
         try:
             variables = self.read_variables()
         except (OSError, BadSettings) as error:
-            return f"Data Atlas has no settings to run with. {error}\nCorrect the file with update_settings, then call again."
-        match self.install, self.install and self.install.poll():
-            case subprocess.Popen(), None:
-                return "Data Atlas is being installed. Call the tool again in a minute."
-            case _, int(code) if code != 0:
-                self.install = None
-                why = failure(self.log.read_text(encoding="utf-8", errors="replace")) or f"uv ended with code {code}"
-                return (
-                    f"Data Atlas could not be installed: {why}. The full output is in {self.log}. "
-                    "The next call tries the install again."
-                )
-            case _:
-                pass
-        if atlas_installed(self.root):
-            self.variables = variables
-            self.client_factory = build_atlas_proxy(self.command, variables).client_factory
-            self.installed = True
-            return None
-        try:
-            self.install = start_atlas_install(self.root, self.log)
-        except OSError as error:
-            return f"Data Atlas could not be installed: {error}."
-        return "Data Atlas is not installed yet. The install has started. Call the tool again in a minute."
+            return Obstacle(
+                f"Data Atlas has no settings to run with. {error}\n"
+                "Correct the file with update_settings, then call again."
+            )
+        if (problem := self.installer.find_install_problem()) is not None:
+            return problem
+        self.connect(variables)
+        return None
 
-    async def reason(self) -> str | None:
-        async with self.checking:
-            return None if self.installed else await asyncio.to_thread(self.missing)
+    def connect(self, variables: dict[str, str]) -> None:
+        self.variables = variables
+        self.client_factory = build_atlas_proxy(self.command, variables).client_factory
+        self.connected = True
+
+    def explain_failed_start(self, error: Exception) -> Obstacle:
+        outcome = run_command(self.command, self.start_seconds, {**os.environ, **self.variables})
+        why = describe_failure(self.command[0], outcome) or error
+        return Obstacle(f"Data Atlas did not start. {why}. The next call tries again.", get_output(outcome))
+
+    async def find_obstacle(self) -> Obstacle | None:
+        async with self.preparing:
+            return None if self.connected else await asyncio.to_thread(self.prepare)
+
+    def stand_in(self, obstacle: Obstacle) -> Sequence[Tool]:
+        self.replaced = True
+        return build_stand_in_tools(obstacle)
 
     async def _list_tools(self) -> Sequence[Tool]:
-        if (reason := await self.reason()) is not None:
-            self.replaced = True
-            return unavailable(reason)
+        if (obstacle := await self.find_obstacle()) is not None:
+            return self.stand_in(obstacle)
         try:
             tools = await super()._list_tools()
         except Exception as error:  # noqa: BLE001
-            why = await asyncio.to_thread(start_problem, self.command, {**os.environ, **self.variables}) or error
-            self.replaced = True
-            return unavailable(f"Data Atlas did not start: {why}. The next call tries again.")
+            return self.stand_in(await asyncio.to_thread(self.explain_failed_start, error))
         if self.replaced:
             self.replaced = False
             await get_context().send_notification(mt.ToolListChangedNotification())
@@ -125,11 +93,16 @@ class AtlasProvider(ProxyProvider):
         return []
 
 
-def build_atlas_provider(settings: ServerSettings) -> AtlasProvider:
-    root = atlas_root(settings)
+def build_atlas_provider(settings: ServerSettings) -> Provider:
+    if settings.atlas_dir is None:
+        return StandInProvider(
+            Obstacle("Data Atlas cannot start. This server was started without --atlas-dir. Install the plugin again.")
+        )
     return AtlasProvider(
-        root,
-        atlas_command(root),
-        lambda: atlas_variables(settings, settings.current_user_settings()),
-        settings.data_dir / "data-atlas-install.log",
+        build_atlas_command(settings.atlas_dir),
+        lambda: build_atlas_variables(settings, find_user_settings(settings)),
+        AtlasInstaller(
+            settings.atlas_dir, settings.data_dir / settings.atlas_install_log, settings.atlas_check_seconds
+        ),
+        settings.atlas_start_seconds,
     )

@@ -11,7 +11,7 @@ plugins:
   - repo-tree
 manifest_fields: {}
 server_hooks:
-  source: hooks/claude-code.json
+  source: hooks/claude-code.json.j2
 agents:
   # code.claude.com/docs/en/sub-agents, 'Choose the subagent scope': a plugin's subagents are the files in its
   # agents/ directory, named <plugin>:<name>. 'Frontmatter reference': name and description are required; tools is

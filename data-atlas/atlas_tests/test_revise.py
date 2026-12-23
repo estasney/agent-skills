@@ -7,25 +7,15 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, TypeAdapter
 
-from data_atlas.entities import lookup, mentions, merge
-from data_atlas.inventory import survey
 from data_atlas.mcp import server
 from data_atlas.problems import shown
-from data_atlas.ranges import (
-    Created,
-    Decided,
-    Decision,
-    Match,
-    Matched,
-    New,
-    commit,
-    lease_range,
-    mark,
-    resolve,
-    revise,
-    status,
-)
-from data_atlas.store import Change, Create, Store, server_agent, worker_agent
+from data_atlas.ranges import Created, Decided, Decision, Match, Matched, New
+from data_atlas.store import Change, Create, server_agent, worker_agent
+
+from .commands import commit, lease_range, mark, merge, open_store, resolve, revise, survey
+from .commands import count_ranges as status
+from .commands import find_entities as lookup
+from .commands import find_mentions as mentions
 
 
 def surveyed(tmp_path: Path, text: str) -> Path:
@@ -37,7 +27,7 @@ def surveyed(tmp_path: Path, text: str) -> Path:
 
 
 def made(database: Path, terms: list[tuple[str, str]]) -> list[str]:
-    store = Store(database)
+    store = open_store(database)
     try:
         return store.write(server_agent(), [Create(label=label, description=each) for label, each in terms])
     finally:
@@ -62,7 +52,7 @@ def quotes_of(database: Path, entity: str) -> list[str]:
 
 
 def log(database: Path) -> list[Change]:
-    store = Store(database)
+    store = open_store(database)
     try:
         return store.log()
     finally:
@@ -113,7 +103,7 @@ def test_a_match_corrected_and_corrected_back_keeps_the_full_history(
             (first, len(names), 0),
         )
     ]
-    store = Store(database)
+    store = open_store(database)
     store.rebuild()
     store.close()
     assert (quotes_of(database, first), quotes_of(database, second)) == (names, [])

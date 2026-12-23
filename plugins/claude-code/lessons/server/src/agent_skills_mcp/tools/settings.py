@@ -1,5 +1,6 @@
 from collections.abc import Collection
-from typing import Annotated, Literal
+from pathlib import Path
+from typing import Annotated
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.context import Context
@@ -7,41 +8,53 @@ from fastmcp.tools import Tool, ToolResult
 from fastmcp.tools.tool_transform import ArgTransform
 from pydantic import Field, PositiveInt
 
-from agent_skills_mcp.atlas.proxy import atlas_database
+from agent_skills_mcp.atlas.variables import find_atlas_database
 from agent_skills_mcp.deps import GetServerSettingsDep
-from agent_skills_mcp.models.settings import SettingsReport, UsedSettings, UserSettings
-from agent_skills_mcp.settings import (
-    BadRemoval,
-    BadSettings,
-    ServerSettings,
-    ToolGroup,
-    save_user_settings,
-    setting_group,
-)
+from agent_skills_mcp.models.settings import Device, SettingsReport, TrigramThreshold, UsedSettings, UserSettings
+from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.text_tools import plain_tool, record_tool
-from agent_skills_mcp.vexicon import vexicon_paths
+from agent_skills_mcp.user_settings.errors import BadRemoval, BadSettings
+from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
+from agent_skills_mcp.user_settings.groups import list_served_settings
+from agent_skills_mcp.user_settings.save import save_user_settings
+from agent_skills_mcp.vexicon.paths import build_vexicon_paths
 
 
-def used_settings(settings: ServerSettings) -> UsedSettings:
-    current = settings.current_user_settings()
-    names = [
-        name
-        for name in UserSettings.model_fields
-        if setting_group(name) in settings.tool_groups
-        and (settings.user_settings is None or name in settings.user_settings.model_fields_set)
-    ]
-    return UsedSettings.model_validate({name: getattr(current, name) for name in names})
+def select_used_settings(settings: ServerSettings) -> UsedSettings:
+    current = find_user_settings(settings)
+    served = list_served_settings(settings.tool_groups)
+    return UsedSettings.model_validate(
+        {
+            name: getattr(current, name)
+            for name in UserSettings.model_fields
+            if name in served and (settings.user_settings is None or name in settings.user_settings.model_fields_set)
+        }
+    )
 
 
-def settings_report(settings: ServerSettings) -> SettingsReport:
+def build_settings_report(settings: ServerSettings) -> SettingsReport:
     return SettingsReport(
-        settings_file=None if settings.user_settings is not None else str(settings.settings_file),
+        settings_file=None if settings.user_settings is not None else str(find_settings_file(settings)),
         data_dir=str(settings.data_dir),
-        settings=used_settings(settings),
-        vexicon=vexicon_paths(settings),
-        atlas_database=str(atlas_database(settings, settings.current_user_settings()))
+        settings=select_used_settings(settings),
+        vexicon=build_vexicon_paths(settings),
+        atlas_database=str(find_atlas_database(settings, find_user_settings(settings)))
         if ToolGroup.atlas in settings.tool_groups
         else None,
+    )
+
+
+def describe_save(path: Path, changes: Collection[str], remove: Collection[str], moved: Path | None) -> str:
+    return ". ".join(
+        [
+            *([f"Saved {', '.join(changes)} to {path}"] if changes else []),
+            *([f"Removed {', '.join(dict.fromkeys(remove))} from {path}"] if remove else []),
+            *(
+                [f"The old file was not valid, so it is now {moved}. Settings not passed use their defaults"]
+                if moved
+                else []
+            ),
+        ]
     )
 
 
@@ -52,7 +65,7 @@ async def get_settings(
 ) -> SettingsReport:
     """Return the user's agent-skills settings, the file that holds them, the vexicon paths and the Data Atlas database."""
     try:
-        return settings_report(settings)
+        return build_settings_report(settings)
     except (OSError, BadSettings) as error:
         raise ToolError(str(error)) from error
 
@@ -63,7 +76,7 @@ async def update_settings(
     *,
     lessons_space: str | None = None,
     embedding_repo_id: Annotated[str | None, Field(description="A space keeps the model it was created with.")] = None,
-    device: Literal["auto", "cpu", "cuda"] | None = None,
+    device: Device | None = None,
     vexicon: bool | None = None,
     atlas_database: Annotated[
         str | None, Field(description="Data Atlas database file. A relative path is relative to the data directory.")
@@ -76,10 +89,8 @@ async def update_settings(
         Field(description="Seconds that a Data Atlas range stays held after each successful call on it."),
     ] = None,
     atlas_trigram_threshold: Annotated[
-        float | None,
+        TrigramThreshold | None,
         Field(
-            gt=0,
-            le=1,
             description="Lowest trigram similarity at which Data Atlas search gives a similar name. "
             "A higher value gives fewer names.",
         ),
@@ -110,34 +121,20 @@ async def update_settings(
     }
     if not changes and not remove:
         return ToolResult(content="No setting given. Nothing changed.", is_error=True)
+    path = find_settings_file(settings)
     try:
-        broken = save_user_settings(settings.settings_file, changes, remove or (), settings.tool_groups)
+        moved = save_user_settings(path, changes, remove or (), settings.tool_groups)
     except (OSError, BadRemoval, BadSettings) as error:
         return ToolResult(content=f"Nothing was saved. {error}", is_error=True)
-    done = [
-        *([f"Saved {', '.join(changes)} to {settings.settings_file}"] if changes else []),
-        *([f"Removed {', '.join(dict.fromkeys(remove))} from {settings.settings_file}"] if remove else []),
-        *(
-            [f"The old file was not valid, so it is now {broken}. Settings not passed use their defaults"]
-            if broken
-            else []
-        ),
-    ]
-    return ToolResult(content=". ".join(done))
+    return ToolResult(content=describe_save(path, changes, remove or (), moved))
 
 
 SETTINGS_TOOLS = [get_settings]
 
 
-def settings_file_tools(groups: Collection[ToolGroup]) -> list[Tool]:
-    names = {name: setting_group(name) in groups for name in UserSettings.model_fields}
-    return (
-        [
-            Tool.from_tool(
-                update_settings,
-                transform_args={name: ArgTransform(hide=True) for name, served in names.items() if not served},
-            )
-        ]
-        if any(names.values())
-        else []
-    )
+def build_settings_file_tools(groups: Collection[ToolGroup]) -> list[Tool]:
+    served = list_served_settings(groups)
+    if not served:
+        return []
+    hidden = {name: ArgTransform(hide=True) for name in UserSettings.model_fields if name not in served}
+    return [Tool.from_tool(update_settings, transform_args=hidden)]

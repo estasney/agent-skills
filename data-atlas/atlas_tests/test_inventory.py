@@ -11,9 +11,12 @@ import pytest
 from fastmcp import Client
 from pydantic import JsonValue, ValidationError
 
-from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, inventory, source_of, survey, tag
+from data_atlas.inventory import Checked, GitRefused, Reason, Row, Tag, source_of
 from data_atlas.mcp import lean, server
-from data_atlas.store import Change, Start, Store, StringValue, opened
+from data_atlas.store import Change, Start, Store, StringValue
+
+from .commands import open_store, survey, tag
+from .commands import read_inventory as inventory
 
 
 def tree(root: Path, files: dict[str, str]) -> Path:
@@ -589,7 +592,7 @@ def test_whole_reply_stores_every_reason(tmp_path: Path, reasons: dict[str, Reas
     database, repo = located(tmp_path, contents(reasons))
     survey(database, repo)
     assert tag(database, repo, tags(reasons)) == Checked(done=True, missing=[], extra=[], repeated=[])
-    store = opened(database)
+    store = open_store(database)
     source = source_of(store, repo.resolve())
     assert source is not None
     assert StringValue(value=repo.resolve().as_uri()) in [
@@ -723,7 +726,7 @@ def test_locations_sit_side_by_side(
 
 
 def labels(database: Path) -> dict[str, str]:
-    store = opened(database)
+    store = open_store(database)
     try:
         return {entity: label for entity in store.entities() if (label := store.label(entity)) is not None}
     finally:

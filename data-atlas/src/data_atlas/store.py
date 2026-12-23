@@ -1,6 +1,4 @@
 import json
-import math
-import os
 import re
 import sqlite3
 import time
@@ -16,6 +14,8 @@ from typing import Annotated, Literal, TypedDict
 from urllib.parse import unquote, urlparse
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+from data_atlas.settings import DatabaseSettings, SearchSettings
 
 EntityId = Annotated[str, StringConstraints(pattern=r"^[PQ][1-9][0-9]*$")]
 ItemId = Annotated[str, StringConstraints(pattern=r"^Q[1-9][0-9]*$")]
@@ -244,21 +244,9 @@ class Scoped(Closed):
     statements: list[Read]
 
 
-class BadSetting(LookupError):
-    def __init__(self, value: str | None, reason: str) -> None:
-        self.value = value
-        super().__init__(reason)
-
-
-class ForeignDatabase(BadSetting):
-    pass
-
-
-class BadLimit(ValueError):
-    def __init__(self, name: str, value: str, reason: str, accepted: str = "a number above 0") -> None:
-        self.name = name
-        self.value = value
-        self.accepted = accepted
+class ForeignDatabase(LookupError):
+    def __init__(self, path: Path, reason: str) -> None:
+        self.path = path
         super().__init__(reason)
 
 
@@ -451,14 +439,15 @@ def projections() -> tuple[str, ...]:
     )
 
 
-def write_ahead(connection: sqlite3.Connection, deadline: float) -> None:
+def write_ahead(connection: sqlite3.Connection, settings: DatabaseSettings) -> None:
+    deadline = time.monotonic() + settings.write_ahead_timeout_seconds
     while True:
         try:
             connection.execute("PRAGMA journal_mode=WAL")
         except sqlite3.OperationalError:
             if time.monotonic() > deadline:
                 raise
-            time.sleep(0.01)
+            time.sleep(settings.write_ahead_retry_seconds)
         else:
             return
 
@@ -512,14 +501,17 @@ def number(value: str | int | None) -> int:
 
 
 class Store:
-    def __init__(self, path: Path, base: str | None = None) -> None:
+    def __init__(self, settings: DatabaseSettings, base: str | None = None) -> None:
+        path = settings.database
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path, timeout=60, isolation_level=None, check_same_thread=False)
+        self.connection = sqlite3.connect(
+            path, timeout=settings.busy_timeout_seconds, isolation_level=None, check_same_thread=False
+        )
         if (before := found(self.connection)).owner == Owner.OTHER:
             self.connection.close()
-            raise ForeignDatabase(str(path), before.refusal(path))
-        write_ahead(self.connection, time.monotonic() + 60)
+            raise ForeignDatabase(path, before.refusal(path))
+        write_ahead(self.connection, settings)
         self.connection.execute("PRAGMA synchronous=FULL")
         self.connection.execute("PRAGMA foreign_keys=ON")
         try:
@@ -532,7 +524,7 @@ class Store:
     def claim(self, base: str | None) -> None:
         match (seen := found(self.connection)).owner:
             case Owner.OTHER:
-                raise ForeignDatabase(str(self.path), seen.refusal(self.path))
+                raise ForeignDatabase(self.path, seen.refusal(self.path))
             case Owner.UNSTAMPED:
                 self.connection.execute(f"PRAGMA application_id = {application_id()}")
                 self.upgrade()
@@ -1080,8 +1072,8 @@ class Store:
             worker_agent().model_dump_json(),
         )
 
-    def terms(self, name: str, limit: int) -> dict[EntityId, str]:
-        threshold = trigram_threshold()
+    def terms(self, name: str, settings: SearchSettings) -> dict[EntityId, str]:
+        limit = settings.candidate_limit
         key, split = spelled(name), words(name)
         same = rows(
             self.connection,
@@ -1101,7 +1093,7 @@ class Store:
         return (
             found
             if len(found) == limit
-            else self.first([*self.containing(split), *self.similar(key, threshold)], found, limit)
+            else self.first([*self.containing(split), *self.similar(key, settings.trigram_threshold)], found, limit)
         )
 
     def containing(self, split: list[str]) -> list[tuple[str | int | None, ...]]:
@@ -1140,10 +1132,10 @@ class Store:
             threshold,
         )
 
-    def candidates(self, name: str, limit: int) -> list[Candidate]:
+    def candidates(self, name: str, settings: SearchSettings) -> list[Candidate]:
         return [
             Candidate(id=entity, label=self.label(entity), description=self.description(entity))
-            for entity in self.terms(name, limit)
+            for entity in self.terms(name, settings)
         ]
 
     def exact(self, name: str) -> dict[EntityId, str]:
@@ -1160,10 +1152,10 @@ class Store:
             for entity, held in found.items()
         }
 
-    def search(self, name: str, limit: int) -> list[Hit]:
+    def search(self, name: str, settings: SearchSettings) -> list[Hit]:
         found = self.exact(name) or {
             entity: next(each for each in self.names(entity) if spelled(each) == key)
-            for entity, key in self.terms(name, limit).items()
+            for entity, key in self.terms(name, settings).items()
         }
         return [
             Hit(id=entity, label=self.label(entity), description=self.description(entity), match=match)
@@ -1372,22 +1364,6 @@ def projection_version() -> str:
     return "terms-5"
 
 
-def setting(name: str, default: str, most: float = math.inf) -> float:
-    accepted = "a number above 0" if most == math.inf else f"a number above 0 and at most {most:g}"
-    raw = os.environ.get(name, default)
-    try:
-        value = float(raw)
-    except ValueError:
-        raise BadLimit(name, raw, f"{name} is {raw!r}, which is not a number", accepted) from None
-    if not 0 < value <= most:
-        raise BadLimit(name, raw, f"{name} is {raw!r}, which is not {accepted.removeprefix('a number ')}", accepted)
-    return value
-
-
-def trigram_threshold() -> float:
-    return setting("DATA_ATLAS_TRIGRAM_THRESHOLD", "0.3", 1)
-
-
 def built_in(entity: str) -> bool:
     return entity in {start.value for start in Start}
 
@@ -1489,25 +1465,8 @@ def found(connection: sqlite3.Connection) -> Found:
             connection.execute("COMMIT")
 
 
-def sqlite_header() -> bytes:
-    return b"SQLite format 3\x00"
-
-
-def database_path() -> Path:
-    match os.environ.get("DATA_ATLAS_DATABASE", "").strip():
-        case "":
-            raise BadSetting(None, "DATA_ATLAS_DATABASE is not set; it names the database file")
-        case found:
-            path = Path(found).expanduser().resolve()
-    if path.is_dir():
-        raise BadSetting(found, f"DATA_ATLAS_DATABASE names {path}, which is a folder")
-    if path.is_file() and path.stat().st_size and path.read_bytes()[: len(sqlite_header())] != sqlite_header():
-        raise BadSetting(found, f"DATA_ATLAS_DATABASE names {path}, which is not a SQLite database file")
-    return path
-
-
-def opened(database: Path) -> Store:
-    return Store(database)
+def opened(settings: DatabaseSettings) -> Store:
+    return Store(settings)
 
 
 class NoDatabase(FileNotFoundError):
@@ -1516,7 +1475,7 @@ class NoDatabase(FileNotFoundError):
         super().__init__(f"no database at {path}")
 
 
-def existing(database: Path) -> Store:
-    if not database.is_file():
-        raise NoDatabase(database)
-    return Store(database)
+def existing(settings: DatabaseSettings) -> Store:
+    if not settings.database.is_file():
+        raise NoDatabase(settings.database)
+    return Store(settings)
