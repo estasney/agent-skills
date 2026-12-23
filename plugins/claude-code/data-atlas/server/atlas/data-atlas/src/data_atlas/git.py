@@ -45,7 +45,7 @@ def run_git(location: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
         raise GitMissing(location) from missing
 
 
-def git(location: Path, *args: str) -> bytes:
+def read_git_output(location: Path, *args: str) -> bytes:
     match run_git(location, *args):
         case subprocess.CompletedProcess(returncode=0, stdout=out):
             return out
@@ -74,22 +74,25 @@ def is_in_repository(location: Path, get_device: Callable[[Path], int]) -> bool:
     )
 
 
-def on_disk(path: Path) -> bool:
+def is_on_disk(path: Path) -> bool:
     return path.is_symlink() or path.is_file()
 
 
-def kept(location: Path, listed: bytes) -> list[str]:
-    return sorted({entry for entry in listed.decode().split("\0") if entry and on_disk(location / entry)})
+def list_present_entries(location: Path, listed: bytes) -> list[str]:
+    return sorted({entry for entry in listed.decode().split("\0") if entry and is_on_disk(location / entry)})
 
 
-def tracked(location: Path) -> list[str]:
-    return kept(location, git(location, "ls-files", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore"))
+def list_repository_files(location: Path) -> list[str]:
+    return list_present_entries(
+        location,
+        read_git_output(location, "ls-files", "-z", "--cached", "--others", "--exclude-per-directory=.gitignore"),
+    )
 
 
-def untracked(location: Path) -> list[str]:
+def list_folder_files(location: Path) -> list[str]:
     with tempfile.TemporaryDirectory() as scratch:
-        git(Path(scratch), "init", "-q", "--bare", ".")
-        listed = git(
+        read_git_output(Path(scratch), "init", "-q", "--bare", ".")
+        listed = read_git_output(
             location,
             f"--git-dir={scratch}",
             f"--work-tree={location}",
@@ -98,8 +101,8 @@ def untracked(location: Path) -> list[str]:
             "--others",
             "--exclude-per-directory=.gitignore",
         )
-    return kept(location, listed)
+    return list_present_entries(location, listed)
 
 
-def listing(location: Path, get_device: Callable[[Path], int] = read_device) -> list[str]:
-    return tracked(location) if is_in_repository(location, get_device) else untracked(location)
+def list_files(location: Path, get_device: Callable[[Path], int] = read_device) -> list[str]:
+    return list_repository_files(location) if is_in_repository(location, get_device) else list_folder_files(location)

@@ -2,7 +2,7 @@ from fastmcp.exceptions import ValidationError as BadCall
 from pydantic import JsonValue, TypeAdapter, ValidationError
 from pydantic_core import ErrorDetails
 
-from data_atlas.accepted import described
+from data_atlas.accepted import describe_accepted
 from data_atlas.chunks import FileChanged, FileMissing, LeaseEnded, RangeDone, UnknownRange
 from data_atlas.committing import Undecided
 from data_atlas.correcting import NothingToEdit, PathNamed
@@ -18,18 +18,20 @@ from data_atlas.lookup import NoLine
 from data_atlas.marking import MarkClosed
 from data_atlas.marks import NoItem, NotCommitted, NotFinished
 from data_atlas.merging import Barred, Inventoried, MergeRefused, SameEntity
-from data_atlas.problems import Problem, shown
-from data_atlas.schema import compact, walked
+from data_atlas.problems import Problem, format_value
+from data_atlas.schema import compact_schema, find_schema_at
 from data_atlas.settings import AtlasSettings, BadSettings, DatabaseSettings, get_variable_name
 from data_atlas.tagging import NotSurveyed
 from data_atlas.terms import Duplicate
 from data_atlas.tools import read_first_sentence
-from data_atlas.validation import invalid
-from data_atlas.wording import describe
+from data_atlas.validation import explain_validation_error
+from data_atlas.wording import describe_error
 
 
 def describe_problem(kind: type[AtlasSettings], error: ErrorDetails) -> Problem:
-    problem = invalid(error, compact(TypeAdapter(JsonValue).validate_python(kind.model_json_schema())))
+    problem = explain_validation_error(
+        error, compact_schema(TypeAdapter(JsonValue).validate_python(kind.model_json_schema()))
+    )
     name = get_variable_name(problem.name)
     changes = {
         "name": name,
@@ -44,11 +46,11 @@ def explain_settings(error: BadSettings) -> list[Problem]:
 
 
 def read_accepted(loc: tuple[int | str, ...], schema: JsonValue) -> str:
-    match walked(schema, loc):
+    match find_schema_at(schema, loc):
         case {"description": str(text)}:
             return read_first_sentence(text)
         case other:
-            return described(other, schema)
+            return describe_accepted(other, schema)
 
 
 def read_choice(decision: JsonValue) -> str:
@@ -62,8 +64,8 @@ def read_choice(decision: JsonValue) -> str:
 def build_refusal(name: str, arguments: dict[str, object], wrong: Exception, accepted: str) -> Problem:
     return Problem(
         name=name,
-        sent=shown(arguments.get(name)) if name in arguments else "nothing",
-        wrong=describe(wrong),
+        sent=format_value(arguments.get(name)) if name in arguments else "nothing",
+        wrong=describe_error(wrong),
         accepted=accepted,
     )
 
@@ -71,14 +73,17 @@ def build_refusal(name: str, arguments: dict[str, object], wrong: Exception, acc
 def explain_decision(index: int, sent: JsonValue, why: Refusal, schema: JsonValue) -> Problem:
     match why:
         case UnknownItem() | NoItem() | NotCommitted():
-            wrong, accepted = describe(why), read_accepted(("decisions", index, read_choice(sent), "item"), schema)
+            wrong, accepted = (
+                describe_error(why),
+                read_accepted(("decisions", index, read_choice(sent), "item"), schema),
+            )
         case Repeated():
-            wrong, accepted = describe(why), read_accepted(("decisions",), schema)
+            wrong, accepted = describe_error(why), read_accepted(("decisions",), schema)
         case NotFinished():
-            wrong, accepted = describe(why), "this decision in a call to resolve"
+            wrong, accepted = describe_error(why), "this decision in a call to resolve"
         case CreatedInCall():
             wrong, accepted = (
-                describe(why),
+                describe_error(why),
                 "one create for that entity in this call, then a match on the id from its reply in a later call; "
                 "or a create whose label or description tells the new entity apart",
             )
@@ -88,22 +93,25 @@ def explain_decision(index: int, sent: JsonValue, why: Refusal, schema: JsonValu
                 "the id of an entity, such as a candidate",
             )
         case BuiltIn(entity=entity):
-            wrong, accepted = describe(why), f"an entity other than {entity}, which is a built-in class or property"
+            wrong, accepted = (
+                describe_error(why),
+                f"an entity other than {entity}, which is a built-in class or property",
+            )
         case RemovedEntity(entity=entity):
             wrong, accepted = (
-                describe(why),
+                describe_error(why),
                 f"an entity other than {entity}, such as a candidate from a new mark or lease",
             )
         case Duplicate(entity=entity):
             wrong, accepted = (
-                describe(why),
+                describe_error(why),
                 f'a match on {entity}, {{"match":{{"item":…,"entity":"{entity}"}}}}, '
                 "or a create whose label or description tells the new entity apart",
             )
-    return Problem(name=f"decisions[{index}]", sent=shown(sent), wrong=wrong, accepted=accepted)
+    return Problem(name=f"decisions[{index}]", sent=format_value(sent), wrong=wrong, accepted=accepted)
 
 
-def barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
+def explain_barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
     match why:
         case UnknownEntity():
             wrong, accepted = (
@@ -111,24 +119,26 @@ def barred(name: str, sent: object, why: Barred | PathNamed) -> Problem:
                 "the id of an entity, such as a result of search_entities",
             )
         case PathNamed():
-            wrong, accepted = describe(why), "new aliases for this entity, or the id of another entity"
+            wrong, accepted = describe_error(why), "new aliases for this entity, or the id of another entity"
         case Inventoried():
             wrong, accepted = (
-                describe(why),
+                describe_error(why),
                 "the id of an entity that is not a file or directory in the inventory",
             )
         case BuiltIn() | RemovedEntity():
-            wrong, accepted = describe(why), "the id of an entity that is not built-in or removed"
-    return Problem(name=name, sent=shown(sent), wrong=wrong, accepted=accepted)
+            wrong, accepted = describe_error(why), "the id of an entity that is not built-in or removed"
+    return Problem(name=name, sent=format_value(sent), wrong=wrong, accepted=accepted)
 
 
-def duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
+def explain_duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
     entity = why.entity
-    terms = f"{entity} already has the label {shown(why.label)} and the description {shown(why.description)}"
+    terms = (
+        f"{entity} already has the label {format_value(why.label)} and the description {format_value(why.description)}"
+    )
     if "location" in arguments:
         return Problem(
             name="location",
-            sent=shown(arguments["location"]),
+            sent=format_value(arguments["location"]),
             wrong=f"{terms}, which the inventory gives to that path",
             accepted=f"this location after edit_entity gives {entity} another label or description, "
             "or a location without that path",
@@ -136,15 +146,15 @@ def duplicate(arguments: dict[str, object], why: Duplicate) -> Problem:
     if "entities" in arguments:
         return Problem(
             name="entities",
-            sent=shown(arguments["entities"]),
+            sent=format_value(arguments["entities"]),
             wrong=f"{terms}, which the merged entity would get",
             accepted=f"these entities after edit_entity gives {entity} another label or description",
         )
     sent = {name: arguments[name] for name in ("label", "description") if arguments.get(name) is not None}
     return Problem(
         name=" and ".join(sent),
-        sent=", ".join(shown(value) for value in sent.values()),
-        wrong=describe(why),
+        sent=", ".join(format_value(value) for value in sent.values()),
+        wrong=describe_error(why),
         accepted=f"a label or description that tells the entity apart from {entity}, "
         f"or merge_entities with {entity} when the two are the same thing",
     )
@@ -155,19 +165,19 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
         case ForeignDatabase(path=path):
             return Problem(
                 name=get_variable_name("database"),
-                sent=shown(str(path)),
-                wrong=describe(error),
+                sent=format_value(str(path)),
+                wrong=describe_error(error),
                 accepted=DatabaseSettings.model_fields["database"].description or "",
             )
         case UnknownEntity() | BuiltIn() | RemovedEntity() | PathNamed() if "entity" in arguments:
-            return barred("entity", arguments["entity"], error)
+            return explain_barred("entity", arguments["entity"], error)
         case Duplicate():
-            return duplicate(arguments, error)
+            return explain_duplicate(arguments, error)
         case NothingToEdit():
             return Problem(
                 name="arguments",
-                sent=shown(arguments),
-                wrong=describe(error),
+                sent=format_value(arguments),
+                wrong=describe_error(error),
                 accepted="at least one of label, description and aliases",
             )
         case SameEntity():
@@ -184,8 +194,8 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
         case NoDatabase(path=path):
             return Problem(
                 name=get_variable_name("database"),
-                sent=shown(str(path)),
-                wrong=describe(error),
+                sent=format_value(str(path)),
+                wrong=describe_error(error),
                 accepted="a database that inventory_list has written",
             )
         case NoLocation():
@@ -200,7 +210,7 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
             return Problem(
                 name="lease_range",
                 sent="a call",
-                wrong=describe(error),
+                wrong=describe_error(error),
                 accepted="a call while status counts a range not leased",
             )
         case UnknownRange():
@@ -228,7 +238,7 @@ def explain_error(error: Exception, arguments: dict[str, object], schema: JsonVa
 def list_problems(error: Exception, arguments: dict[str, object], schema: JsonValue) -> list[Problem]:
     match error:
         case BadCall(__cause__=ValidationError() as cause):
-            return [invalid(each, schema) for each in cause.errors()]
+            return [explain_validation_error(each, schema) for each in cause.errors()]
         case BadSettings():
             return explain_settings(error)
         case DecisionsRefused(failures=failures):
@@ -236,12 +246,15 @@ def list_problems(error: Exception, arguments: dict[str, object], schema: JsonVa
             return [explain_decision(index, sent[index], why, schema) for index, why in failures.items()]
         case MergeRefused(failures=failures):
             entities = TypeAdapter(list[str]).validate_python(arguments.get("entities"))
-            return [barred(f"entities[{index}]", entities[index], why) for index, why in failures.items()]
+            return [explain_barred(f"entities[{index}]", entities[index], why) for index, why in failures.items()]
         case Refused(failures=failures):
             accepted = read_accepted(("directives",), schema)
             return [
                 Problem(
-                    name=f"directives[{index}]", sent=shown(sent), wrong=describe(failures[sent]), accepted=accepted
+                    name=f"directives[{index}]",
+                    sent=format_value(sent),
+                    wrong=describe_error(failures[sent]),
+                    accepted=accepted,
                 )
                 for index, sent in enumerate(TypeAdapter(list[str]).validate_python(arguments.get("directives")))
                 if sent in failures

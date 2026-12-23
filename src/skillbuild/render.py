@@ -16,7 +16,7 @@ def create_environment(catalog: Path) -> Environment:
     )
 
 
-def skill_files(skill: Path) -> list[Path]:
+def list_skill_files(skill: Path) -> list[Path]:
     return sorted(
         path for path in skill.rglob("*") if path.is_file() and "__pycache__" not in path.relative_to(skill).parts
     )
@@ -26,7 +26,7 @@ def render_skill(env: Environment, catalog: Path, name: str, dest: Path, context
     skill = catalog / "skills" / name
     if not (skill / "SKILL.md.j2").is_file() and not (skill / "SKILL.md").is_file():
         raise FileNotFoundError(f"skill {name!r} has no SKILL.md or SKILL.md.j2 in {skill}")
-    for source in skill_files(skill):
+    for source in list_skill_files(skill):
         relative = source.relative_to(skill)
         match source.suffix:
             case ".j2":

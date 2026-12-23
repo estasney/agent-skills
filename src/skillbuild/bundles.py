@@ -22,7 +22,7 @@ def group_bundles(catalog: Path, server: ServerUse) -> dict[str, tuple[Path, Bun
     }
 
 
-def shared_files(root: Path) -> dict[Path, Path]:
+def map_shared_files(root: Path) -> dict[Path, Path]:
     catalog = root / "catalog"
     return {
         (origin / target).relative_to(root.resolve()): catalog / "server" / source
@@ -50,7 +50,7 @@ def collect_name_files(catalog: Path) -> dict[Path, list[str]]:
 
 
 def list_generated_sources(root: Path) -> set[Path]:
-    return shared_files(root).keys() | collect_name_files(root / "catalog").keys()
+    return map_shared_files(root).keys() | collect_name_files(root / "catalog").keys()
 
 
 def find_bundle_folders(catalog: Path, server: ServerUse) -> dict[str, str]:
@@ -61,7 +61,7 @@ def list_server_projects(catalog: Path, server: ServerUse) -> list[str]:
     return ["server", *find_bundle_folders(catalog, server).values()]
 
 
-def bundle_groups(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
+def copy_bundles(catalog: Path, server: ServerUse, plugin_root: Path) -> None:
     for group, (origin, bundle) in group_bundles(catalog, server).items():
         target = plugin_root / "server" / group / origin.name
         for name in bundle.include:

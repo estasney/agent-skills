@@ -4,7 +4,7 @@ from agent_skills_mcp.models.settings import UserSettings
 from skillbuild.models import UserConfig
 
 
-def user_config_option(key: str) -> dict[str, object]:
+def build_user_config_option(key: str) -> dict[str, object]:
     field = UserSettings.model_fields[key]
     match field.annotation, get_origin(field.annotation):
         case (annotation, _) if annotation is bool:
@@ -22,5 +22,5 @@ def user_config_option(key: str) -> dict[str, object]:
     }
 
 
-def user_settings_env(user_config: UserConfig, keys: list[str]) -> dict[str, str]:
+def build_user_settings_env(user_config: UserConfig, keys: list[str]) -> dict[str, str]:
     return {f"AGENT_SKILLS_USER_SETTINGS__{key.upper()}": user_config.reference.replace("{key}", key) for key in keys}

@@ -25,21 +25,21 @@ from agent_skills_mcp.settings import ServerSettings, ToolGroup
 from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
 from agent_skills_mcp.uv_commands import build_uv_sync
 from data_atlas import mcp
-from data_atlas.directives import BadDirective, Directive, directive
+from data_atlas.directives import BadDirective, Directive, parse_directive
 from data_atlas.tools import read_tool_texts
-from skillbuild.bundles import bundle_groups, list_server_projects
+from skillbuild.bundles import copy_bundles, list_server_projects
 from skillbuild.catalog import load_harnesses
 from skillbuild.models import ServerUse
 from skillbuild.render import create_environment, render_hooks
 
 
-@pytest.fixture
-def repo_root() -> Path:
+@pytest.fixture(name="repo_root")
+def find_repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
-def probe(tmp_path: Path) -> Path:
+@pytest.fixture(name="probe")
+def write_probe(tmp_path: Path) -> Path:
     script = tmp_path / "probe.py"
     script.write_text(
         "import os\n"
@@ -53,7 +53,7 @@ def probe(tmp_path: Path) -> Path:
     return script
 
 
-def shown(content: list[ContentBlock]) -> str:
+def join_text(content: list[ContentBlock]) -> str:
     texts: list[str] = []
     for block in content:
         match block:
@@ -83,7 +83,7 @@ def test_atlas_group_copies_the_library(
     Act: copy the bundles of its tool groups.
     Assert: the Data Atlas project is copied with its lock file and sources, and without compiled files.
     """
-    bundle_groups(repo_root / "catalog", ServerUse(tool_groups=[group]), tmp_path)
+    copy_bundles(repo_root / "catalog", ServerUse(tool_groups=[group]), tmp_path)
 
     root = tmp_path / folder
     assert [name for name in wanted if not (root / name).exists()] == []
@@ -97,7 +97,7 @@ def test_other_groups_copy_no_library(repo_root: Path, tmp_path: Path, group: To
     Act: copy the bundles of its tool groups.
     Assert: there is no Data Atlas folder.
     """
-    bundle_groups(repo_root / "catalog", ServerUse(tool_groups=[group]), tmp_path)
+    copy_bundles(repo_root / "catalog", ServerUse(tool_groups=[group]), tmp_path)
 
     assert not (tmp_path / folder).exists()
 
@@ -124,19 +124,19 @@ def test_the_stand_in_tools_have_the_names_of_the_data_atlas_tools() -> None:
     Assert: the stand-in names are the same.
     """
 
-    async def listed() -> list[str]:
+    async def list_names() -> list[str]:
         async with Client(mcp.build_server()) as client:
             return [tool.name for tool in await client.list_tools()]
 
-    assert sorted(asyncio.run(listed())) == sorted(list_atlas_tool_names())
+    assert sorted(asyncio.run(list_names())) == sorted(list_atlas_tool_names())
 
 
-def answer(server: FastMCP, tool: str) -> tuple[list[str], bool, str]:
+def call_server(server: FastMCP, tool: str) -> tuple[list[str], bool, str]:
     async def call() -> tuple[list[str], bool, str]:
         async with Client(server) as client:
             names = [each.name for each in await client.list_tools()]
             result = await client.call_tool(tool, {}, raise_on_error=False)
-            return names, result.is_error, shown(result.content)
+            return names, result.is_error, join_text(result.content)
 
     return asyncio.run(call())
 
@@ -150,7 +150,7 @@ def test_missing_files_are_reported_by_every_listed_tool(tmp_path: Path, tool: s
     """
     settings = ServerSettings(data_dir=tmp_path, atlas_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
 
-    names, failed, text = answer(build_server(settings), tool)
+    names, failed, text = call_server(build_server(settings), tool)
 
     assert {f"atlas_{name}" for name in list_atlas_tool_names()} <= set(names)
     assert failed
@@ -230,8 +230,8 @@ def test_the_install_check_says_why_it_failed(
     assert said in problem.reason
 
 
-def own_server(root: Path) -> list[str]:
-    return [sys.executable, "-c", "from data_atlas.mcp import main; main()"]
+def build_own_command(root: Path) -> list[str]:
+    return [sys.executable, "-c", "from data_atlas.mcp import run_server; run_server()"]
 
 
 def report_installed(installer: AtlasInstaller) -> None:
@@ -263,7 +263,7 @@ def test_a_server_that_does_not_start_is_reported_with_its_reason(
         [sys.executable, "-c", code], dict, build_installer(tmp_path), ServerSettings().atlas_start_seconds
     )
 
-    names, failed, text = answer(FastMCP("outer", providers=[atlas]), tool)
+    names, failed, text = call_server(FastMCP("outer", providers=[atlas]), tool)
 
     assert sorted(names) == sorted(list_atlas_tool_names())
     assert failed
@@ -274,7 +274,7 @@ def test_a_server_that_does_not_start_is_reported_with_its_reason(
     ("code", "tool", "stood_in", "said", "notice"),
     [
         (
-            "from data_atlas.mcp import main; main()",
+            "from data_atlas.mcp import run_server; run_server()",
             "status",
             "not installed yet",
             "inventory_list has written",
@@ -297,7 +297,7 @@ def test_the_tools_work_once_the_install_ends(
     def report_progress(installer: AtlasInstaller) -> Obstacle | None:
         return None if installer.root in ready else Obstacle(stood_in)
 
-    async def heard(message: object) -> None:
+    async def record_message(message: object) -> None:
         match message:
             case ToolListChangedNotification():
                 told.append(message.method)
@@ -311,11 +311,11 @@ def test_the_tools_work_once_the_install_ends(
     )
 
     async def call() -> tuple[str | None, str]:
-        async with Client(FastMCP("outer", providers=[atlas]), message_handler=heard) as client:
+        async with Client(FastMCP("outer", providers=[atlas]), message_handler=record_message) as client:
             before = next(each.description for each in await client.list_tools() if each.name == tool)
             ready.append(tmp_path)
             result = await client.call_tool(tool, {}, raise_on_error=False)
-            return before, shown(result.content)
+            return before, join_text(result.content)
 
     before, text = asyncio.run(call())
 
@@ -369,12 +369,12 @@ def test_atlas_proxy_passes_the_parent_environment(
     for name, value in wanted.items():
         monkeypatch.setenv(name, value)
 
-    async def seen() -> dict[str, str]:
+    async def read_variables() -> dict[str, str]:
         async with Client(build_atlas_proxy([sys.executable, str(probe)], {})) as client:
             tool = next(tool.name for tool in await client.list_tools() if tool.name.endswith("probe"))
             return {name: str((await client.call_tool(tool, {"name": name})).data) for name in wanted}
 
-    assert asyncio.run(seen()) == wanted
+    assert asyncio.run(read_variables()) == wanted
 
 
 @pytest.mark.parametrize(
@@ -419,12 +419,12 @@ def test_atlas_proxy_sets_the_database(
     )
     variables = build_atlas_variables(ServerSettings(data_dir=data_dir), user_settings)
 
-    async def seen() -> str:
+    async def read_variable() -> str:
         async with Client(build_atlas_proxy([sys.executable, str(probe)], variables)) as client:
             tool = next(tool.name for tool in await client.list_tools() if tool.name.endswith("probe"))
             return str((await client.call_tool(tool, {"name": variable})).data)
 
-    assert asyncio.run(seen()) == expected.format(tmp_path=tmp_path, data_dir=data_dir)
+    assert asyncio.run(read_variable()) == expected.format(tmp_path=tmp_path, data_dir=data_dir)
 
 
 @pytest.mark.parametrize(
@@ -456,9 +456,9 @@ def test_the_atlas_limits_come_from_the_settings_file(tmp_path: Path, text: str,
     assert {name: variables[name] for name in expected} == expected
 
 
-def kept_raw(text: str) -> bool:
+def is_kept_raw(text: str) -> bool:
     try:
-        return directive(f"text={text}") == Directive(prefix=None, start=text, end=None, suffix=None)
+        return parse_directive(f"text={text}") == Directive(prefix=None, start=text, end=None, suffix=None)
     except BadDirective:
         return False
 
@@ -478,7 +478,7 @@ def test_the_directives_text_lists_the_characters_to_percent_encode(
     listed = read_tool_texts().find_tool(tool).parameters[parameter]
     named = {one or other for one, other in re.findall(r"`` (`) ``|`([^`])`", listed)}
 
-    refused = {each for each in string.printable if not kept_raw(around.format(each))}
+    refused = {each for each in string.printable if not is_kept_raw(around.format(each))}
 
     assert white_space in listed
     assert refused == named | set(string.whitespace)
@@ -520,22 +520,22 @@ def test_a_wrong_settings_file_is_reported_and_can_be_repaired(
     (tmp_path / "pyproject.toml").touch()
     (tmp_path / "settings.yaml").write_text(wrong)
     monkeypatch.setattr(AtlasInstaller, "find_install_problem", report_installed)
-    monkeypatch.setattr(build, "build_atlas_command", own_server)
+    monkeypatch.setattr(build, "build_atlas_command", build_own_command)
     settings = ServerSettings(data_dir=tmp_path, atlas_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
 
     async def call() -> tuple[set[str], list[str]]:
         async with Client(build_server(settings)) as client:
 
-            async def text(name: str, arguments: dict[str, object]) -> str:
+            async def read_reply(name: str, arguments: dict[str, object]) -> str:
                 result = await client.call_tool(name, arguments, raise_on_error=False)
-                return shown(result.content)
+                return join_text(result.content)
 
             names = {each.name for each in await client.list_tools()}
             return names, [
-                await text(tool, {}),
-                await text("get_settings", {}),
-                await text("update_settings", repair),
-                await text(tool, {}),
+                await read_reply(tool, {}),
+                await read_reply("get_settings", {}),
+                await read_reply("update_settings", repair),
+                await read_reply(tool, {}),
             ]
 
     names, (first, report, _, last) = asyncio.run(call())
@@ -597,7 +597,7 @@ def test_a_server_without_the_atlas_folder_says_so(tmp_path: Path, tool: str, sa
     """
     settings = ServerSettings(data_dir=tmp_path, tool_groups=frozenset({ToolGroup.atlas}))
 
-    names, failed, text = answer(build_server(settings), tool)
+    names, failed, text = call_server(build_server(settings), tool)
 
     assert {f"atlas_{name}" for name in list_atlas_tool_names()} <= set(names)
     assert failed

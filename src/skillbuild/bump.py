@@ -61,7 +61,7 @@ def bump_plugin_file(path: Path, part: Part) -> tuple[str, str]:
     return old, new
 
 
-def main() -> None:
+def bump_plugins() -> None:
     parser = argparse.ArgumentParser(
         description="Bump each plugin whose built files are among the changed paths read from stdin, one per line."
     )

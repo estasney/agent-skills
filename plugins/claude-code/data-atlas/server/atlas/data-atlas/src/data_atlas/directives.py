@@ -75,19 +75,19 @@ class Refused(ValueError):
         self.failures = failures
 
 
-def must_encode() -> frozenset[str]:
+def list_reserved_characters() -> frozenset[str]:
     return frozenset(' "<>`&')
 
 
-def noncharacter(each: str) -> bool:
+def is_noncharacter(each: str) -> bool:
     return "\ufdd0" <= each <= "\ufdef" or ord(each) & 0xFFFE == 0xFFFE
 
 
-def unsendable(each: str) -> bool:
-    return each in must_encode() or unicodedata.category(each) in ("Cc", "Cs") or noncharacter(each)
+def needs_encoding(each: str) -> bool:
+    return each in list_reserved_characters() or unicodedata.category(each) in ("Cc", "Cs") or is_noncharacter(each)
 
 
-def term(raw: str) -> str:
+def decode_term(raw: str) -> str:
     if not raw:
         raise EmptyTerm
     if "-" in raw:
@@ -98,11 +98,11 @@ def term(raw: str) -> str:
         raise UndecodableTerm(raw) from wrong
 
 
-def directive(sent: str) -> Directive:
+def parse_directive(sent: str) -> Directive:
     if not sent.startswith("text="):
         raise NoTextPrefix
     value = sent.removeprefix("text=")
-    unencoded = sorted({each for each in value if unsendable(each)})
+    unencoded = sorted({each for each in value if needs_encoding(each)})
     if unencoded:
         raise UnencodedCharacters(unencoded)
     tokens = value.split(",")
@@ -110,23 +110,23 @@ def directive(sent: str) -> Directive:
         raise TooManyTerms
     prefix = suffix = None
     if tokens[0].endswith("-"):
-        prefix = term(tokens.pop(0)[:-1])
+        prefix = decode_term(tokens.pop(0)[:-1])
     if not tokens:
         raise NoStartTerm
     if tokens[-1].startswith("-"):
-        suffix = term(tokens.pop()[1:])
+        suffix = decode_term(tokens.pop()[1:])
     match tokens:
         case [start]:
-            return Directive(prefix=prefix, start=term(start), end=None, suffix=suffix)
+            return Directive(prefix=prefix, start=decode_term(start), end=None, suffix=suffix)
         case [start, end]:
-            return Directive(prefix=prefix, start=term(start), end=term(end), suffix=suffix)
+            return Directive(prefix=prefix, start=decode_term(start), end=decode_term(end), suffix=suffix)
         case []:
             raise NoStartTerm
         case _:
             raise TooManyMiddleTerms
 
 
-def occurrences(text: str, found: str) -> list[int]:
+def find_occurrences(text: str, found: str) -> list[int]:
     at = text.find(found)
     seen: list[int] = []
     while at >= 0:
@@ -135,7 +135,7 @@ def occurrences(text: str, found: str) -> list[int]:
     return seen
 
 
-def stops(text: str, end: str | None, at: int) -> Generator[int]:
+def find_ends(text: str, end: str | None, at: int) -> Generator[int]:
     if end is None:
         yield at
         return
@@ -144,16 +144,16 @@ def stops(text: str, end: str | None, at: int) -> Generator[int]:
         yield at
 
 
-def matches(text: str, wanted: Directive) -> list[Position]:
+def find_matches(text: str, wanted: Directive) -> list[Position]:
     return [
         Position(start=start, end=stop)
-        for start in occurrences(text, wanted.start)
+        for start in find_occurrences(text, wanted.start)
         if text.endswith(wanted.prefix or "", 0, start)
         for stop in [
             next(
                 (
                     each
-                    for each in stops(text, wanted.end, start + len(wanted.start))
+                    for each in find_ends(text, wanted.end, start + len(wanted.start))
                     if text.startswith(wanted.suffix or "", each)
                 ),
                 None,
@@ -163,15 +163,15 @@ def matches(text: str, wanted: Directive) -> list[Position]:
     ]
 
 
-def edged(wanted: Directive) -> bool:
+def has_edge_space(wanted: Directive) -> bool:
     return wanted.start[0].isspace() or (wanted.end or wanted.start)[-1].isspace()
 
 
-def position(text: str, sent: str) -> Position:
-    wanted = directive(sent)
-    if edged(wanted):
+def find_position(text: str, sent: str) -> Position:
+    wanted = parse_directive(sent)
+    if has_edge_space(wanted):
         raise Blank
-    match matches(text, wanted):
+    match find_matches(text, wanted):
         case [one]:
             return one
         case []:
@@ -180,12 +180,12 @@ def position(text: str, sent: str) -> Position:
             raise Unmatched(len(many))
 
 
-def positions(text: str, sent: list[str]) -> list[Position]:
+def find_positions(text: str, sent: list[str]) -> list[Position]:
     failed: dict[str, BadDirective | Unmatched | Blank] = {}
     found: dict[Position, None] = {}
     for each in sent:
         try:
-            found[position(text, each)] = None
+            found[find_position(text, each)] = None
         except (BadDirective, Unmatched, Blank) as why:
             failed[each] = why
     if failed:

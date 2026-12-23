@@ -1,9 +1,9 @@
 import sqlite3
 
-from data_atlas.names import normalized
+from data_atlas.names import normalize
 from data_atlas.records import Change, EntityId
-from data_atlas.rows import rows, text
-from data_atlas.vocabulary import built_in
+from data_atlas.rows import fetch_rows, require_text
+from data_atlas.vocabulary import is_built_in
 
 
 class Duplicate(ValueError):
@@ -18,10 +18,10 @@ class TermStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
-    def tables(self) -> list[str]:
+    def list_tables(self) -> list[str]:
         return ["label", "label_history", "description", "description_history", "alias", "redirect"]
 
-    def schema(self) -> str:
+    def get_schema(self) -> str:
         return """
     CREATE TABLE IF NOT EXISTS label (entity TEXT PRIMARY KEY, label TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS label_history (
@@ -44,7 +44,7 @@ class TermStore:
     CREATE TABLE IF NOT EXISTS redirect (entity TEXT PRIMARY KEY, target TEXT NOT NULL) STRICT;
     """
 
-    def project(self, change: Change) -> None:
+    def apply_change(self, change: Change) -> None:
         body = change.body
         if body.set_label:
             self.connection.execute("DELETE FROM label WHERE entity = ?", (change.entity,))
@@ -61,7 +61,7 @@ class TermStore:
             if body.description is not None:
                 self.connection.execute(
                     "INSERT INTO description VALUES (?, ?, ?)",
-                    (change.entity, body.description, normalized(body.description)),
+                    (change.entity, body.description, normalize(body.description)),
                 )
             self.connection.execute(
                 "UPDATE description_history SET to_seq = ? WHERE entity = ? AND to_seq IS NULL",
@@ -79,15 +79,15 @@ class TermStore:
         if body.redirect is not None:
             self.connection.execute("INSERT INTO redirect VALUES (?, ?)", (change.entity, body.redirect))
 
-    def names(self, entity: str) -> list[str]:
-        label = self.label(entity)
-        return [*([label] if label is not None else []), *self.aliases(entity)]
+    def list_names(self, entity: str) -> list[str]:
+        label = self.read_label(entity)
+        return [*([label] if label is not None else []), *self.list_aliases(entity)]
 
-    def descriptions(self, entity: EntityId) -> list[str]:
+    def list_descriptions(self, entity: EntityId) -> list[str]:
         return list(
             dict.fromkeys(
-                text(found)
-                for (found,) in rows(
+                require_text(found)
+                for (found,) in fetch_rows(
                     self.connection,
                     "SELECT description FROM description_history WHERE entity = ? AND description IS NOT NULL "
                     "ORDER BY from_seq",
@@ -96,48 +96,54 @@ class TermStore:
             )
         )
 
-    def unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
+    def check_unique(self, label: str | None, description: str | None, besides: set[str]) -> None:
         if label is None or description is None:
             return
-        key = normalized(label)
-        for entity, found in rows(
+        key = normalize(label)
+        for entity, found in fetch_rows(
             self.connection,
             "SELECT d.entity, l.label FROM description d JOIN label l ON l.entity = d.entity "
             "WHERE d.key = ? "
             "ORDER BY CAST(substr(d.entity, 2) AS INTEGER)",
-            normalized(description),
+            normalize(description),
         ):
-            if text(entity) not in besides and not built_in(text(entity)) and normalized(text(found)) == key:
-                raise Duplicate(text(entity), label, description)
+            if (
+                require_text(entity) not in besides
+                and not is_built_in(require_text(entity))
+                and normalize(require_text(found)) == key
+            ):
+                raise Duplicate(require_text(entity), label, description)
 
-    def label(self, entity: str) -> str | None:
-        found = rows(self.connection, "SELECT label FROM label WHERE entity = ?", entity)
-        return text(found[0][0]) if found else None
+    def read_label(self, entity: str) -> str | None:
+        found = fetch_rows(self.connection, "SELECT label FROM label WHERE entity = ?", entity)
+        return require_text(found[0][0]) if found else None
 
-    def description(self, entity: str) -> str | None:
-        found = rows(self.connection, "SELECT description FROM description WHERE entity = ?", entity)
-        return text(found[0][0]) if found else None
+    def read_description(self, entity: str) -> str | None:
+        found = fetch_rows(self.connection, "SELECT description FROM description WHERE entity = ?", entity)
+        return require_text(found[0][0]) if found else None
 
-    def aliases(self, entity: str) -> list[str]:
+    def list_aliases(self, entity: str) -> list[str]:
         return [
-            text(alias)
-            for (alias,) in rows(self.connection, "SELECT alias FROM alias WHERE entity = ? ORDER BY alias", entity)
+            require_text(alias)
+            for (alias,) in fetch_rows(
+                self.connection, "SELECT alias FROM alias WHERE entity = ? ORDER BY alias", entity
+            )
         ]
 
-    def redirect(self, entity: str) -> EntityId | None:
-        found = rows(self.connection, "SELECT target FROM redirect WHERE entity = ?", entity)
-        return text(found[0][0]) if found else None
+    def read_redirect(self, entity: str) -> EntityId | None:
+        found = fetch_rows(self.connection, "SELECT target FROM redirect WHERE entity = ?", entity)
+        return require_text(found[0][0]) if found else None
 
-    def redirects(self) -> list[tuple[EntityId, EntityId]]:
+    def list_redirects(self) -> list[tuple[EntityId, EntityId]]:
         return [
-            (text(entity), text(target))
-            for entity, target in rows(
+            (require_text(entity), require_text(target))
+            for entity, target in fetch_rows(
                 self.connection, "SELECT entity, target FROM redirect ORDER BY CAST(substr(entity, 2) AS INTEGER)"
             )
         ]
 
-    def target(self, entity: str) -> EntityId:
+    def follow_redirects(self, entity: str) -> EntityId:
         seen = [entity]
-        while (found := self.redirect(seen[-1])) is not None and found not in seen:
+        while (found := self.read_redirect(seen[-1])) is not None and found not in seen:
             seen.append(found)
         return seen[-1]

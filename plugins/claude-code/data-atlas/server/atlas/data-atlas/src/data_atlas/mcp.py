@@ -20,7 +20,7 @@ from data_atlas.names import Text
 from data_atlas.problems import Problems
 from data_atlas.records import EntityId, ItemId
 from data_atlas.refusals import list_problems
-from data_atlas.schema import compact
+from data_atlas.schema import compact_schema
 from data_atlas.search import Hit
 from data_atlas.settings import (
     DatabaseSettings,
@@ -46,40 +46,40 @@ class AtlasTool(FunctionTool):
                     raise ToolError(str(Problems(found))) from error
 
 
-def inventory_list(location: str) -> list[Row]:
+def list_inventory(location: str) -> list[Row]:
     return commands.survey(load_settings(DatabaseSettings), Path(location))
 
 
-def inventory_tag(location: str, tags: list[Tag]) -> Checked:
+def tag_inventory(location: str, tags: list[Tag]) -> Checked:
     return commands.tag(load_settings(DatabaseSettings), Path(location), tags)
 
 
-def atlas_lease_range() -> Leased:
+def lease_range() -> Leased:
     return commands.lease_range(load_settings(RangeSearchSettings))
 
 
-def atlas_mark(range: RangeId, directives: list[str]) -> list[Item]:
+def mark_range(range: RangeId, directives: list[str]) -> list[Item]:
     return commands.mark(load_settings(RangeSearchSettings), range, directives)
 
 
-def atlas_commit(range: RangeId) -> Committed:
+def commit_range(range: RangeId) -> Committed:
     return commands.commit(load_settings(StoredRangeSettings), range)
 
 
-def atlas_resolve(range: RangeId, decisions: list[Decision]) -> Resolved:
+def resolve_range(range: RangeId, decisions: list[Decision]) -> Resolved:
     return commands.resolve(load_settings(StoredRangeSettings), range, decisions)
 
 
-def atlas_revise(decisions: list[Decision]) -> list[Decided]:
+def revise_decisions(decisions: list[Decision]) -> list[Decided]:
     return commands.revise(load_settings(DatabaseSettings), decisions)
 
 
-def atlas_status() -> Counts:
-    return commands.status(load_settings(StoredRangeSettings))
+def count_ranges() -> Counts:
+    return commands.count_ranges(load_settings(StoredRangeSettings))
 
 
 def get_entities(entities: list[EntityId]) -> list[Found]:
-    return commands.lookup(load_settings(DatabaseSettings), entities)
+    return commands.read_entities(load_settings(DatabaseSettings), entities)
 
 
 def search_entities(search: Text) -> list[Hit]:
@@ -87,7 +87,7 @@ def search_entities(search: Text) -> list[Hit]:
 
 
 def get_mentions(entities: list[EntityId]) -> list[Mentioned]:
-    return commands.mentions(load_settings(DatabaseSettings), entities)
+    return commands.find_mentions(load_settings(DatabaseSettings), entities)
 
 
 def merge_entities(entities: Annotated[list[ItemId], Field(min_length=2, max_length=2)]) -> Found:
@@ -102,7 +102,7 @@ def edit_entity(
 
 def build_tool(name: str, function: Callable[..., object], text: ToolText) -> FunctionTool:
     made = AtlasTool.from_function(function, name=name, description=text.description, output_schema=None)
-    schema = compact(TypeAdapter(JsonValue).validate_python(made.parameters))
+    schema = compact_schema(TypeAdapter(JsonValue).validate_python(made.parameters))
     return made.model_copy(update={"parameters": describe_parameters(schema, text.parameters)})
 
 
@@ -110,14 +110,14 @@ def build_server() -> FastMCP:
     mcp = FastMCP("data-atlas", middleware=[Lean()])
     texts = read_tool_texts()
     for name, function in (
-        ("inventory_list", inventory_list),
-        ("inventory_tag", inventory_tag),
-        ("lease_range", atlas_lease_range),
-        ("mark", atlas_mark),
-        ("resolve", atlas_resolve),
-        ("commit", atlas_commit),
-        ("revise", atlas_revise),
-        ("status", atlas_status),
+        ("inventory_list", list_inventory),
+        ("inventory_tag", tag_inventory),
+        ("lease_range", lease_range),
+        ("mark", mark_range),
+        ("resolve", resolve_range),
+        ("commit", commit_range),
+        ("revise", revise_decisions),
+        ("status", count_ranges),
         ("get_entities", get_entities),
         ("search_entities", search_entities),
         ("get_mentions", get_mentions),
@@ -128,5 +128,5 @@ def build_server() -> FastMCP:
     return mcp
 
 
-def main() -> None:
+def run_server() -> None:
     build_server().run(transport="stdio", show_banner=False)

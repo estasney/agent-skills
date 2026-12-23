@@ -1,10 +1,10 @@
 from pydantic import JsonValue
 
-from .problems import shown
-from .schema import resolve
+from .problems import format_value
+from .schema import resolve_reference
 
 
-def bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:
+def describe_bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:
     return [
         f"{word} {schema[key]}{unit}"
         for key, word in (
@@ -21,30 +21,32 @@ def bounds(schema: dict[str, JsonValue], unit: str) -> list[str]:
     ]
 
 
-def described(schema: JsonValue, root: JsonValue) -> str:
-    match resolve(schema, root):
+def describe_accepted(schema: JsonValue, root: JsonValue) -> str:
+    match resolve_reference(schema, root):
         case {"anyOf": list(options)} | {"oneOf": list(options)}:
-            return " or ".join(described(option, root) for option in options)
+            return " or ".join(describe_accepted(option, root) for option in options)
         case {"enum": list(values)}:
-            return "one of " + ", ".join(shown(value) for value in values)
+            return "one of " + ", ".join(format_value(value) for value in values)
         case {"const": value}:
-            return f"exactly {shown(value)}"
+            return f"exactly {format_value(value)}"
         case {"type": "string", **rest}:
             return ", ".join(
                 [
                     "a string",
                     *([f"matching {rest['pattern']}"] if "pattern" in rest else []),
-                    *bounds(rest, " characters"),
+                    *describe_bounds(rest, " characters"),
                 ]
             )
         case {"type": "integer" | "number" as kind, **rest}:
-            return ", ".join(["an integer" if kind == "integer" else "a number", *bounds(rest, "")])
+            return ", ".join(["an integer" if kind == "integer" else "a number", *describe_bounds(rest, "")])
         case {"type": "boolean"}:
             return "true or false"
         case {"type": "null"}:
             return "null"
         case {"type": "array", **rest}:
-            return ", ".join([f"a list of {described(rest.get('items', {}), root)}", *bounds(rest, " items")])
+            return ", ".join(
+                [f"a list of {describe_accepted(rest.get('items', {}), root)}", *describe_bounds(rest, " items")]
+            )
         case {"properties": dict(properties), **rest}:
             match rest.get("required"):
                 case list(needed):
@@ -58,7 +60,7 @@ def described(schema: JsonValue, root: JsonValue) -> str:
             return "any value"
 
 
-def field_names(schema: JsonValue) -> str:
+def describe_fields(schema: JsonValue) -> str:
     match schema:
         case {"properties": dict(properties)} if properties:
             return "only " + ", ".join(properties)

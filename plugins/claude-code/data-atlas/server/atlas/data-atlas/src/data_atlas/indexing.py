@@ -1,8 +1,8 @@
 import sqlite3
 
-from data_atlas.names import grams, normalized, spelled
+from data_atlas.names import normalize, normalize_words, split_trigrams
 from data_atlas.records import Change
-from data_atlas.rows import number, rows, text
+from data_atlas.rows import fetch_rows, require_number, require_text
 from data_atlas.terms import TermStore
 
 
@@ -11,10 +11,10 @@ class TermIndex:
         self.connection = connection
         self.terms = terms
 
-    def tables(self) -> list[str]:
+    def list_tables(self) -> list[str]:
         return ["term", "term_name", "term_words", "term_grams", "trigram_name", "trigram"]
 
-    def schema(self) -> str:
+    def get_schema(self) -> str:
         return """
     CREATE TABLE IF NOT EXISTS term (entity TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (key, entity)) STRICT;
     CREATE TABLE IF NOT EXISTS term_name (
@@ -35,30 +35,30 @@ class TermIndex:
     CREATE TABLE IF NOT EXISTS trigram (gram TEXT NOT NULL, name INTEGER NOT NULL, PRIMARY KEY (gram, name)) STRICT, WITHOUT ROWID;
     """
 
-    def project(self, change: Change) -> None:
+    def apply_change(self, change: Change) -> None:
         body = change.body
         if body.set_label or body.aliases_added or body.aliases_removed:
-            self.index(change.entity)
+            self.index_entity(change.entity)
 
-    def index(self, entity: str) -> None:
-        if held := rows(self.connection, "SELECT id, key FROM trigram_name WHERE entity = ?", entity):
+    def index_entity(self, entity: str) -> None:
+        if held := fetch_rows(self.connection, "SELECT id, key FROM trigram_name WHERE entity = ?", entity):
             self.connection.executemany(
                 "DELETE FROM trigram WHERE gram = ? AND name = ?",
-                [(gram, number(name)) for name, key in held for gram in grams(text(key))],
+                [(gram, require_number(name)) for name, key in held for gram in split_trigrams(require_text(key))],
             )
             for table in ("term", "term_name", "term_words", "term_grams", "trigram_name"):
                 self.connection.execute(f"DELETE FROM {table} WHERE entity = ?", (entity,))
-        names = self.terms.names(entity)
-        keys = sorted({spelled(name) for name in names if spelled(name)})
+        names = self.terms.list_names(entity)
+        keys = sorted({normalize_words(name) for name in names if normalize_words(name)})
         for table in ("term", "term_words", "term_grams"):
             self.connection.executemany(f"INSERT INTO {table} VALUES (?, ?)", [(entity, key) for key in keys])
         self.connection.executemany(
             "INSERT OR IGNORE INTO term_name VALUES (?, ?, ?)",
-            [(entity, name, key) for name in names if (key := normalized(name))],
+            [(entity, name, key) for name in names if (key := normalize(name))],
         )
         for key in keys:
-            pieces = grams(key)
-            [(name,)] = rows(
+            pieces = split_trigrams(key)
+            [(name,)] = fetch_rows(
                 self.connection,
                 "INSERT INTO trigram_name (entity, key, size) VALUES (?, ?, ?) RETURNING id",
                 entity,

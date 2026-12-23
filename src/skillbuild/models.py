@@ -225,7 +225,7 @@ def load_yaml[T: BaseModel](model: type[T], path: Path) -> T:
     return model.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
 
 
-def schemas() -> dict[str, dict[str, object]]:
+def build_schemas() -> dict[str, dict[str, object]]:
     return {
         "marketplace.schema.json": Marketplace.model_json_schema(),
         "plugin.schema.json": Plugin.model_json_schema(),

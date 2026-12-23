@@ -6,19 +6,19 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from skillbuild.build import build
-from skillbuild.check import check
+from skillbuild.build import build_catalog
+from skillbuild.check import list_stale_files
 from skillbuild.models import Harness, load_yaml
 
 
-@pytest.fixture
-def repo_root() -> Path:
+@pytest.fixture(name="repo_root")
+def find_repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
-def built(repo_root: Path, tmp_path: Path) -> Path:
-    build(repo_root, tmp_path)
+@pytest.fixture(name="built")
+def build_plugins(repo_root: Path, tmp_path: Path) -> Path:
+    build_catalog(repo_root, tmp_path)
     return tmp_path
 
 
@@ -28,7 +28,7 @@ def test_committed_output_is_current(repo_root: Path) -> None:
     Act: rebuild into a temporary directory and compare.
     Assert: no generated file differs from the committed one.
     """
-    stale = check(repo_root)
+    stale = list_stale_files(repo_root)
 
     assert stale == []
 
@@ -93,11 +93,11 @@ def test_unknown_skill_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
     plugin.write_text(plugin.read_text().replace("skills:\n", "skills:\n  - no-such-skill\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-skill"):
-        build(tmp_path, tmp_path)
+        build_catalog(tmp_path, tmp_path)
 
 
-@pytest.fixture
-def catalog_with_agent(repo_root: Path, tmp_path: Path) -> Path:
+@pytest.fixture(name="catalog_with_agent")
+def create_catalog_with_agent(repo_root: Path, tmp_path: Path) -> Path:
     """A copy of the repository catalog whose repo-tree plugin ships one subagent that runs on the top tier."""
     shutil.copytree(repo_root / "catalog", tmp_path / "catalog")
     (tmp_path / "catalog/agents").mkdir(exist_ok=True)
@@ -117,7 +117,7 @@ def test_subagent_renders_with_harness_suffix_and_tier_model(catalog_with_agent:
     Assert: the file names the harness's top-tier model and the harness.
     """
     harness = load_yaml(Harness, catalog_with_agent / f"catalog/harnesses/{harness_name}.yaml")
-    build(catalog_with_agent, catalog_with_agent)
+    build_catalog(catalog_with_agent, catalog_with_agent)
 
     text = (
         catalog_with_agent
@@ -141,7 +141,7 @@ def test_unknown_subagent_fails_the_build(catalog_with_agent: Path) -> None:
     plugin.write_text(plugin.read_text().replace("  - probe\n", "  - no-such-agent\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-agent"):
-        build(catalog_with_agent, catalog_with_agent)
+        build_catalog(catalog_with_agent, catalog_with_agent)
 
 
 @pytest.mark.parametrize(
@@ -185,7 +185,7 @@ def test_unknown_plugin_fails_the_build(repo_root: Path, tmp_path: Path) -> None
     harness.write_text(harness.read_text().replace("plugins:\n", "plugins:\n  - no-such-plugin\n"))
 
     with pytest.raises(FileNotFoundError, match="no-such-plugin"):
-        build(tmp_path, tmp_path)
+        build_catalog(tmp_path, tmp_path)
 
 
 def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> None:
@@ -199,7 +199,7 @@ def test_unknown_tool_group_fails_the_build(repo_root: Path, tmp_path: Path) -> 
     plugin.write_text(plugin.read_text().replace("- handoffs", "- no-such-group"))
 
     with pytest.raises(ValidationError, match="tool_groups"):
-        build(tmp_path, tmp_path)
+        build_catalog(tmp_path, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -220,7 +220,7 @@ def test_harness_file_must_match_schema(repo_root: Path, tmp_path: Path, old: st
     harness.write_text(harness.read_text().replace(old, new))
 
     with pytest.raises(ValidationError, match=field):
-        build(tmp_path, tmp_path)
+        build_catalog(tmp_path, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -363,11 +363,11 @@ def test_plugin_user_settings_must_be_server_settings(
     plugin.write_text(plugin.read_text() + addition)
 
     with pytest.raises(ValidationError, match=message):
-        build(tmp_path, tmp_path / "out")
+        build_catalog(tmp_path, tmp_path / "out")
 
 
-@pytest.fixture
-def copied_repo(repo_root: Path, tmp_path: Path) -> Path:
+@pytest.fixture(name="copied_repo")
+def copy_repo(repo_root: Path, tmp_path: Path) -> Path:
     for folder in ("catalog", "data-atlas"):
         shutil.copytree(repo_root / folder, tmp_path / folder, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
     return tmp_path
@@ -386,10 +386,10 @@ def test_check_names_an_edited_generated_source(copied_repo: Path, copy: str, ad
     Act: check it.
     Assert: the file is listed as out of date.
     """
-    build(copied_repo, copied_repo)
+    build_catalog(copied_repo, copied_repo)
     (copied_repo / copy).write_text((copied_repo / copy).read_text() + addition)
 
-    stale = check(copied_repo)
+    stale = list_stale_files(copied_repo)
 
     assert copy in stale
 
@@ -407,8 +407,8 @@ def test_a_tool_added_to_the_registry_reaches_the_server(
     """
     (copied_repo / registry).write_text((copied_repo / registry).read_text() + addition)
 
-    stale = check(copied_repo)
-    build(copied_repo, copied_repo)
+    stale = list_stale_files(copied_repo)
+    build_catalog(copied_repo, copied_repo)
 
     assert names in stale
     assert added in json.loads((copied_repo / names).read_text())
@@ -432,7 +432,7 @@ def test_a_tool_without_text_fails_the_build(copied_repo: Path, registry: str, a
     (copied_repo / registry).write_text((copied_repo / registry).read_text() + addition)
 
     with pytest.raises(ValidationError, match="probe"):
-        build(copied_repo, copied_repo)
+        build_catalog(copied_repo, copied_repo)
 
 
 @pytest.mark.parametrize(
@@ -463,7 +463,7 @@ def test_a_tool_that_the_registry_does_not_have_fails_the_build(
     path.write_text(text.replace(old, new))
 
     with pytest.raises(ValueError, match=wrong):
-        build(copied_repo, copied_repo)
+        build_catalog(copied_repo, copied_repo)
 
 
 @pytest.mark.parametrize("harness", ["claude-code", "copilot"])
@@ -480,7 +480,7 @@ def test_each_harness_refuses_an_unknown_tool_in_the_text(
     path.write_text(path.read_text() + f'{{% if harness == "{harness}" %}}{text}{{% endif %}}\n')
 
     with pytest.raises(ValueError, match=rf"plugins/{harness}/.*SKILL\.md"):
-        build(copied_repo, copied_repo)
+        build_catalog(copied_repo, copied_repo)
 
 
 @pytest.mark.parametrize(("template", "text"), [("skills/data-atlas/SKILL.md.j2", "`atlas_range_max`\n")])
@@ -493,7 +493,7 @@ def test_a_skill_may_name_a_setting(copied_repo: Path, template: str, text: str)
     path = copied_repo / "catalog" / template
     path.write_text(path.read_text() + text)
 
-    harnesses = build(copied_repo, copied_repo)
+    harnesses = build_catalog(copied_repo, copied_repo)
 
     assert all(
         text in (copied_repo / each.plugins_dir / "data-atlas/skills/data-atlas/SKILL.md").read_text()
@@ -516,7 +516,7 @@ def test_a_header_may_list_a_tool_of_another_group(copied_repo: Path, tool: str,
     path = copied_repo / "catalog" / header
     path.write_text(path.read_text().replace("tools:\n", f"tools:\n  - {{{{ tool_prefix }}}}{tool}\n"))
 
-    harnesses = build(copied_repo, copied_repo)
+    harnesses = build_catalog(copied_repo, copied_repo)
 
     written = [
         (copied_repo / each.plugins_dir / "data-atlas" / each.agents.directory / f"atlas-worker{each.agents.suffix}")

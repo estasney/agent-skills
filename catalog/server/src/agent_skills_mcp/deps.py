@@ -12,10 +12,10 @@ from agent_skills_mcp.settings import ServerSettings
 def build_server_lifespan(settings: ServerSettings, store: HandoffStore) -> Lifespan:
 
     @lifespan
-    async def run(server: object) -> AsyncGenerator[dict[str, object]]:
+    async def provide_context(server: object) -> AsyncGenerator[dict[str, object]]:
         yield {"server_settings": settings, "handoff_store": store}
 
-    return run
+    return provide_context
 
 
 @contextmanager

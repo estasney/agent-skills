@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from skillbuild.models import schemas
+from skillbuild.models import build_schemas
 
 
 def write_json(path: Path, data: Mapping[str, object] | Sequence[object]) -> None:
@@ -11,5 +11,5 @@ def write_json(path: Path, data: Mapping[str, object] | Sequence[object]) -> Non
 
 
 def write_schemas(catalog: Path) -> None:
-    for name, schema in schemas().items():
+    for name, schema in build_schemas().items():
         write_json(catalog / "schemas" / name, schema)

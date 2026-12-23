@@ -11,32 +11,32 @@ from data_atlas.database import Database, ForeignDatabase, NoDatabase
 from data_atlas.decisions import Decided, Decision, Resolved
 from data_atlas.inventory import Row
 from data_atlas.leasing import Leased
-from data_atlas.listing import entries, resolved
-from data_atlas.lookup import Found, Mentioned, check_lines
+from data_atlas.listing import list_entries, resolve_location
+from data_atlas.lookup import Found, Mentioned, collect_mentions
 from data_atlas.marking import Item
 from data_atlas.names import Text
 from data_atlas.records import EntityId, ItemId
 from data_atlas.search import Hit
 from data_atlas.settings import DatabaseSettings, RangeSearchSettings, StoredRangeSettings, StoredSearchSettings
 from data_atlas.tagging import Checked, Tag
-from data_atlas.upgrading import claim, prepare_ranges
+from data_atlas.upgrading import claim_database, prepare_ranges
 
 
-def opened(settings: DatabaseSettings, base: str | None = None) -> Atlas:
+def open_atlas(settings: DatabaseSettings, base: str | None = None) -> Atlas:
     atlas = build_atlas(Database(settings))
     try:
-        with atlas.database.transaction():
-            claim(atlas, base)
+        with atlas.database.open_transaction():
+            claim_database(atlas, base)
     except ForeignDatabase:
         atlas.database.close()
         raise
     return atlas
 
 
-def existing(settings: DatabaseSettings) -> Atlas:
+def open_existing_atlas(settings: DatabaseSettings) -> Atlas:
     if not settings.database.is_file():
         raise NoDatabase(settings.database)
-    return opened(settings)
+    return open_atlas(settings)
 
 
 @contextmanager
@@ -49,28 +49,28 @@ def read_atlas(atlas: Atlas) -> Generator[Atlas]:
 
 @contextmanager
 def write_atlas(atlas: Atlas) -> Generator[Atlas]:
-    with read_atlas(atlas), atlas.database.transaction():
+    with read_atlas(atlas), atlas.database.open_transaction():
         yield atlas
 
 
 @contextmanager
 def write_ranges(settings: DatabaseSettings) -> Generator[Atlas]:
-    with write_atlas(existing(settings)) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         prepare_ranges(atlas)
         yield atlas
 
 
 def survey(settings: DatabaseSettings, location: Path) -> list[Row]:
-    root = resolved(location)
+    root = resolve_location(location)
     if not settings.database.exists():
-        entries(root, settings.database)
-    with write_atlas(opened(settings)) as atlas:
+        list_entries(root, settings.database)
+    with write_atlas(open_atlas(settings)) as atlas:
         return atlas.surveyor.survey(root, settings.database)
 
 
 def tag(settings: DatabaseSettings, location: Path, tags: list[Tag]) -> Checked:
-    root = resolved(location)
-    with write_atlas(opened(settings)) as atlas:
+    root = resolve_location(location)
+    with write_atlas(open_atlas(settings)) as atlas:
         return atlas.tagger.tag(root, tags)
 
 
@@ -99,30 +99,30 @@ def revise(settings: DatabaseSettings, decisions: list[Decision]) -> list[Decide
         return atlas.decider.revise(decisions)
 
 
-def status(settings: StoredRangeSettings) -> Counts:
+def count_ranges(settings: StoredRangeSettings) -> Counts:
     with write_ranges(settings) as atlas:
-        return atlas.counter.status(settings)
+        return atlas.counter.count_ranges(settings)
 
 
-def lookup(settings: DatabaseSettings, entities: list[EntityId]) -> list[Found]:
-    with read_atlas(existing(settings)) as atlas:
-        return [atlas.lookup.found(entity) for entity in entities]
+def read_entities(settings: DatabaseSettings, entities: list[EntityId]) -> list[Found]:
+    with read_atlas(open_existing_atlas(settings)) as atlas:
+        return [atlas.lookup.read_entity(entity) for entity in entities]
 
 
 def search(settings: StoredSearchSettings, name: str) -> list[Hit]:
-    with read_atlas(existing(settings)) as atlas:
+    with read_atlas(open_existing_atlas(settings)) as atlas:
         return atlas.search.search(name, settings)
 
 
-def mentions(settings: DatabaseSettings, entities: list[EntityId]) -> list[Mentioned]:
+def find_mentions(settings: DatabaseSettings, entities: list[EntityId]) -> list[Mentioned]:
     with write_ranges(settings) as atlas:
-        found = [atlas.lookup.where(entity) for entity in dict.fromkeys(entities)]
-    return check_lines(found)
+        found = [atlas.lookup.find_mentions(entity) for entity in dict.fromkeys(entities)]
+    return collect_mentions(found)
 
 
 def merge(settings: DatabaseSettings, entities: list[ItemId]) -> Found:
-    with write_atlas(existing(settings)) as atlas:
-        return atlas.lookup.found(atlas.merger.merge_all(entities))
+    with write_atlas(open_existing_atlas(settings)) as atlas:
+        return atlas.lookup.read_entity(atlas.merger.merge_all(entities))
 
 
 def edit(
@@ -134,6 +134,6 @@ def edit(
 ) -> Found:
     if label is None and description is None and not aliases:
         raise NothingToEdit
-    with write_atlas(existing(settings)) as atlas:
+    with write_atlas(open_existing_atlas(settings)) as atlas:
         atlas.corrector.edit(entity, label, description, aliases)
-        return atlas.lookup.found(entity)
+        return atlas.lookup.read_entity(entity)

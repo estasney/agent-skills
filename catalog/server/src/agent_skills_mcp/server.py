@@ -79,5 +79,5 @@ def parse_arguments() -> dict[str, object]:
     return vars(parser.parse_args())
 
 
-def main() -> None:
+def run_server() -> None:
     build_server(ServerSettings.model_validate(parse_arguments())).run(transport="stdio", show_banner=False)

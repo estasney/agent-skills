@@ -23,15 +23,15 @@ class Committer:
 
     def commit(self, settings: RangeSettings, leased: str) -> Committed:
         now = self.chunks.read_clock()
-        found = self.chunks.held(leased, now)
-        if self.chunks.resolve_committed(found.chunk):
+        found = self.chunks.read_lease(leased, now)
+        if self.chunks.is_resolve_committed(found.chunk):
             raise RangeDone(leased, (Stage.MARK, Stage.RESOLVE))
-        if self.chunks.mark_committed(found.chunk):
-            if left := self.decisions.undecided(found):
+        if self.chunks.is_mark_committed(found.chunk):
+            if left := self.decisions.list_undecided(found):
                 raise Undecided(leased, left)
             stage, after = Stage.RESOLVE, Stage.DONE
         else:
             stage, after = Stage.MARK, Stage.RESOLVE
         self.chunks.commit_stage(found, stage)
-        self.chunks.renewed(found.lease, now, settings.lease_seconds)
+        self.chunks.renew_lease(found.lease, now, settings.lease_seconds)
         return Committed(range=leased, stage=after)

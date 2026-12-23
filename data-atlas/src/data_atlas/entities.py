@@ -2,7 +2,7 @@ from data_atlas.log import Log
 from data_atlas.records import EntityId
 from data_atlas.statements import StatementStore
 from data_atlas.terms import TermStore
-from data_atlas.vocabulary import built_in
+from data_atlas.vocabulary import is_built_in
 
 
 class Redirected(KeyError):
@@ -30,30 +30,30 @@ class Entities:
         self.statements = statements
         self.terms = terms
 
-    def live(self, entity: str) -> None:
-        self.log.known(entity)
-        target = self.terms.redirect(entity)
+    def check_live(self, entity: str) -> None:
+        self.log.check_entity(entity)
+        target = self.terms.read_redirect(entity)
         if target is not None:
-            raise Redirected(entity, self.terms.target(entity))
+            raise Redirected(entity, self.terms.follow_redirects(entity))
 
-    def matchable(self, entity: str) -> None:
-        self.live(entity)
-        if built_in(entity):
+    def check_matchable(self, entity: str) -> None:
+        self.check_live(entity)
+        if is_built_in(entity):
             raise BuiltIn(entity)
 
-    def removed(self, entity: str) -> bool:
+    def is_removed(self, entity: str) -> bool:
         return (
-            self.terms.label(entity) is None
-            and self.terms.description(entity) is None
-            and not self.terms.aliases(entity)
+            self.terms.read_label(entity) is None
+            and self.terms.read_description(entity) is None
+            and not self.terms.list_aliases(entity)
             and not self.statements.has_statements(entity)
         )
 
-    def changeable(self, entity: EntityId) -> EntityId:
-        self.log.known(entity)
-        target = self.terms.target(entity)
-        if built_in(target):
+    def require_changeable(self, entity: EntityId) -> EntityId:
+        self.log.check_entity(entity)
+        target = self.terms.follow_redirects(entity)
+        if is_built_in(target):
             raise BuiltIn(target)
-        if self.removed(target):
+        if self.is_removed(target):
             raise RemovedEntity(target)
         return target

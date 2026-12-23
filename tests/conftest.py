@@ -12,22 +12,22 @@ from agent_skills_mcp.settings import ServerSettings
 type ToolCaller = Callable[[str, Mapping[str, object]], str]
 
 
-@pytest.fixture
-def data_dir(tmp_path: Path) -> Path:
+@pytest.fixture(name="data_dir")
+def create_data_dir(tmp_path: Path) -> Path:
     """A data directory whose settings turn vexicon off, so no test starts a vexicon process."""
     (tmp_path / "settings.yaml").write_text("vexicon: false\n")
     return tmp_path
 
 
-def run[T](coroutine: Coroutine[object, object, T]) -> T:
+def run_coroutine[T](coroutine: Coroutine[object, object, T]) -> T:
     return asyncio.run(coroutine)
 
 
-def tool_caller(data_dir: Path) -> ToolCaller:
+def build_tool_caller(data_dir: Path) -> ToolCaller:
     """Call one tool on a fresh in-memory server of the data directory and return its text content."""
 
     def call(name: str, arguments: Mapping[str, object]) -> str:
-        async def once() -> str:
+        async def call_once() -> str:
             async with Client(
                 build_server(ServerSettings(data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0"))
             ) as client:
@@ -38,12 +38,12 @@ def tool_caller(data_dir: Path) -> ToolCaller:
                     case other:
                         raise TypeError(f"expected text content, got {type(other).__name__}")
 
-        return run(once())
+        return run_coroutine(call_once())
 
     return call
 
 
-@pytest.fixture
-def call_tool(data_dir: Path) -> ToolCaller:
+@pytest.fixture(name="call_tool")
+def build_call_tool(data_dir: Path) -> ToolCaller:
     """Call one tool on a fresh in-memory server and return its text content."""
-    return tool_caller(data_dir)
+    return build_tool_caller(data_dir)

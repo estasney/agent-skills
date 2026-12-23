@@ -11,10 +11,10 @@ from data_atlas.records import (
     Statement,
     StringValue,
 )
-from data_atlas.rows import rows, text
+from data_atlas.rows import fetch_rows, require_text
 
 
-def encoded(value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> tuple[str, str]:
+def encode_value(value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> tuple[str, str]:
     match value:
         case EntityValue(id=entity):
             return "entity", entity
@@ -26,7 +26,7 @@ def encoded(value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> 
             return "dateTime", moment.isoformat()
 
 
-def decoded(kind: str, text: str) -> EntityValue | StringValue | DecimalValue | DateTimeValue:
+def decode_value(kind: str, text: str) -> EntityValue | StringValue | DecimalValue | DateTimeValue:
     match kind:
         case "entity":
             return EntityValue(id=text)
@@ -42,10 +42,10 @@ class StatementStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self.connection = connection
 
-    def tables(self) -> list[str]:
+    def list_tables(self) -> list[str]:
         return ["current", "current_reference", "history"]
 
-    def schema(self) -> str:
+    def get_schema(self) -> str:
         return """
     CREATE TABLE IF NOT EXISTS current (
         statement TEXT PRIMARY KEY,
@@ -71,14 +71,14 @@ class StatementStore:
     CREATE INDEX IF NOT EXISTS history_subject ON history (subject, from_seq);
     """
 
-    def project(self, change: Change) -> None:
+    def apply_change(self, change: Change) -> None:
         body = change.body
         for statement in body.removed:
             self.connection.execute("DELETE FROM current WHERE statement = ?", (statement,))
             self.connection.execute("DELETE FROM current_reference WHERE statement = ?", (statement,))
             self.connection.execute("UPDATE history SET to_seq = ? WHERE statement = ?", (change.seq, statement))
         for statement in body.added:
-            kind, value = encoded(statement.value)
+            kind, value = encode_value(statement.value)
             self.connection.execute(
                 "INSERT INTO current VALUES (?, ?, ?, ?, ?)",
                 (statement.id, statement.subject, statement.property, kind, value),
@@ -93,26 +93,26 @@ class StatementStore:
             )
 
     def has_statements(self, entity: str) -> bool:
-        return bool(rows(self.connection, "SELECT 1 FROM current WHERE subject = ?", entity))
+        return bool(fetch_rows(self.connection, "SELECT 1 FROM current WHERE subject = ?", entity))
 
-    def statements(self, entity: str) -> list[Statement]:
+    def list_statements(self, entity: str) -> list[Statement]:
         references: dict[str, set[str]] = {}
-        for statement, reference in rows(
+        for statement, reference in fetch_rows(
             self.connection,
             "SELECT r.statement, r.reference FROM current_reference r JOIN current c ON c.statement = r.statement "
             "WHERE c.subject = ?",
             entity,
         ):
-            references.setdefault(text(statement), set()).add(text(reference))
+            references.setdefault(require_text(statement), set()).add(require_text(reference))
         return [
             Statement(
-                id=text(statement),
+                id=require_text(statement),
                 subject=entity,
-                property=text(prop),
-                value=decoded(text(kind), text(value)),
-                references=frozenset(references[text(statement)]),
+                property=require_text(prop),
+                value=decode_value(require_text(kind), require_text(value)),
+                references=frozenset(references[require_text(statement)]),
             )
-            for statement, prop, kind, value in rows(
+            for statement, prop, kind, value in fetch_rows(
                 self.connection,
                 "SELECT statement, property, value_type, value FROM current WHERE subject = ? "
                 "ORDER BY CAST(substr(statement, 2) AS INTEGER)",
@@ -120,11 +120,13 @@ class StatementStore:
             )
         ]
 
-    def with_value(self, prop: str, value: EntityValue | StringValue | DecimalValue | DateTimeValue) -> list[EntityId]:
-        kind, encoded_value = encoded(value)
+    def find_subjects(
+        self, prop: str, value: EntityValue | StringValue | DecimalValue | DateTimeValue
+    ) -> list[EntityId]:
+        kind, encoded_value = encode_value(value)
         return [
-            text(subject)
-            for (subject,) in rows(
+            require_text(subject)
+            for (subject,) in fetch_rows(
                 self.connection,
                 "SELECT DISTINCT subject FROM current WHERE property = ? AND value_type = ? AND value = ? "
                 "ORDER BY CAST(substr(subject, 2) AS INTEGER)",

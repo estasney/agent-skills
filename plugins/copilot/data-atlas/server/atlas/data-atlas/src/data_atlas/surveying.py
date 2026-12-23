@@ -2,33 +2,36 @@ import hashlib
 from pathlib import Path, PurePosixPath
 
 from data_atlas.editing import Create, Editor, Edits, Terms, Update
-from data_atlas.inventory import Row, claim
-from data_atlas.listing import ListingStore, entries
+from data_atlas.inventory import Row, build_claim
+from data_atlas.listing import ListingStore, list_entries
 from data_atlas.log import Log
-from data_atlas.places import Places, inventory_terms
-from data_atlas.reading import FileReader, content
-from data_atlas.records import Claim, EntityId, EntityValue, Statement, StringValue, server_agent
+from data_atlas.places import Places, build_inventory_terms
+from data_atlas.reading import FileReader, read_content
+from data_atlas.records import Claim, EntityId, EntityValue, Statement, StringValue, build_server_agent
 from data_atlas.statements import StatementStore
 from data_atlas.vocabulary import Start
 
 
-def kind(start: Start) -> EntityValue:
+def build_kind_value(start: Start) -> EntityValue:
     return EntityValue(id=start.value)
 
 
-def part_of(parent: EntityId, run: str) -> Claim:
-    return claim(Start.PART_OF, EntityValue(id=parent), run)
+def build_part_of_claim(parent: EntityId, run: str) -> Claim:
+    return build_claim(Start.PART_OF, EntityValue(id=parent), run)
 
 
-def entry_claims(entry: str, run: str, start: Start) -> list[Claim]:
-    return [claim(Start.INSTANCE_OF, kind(start), run), claim(Start.PATH, StringValue(value=entry), run)]
+def build_entry_claims(entry: str, run: str, start: Start) -> list[Claim]:
+    return [
+        build_claim(Start.INSTANCE_OF, build_kind_value(start), run),
+        build_claim(Start.PATH, StringValue(value=entry), run),
+    ]
 
 
-def described(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
-    return [*claims, claim(Start.CONTENT_HASH, StringValue(value=hashlib.sha256(data).hexdigest()), run)]
+def add_content_hash(claims: list[Claim], data: bytes, run: str) -> list[Claim]:
+    return [*claims, build_claim(Start.CONTENT_HASH, StringValue(value=hashlib.sha256(data).hexdigest()), run)]
 
 
-def of_kind(statement: Statement) -> bool:
+def depends_on_kind(statement: Statement) -> bool:
     match statement:
         case Statement(property=Start.INSTANCE_OF, value=EntityValue(id=Start.FILE | Start.DIRECTORY)):
             return True
@@ -38,7 +41,7 @@ def of_kind(statement: Statement) -> bool:
             return False
 
 
-def directories(listed: list[str]) -> list[PurePosixPath]:
+def list_directories(listed: list[str]) -> list[PurePosixPath]:
     return sorted(
         {parent for entry in listed for parent in PurePosixPath(entry).parents if parent != PurePosixPath(".")},
         key=lambda each: (len(each.parts), each),
@@ -63,43 +66,51 @@ class Surveyor:
         self.listings = listings
 
     def survey(self, root: Path, database: Path) -> list[Row]:
-        listed = entries(root, database)
-        run = self.log.reference(server_agent(), root.as_uri())
-        blank = self.places.untagged(self.write(root, listed, run))
+        listed = list_entries(root, database)
+        run = self.log.ensure_reference(build_server_agent(), root.as_uri())
+        blank = self.places.list_untagged(self.write_survey(root, listed, run))
         self.listings.record_listing(root, listed)
         return [Row(entry=entry) for entry in listed if entry in blank]
 
-    def write(self, root: Path, listed: list[str], run: str) -> EntityId:
-        located = claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
-        read = {entry: content(root / entry) for entry in listed}
+    def write_survey(self, root: Path, listed: list[str], run: str) -> EntityId:
+        located = build_claim(Start.LOCATION, StringValue(value=root.as_uri()), run)
+        read = {entry: read_content(root / entry) for entry in listed}
         if listed == ["."]:
-            file = self.placed(
-                root, ".", Start.FILE, [*described(entry_claims(".", run, Start.FILE), read["."], run)], [located]
+            file = self.place_entry(
+                root,
+                ".",
+                Start.FILE,
+                [*add_content_hash(build_entry_claims(".", run, Start.FILE), read["."], run)],
+                [located],
             )
             self.reader.record_text(root, [(file, ".", read["."])])
             return file
-        source = self.placed(
-            root, ".", Start.DIRECTORY, [claim(Start.INSTANCE_OF, kind(Start.DIRECTORY), run)], [located]
+        source = self.place_entry(
+            root,
+            ".",
+            Start.DIRECTORY,
+            [build_claim(Start.INSTANCE_OF, build_kind_value(Start.DIRECTORY), run)],
+            [located],
         )
         made: dict[PurePosixPath, EntityId] = {PurePosixPath("."): source}
-        for folder in directories(listed):
-            made[folder] = self.placed(
+        for folder in list_directories(listed):
+            made[folder] = self.place_entry(
                 root,
                 str(folder),
                 Start.DIRECTORY,
-                entry_claims(str(folder), run, Start.DIRECTORY),
-                [part_of(made[folder.parent], run)],
+                build_entry_claims(str(folder), run, Start.DIRECTORY),
+                [build_part_of_claim(made[folder.parent], run)],
             )
         self.reader.record_text(
             root,
             [
                 (
-                    self.placed(
+                    self.place_entry(
                         root,
                         entry,
                         Start.FILE,
-                        described(entry_claims(entry, run, Start.FILE), read[entry], run),
-                        [part_of(made[PurePosixPath(entry).parent], run)],
+                        add_content_hash(build_entry_claims(entry, run, Start.FILE), read[entry], run),
+                        [build_part_of_claim(made[PurePosixPath(entry).parent], run)],
                     ),
                     entry,
                     read[entry],
@@ -109,12 +120,12 @@ class Surveyor:
         )
         return source
 
-    def placed(self, root: Path, entry: str, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
-        match self.places.inventoried_at(str(root / entry)):
+    def place_entry(self, root: Path, entry: str, start: Start, made: list[Claim], always: list[Claim]) -> EntityId:
+        match self.places.find_inventoried(str(root / entry)):
             case None:
-                terms = inventory_terms(root / entry, start)
+                terms = build_inventory_terms(root / entry, start)
                 [entity] = self.editor.apply(
-                    server_agent(),
+                    build_server_agent(),
                     [
                         Create(
                             label=terms["label"],
@@ -126,26 +137,28 @@ class Surveyor:
                 )
                 return entity
             case found:
-                self.editor.apply(server_agent(), self.seen_again(found, root / entry, start, made, always))
+                self.editor.apply(
+                    build_server_agent(), self.build_resurvey_edits(found, root / entry, start, made, always)
+                )
                 return found
 
-    def seen_again(
+    def build_resurvey_edits(
         self, entity: EntityId, path: Path, start: Start, made: list[Claim], always: list[Claim]
     ) -> list[Edits]:
-        if self.places.kind(entity) == start:
-            return [Update(entity=entity, add=always), *self.reread(entity, made)]
+        if self.places.read_kind(entity) == start:
+            return [Update(entity=entity, add=always), *self.build_hash_edits(entity, made)]
         return [
             Update(
                 entity=entity,
                 add=[*made, *always],
-                remove=[each.id for each in self.statements.statements(entity) if of_kind(each)],
+                remove=[each.id for each in self.statements.list_statements(entity) if depends_on_kind(each)],
             ),
-            Terms(entity=entity, description=inventory_terms(path, start)["description"]),
+            Terms(entity=entity, description=build_inventory_terms(path, start)["description"]),
         ]
 
-    def reread(self, entity: EntityId, made: list[Claim]) -> list[Update]:
+    def build_hash_edits(self, entity: EntityId, made: list[Claim]) -> list[Update]:
         new = [each for each in made if each.property == Start.CONTENT_HASH]
-        held = [each for each in self.statements.statements(entity) if each.property == Start.CONTENT_HASH]
+        held = [each for each in self.statements.list_statements(entity) if each.property == Start.CONTENT_HASH]
         if [each.value for each in held] == [each.value for each in new]:
             return []
         return [Update(entity=entity, add=new, remove=[each.id for each in held])]

@@ -14,37 +14,39 @@ from data_atlas.log import UnknownEntity
 from data_atlas.lookup import NoLine
 from data_atlas.mcp import build_server
 from data_atlas.merging import Merge
-from data_atlas.records import server_agent
+from data_atlas.records import build_server_agent
 
 from .commands import commit, lease_range, mark, open_store, resolve, search, survey
 from .commands import find_mentions as mentions
 from .reads import write_edits
 
 
-def fresh(folder: Path) -> Path:
+def create_database(folder: Path) -> Path:
     database = folder / "atlas.sqlite3"
     open_store(database, base="urn:test:").database.close()
     return database
 
 
-def made(database: Path, label: str, description: str, aliases: list[str]) -> str:
+def create_entity(database: Path, label: str, description: str, aliases: list[str]) -> str:
     store = open_store(database)
     try:
-        [entity] = write_edits(store, server_agent(), [Create(label=label, description=description, aliases=aliases)])
+        [entity] = write_edits(
+            store, build_server_agent(), [Create(label=label, description=description, aliases=aliases)]
+        )
     finally:
         store.database.close()
     return entity
 
 
-def merged(database: Path, kept: str, gone: str) -> None:
+def merge_entities(database: Path, kept: str, gone: str) -> None:
     store = open_store(database)
     try:
-        write_edits(store, server_agent(), [Merge(entities=frozenset({kept, gone}))])
+        write_edits(store, build_server_agent(), [Merge(entities=frozenset({kept, gone}))])
     finally:
         store.database.close()
 
 
-def surveyed(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
+def survey_files(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
     database = tmp_path / "atlas.sqlite3"
     location = tmp_path / "repo"
     for name, data in contents.items():
@@ -54,7 +56,7 @@ def surveyed(tmp_path: Path, contents: dict[str, str]) -> tuple[Path, Path]:
     return database, location
 
 
-def every_lease(database: Path) -> list[Leased]:
+def lease_every_range(database: Path) -> list[Leased]:
     found: list[Leased] = []
     while True:
         try:
@@ -63,8 +65,8 @@ def every_lease(database: Path) -> list[Leased]:
             return found
 
 
-def resolved(database: Path, directives: list[str], label: str | None, description: str) -> None:
-    for leased in every_lease(database):
+def resolve_every_range(database: Path, directives: list[str], label: str | None, description: str) -> None:
+    for leased in lease_every_range(database):
         found = mark(database, leased.range, [each for each in directives if each.split("=")[1] in leased.text])
         commit(database, leased.range)
         decisions: list[Matched | Created] = []
@@ -79,7 +81,7 @@ def resolved(database: Path, directives: list[str], label: str | None, descripti
         commit(database, leased.range)
 
 
-def called(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
+def call_tool(name: str, arguments: dict[str, JsonValue]) -> tuple[bool, JsonValue, str]:
     async def run() -> tuple[bool, JsonValue, str]:
         async with Client(build_server()) as client:
             result = await client.call_tool(name, arguments, raise_on_error=False)
@@ -145,12 +147,12 @@ def test_search_returns_every_exact_match_and_nothing_else(
     Assert: the reply is the specification's shape and lists every exact match, each with the name it matched, and
     no entity that matches only by full text.
     """
-    database = fresh(tmp_path)
+    database = create_database(tmp_path)
     for each in entities:
-        made(database, *each)
+        create_entity(database, *each)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = called("search_entities", {"search": sent})
+    failed, result, _ = call_tool("search_entities", {"search": sent})
 
     assert not failed
     assert result == expected
@@ -203,9 +205,9 @@ def test_search_falls_back_when_nothing_matches_exactly(
     Act: search.
     Assert: the fallback finds the entity and match names the label or alias that was found.
     """
-    database = fresh(tmp_path)
+    database = create_database(tmp_path)
     for each in entities:
-        made(database, *each)
+        create_entity(database, *each)
 
     result = search(database, sent)
 
@@ -219,7 +221,7 @@ def test_search_leaves_out_built_in_classes_and_properties(tmp_path: Path, sent:
     Act: search for the label of one of them.
     Assert: nothing is found.
     """
-    database = fresh(tmp_path)
+    database = create_database(tmp_path)
 
     result = search(database, sent)
 
@@ -235,8 +237,8 @@ def test_search_gives_every_exact_match_past_the_limit(
     Act: search for the label with the limit.
     Assert: every entity with the label comes back, lowest id first.
     """
-    database = fresh(tmp_path)
-    ids = [made(database, label, f"{description} {index}", []) for index in range(count)]
+    database = create_database(tmp_path)
+    ids = [create_entity(database, label, f"{description} {index}", []) for index in range(count)]
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
     result = search(database, label)
@@ -255,9 +257,9 @@ def test_search_fallback_is_limited(
     Act: search with the limit.
     Assert: as many entities as the limit come back.
     """
-    database = fresh(tmp_path)
+    database = create_database(tmp_path)
     for index in range(count):
-        made(database, label, f"{description} {index}", [])
+        create_entity(database, label, f"{description} {index}", [])
     monkeypatch.setenv("DATA_ATLAS_CANDIDATE_LIMIT", str(limit))
 
     result = search(database, sent)
@@ -272,9 +274,9 @@ def test_search_of_blank_plain_error(tmp_path: Path, monkeypatch: pytest.MonkeyP
     Act: call search_entities with white space only.
     Assert: the call fails with a plain-language line that names the search argument.
     """
-    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(fresh(tmp_path)))
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(create_database(tmp_path)))
 
-    failed, _, message = called("search_entities", {"search": sent})
+    failed, _, message = call_tool("search_entities", {"search": sent})
 
     assert failed
     assert said in message
@@ -320,12 +322,12 @@ def test_get_mentions_gives_item_absolute_file_line_and_quote(
     the file and the exact quote.
     """
     monkeypatch.setenv("DATA_ATLAS_RANGE_MAX", limit)
-    database, location = surveyed(tmp_path, contents)
-    resolved(database, directives, label, description)
+    database, location = survey_files(tmp_path, contents)
+    resolve_every_range(database, directives, label, description)
     [entity] = [each.id for each in search(database, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = called("get_mentions", {"entities": [entity]})
+    failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
 
     assert not failed
     assert result == [
@@ -365,11 +367,11 @@ def test_get_mentions_cites_the_absolute_path_after_nested_surveys(
         (tmp_path / name).write_text(data, encoding="utf-8")
     for location in locations:
         survey(database, tmp_path / location)
-    resolved(database, [directive], label, description)
+    resolve_every_range(database, [directive], label, description)
     [entity] = [each.id for each in search(database, label)]
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, result, _ = called("get_mentions", {"entities": [entity]})
+    failed, result, _ = call_tool("get_mentions", {"entities": [entity]})
 
     assert not failed
     assert sorted(
@@ -390,11 +392,11 @@ def test_get_mentions_follows_a_merge(
     Act: get the mentions of the merged id.
     Assert: the row names the kept id and says which id was sent.
     """
-    database, _ = surveyed(tmp_path, {file: text})
-    resolved(database, [directive], label, descriptions[0])
-    kept = made(database, label, descriptions[1], [])
+    database, _ = survey_files(tmp_path, {file: text})
+    resolve_every_range(database, [directive], label, descriptions[0])
+    kept = create_entity(database, label, descriptions[1], [])
     [first] = [each.id for each in search(database, label) if each.description == descriptions[0]]
-    merged(database, first, kept)
+    merge_entities(database, first, kept)
 
     result = mentions(database, [kept])
 
@@ -412,10 +414,10 @@ def test_get_mentions_unknown_id_refused(
     Act: call get_mentions with an id the database does not hold.
     Assert: the call fails with one plain-language line that names the entities argument and the id.
     """
-    database = fresh(tmp_path)
+    database = create_database(tmp_path)
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    failed, _, message = called("get_mentions", {"entities": [unknown]})
+    failed, _, message = call_tool("get_mentions", {"entities": [unknown]})
 
     assert failed
     assert said in message
@@ -424,7 +426,7 @@ def test_get_mentions_unknown_id_refused(
         mentions(database, [unknown])
 
 
-def lines_dropped(database: Path) -> None:
+def drop_lines(database: Path) -> None:
     with sqlite3.connect(database) as connection:
         connection.execute("ALTER TABLE annotation DROP COLUMN line")
     connection.close()
@@ -448,10 +450,10 @@ def test_database_marked_before_lines_gains_them(
     Act: get the mentions of the entity.
     Assert: the mention has its line, computed from its position in the file.
     """
-    database, _ = surveyed(tmp_path, contents)
-    resolved(database, [directive], label, description)
+    database, _ = survey_files(tmp_path, contents)
+    resolve_every_range(database, [directive], label, description)
     [entity] = [each.id for each in search(database, label)]
-    lines_dropped(database)
+    drop_lines(database)
 
     result = mentions(database, [entity])
 
@@ -490,16 +492,16 @@ def test_database_marked_before_lines_keeps_working_after_a_file_changed(
     Assert: status answers; the mention in the unchanged file has its line; the call for the changed file fails with a
     plain-language line that names its file and quote.
     """
-    database, location = surveyed(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
-    resolved(database, [kept[2], edited[2]], None, description)
+    database, location = survey_files(tmp_path, {kept[0]: kept[1], edited[0]: edited[1]})
+    resolve_every_range(database, [kept[2], edited[2]], None, description)
     first, second = (next(each.id for each in search(database, label)) for label in labels)
-    lines_dropped(database)
+    drop_lines(database)
     (location / edited[0]).write_text(added + edited[1], encoding="utf-8")
     monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
 
-    counted, _, _ = called("status", {})
-    found, result, _ = called("get_mentions", {"entities": [first]})
-    failed, _, message = called("get_mentions", {"entities": [second]})
+    counted, _, _ = call_tool("status", {})
+    found, result, _ = call_tool("get_mentions", {"entities": [first]})
+    failed, _, message = call_tool("get_mentions", {"entities": [second]})
 
     assert not counted
     assert not found
@@ -523,10 +525,10 @@ def test_mention_without_line_gains_it_when_the_file_is_restored(
     Act: get the mentions of the entity.
     Assert: the mention has its line, computed from the restored file.
     """
-    database, location = surveyed(tmp_path, {name: content})
-    resolved(database, [directive], None, description)
+    database, location = survey_files(tmp_path, {name: content})
+    resolve_every_range(database, [directive], None, description)
     [entity] = [each.id for each in search(database, directive.removeprefix("text="))]
-    lines_dropped(database)
+    drop_lines(database)
     (location / name).write_text(added + content, encoding="utf-8")
     with pytest.raises(NoLine):
         mentions(database, [entity])

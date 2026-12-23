@@ -187,7 +187,7 @@ def test_empty_harness_value_keeps_the_default(monkeypatch: pytest.MonkeyPatch, 
     assert (settings.lessons_space, settings.device) == ("notes", "auto")
 
 
-def tool_names(data_dir: Path, vexicon_requirement: str, tool_groups: frozenset[ToolGroup]) -> list[str]:
+def list_tool_names(data_dir: Path, vexicon_requirement: str, tool_groups: frozenset[ToolGroup]) -> list[str]:
     async def call() -> list[str]:
         settings = ServerSettings(data_dir=data_dir, vexicon_requirement=vexicon_requirement, tool_groups=tool_groups)
         async with Client(build_server(settings)) as client:
@@ -202,7 +202,7 @@ def test_vexicon_setting_off_mounts_nothing(data_dir: Path) -> None:
     Act: list the server's tools.
     Assert: only the server's own tools are listed.
     """
-    names = tool_names(data_dir, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
+    names = list_tool_names(data_dir, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff", "update_settings"]
 
@@ -213,7 +213,7 @@ def test_vexicon_that_cannot_start_leaves_other_tools(tmp_path: Path) -> None:
     Act: list the server's tools.
     Assert: the server's own tools are still listed, and the vexicon data directory exists.
     """
-    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
+    names = list_tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs, ToolGroup.vexicon}))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff", "update_settings"]
     assert (tmp_path / "vexicon").is_dir()
@@ -232,13 +232,13 @@ def test_vexicon_not_installed_starts_the_install_and_mounts_nothing(
     def report_not_installed(command: VexiconCommand, seconds: float) -> Outcome:
         return Ended(command.requirement, 1, "")
 
-    def record(command: VexiconCommand) -> None:
+    def record_start(command: VexiconCommand) -> None:
         started.append(command.requirement)
 
     monkeypatch.setattr(mount, "check_vexicon_install", report_not_installed)
-    monkeypatch.setattr(mount, "start_vexicon_install", record)
+    monkeypatch.setattr(mount, "start_vexicon_install", record_start)
 
-    names = tool_names(tmp_path, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.vexicon}))
+    names = list_tool_names(tmp_path, "vexicon[mcp]==0.0.0", frozenset({ToolGroup.vexicon}))
 
     assert started == ["vexicon[mcp]==0.0.0"]
     assert names == ["get_settings", "update_settings"]
@@ -250,7 +250,7 @@ def test_tool_groups_select_the_tools(tmp_path: Path) -> None:
     Act: list the server's tools.
     Assert: the handoff tools are absent, get_settings is present, and the vexicon data directory exists.
     """
-    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.vexicon}))
+    names = list_tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.vexicon}))
 
     assert names == ["get_settings", "update_settings"]
     assert (tmp_path / "vexicon").is_dir()
@@ -262,7 +262,7 @@ def test_handoffs_group_alone_does_not_start_vexicon(tmp_path: Path) -> None:
     Act: list the server's tools.
     Assert: the handoff tools are listed without update_settings, and no vexicon data directory is created.
     """
-    names = tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs}))
+    names = list_tool_names(tmp_path, str(tmp_path / "missing"), frozenset({ToolGroup.handoffs}))
 
     assert names == ["get_settings", "list_handoffs", "read_handoff", "save_handoff"]
     assert not (tmp_path / "vexicon").exists()
@@ -562,17 +562,17 @@ def test_a_wrong_setting_keeps_the_vexicon_tools_listed(
     probe = FastMCP("vexicon")
 
     @probe.tool(name="probe")
-    def answer() -> str:
+    def answer_probe() -> str:
         return "ran"
 
     def report_installed(command: VexiconCommand, seconds: float) -> Outcome:
         return Ended(command.requirement, 0, "")
 
-    def local(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
+    def create_local_proxy(target: object, *, name: str, middleware: list[Middleware]) -> FastMCPProxy:
         return create_proxy(probe, name=name, middleware=middleware)
 
     monkeypatch.setattr(mount, "check_vexicon_install", report_installed)
-    monkeypatch.setattr(proxy, "create_proxy", local)
+    monkeypatch.setattr(proxy, "create_proxy", create_local_proxy)
     settings = ServerSettings(
         data_dir=data_dir, vexicon_requirement="vexicon[mcp]==0.0.0", tool_groups=frozenset({ToolGroup.vexicon})
     )
@@ -745,7 +745,7 @@ def test_a_wrong_command_line_is_one_plain_line(arguments: list[str], said: str)
     Assert: it ends with an error whose last line says what is wrong, and without a traceback.
     """
     done = subprocess.run(
-        [sys.executable, "-c", "from agent_skills_mcp.server import main; main()", *arguments],
+        [sys.executable, "-c", "from agent_skills_mcp.server import run_server; run_server()", *arguments],
         capture_output=True,
         check=False,
         text=True,

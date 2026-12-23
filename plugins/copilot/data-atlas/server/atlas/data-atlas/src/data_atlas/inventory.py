@@ -20,5 +20,5 @@ class Row(Closed):
     reason: Reason | None = None
 
 
-def claim(prop: Start, value: EntityValue | StringValue, reference: str) -> Claim:
+def build_claim(prop: Start, value: EntityValue | StringValue, reference: str) -> Claim:
     return Claim(property=prop.value, value=value, references=frozenset({reference}))

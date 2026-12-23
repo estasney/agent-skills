@@ -33,7 +33,7 @@ class AtlasProvider(ProxyProvider):
         self.replaced = False
         self.preparing = asyncio.Lock()
 
-    def prepare(self) -> Obstacle | None:
+    def try_connect(self) -> Obstacle | None:
         match prepare_start(self.read_variables, self.installer):
             case Obstacle() as obstacle:
                 return obstacle
@@ -48,19 +48,19 @@ class AtlasProvider(ProxyProvider):
 
     async def find_obstacle(self) -> Obstacle | None:
         async with self.preparing:
-            return None if self.connected else await asyncio.to_thread(self.prepare)
+            return None if self.connected else await asyncio.to_thread(self.try_connect)
 
-    def stand_in(self, obstacle: Obstacle) -> Sequence[Tool]:
+    def replace_tools(self, obstacle: Obstacle) -> Sequence[Tool]:
         self.replaced = True
         return build_stand_in_tools(obstacle)
 
     async def _list_tools(self) -> Sequence[Tool]:
         if (obstacle := await self.find_obstacle()) is not None:
-            return self.stand_in(obstacle)
+            return self.replace_tools(obstacle)
         try:
             tools = await super()._list_tools()
         except Exception as error:  # noqa: BLE001
-            return self.stand_in(
+            return self.replace_tools(
                 await asyncio.to_thread(explain_failed_start, self.command, self.variables, self.start_seconds, error)
             )
         if self.replaced:
