@@ -12,7 +12,6 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
-from multiprocessing.context import SpawnContext
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -106,10 +105,6 @@ def write_repository(tmp_path: Path, files: dict[str, str]) -> tuple[Path, Path]
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text)
     return tmp_path / "atlas.sqlite3", repo
-
-
-def get_spawn_context() -> SpawnContext:
-    return multiprocessing.get_context("spawn")
 
 
 @pytest.mark.parametrize(
@@ -900,7 +895,7 @@ def test_parallel_writers_lose_nothing(tmp_path: Path, processes: int, each: int
     Assert: every entity is stored with a unique id and its label.
     """
     path = tmp_path / "atlas.sqlite3"
-    with ProcessPoolExecutor(max_workers=processes, mp_context=get_spawn_context()) as workers:
+    with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
         made = [
             entity
             for batch in workers.map(create_labelled_entities, [path] * processes, [each] * processes)
@@ -930,7 +925,7 @@ def test_killed_writer_leaves_store_consistent(tmp_path: Path, batch: int, kills
     path = tmp_path / "atlas.sqlite3"
     open_store(path).database.close()
     for _ in range(kills):
-        process = get_spawn_context().Process(target=keep_writing, args=(path, batch))
+        process = multiprocessing.get_context("spawn").Process(target=keep_writing, args=(path, batch))
         process.start()
         time.sleep(seconds)
         assert process.pid is not None
@@ -966,7 +961,7 @@ def test_parallel_surveys_of_one_location_make_one_entity_per_path(
         build_tools(database).list_inventory(str(repo))
     write_repository(tmp_path, added)
 
-    with ProcessPoolExecutor(max_workers=processes, mp_context=get_spawn_context()) as workers:
+    with ProcessPoolExecutor(max_workers=processes, mp_context=multiprocessing.get_context("spawn")) as workers:
         outcomes = list(workers.map(build_tools(database).list_inventory, [str(repo)] * processes))
 
     store = open_store(database)

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -24,10 +24,6 @@ def create_data_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run_coroutine[T](coroutine: Coroutine[object, object, T]) -> T:
-    return asyncio.run(coroutine)
-
-
 def build_tool_caller(data_dir: Path) -> ToolCaller:
     """Call one tool on a fresh in-memory server of the data directory and return its text content."""
 
@@ -43,7 +39,7 @@ def build_tool_caller(data_dir: Path) -> ToolCaller:
                     case other:
                         raise TypeError(f"expected text content, got {type(other).__name__}")
 
-        return run_coroutine(call_once())
+        return asyncio.run(call_once())
 
     return call
 

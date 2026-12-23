@@ -54,23 +54,19 @@ def read_git_output(location: Path, *args: str) -> bytes:
             raise GitRefused(location, done.returncode, done.stderr.decode().strip())
 
 
-def read_device(folder: Path) -> int:
-    return folder.stat().st_dev
-
-
-def list_folders_on_device(location: Path, get_device: Callable[[Path], int]) -> list[Path]:
-    device = get_device(location)
-    return list(takewhile(lambda folder: get_device(folder) == device, (location, *location.parents)))
+def list_folders_on_device(location: Path, get_stat: Callable[[Path], os.stat_result]) -> list[Path]:
+    device = get_stat(location).st_dev
+    return list(takewhile(lambda folder: get_stat(folder).st_dev == device, (location, *location.parents)))
 
 
 def is_git_directory(location: Path, candidate: Path) -> bool:
     return run_git(location, "rev-parse", "--resolve-git-dir", str(candidate)).returncode == 0
 
 
-def is_in_repository(location: Path, get_device: Callable[[Path], int]) -> bool:
+def is_in_repository(location: Path, get_stat: Callable[[Path], os.stat_result]) -> bool:
     return any(
         is_git_directory(location, candidate)
-        for folder in list_folders_on_device(location, get_device)
+        for folder in list_folders_on_device(location, get_stat)
         for candidate in (folder / ".git", folder)
     )
 
@@ -105,5 +101,5 @@ def list_folder_files(location: Path) -> list[str]:
     return list_present_entries(location, listed)
 
 
-def list_files(location: Path, get_device: Callable[[Path], int] = read_device) -> list[str]:
-    return list_repository_files(location) if is_in_repository(location, get_device) else list_folder_files(location)
+def list_files(location: Path, get_stat: Callable[[Path], os.stat_result] = os.stat) -> list[str]:
+    return list_repository_files(location) if is_in_repository(location, get_stat) else list_folder_files(location)

@@ -450,14 +450,19 @@ def test_mount_inside_repository_listed_as_plain_folder(
     tmp_path: Path, files: dict[str, str], mount: str, inner: str, expected: list[str]
 ) -> None:
     """
-    Arrange: a git repository whose .gitignore matches a file in a subdirectory, and a device reader that reports
+    Arrange: a git repository whose .gitignore matches a file in a subdirectory, and a stat that reports
     another device for that subdirectory and all below it.
     Act: list the subdirectory or a directory below it.
     Assert: the repository's .gitignore does not apply, because the listing is that of a plain directory.
     """
     _, repo = create_location(tmp_path, files)
     track_files(repo, list(files))
-    assert list_files(repo / inner, lambda folder: folder.is_relative_to(repo / mount)) == expected
+
+    def report_mount(folder: Path) -> os.stat_result:
+        mode, inode, device, *rest = folder.stat()
+        return os.stat_result((mode, inode, device + folder.is_relative_to(repo / mount), *rest))
+
+    assert list_files(repo / inner, report_mount) == expected
 
 
 @pytest.mark.parametrize(

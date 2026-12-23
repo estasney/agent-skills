@@ -1,4 +1,3 @@
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -59,10 +58,6 @@ class Holding:
             removed=[each.id for each in self.statements],
             mentions_removed=self.mentions,
         )
-
-
-def find_first(values: Iterable[str | None]) -> str | None:
-    return next((each for each in values if each is not None), None)
 
 
 def build_gain(
@@ -142,7 +137,8 @@ class Merger:
         ids = sorted(entities, key=lambda each: int(each[1:]))
         held = [self.read_holding(entity) for entity in ids]
         kept, *gone = held
-        label, description = find_first(each.label for each in held), find_first(each.description for each in held)
+        label = next((each.label for each in held if each.label is not None), None)
+        description = next((each.description for each in held if each.description is not None), None)
         if (label, description) != (kept.label, kept.description):
             self.entities.check_unique(label, description, set(ids))
         for each in gone:
