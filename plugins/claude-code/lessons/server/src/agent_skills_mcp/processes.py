@@ -1,14 +1,12 @@
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import BinaryIO
 
 
 @dataclass(frozen=True)
 class Ended:
     program: str
     code: int
-    output: str
 
 
 @dataclass(frozen=True)
@@ -34,29 +32,24 @@ def run_command(command: Sequence[str], seconds: float, variables: Mapping[str, 
             env=variables,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            stderr=subprocess.DEVNULL,
             timeout=seconds,
         )
     except OSError as error:
         return NotStarted(command[0], error)
     except subprocess.TimeoutExpired:
         return TimedOut(command[0], seconds)
-    return Ended(command[0], result.returncode, result.stderr)
+    return Ended(command[0], result.returncode)
 
 
-def start_command(
-    command: Sequence[str], variables: Mapping[str, str] | None = None, log: BinaryIO | None = None
-) -> subprocess.Popen[bytes]:
+def start_command(command: Sequence[str], variables: Mapping[str, str] | None = None) -> subprocess.Popen[bytes]:
     # The program runs apart from any request, so a client that cancels a slow `tools/list` does not stop it.
     return subprocess.Popen(
         command,
         env=variables,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL if log is None else log,
+        stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
 
@@ -73,11 +66,3 @@ def describe_failure(outcome: Outcome) -> str | None:
             return f"{program} did not start. {error}"
         case TimedOut(program=program, seconds=seconds):
             return f"{program} did not end within {seconds:g} seconds"
-
-
-def get_output(outcome: Outcome) -> str:
-    match outcome:
-        case Ended(output=output):
-            return output
-        case _:
-            return ""

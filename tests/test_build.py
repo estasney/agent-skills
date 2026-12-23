@@ -363,53 +363,11 @@ def test_plugin_user_settings_must_be_server_settings(
 
 @pytest.fixture(name="copied_repo")
 def copy_repo(repo_root: Path, tmp_path: Path) -> Path:
-    for folder in ("catalog", "data-atlas"):
-        shutil.copytree(repo_root / folder, tmp_path / folder, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
+    shutil.copytree(repo_root / "catalog", tmp_path / "catalog", ignore=shutil.ignore_patterns(".venv", "__pycache__"))
     return tmp_path
 
 
-@pytest.mark.parametrize(
-    ("copy", "addition"),
-    [
-        pytest.param("data-atlas/src/data_atlas/problems.py", "# edited by hand\n", id="shared-file"),
-        pytest.param("catalog/server/src/agent_skills_mcp/atlas/tool_names.json", "\n", id="tool-names"),
-    ],
-)
-def test_check_names_an_edited_generated_source(copied_repo: Path, copy: str, addition: str) -> None:
-    """
-    Arrange: a built repository, and an edit to a file that the build writes next to the sources.
-    Act: check it.
-    Assert: the file is listed as out of date.
-    """
-    build_catalog(copied_repo, copied_repo)
-    (copied_repo / copy).write_text((copied_repo / copy).read_text() + addition)
-
-    stale = list_stale_files(copied_repo)
-
-    assert copy in stale
-
-
-@pytest.mark.parametrize("registry", ["data-atlas/src/data_atlas/tools.toml"])
-@pytest.mark.parametrize("names", ["catalog/server/src/agent_skills_mcp/atlas/tool_names.json"])
-@pytest.mark.parametrize(("addition", "added"), [('\n[tools.probe]\ndescription = "Probe."\n', "probe")])
-def test_a_tool_added_to_the_registry_reaches_the_server(
-    copied_repo: Path, registry: str, names: str, addition: str, added: str
-) -> None:
-    """
-    Arrange: a repository whose tool registry has one more tool.
-    Act: check it, then build it.
-    Assert: the check lists the file of tool names, and the build adds the tool to it.
-    """
-    (copied_repo / registry).write_text((copied_repo / registry).read_text() + addition)
-
-    stale = list_stale_files(copied_repo)
-    build_catalog(copied_repo, copied_repo)
-
-    assert names in stale
-    assert added in json.loads((copied_repo / names).read_text())
-
-
-@pytest.mark.parametrize("registry", ["data-atlas/src/data_atlas/tools.toml"])
+@pytest.mark.parametrize("registry", ["catalog/server/src/agent_skills_mcp/atlas/tools.toml"])
 @pytest.mark.parametrize(
     "addition",
     [

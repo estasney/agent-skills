@@ -18,21 +18,6 @@
             ],
             "timeout": 300,
             "statusMessage": "Syncing agent-skills server environment"
-          },
-          {
-            "type": "command",
-            "command": "uv",
-            "args": [
-              "sync",
-              "--quiet",
-              "--frozen",
-              "--no-dev",
-              "--no-python-downloads",
-              "--project",
-              "${CLAUDE_PLUGIN_ROOT}/server/atlas/data-atlas"
-            ],
-            "timeout": 300,
-            "statusMessage": "Syncing agent-skills server environment"
           }
         ]
       }

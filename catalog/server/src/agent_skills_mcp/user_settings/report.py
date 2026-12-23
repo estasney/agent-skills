@@ -1,8 +1,7 @@
-from agent_skills_mcp.atlas.variables import find_atlas_database
 from agent_skills_mcp.models.reports import SettingsReport, UsedSettings
 from agent_skills_mcp.models.settings import UserSettings
 from agent_skills_mcp.settings import ServerSettings, ToolGroup
-from agent_skills_mcp.user_settings.find import find_settings_file, find_user_settings
+from agent_skills_mcp.user_settings.find import find_atlas_database, find_settings_file, find_user_settings
 from agent_skills_mcp.user_settings.groups import list_served_settings
 from agent_skills_mcp.vexicon.paths import build_vexicon_paths
 

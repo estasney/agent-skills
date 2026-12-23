@@ -82,16 +82,6 @@ class ServerSettings(BaseSettings):
     vexicon_check_seconds: PositiveFloat = Field(
         default=10, description="Longest time that the check for an installed vexicon may take."
     )
-    atlas_dir: Path | None = Field(default=None, description="Folder of the Data Atlas project.")
-    atlas_install_log: Path = Field(
-        default=Path("data-atlas-install.log"), description="Relative to the data directory."
-    )
-    atlas_check_seconds: PositiveFloat = Field(
-        default=10, description="Longest time that the check for an installed Data Atlas may take."
-    )
-    atlas_start_seconds: PositiveFloat = Field(
-        default=10, description="Longest time that a second start of a failed Data Atlas may take to show its error."
-    )
     tool_groups: frozenset[ToolGroup] = Field(
         default=frozenset(ToolGroup), description="Tool groups to serve, separated by commas."
     )

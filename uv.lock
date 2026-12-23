@@ -16,6 +16,7 @@ dependencies = [
     { name = "platformdirs" },
     { name = "pydantic-settings" },
     { name = "pyyaml" },
+    { name = "rdflib" },
 ]
 
 [package.metadata]
@@ -24,6 +25,7 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4" },
     { name = "pydantic-settings", specifier = ">=2" },
     { name = "pyyaml", specifier = ">=6" },
+    { name = "rdflib", specifier = ">=7" },
 ]
 
 [[package]]
@@ -489,25 +491,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a8/9b/3eb75d526ad34f6abf14cad84cf463e9e2f08616157ba9987976e676cb73/cyclopts-5.6.0.tar.gz", hash = "sha256:9d1ce85d1f7d6e16e2090a23915e0b3a8a0172a86a08f805de3c14af50802a62", size = 259863, upload-time = "2026-12-01T15:02:14.036Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/34/a1/c8d1c921bed7c24ef60e3fb9b8afddce6f287272ba88fda7d08fd117f06d/cyclopts-5.6.0-py3-none-any.whl", hash = "sha256:e70be41b658adc09d382c07e7d869548e6655115985afdc220d6a825c8523243", size = 302752, upload-time = "2026-12-01T15:02:12.552Z" },
-]
-
-[[package]]
-name = "data-atlas"
-version = "0.1.0"
-source = { editable = "data-atlas" }
-dependencies = [
-    { name = "fastmcp" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "rdflib" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "fastmcp", specifier = ">=4.0.11,<5" },
-    { name = "pydantic", specifier = ">=2.11" },
-    { name = "pydantic-settings", specifier = ">=2" },
-    { name = "rdflib", specifier = ">=7" },
 ]
 
 [[package]]
@@ -1742,7 +1725,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "agent-skills-mcp" },
-    { name = "data-atlas" },
     { name = "jinja2" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -1761,7 +1743,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agent-skills-mcp", editable = "catalog/server" },
-    { name = "data-atlas", editable = "data-atlas" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "pydantic", specifier = ">=2.10" },
     { name = "pyyaml", specifier = ">=6" },

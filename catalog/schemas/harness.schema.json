@@ -115,14 +115,14 @@
       "additionalProperties": false,
       "properties": {
         "source": {
-          "description": "Template of the hooks file in this harness's own format, relative to `catalog/`. `projects` holds the bundled uv projects, relative to the plugin's directory. `sync_command` holds the words of the command that installs one. The project folder follows them.",
+          "description": "Template of the hooks file in this harness's own format, relative to `catalog/`. `sync_command` holds the words of the command that installs the server. The server folder follows them.",
           "format": "path",
           "title": "Source",
           "type": "string"
         },
         "sync_seconds": {
           "default": 300,
-          "description": "Longest time that the install of one project may take",
+          "description": "Longest time that the install may take",
           "exclusiveMinimum": 0,
           "title": "Sync Seconds",
           "type": "integer"

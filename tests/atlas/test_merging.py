@@ -1,0 +1,379 @@
+import asyncio
+from pathlib import Path
+
+import pytest
+from fastmcp import Client
+
+from agent_skills_mcp.atlas.atlas import Atlas
+from agent_skills_mcp.atlas.decisions import Created, New
+from agent_skills_mcp.atlas.editing import Create
+from agent_skills_mcp.atlas.records import Body, Claim, StringValue, build_server_agent
+from agent_skills_mcp.atlas.vocabulary import Start
+
+from .commands import (
+    build_environment_server,
+    commit,
+    find_mentions,
+    lease_range,
+    mark,
+    merge,
+    open_store,
+    read_entities,
+    resolve,
+    survey,
+)
+from .reads import read_history, rebuild, write_edits
+
+
+def create_entities(database: Path, edits: list[Create]) -> list[str]:
+    store = open_store(database, base="urn:test:")
+    try:
+        return write_edits(store, build_server_agent(), list(edits))
+    finally:
+        store.database.close()
+
+
+def dump_tables(database: Path) -> list[str]:
+    store = open_store(database)
+    try:
+        return sorted(store.database.connection.iterdump())
+    finally:
+        store.database.close()
+
+
+def rebuild_tables(database: Path) -> None:
+    store = open_store(database)
+    try:
+        rebuild(store)
+    finally:
+        store.database.close()
+
+
+def list_new_bodies(database: Path, known: int) -> list[tuple[str, Body]]:
+    store = open_store(database)
+    try:
+        return [(each.entity, each.body) for each in store.log.list_changes()[known:]]
+    finally:
+        store.database.close()
+
+
+def add_claim(store: Atlas, entity: Create, path: str, material: str) -> Create:
+    reference = store.log.ensure_reference(build_server_agent(), material)
+    claim = Claim(property=Start.PATH, value=StringValue(value=path), references=frozenset({reference}))
+    return entity.model_copy(update={"claims": [claim]})
+
+
+def create_mentioned_entities(folder: Path, names: list[str], description: str) -> tuple[Path, list[str]]:
+    database, location = folder / "atlas.sqlite3", folder / "repo"
+    location.mkdir()
+    (location / "names.txt").write_text(" ".join(names), encoding="utf-8")
+    survey(database, location)
+    leased = lease_range(database)
+    items = mark(database, leased.range, [f"text={name}" for name in names])
+    commit(database, leased.range)
+    decided = resolve(
+        database,
+        leased.range,
+        [
+            Created(create=New(item=item.id, label=name, description=f"{description} {name}"))
+            for item, name in zip(items, names, strict=True)
+        ],
+    )
+    commit(database, leased.range)
+    return database, [each.entity for each in decided.decided]
+
+
+def call_merge(entities: list[str]) -> tuple[bool, str]:
+    async def run() -> tuple[bool, str]:
+        async with Client(build_environment_server()) as client:
+            result = await client.call_tool("merge_entities", {"entities": entities}, raise_on_error=False)
+            return result.is_error, "\n".join(getattr(each, "text", "") for each in result.content)
+
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("names", "description", "picked"),
+    [
+        pytest.param(["ledger", "journal", "postings"], "book named", [2, 0, 1], id="three"),
+        pytest.param(["ledger", "journal", "postings", "gl", "book"], "book named", [4, 1, 3, 0, 2], id="five"),
+        pytest.param(["ledger", "journal", "postings"], "book named", [1, 2, 1, 0, 1], id="repeated-id"),
+    ],
+)
+def test_merge_moves_everything_to_the_lowest_id(
+    tmp_path: Path, names: list[str], description: str, picked: list[int]
+) -> None:
+    """
+    Arrange: a finished file with an entity and a mention for each name.
+    Act: merge all the entities in one call, in any order and with an id repeated.
+    Assert: the lowest id has every name, mention and description, its own label and description stay current, every
+    other id leads to it, and a rebuild from the change log gives the same tables.
+    """
+    database, ids = create_mentioned_entities(tmp_path, names, description)
+
+    result = merge(database, [ids[index] for index in picked])
+
+    assert (result.id, result.label, result.description) == (ids[0], names[0], f"{description} {names[0]}")
+    assert result.aliases == sorted(names[1:])
+    assert sorted(each.quote for each in find_mentions(database, [ids[0]])) == sorted(names)
+    assert [(each.id, each.redirected_from) for each in read_entities(database, ids[1:])] == [
+        (ids[0], each) for each in ids[1:]
+    ]
+    store = open_store(database)
+    history = [step.description for step in read_history(store, ids[0])]
+    store.database.close()
+    assert set(history) == {f"{description} {name}" for name in names}
+    before = dump_tables(database)
+    rebuild_tables(database)
+    assert dump_tables(database) == before
+
+
+@pytest.mark.parametrize("count", [100])
+@pytest.mark.parametrize(("sent", "kept"), [(["Q100", "Q10", "Q9"], "Q9"), (["Q100", "Q10"], "Q10")])
+def test_merge_keeps_the_lowest_number(tmp_path: Path, count: int, sent: list[str], kept: str) -> None:
+    """
+    Arrange: entities whose ids have one, two and three digits.
+    Act: merge some of them.
+    Assert: the id with the lowest number is kept, which is not the first one as text.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    create_entities(database, [Create(label=f"{index}", description=f"{index}") for index in range(count)])
+
+    assert merge(database, sent).id == kept
+
+
+@pytest.mark.parametrize(
+    ("entities", "label", "description", "aliases"),
+    [
+        pytest.param(
+            [
+                Create(aliases=["gl"]),
+                Create(description="table of postings", aliases=["book"]),
+                Create(label="ledger", aliases=["journal"]),
+            ],
+            "ledger",
+            "table of postings",
+            ["book", "gl", "journal"],
+            id="one-has-each",
+        ),
+        pytest.param(
+            [
+                Create(aliases=["gl"]),
+                Create(label="ledger", description="table of postings"),
+                Create(label="journal", description="book of postings"),
+            ],
+            "ledger",
+            "table of postings",
+            ["gl", "journal"],
+            id="lowest-id-wins",
+        ),
+    ],
+)
+def test_merge_fills_a_missing_label_and_description(
+    tmp_path: Path, entities: list[Create], label: str, description: str, aliases: list[str]
+) -> None:
+    """
+    Arrange: a lowest entity with aliases only, and others that have a label or a description.
+    Act: merge them.
+    Assert: the kept entity takes the first label and the first description in the order of the ids.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    ids = create_entities(database, entities)
+
+    result = merge(database, ids)
+
+    assert (result.id, result.label, result.description, result.aliases) == (ids[0], label, description, aliases)
+
+
+@pytest.mark.parametrize(
+    "entities",
+    [
+        [
+            Create(label="ledger"),
+            Create(description="table of postings", aliases=["gl"]),
+            Create(label="journal", description="book"),
+        ]
+    ],
+)
+@pytest.mark.parametrize("other", [Create(label="ledger", description="table of postings")])
+def test_merge_checks_only_the_final_label_and_description(
+    tmp_path: Path, entities: list[Create], other: Create
+) -> None:
+    """
+    Arrange: entities whose merge gives the label and description of another entity.
+    Act: merge them with that entity in the same call.
+    Assert: the merge is accepted, because the other entity is part of it.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    ids = create_entities(database, [*entities, other])
+
+    result = merge(database, ids)
+
+    assert (result.id, result.label, result.description) == (ids[0], other.label, other.description)
+
+
+@pytest.mark.parametrize(
+    "entities",
+    [
+        [
+            Create(label="ledger", description="table"),
+            Create(label="journal", description="book"),
+            Create(label="postings", description="list"),
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("paths", "materials"),
+    [
+        pytest.param(["b", "a", "a"], ["file:///1", "file:///2", "file:///3"], id="two-merged-share-it"),
+        pytest.param(["a", "a", "a"], ["file:///1", "file:///2", "file:///3"], id="all-share-it"),
+        pytest.param(["a", "a", "a"], ["file:///1", "file:///1", "file:///1"], id="same-reference"),
+    ],
+)
+def test_merge_joins_the_references_of_an_equal_statement(
+    tmp_path: Path, entities: list[Create], paths: list[str], materials: list[str]
+) -> None:
+    """
+    Arrange: entities with a statement each, some of them equal, from the same or from different references.
+    Act: merge them.
+    Assert: the kept entity has each statement once, with every reference that any of them had.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    store = open_store(database, base="urn:test:")
+    with store.database.open_transaction():
+        edits = [
+            add_claim(store, entity, path, material)
+            for entity, path, material in zip(entities, paths, materials, strict=True)
+        ]
+        ids = store.editor.apply(build_server_agent(), edits)
+    expected = {
+        path: frozenset(
+            reference
+            for edit, held in zip(edits, paths, strict=True)
+            if held == path
+            for claim in edit.claims
+            for reference in claim.references
+        )
+        for path in paths
+    }
+    store.database.close()
+
+    merge(database, ids)
+
+    store = open_store(database)
+    found = store.statements.list_statements(ids[0])
+    store.database.close()
+    assert len(found) == len(expected)
+    assert {each.value: each.references for each in found} == {
+        StringValue(value=path): references for path, references in expected.items()
+    }
+
+
+@pytest.mark.parametrize(("names", "description"), [(["ledger", "journal", "postings", "gl"], "book named")])
+def test_a_kept_entity_merged_again_leads_every_id_to_the_last_one(
+    tmp_path: Path, names: list[str], description: str
+) -> None:
+    """
+    Arrange: a merge of every entity but the oldest.
+    Act: merge the kept one into the oldest, then rebuild from the change log.
+    Assert: every id leads to the oldest, which has every mention, before and after the rebuild.
+    """
+    database, ids = create_mentioned_entities(tmp_path, names, description)
+    merged = merge(database, ids[1:])
+
+    merge(database, [merged.id, ids[0]])
+
+    before = read_entities(database, ids)
+    rebuild_tables(database)
+    assert {each.id for each in before} == {ids[0]}
+    assert read_entities(database, ids) == before
+    assert sorted(each.quote for each in find_mentions(database, [ids[0]])) == sorted(names)
+
+
+@pytest.mark.parametrize(
+    ("entities", "expected"),
+    [
+        (
+            [
+                Create(label="ledger", description="table", aliases=["gl"]),
+                Create(label="journal", description="book", aliases=["gl", "jrnl"]),
+            ],
+            [
+                (
+                    1,
+                    Body(set_label=True, set_description=True, aliases_removed=["gl", "jrnl"], redirect="Q3"),
+                ),
+                (0, Body(label="ledger", description="table", aliases_added=["journal", "jrnl"])),
+                (0, Body(description="book", set_description=True)),
+                (0, Body(description="table", set_description=True)),
+            ],
+        )
+    ],
+)
+def test_merge_logs_one_change_per_merged_id_then_the_gain_then_the_descriptions(
+    tmp_path: Path, entities: list[Create], expected: list[tuple[int, Body]]
+) -> None:
+    """
+    Arrange: two entities.
+    Act: merge them.
+    Assert: the change log has the redirect, what the kept entity gains, the other description and its own again.
+    """
+    database = tmp_path / "atlas.sqlite3"
+    ids = create_entities(database, entities)
+    store = open_store(database)
+    known = len(store.log.list_changes())
+    store.database.close()
+
+    merge(database, ids)
+
+    assert list_new_bodies(database, known) == [(ids[index], body) for index, body in expected]
+
+
+@pytest.mark.parametrize("name", ["orders.sql"])
+@pytest.mark.parametrize(
+    "entities",
+    [
+        [
+            Create(label="ledger", description="table"),
+            Create(label="journal", description="book"),
+            Create(label="gl", description="list"),
+        ]
+    ],
+)
+@pytest.mark.parametrize(
+    ("sent", "refused"),
+    [
+        pytest.param(["Q5", "Q4", "Q6", "Q999", "Q7"], {1: "Q4", 3: "Q999"}, id="file-and-unknown"),
+        pytest.param(["Q5", "Q6", "Q7", "Q3", "Q1"], {3: "Q3", 4: "Q1"}, id="folder-and-built-in"),
+    ],
+)
+def test_a_refused_merge_names_each_bad_id_and_changes_no_table(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    entities: list[Create],
+    sent: list[str],
+    refused: dict[int, str],
+) -> None:
+    """
+    Arrange: a surveyed folder (Q3) with one file (Q4), and three entities (Q5, Q6, Q7).
+    Act: merge five ids, two of which cannot be merged.
+    Assert: the error has one line for each bad id with its place in the list, and every table is as it was.
+    """
+    database, location = tmp_path / "atlas.sqlite3", tmp_path / "repo"
+    location.mkdir()
+    (location / name).write_text(name, encoding="utf-8")
+    survey(database, location)
+    create_entities(database, entities)
+    monkeypatch.setenv("DATA_ATLAS_DATABASE", str(database))
+    before = dump_tables(database)
+
+    failed, message = call_merge(sent)
+
+    assert failed
+    lines = message.splitlines()[1:]
+    assert len(lines) == len(refused)
+    for line, (index, entity) in zip(lines, refused.items(), strict=True):
+        assert line.startswith(f"- entities[{index}]")
+        assert entity in line
+    assert dump_tables(database) == before
